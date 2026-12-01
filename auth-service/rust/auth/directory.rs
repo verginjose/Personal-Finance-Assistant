@@ -26,7 +26,11 @@ pub(crate) async fn search(
 ) -> Result<Json<Value>> {
     let c = identity(&app, &headers).await?;
     let query = q.get("q").map(|v| v.trim()).unwrap_or("");
-    if query.is_empty() {
+    if !(2..=30).contains(&query.len())
+        || !query
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_@.-".contains(&b))
+    {
         return Ok(Json(json!([])));
     }
     let limit = q
@@ -38,8 +42,8 @@ pub(crate) async fn search(
         .get("page")
         .and_then(|v| v.parse::<i64>().ok())
         .unwrap_or(0)
-        .max(0);
-    let users = sqlx::query_as::<_,User>("SELECT * FROM auth.users WHERE username ILIKE $1 OR email ILIKE $1 ORDER BY id LIMIT $2 OFFSET $3").bind(format!("%{query}%")).bind(limit).bind(page.saturating_mul(limit)).fetch_all(db(&app)).await.map_err(Error::internal)?;
+        .clamp(0, 9);
+    let users = sqlx::query_as::<_,User>("SELECT * FROM auth.users WHERE starts_with(lower(username), lower($1)) AND enabled ORDER BY lower(username), id LIMIT $2 OFFSET $3").bind(query).bind(limit).bind(page.saturating_mul(limit)).fetch_all(db(&app)).await.map_err(Error::internal)?;
     Ok(Json(Value::Array(
         users.into_iter().map(|u| user_result(u, &c.sub)).collect(),
     )))
@@ -50,6 +54,9 @@ pub(crate) async fn get_user(
     Path(id): Path<Uuid>,
 ) -> Result<Json<Value>> {
     let c = identity(&app, &headers).await?;
+    if c.user_id != id.to_string() {
+        return Err(Error(StatusCode::NOT_FOUND, "User not found".into()));
+    }
     let u = sqlx::query_as::<_, User>("SELECT * FROM auth.users WHERE id=$1")
         .bind(id)
         .fetch_optional(db(&app))
@@ -67,12 +74,10 @@ pub(crate) async fn bulk(
     if ids.len() > 1000 {
         return Err(Error::bad("Too many users"));
     }
-    let users = sqlx::query_as::<_, User>("SELECT * FROM auth.users WHERE id=ANY($1)")
-        .bind(ids)
-        .fetch_all(db(&app))
-        .await
-        .map_err(Error::internal)?;
-    Ok(Json(Value::Array(
-        users.into_iter().map(|u| user_result(u, &c.sub)).collect(),
-    )))
+    let caller = Uuid::parse_str(&c.user_id).map_err(|_| Error::unauthorized())?;
+    if !ids.contains(&caller) {
+        return Ok(Json(json!([])));
+    }
+    let user = super::accounts::find_email(&app, &c.sub).await?;
+    Ok(Json(json!([user_result(user, &c.sub)])))
 }

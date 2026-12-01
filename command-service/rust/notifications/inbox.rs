@@ -106,7 +106,7 @@ pub(super) async fn inbox(
     )
     .bind(user)
     .bind(size)
-    .bind(page * size)
+    .bind(page.saturating_mul(size))
     .fetch_all(&a.db)
     .await?;
     let total: i64 =

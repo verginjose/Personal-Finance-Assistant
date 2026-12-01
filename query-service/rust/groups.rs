@@ -45,8 +45,24 @@ pub async fn membership(a: &App, id: Uuid, g: i64, accepted: bool) -> Result<()>
     }
     Ok(())
 }
-async fn members(a: &App, g: i64) -> Result<Vec<Value>> {
-    Ok(sqlx::query_scalar::<_,Value>("SELECT (to_jsonb(m)-'is_archived')||jsonb_build_object('archived',is_archived,'admin',role='ADMIN') FROM groups.group_members m WHERE group_id=$1").bind(g).fetch_all(&a.db).await?.into_iter().map(camel).collect())
+async fn members(a: &App, viewer: Uuid, g: i64) -> Result<Vec<Value>> {
+    let rows = sqlx::query_scalar::<_, Value>(
+        "SELECT (to_jsonb(m)-'is_archived') || jsonb_build_object(
+            'archived', m.is_archived, 'admin', m.role='ADMIN',
+            'username', u.username, 'profile_picture', u.profile_picture)
+         FROM groups.group_members m
+         JOIN groups.expense_groups g ON g.id=m.group_id AND NOT g.is_deleted
+         JOIN groups.group_members viewer ON viewer.group_id=g.id
+             AND viewer.user_id=$2 AND viewer.status='ACCEPTED'
+         LEFT JOIN auth.users u ON u.id=m.user_id
+             AND (m.status='ACCEPTED' OR m.user_id=$2)
+         WHERE m.group_id=$1",
+    )
+    .bind(g)
+    .bind(viewer)
+    .fetch_all(&a.db)
+    .await?;
+    Ok(rows.into_iter().map(camel).collect())
 }
 pub async fn balances(a: &App, id: Uuid, g: i64) -> Result<Value> {
     membership(a, id, g, true).await?;
@@ -129,7 +145,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         let mut out = serde_json::Map::new();
         for g in ids {
             membership(a, id, g, true).await?;
-            out.insert(g.to_string(), Value::Array(members(a, g).await?));
+            out.insert(g.to_string(), Value::Array(members(a, id, g).await?));
         }
         return Ok(Value::Object(out));
     }
@@ -146,7 +162,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         return Ok(group_shape(result));
     }
     match parts[1] {
-        "members" => Ok(Value::Array(members(a, g).await?)),
+        "members" => Ok(Value::Array(members(a, id, g).await?)),
         "balances" => balances(a, id, g).await,
         "expenses" | "activity" => {
             let (n, size) = paging(p, 20)?;

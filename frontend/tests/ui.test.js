@@ -32,6 +32,7 @@ describe('ui utilities', () => {
   it('escapes HTML in user strings', () => {
     expect(esc('<script>alert(1)</script>')).toBe('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(esc(null)).toBe('');
+    expect(esc(`A "quote" & an apostrophe's`)).toBe('A &quot;quote&quot; &amp; an apostrophe&#39;s');
   });
 
   it('escapes quotes for attribute contexts', () => {

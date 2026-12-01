@@ -41,6 +41,9 @@ spec:
       # main container starts streaming replication using the -R recovery config.
       initContainers:
         - name: basebackup
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: "1", memory: 256Mi}
           image: pgvector/pgvector:pg15-bookworm@sha256:e0b617fffc06dd37323ee99873c7a8683f19f1dce34633670262b0113ce32638
           imagePullPolicy: IfNotPresent
           env:

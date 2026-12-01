@@ -16,6 +16,7 @@ chrono = { version = "0.4", features = ["serde"] }
 futures-util = "0.3"
 hex = "0.4"
 hmac = "0.12"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 lapin = "2"
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.17", default-features = false }

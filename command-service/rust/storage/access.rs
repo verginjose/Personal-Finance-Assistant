@@ -47,6 +47,7 @@ pub(super) async fn can_read_receipt(db: &PgPool, user: Uuid, url: &str) -> Resu
     }
     let shared: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM groups.shared_expenses e \
+         JOIN groups.expense_groups g ON g.id=e.group_id AND NOT g.is_deleted \
          JOIN groups.group_members m ON m.group_id=e.group_id \
          WHERE e.receipt_url=$1 AND m.user_id=$2 AND m.status='ACCEPTED')",
     )

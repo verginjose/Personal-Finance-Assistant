@@ -9,21 +9,23 @@ Setup once creates a pool of real accounts + a small ledger per account:
     python3 requests/loadgen.py --base-url http://localhost:18090 \
         --users 200 --setup-only --state /tmp/loadgen-state.json
 
-Then run a staged ramp (100 -> 300 -> 600 -> 1000 req/s, 60 s each):
+Then run an open-loop stage (the manual workflow offers up to 400 req/s):
 
     python3 requests/loadgen.py --base-url http://localhost:18090 \
-        --state /tmp/loadgen-state.json --stages 100,300,600,1000 \
+        --state /tmp/loadgen-state.json --stages 100,300,400 \
         --stage-seconds 60 --out /tmp/loadgen-report.json
 
 Traffic mix (share of the offered rate, OCR pinned to a fixed 2/s):
     query-service reads    ~68%   entries list, summary, analytics
     command-service writes ~20%   create transaction
     auth-service reads     ~12%   /auth/me
-    OCR upload             fixed 2/s through /api/bill/process (MinIO + Rabbit
-                          -> ocr-service), kept low on purpose: it is async and
-                          an image upload is 100x the work of a JSON read.
+    OCR upload             optional 0-2/s through /api/bill/process (MinIO +
+                          Rabbit -> ocr-service), disabled by default; an image
+                          upload does much more work than a JSON request.
 
-Stdlib + aiohttp. Exit code 0 when no 5xx/transport errors were seen.
+Stdlib + aiohttp. Measured requests are not retried. The stage stops scheduling
+if server/transport errors reach the configured threshold; 429s are reported as
+throttling and do not count as server errors.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ import asyncio
 import json
 import os
 import random
+import secrets
 import statistics
 import sys
 import time
@@ -56,6 +59,7 @@ class Stats:
         self.started = time.time()
         self.retries = 0
         self.throttled = 0
+        self.abort_reason = None
 
     def record(self, endpoint, status, ms, err=None):
         self.status[status] += 1
@@ -70,7 +74,8 @@ class Stats:
     def summary(self):
         out = {"status": {str(k): v for k, v in sorted(self.status.items())},
                "retries": self.retries, "throttled_429": self.throttled,
-               "errors": dict(self.errors), "endpoints": {}}
+               "errors": dict(self.errors), "endpoints": {},
+               "abort_reason": self.abort_reason}
         for ep, vals in self.lat.items():
             if not vals:
                 continue
@@ -126,12 +131,13 @@ class Client:
 
 
 # ── setup ────────────────────────────────────────────────────────────────────
-async def setup_user(session, base, idx, password, sem, txns):
+async def setup_user(session, base, idx, sem, txns):
     async with sem:
         client = Client(base, session, 30)
+        password = secrets.token_urlsafe(32)
         # username column is varchar(30): keep the whole name short.
         tag = f"{int(time.time()) % 1000000}{uuid.uuid4().hex[:4]}"
-        email = f"load.{tag}.{idx}@example.com"
+        email = f"load.{tag}.{idx}@example.invalid"
         body = {"email": email, "username": f"ld{tag}_{idx}"[:30],
                 "password": password, "role": "USER"}
         for _ in range(8):
@@ -203,18 +209,18 @@ async def one_request(client, users, rng, stats):
     if kind == "entries":
         await client.request("entries", "GET",
                              f"/api/upsert/entries?userId={uid}&page=0&size=20",
-                             headers=auth, stats=stats)
+                             headers=auth, stats=stats, retry=())
     elif kind == "summary":
         await client.request("summary", "GET",
-                             f"/api/upsert/summary?userId={uid}", headers=auth, stats=stats)
+                             f"/api/upsert/summary?userId={uid}", headers=auth, stats=stats, retry=())
     elif kind == "pie":
         await client.request("pie", "GET",
                              f"/api/analytics/category-pie-chart?userId={uid}&tzOffsetMinutes=330",
-                             headers=auth, stats=stats)
+                             headers=auth, stats=stats, retry=())
     elif kind == "comprehensive":
         await client.request("comprehensive", "GET",
                              f"/api/analytics/comprehensive?userId={uid}&tzOffsetMinutes=330",
-                             headers=auth, stats=stats)
+                             headers=auth, stats=stats, retry=())
     elif kind == "write":
         entry = {"userId": uid, "name": rng.choice(MERCHANTS),
                  "amount": round(rng.uniform(50, 3000), 2), "type": "EXPENSE",
@@ -222,9 +228,9 @@ async def one_request(client, users, rng, stats):
                  "description": "load", "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S")}
         await client.request("write", "POST", "/api/upsert/create",
                              headers={**auth, "X-Idempotency-Key": str(uuid.uuid4())},
-                             json_body=entry, stats=stats)
+                             json_body=entry, stats=stats, retry=())
     elif kind == "me":
-        await client.request("me", "GET", "/api/auth/me", headers=auth, stats=stats)
+        await client.request("me", "GET", "/api/auth/me", headers=auth, stats=stats, retry=())
 
 
 def resolve_samples(path):
@@ -237,9 +243,19 @@ def resolve_samples(path):
             and n.lower().endswith((".jpg", ".jpeg", ".png", ".pdf"))]
 
 
-async def ocr_loop(client, users, samples, sem, stats, stop):
+async def ocr_loop(client, users, samples, sem, stats, stop, rate):
     rng = random.Random(99)
+    interval = 1.0 / rate
+    loop = asyncio.get_running_loop()
+    next_at = loop.time()
     while not stop.is_set():
+        delay = next_at - loop.time()
+        if delay > 0:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=delay)
+                break
+            except asyncio.TimeoutError:
+                pass
         user = users[rng.randrange(len(users))]
         sample = rng.choice(samples)
         with open(sample, "rb") as fh:
@@ -249,22 +265,23 @@ async def ocr_loop(client, users, samples, sem, stats, stop):
                        content_type="image/jpeg")
         await client.request("ocr", "POST", f"/api/bill/process/{user['id']}",
                              headers={"Authorization": f"Bearer {user['token']}"},
-                             form=form, stats=stats)
-        await asyncio.sleep(0.5)
+                             form=form, stats=stats, retry=())
+        next_at += interval
 
 
-async def run_stage(client, users, rate, seconds, stats, sample):
+async def run_stage(client, users, rate, seconds, stats, sample, args):
     stage_stats = Stats()
     stop = asyncio.Event()
     sem = asyncio.Semaphore(4000)
     ocr_task = None
-    if sample:
+    if sample and args.ocr_rps:
         ocr_task = asyncio.create_task(
-            ocr_loop(client, users, sample, sem, stage_stats, stop))
+            ocr_loop(client, users, sample, sem, stage_stats, stop, args.ocr_rps))
     interval = 1.0 / rate
     loop = asyncio.get_running_loop()
-    end = loop.time() + seconds
-    next_at = loop.time()
+    stage_started = loop.time()
+    end = stage_started + seconds
+    next_at = stage_started
     tasks = set()
     rng = random.Random(int(rate) + 3)
 
@@ -282,11 +299,21 @@ async def run_stage(client, users, rate, seconds, stats, sample):
         tasks.add(task)
         task.add_done_callback(tasks.discard)
         next_at += interval
+        completed = sum(stage_stats.status.values())
+        failed = sum(count for status, count in stage_stats.status.items()
+                     if status == 0 or status >= 500)
+        if completed >= 100 and failed / completed >= args.max_error_fraction:
+            stage_stats.abort_reason = (
+                f"server/transport error rate reached {args.max_error_fraction:.0%} "
+                f"after {completed} completed requests")
+            break
         if len(tasks) > 6000:            # back-pressure when the server stalls
             await asyncio.gather(*list(tasks))
+    stop.set()
+    scheduled_seconds = max(0.001, min(loop.time(), end) - stage_started)
+    stage_stats.scheduled_seconds = scheduled_seconds
     if tasks:
         await asyncio.wait(tasks)
-    stop.set()
     if ocr_task:
         await ocr_task
     return stage_stats
@@ -307,7 +334,10 @@ async def main_async(args):
             users = json.load(fh)
         print(f"loaded {len(users)} users from {args.state}")
 
-    samples = resolve_samples(args.samples)
+    samples = resolve_samples(args.samples) if args.ocr_rps else []
+    if args.ocr_rps and not samples:
+        print("OCR was requested but no supported receipt samples were found.", file=sys.stderr)
+        return 2
     print(f"OCR samples: {len(samples)}")
 
     connector = aiohttp.TCPConnector(limit=4000, limit_per_host=4000,
@@ -321,7 +351,7 @@ async def main_async(args):
             print(f"setting up {args.users} users ({args.txns} txns each) ...")
             t0 = time.time()
             results = await asyncio.gather(*[
-                setup_user(session, args.base_url, i, args.password, sem, args.txns)
+                setup_user(session, args.base_url, i, sem, args.txns)
                 for i in range(args.users)])
             users = [u for u in results if u]
             print(f"setup: {len(users)}/{args.users} ready in {time.time()-t0:.0f}s")
@@ -329,22 +359,41 @@ async def main_async(args):
                 print("no users could be created", file=sys.stderr)
                 return 2
             if args.state:
-                with open(args.state, "w") as fh:
+                fd = os.open(args.state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as fh:
                     json.dump(users, fh)
 
         if args.setup_only:
             return 0
 
-        report = {"gateway": args.base_url, "users": len(users), "stages": []}
+        report = {"gateway": args.base_url, "users": len(users),
+                  "requested_users": args.users,
+                  "transactions_per_user_seeded": args.txns,
+                  "requested_ocr_rps": args.ocr_rps,
+                  "requested_stage_seconds": args.stage_seconds,
+                  "stages": []}
         totals = Stats()
         for rate in args.stages:
             print(f"\n--- {rate:>5} req/s for {args.stage_seconds}s ---", flush=True)
             stats = await run_stage(client, users, rate, args.stage_seconds, totals,
-                                    samples)
+                                    samples, args)
+            totals.status.update(stats.status)
+            totals.errors.update(stats.errors)
+            totals.retries += stats.retries
+            totals.throttled += stats.throttled
+            for endpoint, values in stats.lat.items():
+                totals.lat[endpoint].extend(values)
+            app_requests = sum(len(values) for endpoint, values in stats.lat.items()
+                               if endpoint != "ocr")
+            ocr_requests = len(stats.lat.get("ocr", []))
             n = sum(stats.status.values())
-            achieved = n / args.stage_seconds
+            scheduled_seconds = stats.scheduled_seconds
+            achieved = app_requests / scheduled_seconds
             row = {"target_rate": rate, "achieved_rate": round(achieved, 1),
-                   "duration_s": args.stage_seconds, **stats.summary()}
+                   "ocr_achieved_rate": round(ocr_requests / scheduled_seconds, 1),
+                   "total_achieved_rate": round(n / scheduled_seconds, 1),
+                   "duration_s": round(scheduled_seconds, 3),
+                   "configured_duration_s": args.stage_seconds, **stats.summary()}
             report["stages"].append(row)
             ok = sum(v for k, v in stats.status.items() if 200 <= k < 400)
             print(f"    achieved {achieved:.0f} req/s  ok={ok}  "
@@ -359,12 +408,13 @@ async def main_async(args):
 
         report["totals"] = totals.summary()
         failures = sum(v for k, v in totals.status.items() if k >= 500) + totals.status.get(0, 0)
-        report["verdict"] = "PASS" if failures == 0 else "FAIL"
+        aborted = any(stage.get("abort_reason") for stage in report["stages"])
+        report["verdict"] = "PASS" if failures == 0 and not aborted else "FAIL"
         if args.out:
             with open(args.out, "w") as fh:
                 json.dump(report, fh, indent=2)
             print(f"\nreport written to {args.out}")
-        return 0 if failures == 0 else 1
+        return 0 if failures == 0 and not aborted else 1
 
 
 def parse_args(argv):
@@ -374,7 +424,6 @@ def parse_args(argv):
                                                         "http://localhost:18090"))
     p.add_argument("--users", type=int, default=200)
     p.add_argument("--txns", type=int, default=15, help="seed transactions per user")
-    p.add_argument("--password", default="GoldenTest!")
     p.add_argument("--setup-concurrency", type=int, default=4)
     p.add_argument("--setup-only", action="store_true")
     p.add_argument("--state", default="/tmp/loadgen-state.json")
@@ -382,10 +431,21 @@ def parse_args(argv):
                    default=[100, 300, 600, 1000])
     p.add_argument("--stage-seconds", type=float, default=60.0)
     p.add_argument("--timeout", type=float, default=30.0)
+    p.add_argument("--ocr-rps", type=int, choices=(0, 1, 2), default=0,
+                   help="additional serial OCR uploads per second; 0 disables receipt work")
+    p.add_argument("--max-error-fraction", type=float, default=0.05,
+                   help="stop a stage if server/transport errors reach this fraction")
     p.add_argument("--seed", type=int, default=11)
     p.add_argument("--samples", default=os.path.join(here, "large-receipt-image-dataset-SRD"))
     p.add_argument("--out", default=os.path.join(here, "loadgen-report.json"))
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.max_error_fraction <= 0 or args.max_error_fraction > 1:
+        p.error("--max-error-fraction must be greater than 0 and at most 1")
+    if any(rate <= 0 for rate in args.stages) or args.stage_seconds <= 0:
+        p.error("stage rates and duration must be positive")
+    if args.setup_concurrency < 1 or args.users < 1 or args.txns < 0:
+        p.error("users and setup concurrency must be positive; transactions cannot be negative")
+    return args
 
 
 if __name__ == "__main__":

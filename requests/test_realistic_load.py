@@ -7,8 +7,10 @@ from run_realistic_test import Scenario,parse_args
 
 
 class ScenarioTests(unittest.TestCase):
-    def test_high_capacity_profiles_are_not_accepted(self):
-        for flag,value in [('--users','500'),('--bills-total','10'),('--rps','20')]:
+    def test_500_account_setup_is_supported_but_unbounded_inputs_are_rejected(self):
+        args = parse_args(['--out', 'unused', '--users', '500'])
+        self.assertEqual(args.users, 500)
+        for flag,value in [('--bills-total','4'),('--rps','20')]:
             with self.assertRaises(SystemExit):parse_args(['--out','unused',flag,value])
 
     def test_first_server_error_stops_without_transport_retries(self):

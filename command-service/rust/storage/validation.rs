@@ -47,11 +47,9 @@ pub fn valid_magic(head: &[u8], kind: &str) -> bool {
     }
 }
 
-// Profile photos are shared with other users. Store pixels only, with bounded
-// decode dimensions and a small output, regardless of the supplied filename.
-pub(super) fn normalize_profile(file: std::fs::File, kind: &str) -> image::ImageResult<Vec<u8>> {
+fn decode_image(file: std::fs::File, kind: &str) -> image::ImageResult<image::DynamicImage> {
     use image::{ImageFormat, ImageReader, Limits};
-    use std::io::{BufReader, Cursor};
+    use std::io::BufReader;
 
     let format = match kind {
         "image/png" => ImageFormat::Png,
@@ -66,7 +64,16 @@ pub(super) fn normalize_profile(file: std::fs::File, kind: &str) -> image::Image
     limits.max_image_height = Some(4096);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
-    let image = reader.decode()?;
+    reader.decode()
+}
+
+// Profile photos are shared with other users. Store pixels only, with bounded
+// decode dimensions and a small output, regardless of the supplied filename.
+pub(super) fn normalize_profile(file: std::fs::File, kind: &str) -> image::ImageResult<Vec<u8>> {
+    use image::ImageFormat;
+    use std::io::Cursor;
+
+    let image = decode_image(file, kind)?;
     let image = if image.width().max(image.height()) > 512 {
         image.thumbnail(512, 512)
     } else {
@@ -75,6 +82,29 @@ pub(super) fn normalize_profile(file: std::fs::File, kind: &str) -> image::Image
     let mut output = Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(image.into_rgba8()).write_to(&mut output, ImageFormat::Png)?;
     Ok(output.into_inner())
+}
+
+// Receipt images are also served inline to authorized users. Decode them and
+// store only normalized pixels, stripping metadata and trailing/polyglot data.
+// JPEG output stays JPEG to avoid ballooning ordinary camera photos; other
+// supported formats normalize to PNG. Dimensions and decoder allocation use
+// the same hard limits as profile uploads.
+pub(super) fn normalize_receipt(
+    file: std::fs::File,
+    kind: &str,
+) -> image::ImageResult<(Vec<u8>, &'static str)> {
+    use image::{ImageFormat, codecs::jpeg::JpegEncoder};
+    use std::io::Cursor;
+
+    let image = decode_image(file, kind)?;
+    let mut output = Cursor::new(Vec::new());
+    if kind == "image/jpeg" {
+        JpegEncoder::new_with_quality(&mut output, 92).encode_image(&image)?;
+        Ok((output.into_inner(), "jpg"))
+    } else {
+        image.write_to(&mut output, ImageFormat::Png)?;
+        Ok((output.into_inner(), "png"))
+    }
 }
 
 #[cfg(test)]

@@ -34,21 +34,17 @@ const receiptObserver = new MutationObserver(() => {
 });
 if (document.documentElement) receiptObserver.observe(document.documentElement, { childList: true, subtree: true });
 
-export function esc(s) {
-  const d = document.createElement('div');
-  d.textContent = s ?? '';
-  return d.innerHTML;
+// Templates use this in text and quoted attributes.
+export function esc(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-/**
- * Escape a value for use inside an HTML attribute (single- or double-quoted).
- * `esc` covers &, < and > but leaves quotes alone, so an apostrophe in a
- * description would otherwise close a single-quoted attribute early and
- * truncate any JSON stored in it.
- */
-export function escAttr(s) {
-  return esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
+export const escAttr = esc;
 
 /**
  * Accept only image URLs that cannot break out of an attribute or point at a

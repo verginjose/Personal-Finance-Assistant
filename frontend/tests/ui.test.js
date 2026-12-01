@@ -61,6 +61,7 @@ describe('ui utilities', () => {
   it('formats money with Indian grouping and a true minus sign', () => {
     expect(formatMoney(-6327.59)).toBe('−₹6,327.59');
     expect(formatMoney(190830)).toBe('₹1,90,830.00');
+    expect(formatMoney(120, 'invalid currency')).toBe(formatMoney(120, 'INR'));
   });
 
   it('formats compact axis values', () => {

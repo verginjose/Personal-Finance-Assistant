@@ -24,6 +24,7 @@ class Scenario:
         self.statuses, self.actions = Counter(), Counter()
         self.latencies = []
         self.failures = []
+        self.transport_errors = Counter()
         self.members = []
         self.ocr = dict(attempted=0, completed=0, busy=0, failed=0)
 
@@ -47,14 +48,18 @@ class Scenario:
         req = urllib.request.Request(self.args.base_url.rstrip('/') + '/api' + path,
                                      data=data, headers=headers, method=method)
         started = time.monotonic()
+        transport_error = None
         try:
             with urllib.request.urlopen(req, timeout=10) as response:
                 status, payload = response.status, response.read()
         except urllib.error.HTTPError as error:
             status, payload = error.code, error.read()
             error.close()
-        except Exception:
+        except Exception as error:
             status, payload = 0, b'{}'
+            transport_error = type(error).__name__
+            with self.lock:
+                self.transport_errors[transport_error] += 1
         with self.lock:
             self.statuses[status] += 1
             self.actions[action] += 1
@@ -62,7 +67,8 @@ class Scenario:
         if status not in expected:
             self.stop.set()
             # Record neither URLs with user IDs nor response bodies/tokens.
-            self.failures.append(f'{action}: unexpected HTTP {status}; stopped without retry')
+            detail = f'; transport error {transport_error or "unknown"}' if status == 0 else ''
+            self.failures.append(f'{action}: unexpected HTTP {status}{detail}; stopped without retry')
             raise RuntimeError(self.failures[-1])
         try:
             return status, json.loads(payload)
@@ -188,6 +194,7 @@ class Scenario:
             samples = sorted(self.latencies)
             report = dict(verdict=verdict, users=len(self.members), duration_seconds=round(time.monotonic() - started, 1),
                           global_rps_limit=self.args.rps, http_attempts=dict(self.statuses), actions=dict(self.actions),
+                          transport_errors=dict(self.transport_errors),
                           p95_ms=round(samples[min(len(samples) - 1, int(len(samples) * .95))], 1) if samples else None,
                           ocr=self.ocr, failures=self.failures, transport_retries=0,
                           synthetic_data_persists=True)
@@ -198,7 +205,7 @@ class Scenario:
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--users', type=int, choices=(5, 10, 25, 50), default=10)
+    p.add_argument('--users', type=int, choices=(5, 10, 25, 50, 100, 200, 300, 400, 500), default=10)
     p.add_argument('--duration', type=int, choices=(120, 180, 300), default=180)
     p.add_argument('--rps', type=float, choices=(1.0, 2.0), default=1.0)
     p.add_argument('--bills-total', type=int, choices=(0, 1, 2, 3), default=1)

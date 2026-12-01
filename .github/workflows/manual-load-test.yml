@@ -10,7 +10,7 @@ on:
         required: true
         type: choice
         default: "10"
-        options: ["5", "10", "25", "50"]
+        options: ["5", "10", "25", "50", "100", "200", "300", "400", "500"]
       duration_seconds:
         description: "Browsing duration after gradual account setup"
         required: true
@@ -41,7 +41,8 @@ jobs:
   load-test:
     name: Realistic paced journeys
     runs-on: [self-hosted, linux, x64, pfa]
-    timeout-minutes: 15
+    # At the global 1 RPS limit, 500 registrations plus logins take ~17 minutes.
+    timeout-minutes: 45
     env:
       PFA_USERS: ${{ inputs.users }}
       PFA_DURATION: ${{ inputs.duration_seconds }}
@@ -54,7 +55,7 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REF" == "refs/heads/master" ]] || { echo "::error::Run from master only."; exit 1; }
           [[ "$PFA_CONFIRM" == "true" ]] || { echo "::error::Acknowledge persistent synthetic data."; exit 1; }
-          case "$PFA_USERS" in 5|10|25|50) ;; *) exit 1;; esac
+          case "$PFA_USERS" in 5|10|25|50|100|200|300|400|500) ;; *) exit 1;; esac
           case "$PFA_DURATION" in 120|180|300) ;; *) exit 1;; esac
           case "$PFA_BILLS" in 0|1|2) ;; *) exit 1;; esac
 
@@ -75,18 +76,55 @@ jobs:
           set -uo pipefail
           report="$RUNNER_TEMP/pfa-realistic.json"
           log="$RUNNER_TEMP/pfa-realistic.log"
-          trap 'rm -f "$report" "$log"' EXIT
+          exit_code="$RUNNER_TEMP/pfa-realistic.exit-code"
+          rm -f "$report" "$log" "$exit_code"
+          # GitHub's bash shell enables -e before this script; disable it so a
+          # failed scenario still reaches report capture and summary generation.
+          set +e
           python3 requests/run_realistic_test.py \
             --users "$PFA_USERS" --duration "$PFA_DURATION" \
             --bills-total "$PFA_BILLS" --rps 1 --out "$report" >"$log" 2>&1
           result=$?
-          python3 - "$report" "$GITHUB_STEP_SUMMARY" <<'PYTHON'
+          printf '%s\n' "$result" > "$exit_code"
+          python3 - "$report" "$log" "$exit_code" "$GITHUB_STEP_SUMMARY" <<'PYTHON'
           import json, pathlib, sys
-          path = pathlib.Path(sys.argv[1])
-          result = json.loads(path.read_text()) if path.exists() else {'verdict': 'NOT_RUN'}
-          pathlib.Path(sys.argv[2]).write_text(
+          report_path, log_path, exit_path, summary_path = map(pathlib.Path, sys.argv[1:])
+          try:
+              result = json.loads(report_path.read_text())
+          except (OSError, ValueError):
+              result = {'verdict': 'NO_REPORT', 'detail': 'Scenario exited before writing its report.'}
+          try:
+              exit_code = int(exit_path.read_text().strip())
+          except (OSError, ValueError):
+              exit_code = 'unknown'
+          result['scenario_exit_code'] = exit_code
+          if log_path.exists():
+              result['diagnostic_log'] = log_path.read_text(errors='replace')[-12000:]
+          summary_path.write_text(
               '## Realistic PFA test\n\n'
-              'Traffic is paced globally at one request per second.\n\n'
+              f"Traffic is paced globally at one request per second. Scenario exit code: `{exit_code}`.\n\n"
               'Synthetic application data persists.\n\n```json\n' + json.dumps(result, indent=2) + '\n```\n')
           PYTHON
-          exit "$result"
+          exit 0
+
+      - name: Preserve test report and diagnostic log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: realistic-load-test-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/pfa-realistic.json
+            ${{ runner.temp }}/pfa-realistic.log
+            ${{ runner.temp }}/pfa-realistic.exit-code
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail job when the scenario failed
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          code_file="$RUNNER_TEMP/pfa-realistic.exit-code"
+          [[ -s "$code_file" ]] || { echo "Scenario did not produce an exit code."; exit 1; }
+          code="$(cat "$code_file")"
+          [[ "$code" == "0" ]] || { echo "Scenario failed with exit code $code; see the summary and artifact."; exit 1; }

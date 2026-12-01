@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       users:
-        description: "Virtual sessions (globally paced, at most three active browser journeys)"
+        description: "Virtual accounts (unpaced setup, at most three active browser journeys)"
         required: true
         type: choice
         default: "10"
@@ -83,7 +83,7 @@ jobs:
           set +e
           python3 requests/run_realistic_test.py \
             --users "$PFA_USERS" --duration "$PFA_DURATION" \
-            --bills-total "$PFA_BILLS" --rps 1 --out "$report" >"$log" 2>&1
+            --bills-total "$PFA_BILLS" --rps 0 --out "$report" >"$log" 2>&1
           result=$?
           printf '%s\n' "$result" > "$exit_code"
           python3 - "$report" "$log" "$exit_code" "$GITHUB_STEP_SUMMARY" <<'PYTHON'
@@ -102,7 +102,7 @@ jobs:
               result['diagnostic_log'] = log_path.read_text(errors='replace')[-12000:]
           summary_path.write_text(
               '## Realistic PFA test\n\n'
-              f"Traffic is paced globally at one request per second. Scenario exit code: `{exit_code}`.\n\n"
+              f"Requests are unpaced by the client; browser journeys are capped at three concurrent workers. Scenario exit code: `{exit_code}`.\n\n"
               'Synthetic application data persists.\n\n```json\n' + json.dumps(result, indent=2) + '\n```\n')
           PYTHON
           exit 0

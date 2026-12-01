@@ -29,11 +29,12 @@ class Scenario:
         self.ocr = dict(attempted=0, completed=0, busy=0, failed=0)
 
     def request(self, action, path, member=None, method='GET', body=None, expected=(200,), raw=None):
-        with self.lock:
-            slot = max(time.monotonic(), self.next_request)
-            self.next_request = slot + 1 / self.args.rps
-        if self.stop.wait(max(0, slot - time.monotonic())):
-            raise RuntimeError('test stopped')
+        if self.args.rps > 0:
+            with self.lock:
+                slot = max(time.monotonic(), self.next_request)
+                self.next_request = slot + 1 / self.args.rps
+            if self.stop.wait(max(0, slot - time.monotonic())):
+                raise RuntimeError('test stopped')
         headers = {'User-Agent': 'pfa-realistic-test/1.0'}
         if member:
             headers['Authorization'] = 'Bearer ' + member['token']
@@ -193,7 +194,10 @@ class Scenario:
         finally:
             samples = sorted(self.latencies)
             report = dict(verdict=verdict, users=len(self.members), duration_seconds=round(time.monotonic() - started, 1),
-                          global_rps_limit=self.args.rps, http_attempts=dict(self.statuses), actions=dict(self.actions),
+                          global_rps_limit=self.args.rps or None,
+                          request_pacing='unpaced' if self.args.rps == 0 else 'global',
+                          max_concurrent_browser_journeys=3,
+                          http_attempts=dict(self.statuses), actions=dict(self.actions),
                           transport_errors=dict(self.transport_errors),
                           p95_ms=round(samples[min(len(samples) - 1, int(len(samples) * .95))], 1) if samples else None,
                           ocr=self.ocr, failures=self.failures, transport_retries=0,
@@ -207,7 +211,8 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--users', type=int, choices=(5, 10, 25, 50, 100, 200, 300, 400, 500), default=10)
     p.add_argument('--duration', type=int, choices=(120, 180, 300), default=180)
-    p.add_argument('--rps', type=float, choices=(1.0, 2.0), default=1.0)
+    p.add_argument('--rps', type=float, choices=(0.0, 1.0, 2.0), default=0.0,
+                   help='global request-start limit; 0 disables client-side pacing')
     p.add_argument('--bills-total', type=int, choices=(0, 1, 2, 3), default=1)
     p.add_argument('--receipt', default=str(Path(__file__).parent / 'large-receipt-image-dataset-SRD/1131-receipt.jpg'))
     p.add_argument('--base-url', default='https://verginjose.cloud')

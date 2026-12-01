@@ -196,7 +196,13 @@ const CURRENCY_NAMES = {
   PHP: 'Philippine peso',
 };
 
-export function currencySymbol(code) {
+function currencyCode(value) {
+  const code = String(value ?? '').trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(code) ? code : 'INR';
+}
+
+export function currencySymbol(value) {
+  const code = currencyCode(value);
   try {
     return (0).toLocaleString('en-IN', { style: 'currency', currency: code, maximumFractionDigits: 0 })
       .replace(/[\d\s.,]/g, '') || code;
@@ -204,14 +210,14 @@ export function currencySymbol(code) {
 }
 
 export function currencyLabel(code) {
-  const c = String(code || 'INR').toUpperCase();
+  const c = currencyCode(code);
   return `${currencySymbol(c)} ${c} · ${CURRENCY_NAMES[c] || c}`;
 }
 
 export function currencyOptionHtml(selected = 'INR') {
-  const current = String(selected || 'INR').toUpperCase();
+  const current = currencyCode(selected);
   const list = CURRENCY_OPTIONS.includes(current) ? CURRENCY_OPTIONS : [current, ...CURRENCY_OPTIONS];
-  return list.map(c => `<option value="${c}" ${c === current ? 'selected' : ''}>${esc(currencyLabel(c))}</option>`).join('');
+  return list.map(c => `<option value="${escAttr(c)}" ${c === current ? 'selected' : ''}>${esc(currencyLabel(c))}</option>`).join('');
 }
 
 /* ── Money ──────────────────────────────────────────────────────────────── */
@@ -223,21 +229,14 @@ export function currencyOptionHtml(selected = 'INR') {
 export function formatMoney(amount, currency = 'INR', { compact = false, decimals = null } = {}) {
   const num = Number(amount);
   const value = Number.isFinite(num) ? num : 0;
-  const cur = String(currency || 'INR').toUpperCase();
-  const digits = compact ? 0 : (decimals != null ? decimals : 2);
-  let body;
-  try {
-    body = new Intl.NumberFormat('en-IN', {
-      style: 'currency',
-      currency: cur,
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    }).format(Math.abs(value));
-  } catch {
-    body = `${cur} ${Math.abs(value).toLocaleString('en-IN', {
-      minimumFractionDigits: digits, maximumFractionDigits: digits,
-    })}`;
-  }
+  const cur = currencyCode(currency);
+  const digits = compact ? 0 : Math.min(20, Math.max(0, Number(decimals ?? 2) || 0));
+  const body = new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: cur,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(Math.abs(value));
   return value < 0 ? `−${body}` : body;
 }
 
@@ -1058,7 +1057,7 @@ export function transactionKindLabel(t) {
 
 export function categoryOptions(cats, selected) {
   return cats.map(c =>
-    `<option value="${escAttr(c)}" title="${escAttr(CATEGORY_HELP[c] || '')}" ${selected === c ? 'selected' : ''}>${formatCategory(c)}</option>`
+    `<option value="${escAttr(c)}" title="${escAttr(CATEGORY_HELP[c] || '')}" ${selected === c ? 'selected' : ''}>${esc(formatCategory(c))}</option>`
   ).join('');
 }
 

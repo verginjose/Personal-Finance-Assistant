@@ -717,7 +717,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
     <form id="txn-form">
       <div class="form-row">
         <div class="form-group" style="flex:2"><label for="m-name">Name</label><input class="form-input" id="m-name" required value="${escAttr(existing?.name || '')}" placeholder="e.g. Grocery store"></div>
-        <div class="form-group" style="flex:1"><label for="m-amount">Amount</label><input class="form-input" id="m-amount" type="text" inputmode="decimal" required value="${existing?.amount || ''}" placeholder="0.00"></div>
+        <div class="form-group" style="flex:1"><label for="m-amount">Amount</label><input class="form-input" id="m-amount" type="text" inputmode="decimal" required value="${escAttr(existing?.amount ?? '')}" placeholder="0.00"></div>
       </div>
       <div class="form-row">
         <div class="form-group"><label for="m-type">Type</label>
@@ -869,7 +869,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
 
       if (isImage) {
         objectUrl = URL.createObjectURL(file);
-        previewContent = `<img src="${objectUrl}" alt="Receipt preview">`;
+        previewContent = `<img src="${escAttr(objectUrl)}" alt="Receipt preview">`;
       } else if (isPdf) {
         previewContent = `<div class="receipt-pdf-preview">${icon('document', 'lg')}<span>${esc(file.name)}</span><small>PDF document</small></div>`;
       } else {

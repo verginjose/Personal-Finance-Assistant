@@ -1,7 +1,7 @@
 import { api, Auth, toast } from '../utils/api.js';
 import { icon, categoryIcon } from '../utils/icons.js';
 import {
-  esc, pageHeader, categoryOptions,
+  esc, escAttr, pageHeader, categoryOptions,
   formatMoney, formatCategory, openReceiptLightbox, transactionCategories,
 } from '../utils/ui.js';
 
@@ -105,7 +105,7 @@ export async function renderBillScanner(container) {
       return;
     }
     previewUrl = URL.createObjectURL(file);
-    preview.innerHTML = `<button type="button" style="padding:0;border:0;background:none;width:100%" id="bs-zoom" aria-label="Zoom receipt"><img src="${previewUrl}" alt="Receipt preview"></button>`;
+    preview.innerHTML = `<button type="button" style="padding:0;border:0;background:none;width:100%" id="bs-zoom" aria-label="Zoom receipt"><img src="${escAttr(previewUrl)}" alt="Receipt preview"></button>`;
     document.getElementById('bs-zoom').onclick = () => openReceiptLightbox(previewUrl);
   }
 

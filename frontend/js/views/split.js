@@ -1473,7 +1473,7 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
 
       if (isImage) {
         objectUrl = URL.createObjectURL(file);
-        previewContent = `<img src="${objectUrl}" alt="Receipt preview">`;
+        previewContent = `<img src="${escAttr(objectUrl)}" alt="Receipt preview">`;
       } else if (isPdf) {
         previewContent = `<div class="receipt-pdf-preview">${icon('document', 'lg')}<span>${esc(file.name)}</span><small>PDF document</small></div>`;
       } else {

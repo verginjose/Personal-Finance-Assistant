@@ -1,6 +1,18 @@
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
+  name: default
+  namespace: argocd
+spec:
+  description: Deny all resources for Applications without an explicit project
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist: []
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
   name: pfa-root
   namespace: argocd
 spec:

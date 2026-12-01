@@ -136,11 +136,13 @@ PR is created with that token. The commit and PR title is
 ### 6. Backfill all images once
 
 The Deployments still point at `finance/<svc>:latest` (the containerd-imported
-images). A dispatch run with `service=all` builds and pushes every image, then
-rewrites the manifests:
+images). Dispatch the build from protected `master` only; the workflow rejects
+manual dispatches from other refs before running build steps on the in-cluster
+runner. A `service=all` run builds and pushes every image, then rewrites the
+manifests:
 
 ```bash
-gh workflow run build-and-deploy -f service=all
+gh workflow run build-and-deploy --ref master -f service=all
 gh run watch
 ```
 
@@ -154,7 +156,8 @@ in particular the ~10 GB `ocr-service` image is only rebuilt when
 git push            # done
 ```
 
-Deploys can also be triggered from the Actions tab (`workflow_dispatch`).
+Deploys can also be triggered from the Actions tab (`workflow_dispatch`); select
+`master` as the branch because manual builds on other refs are rejected.
 
 ### Manual production load test
 

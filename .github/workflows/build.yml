@@ -56,6 +56,10 @@ env:
 
 jobs:
   detect:
+    # Manual builds must use the protected deployment branch. Otherwise a
+    # dispatch against an unreviewed branch could run its source on the
+    # persistent in-cluster runner.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master'
     runs-on: [self-hosted, linux, x64, pfa]
     outputs:
       services: ${{ steps.changed.outputs.services }}

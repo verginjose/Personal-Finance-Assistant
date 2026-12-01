@@ -61,12 +61,15 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          # Keep sparse checkout settings out of the build job's repository.
+          path: .pfa-load-test
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             requests/run_realistic_test.py
             requests/large-receipt-image-dataset-SRD/1131-receipt.jpg
 
       - name: Run paced production journeys
+        working-directory: .pfa-load-test
         shell: bash
         run: |
           set -uo pipefail

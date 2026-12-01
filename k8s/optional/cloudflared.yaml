@@ -43,7 +43,9 @@ spec:
               memory: 32Mi
             limits:
               cpu: 200m
-              memory: 128Mi
+              # Tunnel memory can spike while reconnecting/refreshing routes;
+              # 128 MiB caused an observed OOMKilled restart and brief outage.
+              memory: 256Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

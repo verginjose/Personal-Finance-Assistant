@@ -1,30 +1,42 @@
 name: manual-load-test
 
-run-name: Realistic test — ${{ inputs.users }} users, ${{ inputs.bills_total }} bills total
+run-name: Load test — ${{ inputs.users }} users, ${{ inputs.rps }} RPS, OCR ${{ inputs.ocr_rps }} RPS
 
 on:
   workflow_dispatch:
     inputs:
       users:
-        description: "Virtual accounts (unpaced setup, at most three active browser journeys)"
+        description: "Synthetic account pool; accounts and load-test rows persist"
         required: true
         type: choice
-        default: "10"
-        options: ["5", "10", "25", "50", "100", "200", "300", "400", "500"]
+        default: "100"
+        options: ["50", "100", "200", "500"]
+      rps:
+        description: "Open-loop app request rate; measured mix includes 20% transaction writes"
+        required: true
+        type: choice
+        default: "100"
+        options: ["1", "100", "200", "400"]
       duration_seconds:
-        description: "Browsing duration after gradual account setup"
+        description: "Duration of the selected open-loop stage"
         required: true
         type: choice
-        default: "180"
-        options: ["120", "180", "300"]
-      bills_total:
-        description: "Bills across the ENTIRE run; sequential, at least 60s apart"
+        default: "30"
+        options: ["15", "30", "60"]
+      seed_transactions:
+        description: "Transactions seeded per synthetic account before the load"
         required: true
         type: choice
         default: "1"
+        options: ["0", "1", "5"]
+      ocr_rps:
+        description: "Additional OCR uploads per second; each creates persistent bill data"
+        required: true
+        type: choice
+        default: "0"
         options: ["0", "1", "2"]
       confirm_production_test:
-        description: "I understand synthetic accounts and ledger rows persist after this test"
+        description: "I understand synthetic accounts, ledger rows, and optional bills persist"
         required: true
         type: boolean
         default: false
@@ -39,14 +51,16 @@ concurrency:
 
 jobs:
   load-test:
-    name: Realistic paced journeys
+    name: Open-loop production load
     runs-on: [self-hosted, linux, x64, pfa]
-    # At the global 1 RPS limit, 500 registrations plus logins take ~17 minutes.
+    # Includes time to set up a large synthetic account pool and run a bounded stage.
     timeout-minutes: 45
     env:
       PFA_USERS: ${{ inputs.users }}
+      PFA_RPS: ${{ inputs.rps }}
       PFA_DURATION: ${{ inputs.duration_seconds }}
-      PFA_BILLS: ${{ inputs.bills_total }}
+      PFA_TXNS: ${{ inputs.seed_transactions }}
+      PFA_OCR_RPS: ${{ inputs.ocr_rps }}
       PFA_CONFIRM: ${{ inputs.confirm_production_test }}
     steps:
       - name: Validate dispatch inputs
@@ -55,9 +69,26 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REF" == "refs/heads/master" ]] || { echo "::error::Run from master only."; exit 1; }
           [[ "$PFA_CONFIRM" == "true" ]] || { echo "::error::Acknowledge persistent synthetic data."; exit 1; }
-          case "$PFA_USERS" in 5|10|25|50|100|200|300|400|500) ;; *) exit 1;; esac
-          case "$PFA_DURATION" in 120|180|300) ;; *) exit 1;; esac
-          case "$PFA_BILLS" in 0|1|2) ;; *) exit 1;; esac
+          case "$PFA_USERS" in 50|100|200|500) ;; *) exit 1;; esac
+          case "$PFA_RPS" in 1|100|200|400) ;; *) exit 1;; esac
+          case "$PFA_DURATION" in 15|30|60) ;; *) exit 1;; esac
+          case "$PFA_TXNS" in 0|1|5) ;; *) exit 1;; esac
+          case "$PFA_OCR_RPS" in 0|1|2) ;; *) exit 1;; esac
+
+      - name: Verify production endpoints before creating test accounts
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import urllib.request
+          for path in ('/', '/api/upsert/health', '/api/analytics/health', '/api/bill/health'):
+              request = urllib.request.Request(
+                  'https://verginjose.cloud' + path,
+                  headers={'User-Agent': 'pfa-load-test-preflight/1.0'})
+              with urllib.request.urlopen(request, timeout=10) as response:
+                  if response.status != 200:
+                      raise SystemExit(f'Preflight failed for {path}: HTTP {response.status}')
+              print(f'HTTP 200 {path}')
+          PYTHON
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -66,29 +97,52 @@ jobs:
           path: .pfa-load-test
           sparse-checkout-cone-mode: false
           sparse-checkout: |
-            requests/run_realistic_test.py
+            requests/loadgen.py
+            requests/requirements-loadtest.txt
             requests/large-receipt-image-dataset-SRD/1131-receipt.jpg
 
-      - name: Run paced production journeys
+      - name: Install pinned open-loop load client
+        working-directory: .pfa-load-test
+        shell: bash
+        run: |
+          dependency_dir="$RUNNER_TEMP/pfa-loadtest-deps"
+          rm -rf "$dependency_dir"
+          python3 -m pip install --disable-pip-version-check \
+            --only-binary=:all: --require-hashes --target "$dependency_dir" \
+            -r requests/requirements-loadtest.txt
+
+      - name: Run bounded open-loop production load
         working-directory: .pfa-load-test
         shell: bash
         run: |
           set -uo pipefail
-          report="$RUNNER_TEMP/pfa-realistic.json"
-          log="$RUNNER_TEMP/pfa-realistic.log"
-          exit_code="$RUNNER_TEMP/pfa-realistic.exit-code"
-          rm -f "$report" "$log" "$exit_code"
+          report="$RUNNER_TEMP/pfa-open-loop.json"
+          log="$RUNNER_TEMP/pfa-open-loop.log"
+          exit_code="$RUNNER_TEMP/pfa-open-loop.exit-code"
+          state="$RUNNER_TEMP/pfa-loadgen-users.json"
+          dependency_dir="$RUNNER_TEMP/pfa-loadtest-deps"
+          sample="$GITHUB_WORKSPACE/.pfa-load-test/requests/large-receipt-image-dataset-SRD/1131-receipt.jpg"
+          rm -f "$report" "$log" "$exit_code" "$state"
+          trap 'rm -f "$state"; rm -rf "$dependency_dir"' EXIT
+          export PYTHONPATH="$dependency_dir${PYTHONPATH:+:$PYTHONPATH}"
           # GitHub's bash shell enables -e before this script; disable it so a
           # failed scenario still reaches report capture and summary generation.
           set +e
-          python3 requests/run_realistic_test.py \
-            --users "$PFA_USERS" --duration "$PFA_DURATION" \
-            --bills-total "$PFA_BILLS" --rps 0 --out "$report" >"$log" 2>&1
+          args=(--base-url https://verginjose.cloud --users "$PFA_USERS" \
+            --txns "$PFA_TXNS" --setup-concurrency 4 --stages "$PFA_RPS" \
+            --stage-seconds "$PFA_DURATION" --state "$state" \
+            --ocr-rps "$PFA_OCR_RPS" --samples '' --out "$report")
+          if [[ "$PFA_OCR_RPS" != 0 ]]; then
+            args+=(--samples "$sample")
+          fi
+          python3 requests/loadgen.py "${args[@]}" >"$log" 2>&1
           result=$?
           printf '%s\n' "$result" > "$exit_code"
-          python3 - "$report" "$log" "$exit_code" "$GITHUB_STEP_SUMMARY" <<'PYTHON'
+          python3 - "$report" "$log" "$exit_code" "$GITHUB_STEP_SUMMARY" \
+            "$PFA_USERS" "$PFA_RPS" "$PFA_OCR_RPS" "$PFA_DURATION" <<'PYTHON'
           import json, pathlib, sys
-          report_path, log_path, exit_path, summary_path = map(pathlib.Path, sys.argv[1:])
+          report_path, log_path, exit_path, summary_path = map(pathlib.Path, sys.argv[1:5])
+          users, rps, ocr_rps, duration = sys.argv[5:]
           try:
               result = json.loads(report_path.read_text())
           except (OSError, ValueError):
@@ -101,8 +155,9 @@ jobs:
           if log_path.exists():
               result['diagnostic_log'] = log_path.read_text(errors='replace')[-12000:]
           summary_path.write_text(
-              '## Realistic PFA test\n\n'
-              f"Requests are unpaced by the client; browser journeys are capped at three concurrent workers. Scenario exit code: `{exit_code}`.\n\n"
+              '## PFA open-loop load test\n\n'
+              f"Requested pool: {users} users; target rate: {rps} application RPS; "
+              f"OCR rate: {ocr_rps}/s; stage: {duration}s. Exit code: `{exit_code}`.\n\n"
               'Synthetic application data persists.\n\n```json\n' + json.dumps(result, indent=2) + '\n```\n')
           PYTHON
           exit 0
@@ -111,20 +166,27 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: realistic-load-test-${{ github.run_id }}
+          name: open-loop-load-test-${{ github.run_id }}
           path: |
-            ${{ runner.temp }}/pfa-realistic.json
-            ${{ runner.temp }}/pfa-realistic.log
-            ${{ runner.temp }}/pfa-realistic.exit-code
+            ${{ runner.temp }}/pfa-open-loop.json
+            ${{ runner.temp }}/pfa-open-loop.log
+            ${{ runner.temp }}/pfa-open-loop.exit-code
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Remove temporary credentials and load-test dependencies
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/pfa-loadgen-users.json"
+          rm -rf "$RUNNER_TEMP/pfa-loadtest-deps"
 
       - name: Fail job when the scenario failed
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          code_file="$RUNNER_TEMP/pfa-realistic.exit-code"
+          code_file="$RUNNER_TEMP/pfa-open-loop.exit-code"
           [[ -s "$code_file" ]] || { echo "Scenario did not produce an exit code."; exit 1; }
           code="$(cat "$code_file")"
           [[ "$code" == "0" ]] || { echo "Scenario failed with exit code $code; see the summary and artifact."; exit 1; }

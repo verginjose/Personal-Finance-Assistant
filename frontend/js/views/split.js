@@ -167,24 +167,10 @@ async function enrichGroupCards(groups, el, cards, userId, requestId) {
           groupIds: chunk.map(g => g.id).join(','),
         });
         if (!current()) return;
-        const members = chunk.flatMap(g => (membersByGroup[g.id] || [])
-          .filter(m => m.status !== 'PENDING'));
-        let profiles = new Map();
-        try {
-          const ids = [...new Set(members.map(m => m.userId))];
-          if (ids.length) profiles = new Map((await api.post('/auth/users/bulk', ids))
-            .map(p => [p.userId, p]));
-        } catch { /* member initials still work without profiles */ }
-        if (!current()) return;
         for (const group of chunk) {
           const card = cards.get(String(group.id));
           if (!card?.isConnected) continue;
-          const list = (membersByGroup[group.id] || []).filter(m => m.status !== 'PENDING')
-            .map(m => {
-              const profile = profiles.get(m.userId);
-              return profile ? { ...m, profilePicture: profile.profilePicture || null,
-                username: profile.username || null, email: profile.email || null } : m;
-            });
+          const list = (membersByGroup[group.id] || []).filter(m => m.status !== 'PENDING');
           const slot = card.querySelector('[data-members]');
           if (slot) slot.innerHTML = groupMembersHtml(list);
         }
@@ -348,29 +334,11 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     expensesTotal = expensesResult.totalPages || 1;
     const expenses = expensesResult.content || [];
 
-    // Profiles are kept in auth-service; one bulk call gives every member's
-    // avatar/username/email without an N+1 request per person.
-    const profilesById = new Map();
-    try {
-      if (membersRaw.length) {
-        const profiles = await api.post('/auth/users/bulk', membersRaw.map(m => m.userId));
-        (profiles || []).forEach(p => profilesById.set(p.userId, p));
-      }
-    } catch { /* profiles are optional decoration */ }
-
-    const members = membersRaw.map(m => {
-      const p = profilesById.get(m.userId) || {};
-      return {
-        ...m,
-        // Groups created before admin roles existed may have a null role; their
-        // creator is still the admin in every meaningful sense.
-        role: m.role || (String(m.userId) === String(group.createdBy) ? 'ADMIN' : 'MEMBER'),
-        displayName: displayName(m.name || p.username, displayNameFromId(m.userId)),
-        username: p.username || null,
-        email: p.email || null,
-        profilePicture: p.profilePicture || null,
-      };
-    });
+    const members = membersRaw.map(m => ({
+      ...m,
+      role: m.role || (String(m.userId) === String(group.createdBy) ? 'ADMIN' : 'MEMBER'),
+      displayName: displayName(m.name || m.username, displayNameFromId(m.userId)),
+    }));
 
     let pendingScan = null;
     if (window._pfaPendingScan && String(window._pfaPendingScan.groupId) === String(groupId)) {
@@ -1272,7 +1240,7 @@ function addMemberModal(groupId, userId) {
       if (loadMoreBtn) loadMoreBtn.remove();
 
       const html = users.map(u => `
-        <button type="button" class="user-search-item" data-id="${esc(u.userId)}" data-name="${esc(u.username)}">
+        <button type="button" class="user-search-item" data-id="${escAttr(u.userId)}" data-name="${escAttr(u.username)}">
           <strong>${esc(displayName(u.username))}</strong>
           <span>${esc(u.email)}</span>
         </button>`).join('');

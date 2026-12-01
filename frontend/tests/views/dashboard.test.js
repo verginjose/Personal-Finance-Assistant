@@ -48,7 +48,8 @@ describe('renderDashboard', () => {
     mockDashboardApis();
     await renderDashboard(container);
 
-    expect(container.querySelector('h1')?.textContent).toBe('November 2026');
+    const month = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(new Date());
+    expect(container.querySelector('h1')?.textContent).toBe(month);
     expect(container.querySelector('#d-ai-insights-list')).toBeTruthy();
     expect(container.querySelector('#d-kpis')).toBeTruthy();
     expect(container.querySelector('#d-recent')).toBeTruthy();

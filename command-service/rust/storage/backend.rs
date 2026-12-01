@@ -15,7 +15,7 @@ pub(crate) struct Storage {
     pub(super) receipts: String,
     pub(super) profiles: String,
     pub(super) rabbit: tokio::sync::Mutex<(Connection, Channel)>,
-    pub(super) uploads: Semaphore,
+    pub(super) uploads: std::sync::Arc<Semaphore>,
 }
 
 impl Storage {
@@ -34,7 +34,7 @@ impl Storage {
             receipts: env("MINIO_BUCKET", "receipts"),
             profiles: env("MINIO_PROFILE_BUCKET", "profiles"),
             rabbit: tokio::sync::Mutex::new(rabbit),
-            uploads: Semaphore::new(2),
+            uploads: std::sync::Arc::new(Semaphore::new(2)),
         };
         for bucket in [&storage.receipts, &storage.profiles] {
             let response = storage

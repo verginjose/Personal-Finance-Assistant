@@ -263,9 +263,6 @@ describe('group list latency', () => {
     global.fetch.mockImplementation(url => {
       const path = new URL(url).pathname;
       if (path.endsWith('/groups/members')) return new Promise(resolve => { finishMembers = resolve; });
-      if (path.endsWith('/auth/users/bulk')) return Promise.resolve(json([
-        { userId, profilePicture: '/api/storage/profiles/photo.png' },
-      ]));
       return Promise.resolve(json([
         { id: 5, name: 'Trip', currentUserStatus: 'ACCEPTED', currentUserNetBalance: 50 },
         { id: 6, name: 'Home', currentUserStatus: 'ACCEPTED' },
@@ -277,9 +274,10 @@ describe('group list latency', () => {
     expect(card.textContent).toContain('Trip');
     expect(card.querySelector('.group-member-avatar')).toBeNull();
     await vi.waitFor(() => expect(finishMembers).toBeTypeOf('function'));
-    finishMembers(json({ 5: [{ userId, name: 'Alice', status: 'ACCEPTED' }], 6: [] }));
+    finishMembers(json({ 5: [{ userId, name: 'Alice', status: 'ACCEPTED', profilePicture: '/api/storage/profiles/photo.png' }], 6: [] }));
     await vi.waitFor(() => expect(card.querySelector('.group-member-avatar img')).toBeTruthy());
     expect(container.querySelector('.group-card')).toBe(card);
+    expect(global.fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/auth/users/bulk'))).toBe(false);
     expect(global.fetch.mock.calls.filter(([url]) => /\/groups\/\d+\/members/.test(url))).toHaveLength(0);
     expect(global.fetch.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/groups/members'))).toHaveLength(1);
   });

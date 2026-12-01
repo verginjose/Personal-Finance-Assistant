@@ -2,7 +2,7 @@ use super::{
     backpressure::{drain_rejected_upload, reject_busy_upload},
     object_store::digest,
     storage,
-    validation::{content_type, safe_filename, valid_magic},
+    validation::{content_type, normalize_profile, safe_filename, valid_magic},
 };
 use crate::{App, Error, Result};
 use axum::{
@@ -25,13 +25,22 @@ pub(super) async fn upload(
 ) -> Result<Response> {
     let user_id = super::access::upload_user(&headers, uri.path())?.to_string();
     let s = storage(&app);
-    let _permit = match s.uploads.try_acquire() {
+    let permit = match s.uploads.clone().try_acquire_owned() {
         Ok(permit) => permit,
         Err(_) => return Ok(reject_busy_upload(multipart).await),
     };
     let profile = uri.path() == "/api/profile/upload";
     let batch = uri.path().starts_with("/api/bill/batch-process/");
     let bill = uri.path().starts_with("/api/bill/");
+    let target_currency = query
+        .get("targetCurrency")
+        .filter(|value| bill && !value.trim().is_empty())
+        .map(|value| value.trim().to_ascii_uppercase());
+    if target_currency.as_ref().is_some_and(|value| {
+        value.len() != 3 || !value.bytes().all(|byte| byte.is_ascii_uppercase())
+    }) {
+        return Err(Error::bad("Invalid target currency"));
+    }
     while let Some(mut field) = multipart
         .next_field()
         .await
@@ -121,19 +130,43 @@ pub(super) async fn upload(
         };
         let name = format!("{prefix}{}-{filename}", Uuid::new_v4());
         let bucket = if profile { &s.profiles } else { &s.receipts };
-        let stream = tokio_util::io::ReaderStream::new(
-            tokio::fs::File::open(file.path())
-                .await
-                .map_err(Error::internal)?,
-        );
+        let (name, hash, upload_body, size, _permit) = if profile {
+            let input = file.reopen().map_err(Error::internal)?;
+            let (result, permit) =
+                tokio::task::spawn_blocking(move || (normalize_profile(input, kind), permit))
+                    .await
+                    .map_err(Error::internal)?;
+            let bytes = result.map_err(|_| Error::bad("Invalid or oversized profile image"))?;
+            let size = bytes.len() as u64;
+            (
+                format!("{}.png", Uuid::new_v4()),
+                digest(&bytes),
+                reqwest::Body::from(bytes),
+                size,
+                permit,
+            )
+        } else {
+            let stream = tokio_util::io::ReaderStream::new(
+                tokio::fs::File::open(file.path())
+                    .await
+                    .map_err(Error::internal)?,
+            );
+            (
+                name,
+                hex::encode(hasher.finalize()),
+                reqwest::Body::wrap_stream(stream),
+                size,
+                permit,
+            )
+        };
         let response = s
             .request(
                 reqwest::Method::PUT,
                 bucket,
                 &name,
                 false,
-                &hex::encode(hasher.finalize()),
-                Some((reqwest::Body::wrap_stream(stream), size)),
+                &hash,
+                Some((upload_body, size)),
             )
             .await?;
         if !response.status().is_success() {
@@ -146,11 +179,7 @@ pub(super) async fn upload(
         if bill {
             let receipt_id = Uuid::new_v4().to_string();
             let mut event = json!({"userId":user_id,"receiptId":receipt_id,"objectName":name,"bucket":bucket,"isBatch":if batch {"true"} else {"false"}});
-            if let Some(c) = query.get("targetCurrency").filter(|v| !v.trim().is_empty()) {
-                let c = c.trim().to_ascii_uppercase();
-                if c.len() != 3 || !c.bytes().all(|b| b.is_ascii_uppercase()) {
-                    return Err(Error::bad("Invalid target currency"));
-                }
+            if let Some(c) = target_currency {
                 event["targetCurrency"] = json!(c);
             }
             if let Err(error) = s.publish(event).await {

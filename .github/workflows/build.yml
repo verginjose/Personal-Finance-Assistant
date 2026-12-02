@@ -18,16 +18,22 @@ on:
         default: all
         type: choice
         options: [all, auth-service, edge-router, command-service, query-service, frontend, ocr-service]
+      recover_stalled_run:
+        description: "Only when an old run is stuck on a dead runner; builds one service outside its blocked lock"
+        required: true
+        type: boolean
+        default: false
 
 # Build jobs only read code. Only promotion can push a proposal branch, open
 # its PR, and enable auto-merge for the validated promotion.
 permissions:
   contents: read
 
-# Never run two builds at once: a Rust build and an OCR build together will
-# exceed the node's memory, and the tag-bump commits would race.
+# Normal builds share one lock. A manually acknowledged recovery can bypass a
+# lock held indefinitely by a job on a dead runner; it remains serialized with
+# other recovery builds and is limited to one service.
 concurrency:
-  group: pfa-host-intensive
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.recover_stalled_run && 'pfa-host-intensive-recovery' || 'pfa-host-intensive' }}
   cancel-in-progress: false
 
 env:
@@ -76,6 +82,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           INPUT_SERVICE: ${{ inputs.service }}
+          RECOVER_STALLED_RUN: ${{ inputs.recover_stalled_run }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event.after }}
         run: |
@@ -83,6 +90,10 @@ jobs:
           selected=""
           changed_files=""
           if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            if [[ "$RECOVER_STALLED_RUN" == "true" && "$INPUT_SERVICE" == "all" ]]; then
+              echo '::error::Recovery builds must select one service.'
+              exit 1
+            fi
             if [[ "$INPUT_SERVICE" == "all" ]]; then
               selected="$ALL_SERVICES"
             else

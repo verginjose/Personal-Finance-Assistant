@@ -2,7 +2,7 @@ use super::{
     backpressure::{drain_rejected_upload, reject_busy_upload},
     object_store::digest,
     storage,
-    validation::{content_type, normalize_profile, safe_filename, valid_magic},
+    validation::{content_type, normalize_profile, normalize_receipt, safe_filename, valid_magic},
 };
 use crate::{App, Error, Result};
 use axum::{
@@ -130,16 +130,30 @@ pub(super) async fn upload(
         };
         let name = format!("{prefix}{}-{filename}", Uuid::new_v4());
         let bucket = if profile { &s.profiles } else { &s.receipts };
-        let (name, hash, upload_body, size, _permit) = if profile {
+        let (name, hash, upload_body, size, _permit) = if image {
             let input = file.reopen().map_err(Error::internal)?;
-            let (result, permit) =
-                tokio::task::spawn_blocking(move || (normalize_profile(input, kind), permit))
-                    .await
-                    .map_err(Error::internal)?;
-            let bytes = result.map_err(|_| Error::bad("Invalid or oversized profile image"))?;
+            let (result, permit) = tokio::task::spawn_blocking(move || {
+                let normalized = if profile {
+                    normalize_profile(input, kind).map(|bytes| (bytes, "png"))
+                } else {
+                    normalize_receipt(input, kind)
+                };
+                (normalized, permit)
+            })
+            .await
+            .map_err(Error::internal)?;
+            let (bytes, extension) =
+                result.map_err(|_| Error::bad("Invalid or oversized image"))?;
+            if bytes.len() > 24 * 1024 * 1024 {
+                return Err(Error(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "Normalized image exceeds 24 MiB".into(),
+                ));
+            }
             let size = bytes.len() as u64;
+            let name = format!("{prefix}{}.{}", Uuid::new_v4(), extension);
             (
-                format!("{}.png", Uuid::new_v4()),
+                name,
                 digest(&bytes),
                 reqwest::Body::from(bytes),
                 size,

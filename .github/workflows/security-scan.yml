@@ -49,14 +49,20 @@ jobs:
         shell: python
         run: |
           import json, os, pathlib, re
-          images = set()
+          images = {}
           for folder in ['apps', 'infrastructure', 'system', 'ci', 'optional', 'reloader']:
               for path in (pathlib.Path('k8s') / folder).glob('*.yaml'):
                   for ref in re.findall(r'^\s*(?:- )?image:\s*"?([^\s"\n]+)', path.read_text(), re.M):
                       if '@sha256:' in ref and not ref.startswith('127.0.0.1:'):
-                          images.add(ref)
+                          repository = ref.split('@', 1)[0].rsplit(':', 1)[0]
+                          if repository in images and images[repository] != ref:
+                              raise ValueError(f'Multiple pinned references for {repository}')
+                          images[repository] = ref
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-              out.write('images=' + json.dumps(sorted(images)) + '\n')
+              out.write('images=' + json.dumps([
+                  {'repository': repository, 'ref': ref}
+                  for repository, ref in sorted(images.items())
+              ]) + '\n')
   images:
     needs: discover-images
     runs-on: ubuntu-latest
@@ -70,7 +76,7 @@ jobs:
         uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
         with:
           version: v0.76.2
-          image-ref: ${{ matrix.image }}
+          image-ref: ${{ matrix.image.ref }}
           scanners: vuln
           format: sarif
           output: image.sarif
@@ -78,4 +84,4 @@ jobs:
       - uses: github/codeql-action/upload-sarif@bf58c2ac1f8060aa73f1225f461c80391348076a
         with:
           sarif_file: image.sarif
-          category: image-${{ matrix.image }}
+          category: image-${{ matrix.image.repository }}

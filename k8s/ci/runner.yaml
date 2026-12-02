@@ -170,7 +170,7 @@ spec:
             - name: REPO_URL
               value: https://github.com/verginjose/Personal-Finance-Assistant
             - name: RUNNER_NAME
-              value: pfa-k3s
+              value: pfa-k3s-official
             # Git commit attribution; API-created PRs are authored by
             # github-actions[bot], the owner of the short-lived job token.
             - name: CI_COMMITTER_NAME

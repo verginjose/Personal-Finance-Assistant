@@ -1,40 +1,58 @@
 name: manual-load-test
 
-run-name: Load test — ${{ inputs.users }} users, ${{ inputs.rps }} RPS, OCR ${{ inputs.ocr_rps }} RPS
+run-name: Manual load test — ${{ inputs.scenario }}
 
 on:
   workflow_dispatch:
     inputs:
+      scenario:
+        description: "Open-loop rate test or paced golden end-to-end scenarios"
+        required: true
+        type: choice
+        default: "open-loop"
+        options: ["open-loop", "golden"]
       users:
-        description: "Synthetic account pool; accounts and load-test rows persist"
+        description: "Open-loop only: synthetic account pool; rows persist"
         required: true
         type: choice
         default: "100"
         options: ["50", "100", "200", "500"]
       rps:
-        description: "Open-loop app request rate; measured mix includes 20% transaction writes"
+        description: "Open-loop only: app request rate; mix includes 20% writes"
         required: true
         type: choice
         default: "100"
         options: ["1", "100", "200", "400"]
       duration_seconds:
-        description: "Duration of the selected open-loop stage"
+        description: "Open-loop only: stage duration"
         required: true
         type: choice
         default: "30"
         options: ["15", "30", "60"]
       seed_transactions:
-        description: "Transactions seeded per synthetic account before the load"
+        description: "Open-loop only: transactions seeded per account"
         required: true
         type: choice
         default: "1"
         options: ["0", "1", "5"]
       ocr_rps:
-        description: "Additional OCR uploads per second; each creates persistent bill data"
+        description: "Open-loop only: extra OCR uploads/s; bills persist"
         required: true
         type: choice
         default: "0"
         options: ["0", "1", "2"]
+      golden_users:
+        description: "Golden only: paced scenario users, including group flows"
+        required: true
+        type: choice
+        default: "5"
+        options: ["5", "10"]
+      golden_bills:
+        description: "Golden only: receipt uploads per user; bill data persists"
+        required: true
+        type: choice
+        default: "1"
+        options: ["0", "1"]
       confirm_production_test:
         description: "I understand synthetic accounts, ledger rows, and optional bills persist"
         required: true
@@ -52,6 +70,7 @@ concurrency:
 jobs:
   load-test:
     name: Open-loop production load
+    if: inputs.scenario == 'open-loop'
     runs-on: [self-hosted, linux, x64, pfa]
     # Includes time to set up a large synthetic account pool and run a bounded stage.
     timeout-minutes: 45
@@ -204,3 +223,126 @@ jobs:
           [[ -s "$code_file" ]] || { echo "Scenario did not produce an exit code."; exit 1; }
           code="$(cat "$code_file")"
           [[ "$code" == "0" ]] || { echo "Scenario failed with exit code $code; see the summary and artifact."; exit 1; }
+
+  golden-test:
+    name: Paced golden end-to-end scenarios
+    if: inputs.scenario == 'golden'
+    runs-on: [self-hosted, linux, x64, pfa]
+    timeout-minutes: 45
+    env:
+      PFA_GOLDEN_USERS: ${{ inputs.golden_users }}
+      PFA_GOLDEN_BILLS: ${{ inputs.golden_bills }}
+      PFA_CONFIRM: ${{ inputs.confirm_production_test }}
+    steps:
+      - name: Validate dispatch inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/master" ]] || { echo "::error::Run from master only."; exit 1; }
+          [[ "$PFA_CONFIRM" == "true" ]] || { echo "::error::Acknowledge persistent synthetic data."; exit 1; }
+          case "$PFA_GOLDEN_USERS" in 5|10) ;; *) exit 1;; esac
+          case "$PFA_GOLDEN_BILLS" in 0|1) ;; *) exit 1;; esac
+
+      - name: Verify production endpoints before creating test accounts
+        shell: bash
+        run: |
+          python3 - <<'PYTHON'
+          import urllib.request
+          for path in ('/', '/api/upsert/health', '/api/analytics/health', '/api/bill/health'):
+              request = urllib.request.Request(
+                  'https://verginjose.cloud' + path,
+                  headers={'User-Agent': 'pfa-golden-test-preflight/1.0'})
+              with urllib.request.urlopen(request, timeout=10) as response:
+                  if response.status != 200:
+                      raise SystemExit(f'Preflight failed for {path}: HTTP {response.status}')
+              print(f'HTTP 200 {path}')
+          PYTHON
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          path: .pfa-golden-test
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            requests/run_golden_test.py
+            requests/large-receipt-image-dataset-SRD/1131-receipt.jpg
+
+      - name: Run bounded golden scenarios
+        working-directory: .pfa-golden-test
+        shell: bash
+        run: |
+          set -uo pipefail
+          report="$RUNNER_TEMP/pfa-golden-full.json"
+          safe_report="$RUNNER_TEMP/pfa-golden-report.json"
+          log="$RUNNER_TEMP/pfa-golden.log"
+          exit_code="$RUNNER_TEMP/pfa-golden.exit-code"
+          credentials="$RUNNER_TEMP/pfa-golden-users.csv"
+          samples="$GITHUB_WORKSPACE/.pfa-golden-test/requests/large-receipt-image-dataset-SRD"
+          rm -f "$report" "$safe_report" "$log" "$exit_code" "$credentials"
+          trap 'rm -f "$credentials"' EXIT
+          password="$(python3 -c 'import secrets; print("PfaLoad!" + secrets.token_hex(12))')"
+          set +e
+          python3 requests/run_golden_test.py \
+            --workflow-smoke --realistic --ramp-seconds 30 --pace 0.2 \
+            --auth-concurrency 2 --users "$PFA_GOLDEN_USERS" \
+            --txns 2 --deletes 1 --groups 1 --expenses 1 \
+            --bills "$PFA_GOLDEN_BILLS" --base-url https://verginjose.cloud \
+            --samples "$samples" --password "$password" \
+            --csv "$credentials" --out "$report" >"$log" 2>&1
+          result=$?
+          unset password
+          printf '%s\n' "$result" > "$exit_code"
+          python3 - "$report" "$safe_report" "$GITHUB_STEP_SUMMARY" "$result" <<'PYTHON'
+          import json, pathlib, sys
+          report_path, safe_path, summary_path = map(pathlib.Path, sys.argv[1:4])
+          exit_code = int(sys.argv[4])
+          try:
+              data = json.loads(report_path.read_text())
+              checks = data.get('checks', [])
+              safe = {
+                  'verdict': data.get('verdict', 'NO_REPORT'),
+                  'scenario_exit_code': exit_code,
+                  'duration_s': data.get('duration_s'),
+                  'totals': data.get('totals'),
+                  'checks_passed': sum(bool(check.get('ok')) for check in checks),
+                  'checks_total': len(checks),
+                  'failed_checks': [
+                      {'phase': check.get('phase'), 'check': check.get('check')}
+                      for check in checks if not check.get('ok')
+                  ][:40],
+              }
+          except (OSError, ValueError):
+              safe = {'verdict': 'NO_REPORT', 'scenario_exit_code': exit_code}
+          safe_path.write_text(json.dumps(safe, indent=2) + '\n')
+          summary_path.write_text('## PFA golden scenarios\n\n' +
+                                  'Paced identity, ledger, cache, OCR, group, settlement, and delete flows. '
+                                  'Synthetic data persists.\n\n```json\n' +
+                                  json.dumps(safe, indent=2) + '\n```\n')
+          PYTHON
+          exit 0
+
+      - name: Preserve sanitized golden report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: golden-load-test-${{ github.run_id }}
+          path: ${{ runner.temp }}/pfa-golden-report.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Remove credentials and detailed diagnostics
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$RUNNER_TEMP/pfa-golden-users.csv" \
+            "$RUNNER_TEMP/pfa-golden-full.json" "$RUNNER_TEMP/pfa-golden.log"
+
+      - name: Fail job when a golden scenario failed
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          code_file="$RUNNER_TEMP/pfa-golden.exit-code"
+          [[ -s "$code_file" ]] || { echo "Scenario did not produce an exit code."; exit 1; }
+          code="$(cat "$code_file")"
+          [[ "$code" == "0" ]] || { echo "Golden scenarios failed with exit code $code; see the sanitized report."; exit 1; }

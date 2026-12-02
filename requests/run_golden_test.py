@@ -1810,6 +1810,13 @@ def report(args, metrics, members, groups, elapsed):
     return 0 if verdict_ok else 1
 
 
+def bounded_workflow_smoke(args):
+    return (args.users in (5, 10) and args.txns == 2 and args.deletes == 1
+            and args.groups == 1 and args.expenses == 1 and args.bills in (0, 1)
+            and args.auth_concurrency <= 2 and args.pace >= 0.2
+            and args.realistic and args.ramp_seconds >= 30)
+
+
 def parse_args(argv):
     here = os.path.dirname(os.path.abspath(__file__))
     default_samples = os.path.join(here, "large-receipt-image-dataset-SRD")
@@ -1843,6 +1850,8 @@ def parse_args(argv):
     p.add_argument("--realistic", action="store_true",
                    help="spread stage arrivals over time instead of releasing all users "
                         "at once, and exercise the refresh race for a small subset")
+    p.add_argument("--workflow-smoke", action="store_true",
+                   help="allow only the bounded, paced manual workflow profile without host sensors")
     p.add_argument("--ramp-seconds", type=float, default=20.0,
                    help="realistic mode: window over which each stage's users start")
     p.add_argument("--refresh-race-fraction", type=float, default=0.05,
@@ -1854,6 +1863,9 @@ def parse_args(argv):
 
 if __name__ == "__main__":
     args = parse_args(sys.argv[1:])
-    if (args.users >= 25 or args.bills > 0) and os.getenv('PFA_STRICT_HEALTH_GUARD') != '1':
+    smoke_safe = bounded_workflow_smoke(args)
+    if args.workflow_smoke and not smoke_safe:
+        sys.exit('The manual workflow smoke profile exceeded its safety bounds.')
+    if (args.users >= 25 or args.bills > 0) and not (args.workflow_smoke and smoke_safe) and os.getenv('PFA_STRICT_HEALTH_GUARD') != '1':
         sys.exit('Refusing an unguarded load/OCR run. Use the guarded realistic workflow or laptop_guard.py.')
     sys.exit(run(args))

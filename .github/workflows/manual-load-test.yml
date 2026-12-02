@@ -105,9 +105,23 @@ jobs:
         working-directory: .pfa-load-test
         shell: bash
         run: |
+          set -euo pipefail
           dependency_dir="$RUNNER_TEMP/pfa-loadtest-deps"
+          pip_wheel="$RUNNER_TEMP/pip-25.3-py3-none-any.whl"
+          pip_bootstrap="$RUNNER_TEMP/pfa-pip-bootstrap"
           rm -rf "$dependency_dir"
-          python3 -m pip install --disable-pip-version-check \
+          rm -rf "$pip_bootstrap"
+          trap 'rm -f "$pip_wheel"; rm -rf "$pip_bootstrap"' EXIT
+          curl -fsSL --retry 3 \
+            'https://files.pythonhosted.org/packages/44/3c/d717024885424591d5376220b5e836c2d5293ce2011523c9de23ff7bf068/pip-25.3-py3-none-any.whl' \
+            -o "$pip_wheel"
+          echo "9655943313a94722b7774661c21049070f6bbb0a1516bf02f7c8d5d9201514cd  $pip_wheel" | sha256sum -c -
+          python3 - "$pip_wheel" "$pip_bootstrap" <<'PYTHON'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as wheel:
+              wheel.extractall(sys.argv[2])
+          PYTHON
+          PYTHONPATH="$pip_bootstrap" python3 -m pip install --disable-pip-version-check \
             --only-binary=:all: --require-hashes --target "$dependency_dir" \
             -r requests/requirements-loadtest.txt
 

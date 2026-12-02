@@ -77,7 +77,7 @@ spec:
       # and a container restart always finds a fresh token.
       initContainers:
         - name: mint-registration-token
-          image: myoung34/github-runner:2.338.2-ubuntu-jammy@sha256:9944eb7fe15cff8f31ce6389a1cd39f5fb32627f56bdfa8a21fb27e56e99fa1a
+          image: ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300
           imagePullPolicy: IfNotPresent
           # Native sidecar (k8s >= 1.29): starts before the runner and stays up.
           restartPolicy: Always
@@ -133,7 +133,7 @@ spec:
               mountPath: /runner-registration
       containers:
         - name: runner
-          image: myoung34/github-runner:2.338.2-ubuntu-jammy@sha256:9944eb7fe15cff8f31ce6389a1cd39f5fb32627f56bdfa8a21fb27e56e99fa1a
+          image: ghcr.io/actions/actions-runner:2.338.2@sha256:6d0b2d80d80f143f77dcb676e50920100bbb547e39e883454d57f45ab8c31300
           imagePullPolicy: IfNotPresent
           # Registration and job execution both run as the unprivileged runner.
           securityContext:
@@ -150,17 +150,23 @@ spec:
                 - ALL
           command: ["/bin/bash", "-c"]
           args:
-            - "set -euo pipefail\ntoken_file=/runner-registration/token\nfor _ in $(seq 1 120); do\n  [ -s \"$token_file\"\
-              \ ] && break\n  sleep 1\ndone\n[ -s \"$token_file\" ] || { echo '::error::registration token was not
-              minted'; exit 1; }\nRUNNER_TOKEN=\"$(cat \"$token_file\")\"\nexport RUNNER_TOKEN\nexec /entrypoint.sh
-              /actions-runner/run.sh\n"
+            - |
+              set -euo pipefail
+              token_file=/runner-registration/token
+              for _ in $(seq 1 120); do
+                [ -s "$token_file" ] && break
+                sleep 1
+              done
+              [ -s "$token_file" ] || { echo '::error::registration token was not minted'; exit 1; }
+              cd /home/runner
+              ./config.sh --unattended --replace --disableupdate \
+                --url "$REPO_URL" --token "$(cat "$token_file")" \
+                --name "$RUNNER_NAME" --labels "$LABELS" --work "$RUNNER_WORKDIR"
+              exec ./run.sh
           env:
-            # Jobs run as `runner`, so HOME must point at a directory that
-            # user owns; the image's default is /root.
+            # The official image owns /home/runner as UID 1001.
             - name: HOME
               value: /home/runner
-            - name: RUN_AS_ROOT
-              value: "false"
             - name: REPO_URL
               value: https://github.com/verginjose/Personal-Finance-Assistant
             - name: RUNNER_NAME
@@ -171,8 +177,6 @@ spec:
               value: PennyPilot
             - name: CI_COMMITTER_EMAIL
               value: ci@verginjose.local
-            - name: RUNNER_SCOPE
-              value: repo
             - name: RUNNER_WORKDIR
               value: /tmp/runner/work
             # Labels must match `runs-on:` in .github/workflows/build.yml.
@@ -182,8 +186,6 @@ spec:
             # registry uses a separate identity (ci-tls-registry-client) that
             # this pod deliberately does not mount, so a compromised build
             # cannot push or delete images.
-            - name: UNSET_CONFIG_VARS
-              value: 'true'
           volumeMounts:
             - name: work
               mountPath: /tmp/runner

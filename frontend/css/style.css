@@ -1864,7 +1864,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .sp-mobile-summary .split-side-foot .btn { width: 100%; }
 
 .group-spending {
-  --spending-total: color-mix(in srgb, var(--brand) 48%, var(--surface));
+  --spending-others: color-mix(in srgb, var(--brand) 31%, var(--surface));
   --spending-share: var(--brand);
   display: grid;
   gap: var(--s4);
@@ -1882,7 +1882,35 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   gap: var(--s2);
 }
 .group-spending h2 { font-size: clamp(1.15rem, 3.5vw, 1.5rem); }
-.group-spending .form-select { appearance: auto; width: auto; }
+.group-spending .form-select {
+  appearance: auto;
+  width: auto;
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+.group-spending .form-select option {
+  background: var(--raised);
+  color: var(--text);
+}
+.group-spending .form-select:focus { border-color: var(--brand); }
+
+@supports (appearance: base-select) {
+  .group-spending .form-select,
+  .group-spending .form-select::picker(select) { appearance: base-select; }
+  .group-spending .form-select::picker(select) {
+    max-height: 18rem;
+    margin-block: 5px;
+    background: var(--raised);
+    color: var(--text);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-control);
+    box-shadow: var(--shadow-float);
+  }
+  .group-spending .form-select option { padding: 8px 12px; }
+  .group-spending .form-select option:is(:checked, :focus-visible, :hover) {
+    background: var(--brand-soft);
+  }
+}
 .group-spending-controls {
   display: flex;
   flex-wrap: wrap;
@@ -1909,51 +1937,27 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   color: var(--brand);
   background: var(--brand-soft);
 }
-.group-spending-chart {
+.group-spending-breakdown {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  background: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 25%)
-              0 0 / 100% calc(100% - 32px) no-repeat;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
+  align-items: center;
+  gap: var(--s5);
+  padding-block: var(--s2);
 }
-.group-spending-column {
+.group-spending-visual { display: grid; justify-items: center; text-align: center; }
+.group-spending-pie {
+  width: clamp(150px, 38vw, 220px);
+  max-width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(var(--spending-share) 0deg var(--share-angle), var(--spending-others) var(--share-angle) 360deg);
+}
+.group-spending-totals { display: grid; gap: var(--s3); margin: 0; }
+.group-spending-totals > div {
   display: grid;
-  grid-template-rows: 1fr 32px;
-  height: clamp(166px, 34vw, 220px);
-  min-width: 0;
-  color: var(--text-2);
-}
-.group-spending-column[aria-pressed="true"] { color: var(--text); font-weight: 700; }
-.group-spending-column[aria-disabled="true"] { cursor: default; }
-.group-spending-plot {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  border-bottom: 1px solid var(--line-strong);
-}
-.group-spending-bar {
-  display: flex;
-  align-items: flex-end;
-  width: clamp(24px, 52%, 64px);
-  overflow: hidden;
-  background: var(--line-strong);
-  border-radius: var(--r-panel) var(--r-panel) 3px 3px;
-}
-.group-spending-share {
-  width: 100%;
-  background: var(--text-2);
-}
-.group-spending-column:is(:hover, :focus-visible, [aria-pressed="true"]) .group-spending-bar {
-  background: var(--spending-total);
-}
-.group-spending-column:is(:hover, :focus-visible, [aria-pressed="true"]) .group-spending-share {
-  background: var(--spending-share);
-}
-.group-spending-month { align-self: center; font-size: var(--fs-sm); }
-.group-spending-totals {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--s3);
-  margin: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: baseline;
+  gap: var(--s2);
 }
 .group-spending-totals dt {
   display: flex;
@@ -1962,20 +1966,28 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   color: var(--text-2);
   font-size: var(--fs-sm);
 }
-.group-spending-totals dt::before {
+.group-spending-own dt::before,
+.group-spending-others dt::before {
   content: "";
-  width: 9px;
+  flex: 0 0 9px;
   height: 9px;
   border-radius: 3px;
-  background: var(--spending-total);
+  background: var(--spending-share);
 }
-.group-spending-totals div:last-child dt::before { background: var(--spending-share); }
+.group-spending-others dt::before { background: var(--spending-others); }
 .group-spending-totals dd {
-  margin: var(--s1) 0 0;
+  margin: 0;
+  text-align: right;
   overflow-wrap: anywhere;
-  color: var(--text);
-  font: 500 clamp(1.25rem, 3vw, 1.875rem)/1.2 var(--font-display);
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+.group-spending-total {
+  padding-bottom: var(--s3);
+  border-bottom: 1px solid var(--line);
+}
+.group-spending-total dd {
+  font: 500 clamp(1.25rem, 3vw, 1.875rem)/1.2 var(--font-display);
 }
 
 .split-spendby { margin-top: 0; padding-top: 0; border-top: 0; margin-bottom: var(--s4); }

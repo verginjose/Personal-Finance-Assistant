@@ -1,19 +1,19 @@
 import { api } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
-import { esc, escAttr, formatMoney } from '../utils/ui.js';
+import { esc, formatMoney } from '../utils/ui.js';
 
 const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const shortMonthName = new Intl.DateTimeFormat('en-IN', { month: 'short', year: '2-digit', timeZone: 'UTC' });
+const percent = new Intl.NumberFormat('en-IN', { style: 'percent', maximumFractionDigits: 1 });
 
 function monthNumber(date) {
   const [year, month] = date.slice(0, 7).split('-').map(Number);
   return year * 12 + month - 1;
 }
 
-function monthLabel(month, formatter = monthName) {
+function monthLabel(month) {
   const date = new Date(0);
   date.setUTCFullYear(Math.floor(month / 12), month % 12, 1);
-  return formatter.format(date);
+  return monthName.format(date);
 }
 
 function renderSpending(container, rows, group, groupCurrency, selection) {
@@ -53,19 +53,28 @@ function renderSpending(container, rows, group, groupCurrency, selection) {
       <button type="button" class="btn btn-secondary" data-period="all" aria-pressed="false">All time</button>
       <div class="group-spending-month-controls">
         <button type="button" class="btn btn-ghost" data-period="previous" aria-label="Previous month">${icon('chevron-left', 'md')}</button>
-        <select class="form-select" aria-label="Spending month">${monthOptions}</select>
+        <select class="form-select" aria-label="Spending month">
+          <option value="" disabled>Choose month</option>
+          ${monthOptions}
+        </select>
         <button type="button" class="btn btn-ghost" data-period="next" aria-label="Next month">${icon('chevron-right', 'md')}</button>
       </div>
     </div>
-    <div class="group-spending-chart" role="group" aria-label="Three-month spending comparison"></div>
-    <dl class="group-spending-totals" aria-live="polite" aria-atomic="true"></dl>`;
+    <div class="group-spending-breakdown">
+      <div class="group-spending-visual">
+        <div class="group-spending-pie" aria-hidden="true"></div>
+        <p class="meta" hidden>No expenses in this period.</p>
+      </div>
+      <dl class="group-spending-totals" aria-live="polite" aria-atomic="true"></dl>
+    </div>`;
 
   const currencyPicker = container.querySelector('[aria-label="Spending currency"]');
   const picker = container.querySelector('[aria-label="Spending month"]');
   const allTime = container.querySelector('[data-period="all"]');
   const previous = container.querySelector('[data-period="previous"]');
   const next = container.querySelector('[data-period="next"]');
-  const chart = container.querySelector('.group-spending-chart');
+  const pie = container.querySelector('.group-spending-pie');
+  const emptyMessage = container.querySelector('.group-spending-visual p');
   const totals = container.querySelector('.group-spending-totals');
 
   let months;
@@ -75,31 +84,11 @@ function renderSpending(container, rows, group, groupCurrency, selection) {
   function update() {
     const period = selection.period;
     const anchor = period === 'all' ? lastMonth : period;
-    const visibleMonths = [anchor - 2, anchor - 1, anchor];
-    const scale = (Math.max(...visibleMonths.map(month => getSpending(month).total)) || 1) * 1.1;
     const money = amount => formatMoney(amount, selection.currency);
-    picker.value = anchor;
+    picker.value = period === 'all' ? '' : period;
     allTime.setAttribute('aria-pressed', String(period === 'all'));
     previous.disabled = anchor <= firstMonth;
     next.disabled = anchor >= lastMonth;
-
-    chart.innerHTML = visibleMonths.map(month => {
-      const { total, share } = getSpending(month);
-      const label = `${monthLabel(month)}, total spent ${money(total)}, your share ${money(share)}`;
-      const barHeight = total / scale * 100;
-      const shareHeight = total > 0 ? Math.min(share / total, 1) * 100 : 0;
-      return `
-        <button type="button" class="group-spending-column" data-month="${month}"
-          aria-pressed="${month === period}" aria-label="${escAttr(label)}" title="${escAttr(label)}"
-          ${month < firstMonth ? 'aria-disabled="true"' : ''}>
-          <span class="group-spending-plot" aria-hidden="true">
-            <span class="group-spending-bar" style="height:${barHeight}%">
-              <span class="group-spending-share" style="height:${shareHeight}%"></span>
-            </span>
-          </span>
-          <span class="group-spending-month" aria-hidden="true">${monthLabel(month, shortMonthName)}</span>
-        </button>`;
-    }).join('');
 
     const { total, share } = period === 'all'
       ? [...months.values()].reduce((sum, month) => ({
@@ -107,9 +96,17 @@ function renderSpending(container, rows, group, groupCurrency, selection) {
           share: sum.share + month.share,
         }), empty)
       : getSpending(period);
+    const hasSpending = total > 0;
+    const proportion = hasSpending ? Math.min(1, Math.max(0, share / total)) : 0;
+    const remainder = Math.max(0, total - share);
+    const percentage = value => hasSpending ? ` · ${percent.format(value)}` : '';
+    pie.hidden = !hasSpending;
+    emptyMessage.hidden = hasSpending;
+    pie.style.setProperty('--share-angle', `${proportion * 360}deg`);
     totals.innerHTML = `
-      <div><dt>Total spent</dt><dd>${money(total)}</dd></div>
-      <div><dt>Your share</dt><dd>${money(share)}</dd></div>`;
+      <div class="group-spending-total"><dt>Total spent</dt><dd>${money(total)}</dd></div>
+      <div class="group-spending-own"><dt>Your share${percentage(proportion)}</dt><dd>${money(share)}</dd></div>
+      <div class="group-spending-others"><dt>Other members${percentage(1 - proportion)}</dt><dd>${money(remainder)}</dd></div>`;
   }
 
   function chooseCurrency() {
@@ -131,16 +128,11 @@ function renderSpending(container, rows, group, groupCurrency, selection) {
       chooseCurrency();
     };
   }
+  const monthAnchor = () => selection.period === 'all' ? lastMonth : selection.period;
   allTime.onclick = () => choosePeriod('all');
-  previous.onclick = () => choosePeriod(Number(picker.value) - 1);
-  next.onclick = () => choosePeriod(Number(picker.value) + 1);
+  previous.onclick = () => choosePeriod(monthAnchor() - 1);
+  next.onclick = () => choosePeriod(monthAnchor() + 1);
   picker.onchange = () => choosePeriod(Number(picker.value));
-  chart.onclick = event => {
-    const column = event.target.closest('[data-month]');
-    if (!column || column.hasAttribute('aria-disabled')) return;
-    choosePeriod(Number(column.dataset.month));
-    chart.querySelector(`[data-month="${column.dataset.month}"]`).focus();
-  };
   chooseCurrency();
 }
 

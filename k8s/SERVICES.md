@@ -178,10 +178,10 @@ slow first start = model download into the PVC.
 
 | Workload | Image | Port | Storage | Notes |
 |---|---|---|---|---|
-| `postgres-primary` | `pgvector/pgvector:pg15-trixie` (pinned digest) | 5432 | `data-postgres-primary` | writes; schemas `auth`, `finance`, `groups`, `activity` |
+| `postgres-primary` | `postgres:15.20-trixie` (pinned digest) | 5432 | `data-postgres-primary` | writes; schemas `auth`, `finance`, `groups`, `activity` |
 | `postgres-replica` | same | 5432 | `data-postgres-replica` | streaming replica; read-only |
 | `redis` | `cgr.dev/chainguard/redis` (pinned digest) | 6379 | PVC | tokens, rate limits, query cache |
-| `rabbitmq` | `rabbitmq:3.13.7-management` | 5672 / 15672 | PVC | exchange `finance-events`, queue `ocr-jobs` |
+| `rabbitmq` | `rabbitmq:4.2.9-management` | 5672 / 15672 | PVC | exchange `finance-events`, queue `ocr-jobs` |
 | `minio` | `cgr.dev/chainguard/minio` (pinned digest) | 9000 / 9001 | PVC | buckets `receipts`, `profiles` |
 | `clickhouse` | `clickhouse:24.8` | 8123 / 9000 | PVC | log analytics (`observability/clickhouse`) |
 

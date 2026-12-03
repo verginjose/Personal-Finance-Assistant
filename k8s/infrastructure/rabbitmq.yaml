@@ -98,7 +98,7 @@ spec:
     spec:
       containers:
         - name: rabbitmq
-          image: rabbitmq:3.13.7-management@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69
+          image: rabbitmq:4.2.9-management@sha256:29cdbed2649e55c0af6deb5e5c0500f7c1c703b27393f428a6eb40865a3ce6a9
           imagePullPolicy: IfNotPresent
           lifecycle:
             postStart:
@@ -169,7 +169,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       initContainers:
         - name: volume-permissions
-          image: rabbitmq:3.13.7-management@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69
+          image: rabbitmq:4.2.9-management@sha256:29cdbed2649e55c0af6deb5e5c0500f7c1c703b27393f428a6eb40865a3ce6a9
           command:
             - /bin/sh
             - -c

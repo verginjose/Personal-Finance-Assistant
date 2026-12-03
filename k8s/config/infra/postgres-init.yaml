@@ -23,23 +23,15 @@ data:
     -- We wait for Hibernate to create the tables first.
     -- Wait, the db-init scripts run BEFORE Hibernate.
     -- We can't create an index on a table that doesn't exist yet!
-  005_add_vector_rules.sql: |+
-    -- Enable pgvector extension
-    CREATE EXTENSION IF NOT EXISTS vector;
-
-    -- Create table for financial AI rules
-    CREATE TABLE IF NOT EXISTS finance.financial_rules (
-        id SERIAL PRIMARY KEY,
-        rule_text TEXT NOT NULL,
-        category VARCHAR(255),
-        embedding vector(384), -- Using 384 dimensions (e.g. all-MiniLM-L6-v2 size)
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    );
-
-    -- Create an index for vector similarity search (IVFFlat or HNSW)
-    -- Assuming we use pgvector's HNSW index for performance
-    CREATE INDEX ON finance.financial_rules USING hnsw (embedding vector_l2_ops);
-
+  005_remove_unused_pgvector.sql: |+
+    -- Remove the unused pgvector seed table and extension.
+    --
+    -- On an existing database, run this once on the primary BEFORE replacing
+    -- the pgvector/pgvector image with plain PostgreSQL. The init directory is
+    -- only run automatically when PGDATA is empty; the replica receives this
+    -- DDL via streaming replication.
+    DROP TABLE IF EXISTS finance.financial_rules;
+    DROP EXTENSION IF EXISTS vector;
 
   006_replication_hba.sh: |
     #!/bin/bash

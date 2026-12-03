@@ -3,12 +3,12 @@
 # Clean load-test data out of Postgres and/or flush the Redis cache.
 #
 # Safe by default: prints what would be deleted and changes nothing until
-# --yes is passed. The seed table finance.financial_rules is never touched.
+# --yes is passed.
 #
 #   ./clean_env.sh --scenario --dry-run   # default: show the plan
 #   ./clean_env.sh --scenario --yes       # delete s50_*/lt* test users + their data
 #   ./clean_env.sh --all --dry-run        # show what a full wipe would remove
-#   ./clean_env.sh --all --yes --i-mean-all   # TRUNCATE every app table (keeps rules)
+#   ./clean_env.sh --all --yes --i-mean-all   # TRUNCATE every app table
 #   ./clean_env.sh --redis-only --yes     # FLUSHALL (caches + refresh tokens: logs users out)
 #   ./clean_env.sh --scenario --yes --redis-only
 #
@@ -192,7 +192,7 @@ if [ "$MODE" != "redis" ]; then
     if [ "$MODE" = "all" ]; then
         PLAN_SQL=$(all_plan_sql)
         DELETE_SQL=$(all_delete_sql)
-        echo "Mode: ALL — deletes every user, transaction and group (financial_rules kept)."
+        echo "Mode: ALL — deletes every user, transaction and group."
     else
         PLAN_SQL=$(scenario_plan_sql)
         DELETE_SQL=$(scenario_delete_sql)

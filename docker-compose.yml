@@ -1,6 +1,6 @@
 services:
   postgres-primary:
-    image: pgvector/pgvector:pg15-trixie@sha256:becac1db6f17dc1570335730f92a0c7670cf5b039722527c5850b8cae7670a3d
+    image: postgres:15.20-trixie@sha256:91b9edc40277faf94bc1e3d7ae621b185fa70f3099b94309c4731a8296114870
     container_name: postgres-primary
     deploy:
       resources:
@@ -24,7 +24,7 @@ services:
       - finance-network
 
   postgres-replica:
-    image: pgvector/pgvector:pg15-trixie@sha256:becac1db6f17dc1570335730f92a0c7670cf5b039722527c5850b8cae7670a3d
+    image: postgres:15.20-trixie@sha256:91b9edc40277faf94bc1e3d7ae621b185fa70f3099b94309c4731a8296114870
     container_name: postgres-replica
     command: |
       bash -c "
@@ -59,7 +59,7 @@ services:
       - finance-network
 
   rabbitmq:
-    image: rabbitmq:3.13.7-management@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69
+    image: rabbitmq:4.2.9-management@sha256:29cdbed2649e55c0af6deb5e5c0500f7c1c703b27393f428a6eb40865a3ce6a9
     container_name: rabbitmq
     deploy:
       resources:
@@ -377,7 +377,7 @@ services:
       - finance-network
 
   vector:
-    image: timberio/vector:0.63.0-debian@sha256:66a72f7c2ba5e0a8a188cf8d5ea50eb7f9802b24150190fed33e577eb60bba54
+    image: ghcr.io/vectordotdev/vector:0.63.0-distroless-static@sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
     container_name: vector
     profiles: [ "observability" ]
     volumes:

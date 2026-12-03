@@ -56,6 +56,8 @@ jobs:
           category_aliases = {
               'cgr.dev/chainguard/redis': 'image-redis',
               'cgr.dev/chainguard/minio': 'image-pgsty/minio',
+              'postgres': 'image-pgvector/pgvector',
+              'ghcr.io/vectordotdev/vector': 'image-timberio/vector',
           }
           paths = [path for folder in ['apps', 'infrastructure', 'system', 'ci', 'optional', 'reloader']
                    for path in (pathlib.Path('k8s') / folder).glob('*.yaml')]

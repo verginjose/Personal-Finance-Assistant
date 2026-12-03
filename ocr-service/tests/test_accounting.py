@@ -13,10 +13,20 @@ from receipt_parser import parse_document, CATEGORY_RULES
 
 class AccountingTests(unittest.TestCase):
     def test_category_contract_matches_both_backends(self):
-        for service, package in [('command-service', 'command'), ('query-service', 'query')]:
-            source = (ROOT / service / f'src/main/java/com/finance/{package}/model/Category.java').read_text()
-            categories = set(re.findall(r'^    ([A-Z][A-Z_]+)[,\n]', source, re.M))
-            self.assertEqual(categories, INCOME_CATEGORIES | EXPENSE_CATEGORIES)
+        expected = INCOME_CATEGORIES | EXPENSE_CATEGORIES
+        for path in ('command-service/rust/entries/categories.rs',
+                     'query-service/rust/categories.rs'):
+            source = (ROOT / path).read_text()
+            catalog = source.split('const CATEGORIES: &[&str] = &[', 1)[1].split('];', 1)[0]
+            categories = set(re.findall(r'"([A-Z][A-Z_]+)"', catalog))
+            self.assertEqual(categories, expected, path)
+
+        frontend = (ROOT / 'frontend/js/utils/ui.js').read_text()
+        categories = set()
+        for name in ('INCOME_CATS', 'EXPENSE_CATS'):
+            catalog = frontend.split(f'export const {name} = [', 1)[1].split('];', 1)[0]
+            categories.update(re.findall(r"'([A-Z][A-Z_]+)'", catalog))
+        self.assertEqual(categories, expected)
         examples = json.loads((ROOT / 'ocr-service/app/category_examples.json').read_text())
         self.assertTrue({e['category'] for e in examples} <= {n for n, _ in CATEGORY_RULES})
 

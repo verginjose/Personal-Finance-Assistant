@@ -20,6 +20,7 @@ data:
     hostssl all pfa_auth,pfa_command,pfa_query,pfa_grafana 10.42.0.0/16 scram-sha-256
 
     '
-  pg_ident.conf: 'pfa-local postgres pfa_admin
-
-    '
+  pg_ident.conf: |
+    # UID 999 resolves to ping in the pinned Alpine image.
+    pfa-local postgres pfa_admin
+    pfa-local ping pfa_admin

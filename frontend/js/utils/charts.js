@@ -12,8 +12,10 @@ function token(name, fallback) {
 
 function palette() {
   return {
-    pos: token('--pos', '#1F7A4D'),
-    neg: token('--neg', '#B4462F'),
+    income: token('--chart-income', '#16744D'),
+    spending: token('--chart-spending', '#AD451F'),
+    net: token('--chart-net', '#6939B0'),
+    axis: token('--line-strong', '#C8D1E1'),
     text: token('--text', '#1D2B32'),
     text2: token('--text-2', '#5C6C6D'),
     line: token('--line', '#DEE2D8'),
@@ -39,42 +41,6 @@ function axisMoney(value, currency) {
   return formatCompact(value, currency);
 }
 
-function nearestRank(sorted, p) {
-  if (!sorted.length) return null;
-  const idx = Math.min(sorted.length - 1, Math.ceil(p * (sorted.length - 1)));
-  return sorted[idx];
-}
-
-/**
- * On a phone the axis is capped near the 90th percentile when one value towers
- * over the rest, so a single outlier month does not flatten the chart.
- */
-function clipLimits({ income, expense, net, showIncome, showExpense, showNet }) {
-  const values = [];
-  if (showIncome) values.push(...income);
-  if (showExpense) values.push(...expense);
-  const nonzero = values.map(Number).filter(v => Number.isFinite(v) && v !== 0).map(Math.abs).sort((a, b) => a - b);
-
-  let max;
-  if (nonzero.length > 4) {
-    const p90 = nearestRank(nonzero, 0.9);
-    const top = nonzero[nonzero.length - 1];
-    if (p90 > 0 && top > p90 * 1.8) max = p90 * 1.15;
-  }
-
-  let min;
-  if (showNet && net) {
-    const sorted = net.map(Number).filter(v => Number.isFinite(v) && v !== 0).sort((a, b) => a - b);
-    if (sorted.length > 4) {
-      const p10 = nearestRank(sorted, 0.1);
-      const lowest = sorted[0];
-      if (p10 < 0 && lowest < p10 * 1.8) min = p10 * 1.15;
-    }
-  }
-
-  return { max, min, clipped: max != null || min != null };
-}
-
 /** A tap elsewhere should not leave a crosshair pinned to the last column. */
 function clearActive(chart) {
   if (!chart) return;
@@ -92,7 +58,6 @@ function clearActive(chart) {
 export function createBarChart(ctx, { labels, income, expense, net, currency = 'INR', mobile = false, showIncome = true, showExpense = true, showNet = false }) {
   const p = applyDefaults();
   if (typeof Chart === 'undefined' || !ctx) return null;
-  const clip = mobile ? clipLimits({ income, expense, net, showIncome, showExpense, showNet }) : null;
 
   const datasets = [];
   if (showIncome) {
@@ -100,7 +65,7 @@ export function createBarChart(ctx, { labels, income, expense, net, currency = '
       label: 'Income',
       type: 'bar',
       data: income,
-      backgroundColor: p.pos,
+      backgroundColor: p.income,
       borderRadius: 4,
       borderSkipped: false,
       maxBarThickness: 28,
@@ -109,10 +74,10 @@ export function createBarChart(ctx, { labels, income, expense, net, currency = '
   }
   if (showExpense) {
     datasets.push({
-      label: 'Expenses',
+      label: 'Spending',
       type: 'bar',
       data: expense,
-      backgroundColor: p.text2,
+      backgroundColor: p.spending,
       borderRadius: 4,
       borderSkipped: false,
       maxBarThickness: 28,
@@ -121,15 +86,16 @@ export function createBarChart(ctx, { labels, income, expense, net, currency = '
   }
   if (showNet && net) {
     datasets.push({
-      label: 'Net',
+      label: 'Net (income − spending)',
       type: 'line',
       data: net,
-      borderColor: p.text,
-      backgroundColor: p.text,
-      borderWidth: 2,
-      pointRadius: 0,
+      borderColor: p.net,
+      backgroundColor: p.net,
+      borderWidth: 3,
+      borderDash: [7, 5],
+      pointRadius: 3,
       pointHoverRadius: 4,
-      tension: 0.2,
+      tension: 0,
       fill: false,
       order: 1,
     });
@@ -163,16 +129,6 @@ export function createBarChart(ctx, { labels, income, expense, net, currency = '
               const value = Number(ctx2.parsed.y) || 0;
               return ` ${ctx2.dataset.label}  ${formatMoney(value, currency)}`;
             },
-            ...(net && showNet ? {
-              afterBody: (items) => {
-                // The Net line is its own dataset, so it already has a row.
-                // Only add one when that dataset is hidden.
-                if (items.some(i => String(i.dataset?.label || '') === 'Net')) return '';
-                const i = items[0]?.dataIndex;
-                if (i == null) return '';
-                return ` Net  ${formatMoney(Number(net[i]) || 0, currency)}`;
-              },
-            } : {}),
           },
         },
       },
@@ -201,9 +157,7 @@ export function createBarChart(ctx, { labels, income, expense, net, currency = '
         },
         y: {
           beginAtZero: true,
-          ...(clip?.max != null ? { max: clip.max } : {}),
-          ...(clip?.min != null ? { min: clip.min } : {}),
-          grid: { color: p.line, drawTicks: false },
+          grid: { color: ({ tick }) => tick.value === 0 ? p.axis : p.line, drawTicks: false },
           border: { display: true, color: p.line },
           ticks: {
             color: p.text2,
@@ -219,7 +173,6 @@ export function createBarChart(ctx, { labels, income, expense, net, currency = '
   });
 
   if (chart) {
-    chart.$pfaClipped = !!clip?.clipped;
     const canvas = chart.canvas;
     if (canvas && typeof canvas.addEventListener === 'function') {
       const onPointerLeave = (e) => { if (e.pointerType !== 'touch') clearActive(chart); };

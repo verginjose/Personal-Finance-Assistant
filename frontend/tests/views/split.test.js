@@ -25,6 +25,7 @@ function mockGroupDetailApi(members) {
     if (method === 'POST' && p.endsWith('/auth/users/bulk')) {
       return json(members.map(m => ({ userId: m.userId, name: m.name })));
     }
+    if (p.endsWith('/groups/members')) return json({ 5: members });
     if (p.endsWith('/activity')) return json({ content: [], totalPages: 1 });
     if (p.endsWith('/members')) return json(members);
     if (p.endsWith('/expenses')) return json({ content: [], totalPages: 1 });
@@ -60,13 +61,24 @@ describe('renderSplit', () => {
 
     document.querySelector('#cg-form').requestSubmit();
 
-    await vi.waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(global.fetch.mock.calls.some(([url, opts]) =>
+      new URL(url).pathname.endsWith('/groups') && opts.method === 'POST')).toBe(true));
 
-    const [, opts] = global.fetch.mock.calls[1];
+    const [, opts] = global.fetch.mock.calls.find(([url, opts]) =>
+      new URL(url).pathname.endsWith('/groups') && opts.method === 'POST');
     const body = JSON.parse(opts.body);
     expect(body.createdBy).toBe(userId);
     expect(body.name).toBe('Weekend Trip');
     expect(body).not.toHaveProperty('createdByUserId');
+  });
+
+  it('opens the group when a card avatar is clicked', async () => {
+    mockGroupDetailApi([{ id: 1, name: 'Morgan', userId, status: 'ACCEPTED' }]);
+    await renderSplit(container);
+    await vi.waitFor(() => expect(container.querySelector('.group-avatar-stack .avatar')).toBeTruthy());
+    container.querySelector('.group-avatar-stack .avatar').click();
+    await vi.waitFor(() => expect(container.querySelector('.split-title')?.textContent).toBe('Trip'));
+    expect(document.querySelector('.modal--lightbox')).toBeNull();
   });
 
   it('records a settlement when clicking Record Payment', async () => {
@@ -168,7 +180,10 @@ describe('renderSplit', () => {
 
   it('sends paidBy UUID when adding a shared expense', async () => {
     const memberUserId = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
-    mockGroupDetailApi([{ id: 1, name: 'Me', userId: memberUserId, status: 'ACCEPTED' }]);
+    mockGroupDetailApi([
+      { id: 1, name: 'Jamie', userId: memberUserId, status: 'ACCEPTED' },
+      { id: 2, name: 'Morgan', userId, status: 'ACCEPTED' },
+    ]);
     await renderSplit(container);
     await vi.waitFor(() => expect(container.querySelector('.group-card')).toBeTruthy());
 
@@ -181,7 +196,13 @@ describe('renderSplit', () => {
 
     document.querySelector('#ae-desc').value = 'Lunch';
     document.querySelector('#ae-amt').value = '200';
-    document.querySelector('#ae-paid').value = memberUserId;
+    const payer = document.querySelector('#ae-paid');
+    expect(payer.value).toBe(userId);
+    expect(payer.selectedOptions[0].textContent).toBe('Me (Morgan)');
+    expect(document.querySelector('#ae-payer-summary').textContent).toBe('You paid · Split equally among 2 members');
+    payer.value = memberUserId;
+    payer.dispatchEvent(new Event('change'));
+    expect(document.querySelector('#ae-payer-summary').textContent).toBe('Jamie paid · Split equally among 2 members');
 
     document.querySelector('#ae-form').requestSubmit();
 
@@ -272,10 +293,10 @@ describe('group list latency', () => {
     await vi.waitFor(() => expect(container.querySelectorAll('.group-card')).toHaveLength(2));
     const card = container.querySelector('.group-card');
     expect(card.textContent).toContain('Trip');
-    expect(card.querySelector('.group-member-avatar')).toBeNull();
+    expect(card.querySelector('.group-avatar-stack')).toBeNull();
     await vi.waitFor(() => expect(finishMembers).toBeTypeOf('function'));
     finishMembers(json({ 5: [{ userId, name: 'Alice', status: 'ACCEPTED', profilePicture: '/api/storage/profiles/photo.png' }], 6: [] }));
-    await vi.waitFor(() => expect(card.querySelector('.group-member-avatar img')).toBeTruthy());
+    await vi.waitFor(() => expect(card.querySelector('.group-avatar-stack img')).toBeTruthy());
     expect(container.querySelector('.group-card')).toBe(card);
     expect(global.fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/auth/users/bulk'))).toBe(false);
     expect(global.fetch.mock.calls.filter(([url]) => /\/groups\/\d+\/members/.test(url))).toHaveLength(0);

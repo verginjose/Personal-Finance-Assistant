@@ -4,70 +4,46 @@ import { createBarChart, destroyChart } from '../utils/charts.js';
 import { getTotals } from '../utils/totals.js';
 import {
   pageHeader, skeletonChart, formatMoney, formatCompact, formatCategory, formatMonth,
-  formatDate, esc, categoryDot,
+  formatDate, esc,
 } from '../utils/ui.js';
 
 let charts = [];
 let loadToken = 0;
 let showIncome = true;
 let showExpense = true;
-let showNet = true;
-let expensesOnly = false;
+let showNet = false;
 let lastTimeline = null;
 /** Latest KPI figures, so a width change (rotation) re-checks compaction. */
 let lastKpis = null;
 let kpiObserver = null;
 
-const DEFAULT_FILTERS = { preset: 'ALL', timeline: 'MONTHLY', range: '' };
+const DEFAULT_FILTERS = { preset: 'ALL', timeline: 'YEARLY' };
+
+new MutationObserver(() => {
+  if (lastTimeline && document.getElementById('a-timeline-wrap')) redrawTimeline();
+}).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
 export async function renderAnalytics(container) {
   charts.forEach(c => destroyChart(c));
   charts = [];
   if (kpiObserver) { kpiObserver.disconnect(); kpiObserver = null; }
   lastKpis = null;
-  showIncome = true; showExpense = true; showNet = true; expensesOnly = false;
+  showIncome = true; showExpense = true; showNet = false;
+  lastTimeline = null;
+  clearTimeout(debounceTimer);
 
   const userId = Auth.getUserId();
 
   container.innerHTML = `
     ${pageHeader('Analytics', '', `<button class="btn btn-ghost btn-sm" id="a-export">${icon('download', 'sm')} Export CSV</button>`)}
-    <div class="figures figures--kpi" id="a-kpis" aria-live="polite">
-      <div class="figure figure--net">
-        <div class="figure-label">Net</div>
-        <div class="figure-value figure-value--net" id="a-net">—</div>
-      </div>
-      <div class="figure">
-        <div class="figure-label">Income</div>
-        <div class="figure-value" id="a-income">—</div>
-      </div>
-      <div class="figure">
-        <div class="figure-label">Expenses <span class="figure-note figure-note--inline" title="Payments between group members are not counted as spending.">Settlements excluded</span></div>
-        <div class="figure-value" id="a-expense">—</div>
-        <div class="figure-note figure-note--caption" title="Payments between group members are not counted as spending.">Settlements excluded</div>
-      </div>
-      <div class="figure">
-        <div class="figure-label">Transactions <span class="figure-hint-inline" id="a-count-scope"></span></div>
-        <div class="figure-value" id="a-count">—</div>
-      </div>
-    </div>
-
     <div class="analytics-toolbar" role="search" aria-label="Analytics filters">
-      <div class="analytics-presets-wrap">
-        <span class="analytics-toolbar-label">Quick range</span>
-        <div class="preset-chips" id="a-presets" role="group" aria-label="Quick date ranges">
-          <button type="button" class="chart-toggle" data-preset="LAST7">Last 7 days</button>
-          <button type="button" class="chart-toggle" data-preset="MONTH">This month</button>
-          <button type="button" class="chart-toggle" data-preset="LASTMONTH">Last month</button>
-          <button type="button" class="chart-toggle" data-preset="QUARTER">Last 3 months</button>
-          <button type="button" class="chart-toggle" data-preset="YEAR">This year</button>
-          <button type="button" class="chart-toggle" data-preset="ALL">All time</button>
-        </div>
-      </div>
       <div class="analytics-field analytics-field--period">
         <label for="a-preset">Period</label>
         <select class="form-select" id="a-preset" aria-label="Date preset">
           <option value="ALL">All time</option>
+          <option value="LAST7">Last 7 days</option>
           <option value="MONTH">This month</option>
+          <option value="LASTMONTH">Last month</option>
           <option value="QUARTER">Last 3 months</option>
           <option value="YEAR">This year</option>
           <option value="CUSTOM">Custom range</option>
@@ -79,10 +55,10 @@ export async function renderAnalytics(container) {
           <option value="MONTHLY">Monthly</option>
           <option value="WEEKLY">Weekly</option>
           <option value="DAILY">Daily</option>
-          <option value="YEARLY">Yearly</option>
+          <option value="YEARLY" selected>Yearly</option>
         </select>
       </div>
-      <div class="analytics-field analytics-field--range">
+      <div class="analytics-field analytics-field--range" id="a-custom-range" hidden>
         <label for="a-range">Date range</label>
         <div class="analytics-range-wrap">
           <input class="form-input" id="a-range" type="text" placeholder="All time" aria-label="Date range" autocomplete="off">
@@ -92,29 +68,49 @@ export async function renderAnalytics(container) {
       <button type="button" class="analytics-reset" id="a-clear" hidden>Reset</button>
     </div>
 
-    <section class="section-card">
+    <div class="figures figures--kpi" id="a-kpis" aria-live="polite">
+      <div class="figure figure--net">
+        <div class="figure-label">Net</div>
+        <p class="meta">Income minus spending</p>
+        <div class="figure-value figure-value--net" id="a-net">—</div>
+      </div>
+      <div class="figure">
+        <div class="figure-label">Income</div>
+        <div class="figure-value" id="a-income">—</div>
+      </div>
+      <div class="figure">
+        <div class="figure-label">Spending <span class="figure-note figure-note--inline" title="Payments between group members are not counted as spending.">Settlements excluded</span></div>
+        <div class="figure-value" id="a-expense">—</div>
+        <div class="figure-note figure-note--caption" title="Payments between group members are not counted as spending.">Settlements excluded</div>
+      </div>
+      <div class="figure figure--count">
+        <div class="figure-label">Transactions <span class="figure-hint-inline" id="a-count-scope"></span></div>
+        <div class="figure-value" id="a-count">—</div>
+      </div>
+    </div>
+
+    <section class="section-card analytics-card">
       <div class="section-card-header">
-        <h3>Income and expenses</h3>
+        <h2>Income and spending</h2>
         <span class="card-subtitle" id="a-timeline-caption"></span>
       </div>
       <div class="section-card-body">
         <div class="chart-legend" id="a-legend">
-          <button type="button" class="chart-toggle is-on" data-series="income" aria-pressed="true"><span class="chart-toggle-swatch" style="color:var(--pos)"></span>Income</button>
-          <button type="button" class="chart-toggle is-on" data-series="expense" aria-pressed="true"><span class="chart-toggle-swatch" style="color:var(--text-2)"></span>Expenses</button>
-          <button type="button" class="chart-toggle is-on" data-series="net" aria-pressed="true"><span class="chart-toggle-swatch" style="color:var(--text)"></span>Net line</button>
-          <button type="button" class="chart-toggle chart-toggle--mode" data-series="expenses-only" aria-pressed="false" aria-label="View mode: expenses only">Expenses only</button>
+          <button type="button" class="chart-toggle is-on" data-series="income" aria-pressed="true"><span class="chart-toggle-swatch chart-swatch-income"></span>Income</button>
+          <button type="button" class="chart-toggle is-on" data-series="expense" aria-pressed="true"><span class="chart-toggle-swatch chart-swatch-spending"></span>Spending</button>
+          <button type="button" class="chart-toggle" data-series="net" aria-pressed="false"><span class="chart-toggle-swatch chart-swatch-net"></span>Net line</button>
         </div>
         <div class="chart-container chart-container--tall" id="a-timeline-wrap">${skeletonChart(340)}</div>
       </div>
     </section>
 
     <div class="card-grid card-grid-2" style="margin-top:var(--s6)">
-      <section class="section-card">
-        <div class="section-card-header"><h3>Spending by category</h3></div>
+      <section class="section-card analytics-card">
+        <div class="section-card-header"><h2>Spending by category</h2></div>
         <div class="section-card-body" id="a-expense-wrap">${skeletonChart(220)}</div>
       </section>
-      <section class="section-card">
-        <div class="section-card-header"><h3>Income</h3></div>
+      <section class="section-card analytics-card">
+        <div class="section-card-header"><h2>Income by category</h2></div>
         <div class="section-card-body" id="a-income-wrap">${skeletonChart(220)}</div>
       </section>
     </div>`;
@@ -144,14 +140,13 @@ export async function renderAnalytics(container) {
             else preset.value = 'CUSTOM';
           }
         }
-        syncPresetChips();
+        updateResetVisibility();
         scheduleLoad();
       },
       onReady: (_, __, fp) => {
         if (fp) {
-          fp.clear();
-          if (fp.element) fp.element.value = '';
-          if (fp.altInput) fp.altInput.value = 'All time';
+          fp.altInput?.setAttribute('aria-label', 'Date range');
+          if (fp.altInput) fp.altInput.placeholder = 'All time';
         }
       },
     });
@@ -168,32 +163,30 @@ export async function renderAnalytics(container) {
   };
 
   presetEl?.addEventListener('change', () => {
+    document.getElementById('a-custom-range').hidden = presetEl.value !== 'CUSTOM';
     applyPreset(presetEl.value);
+    if (presetEl.value === 'CUSTOM') {
+      const range = document.getElementById('a-range');
+      if (range._flatpickr) range._flatpickr.open();
+      else range.focus();
+      updateResetVisibility();
+      return;
+    }
+    const granularity = { ALL: 'YEARLY', LAST7: 'DAILY', MONTH: 'DAILY', LASTMONTH: 'DAILY' };
+    setSelect('a-timeline', granularity[presetEl.value] || 'MONTHLY');
     onFilterChange();
   });
   timelineEl?.addEventListener('change', onFilterChange);
   document.getElementById('a-range')?.addEventListener('change', () => {
     if (presetEl) setSelect('a-preset', 'CUSTOM');
-    syncPresetChips();
     onFilterChange();
-  });
-
-  document.querySelectorAll('#a-presets [data-preset]').forEach(btn => {
-    btn.onclick = () => {
-      const id = btn.dataset.preset;
-      applyPreset(id);
-      const map = { MONTH: 'MONTH', QUARTER: 'QUARTER', YEAR: 'YEAR', ALL: 'ALL' };
-      setSelect('a-preset', map[id] || 'CUSTOM');
-      syncPresetChips();
-      onFilterChange();
-    };
   });
 
   document.getElementById('a-clear').onclick = () => {
     setSelect('a-preset', DEFAULT_FILTERS.preset);
+    document.getElementById('a-custom-range').hidden = true;
     setSelect('a-timeline', DEFAULT_FILTERS.timeline);
     setRangeDisplayEmpty();
-    syncPresetChips();
     updateResetVisibility();
     loadAnalytics(userId);
   };
@@ -216,9 +209,8 @@ export async function renderAnalytics(container) {
     }
   };
 
-  wireLegend(userId);
+  wireLegend();
   updateResetVisibility();
-  syncPresetChips();
   // Rotation or a window resize changes the KPI column width; re-check whether
   // the full figures still fit instead of leaving a stale compact form.
   if (kpiObserver) kpiObserver.disconnect();
@@ -258,7 +250,7 @@ function setSelect(id, value) {
 
 function applyPreset(value) {
   const range = document.getElementById('a-range');
-  if (!range) return;
+  if (!range || value === 'CUSTOM') return;
   const now = new Date();
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   let start = '', end = '';
@@ -280,7 +272,7 @@ function applyPreset(value) {
   }
 
   if (range._flatpickr) {
-    if (start && end) range._flatpickr.setDate([start, end], true);
+    if (start && end) range._flatpickr.setDate([start, end], false);
     else setRangeDisplayEmpty();
   } else {
     range.value = start && end ? `${start} to ${end}` : '';
@@ -294,47 +286,11 @@ function setRangeDisplayEmpty() {
   if (!range) return;
   const fp = range._flatpickr;
   if (fp) {
-    fp.clear();
-    range.value = '';
-    if (fp.altInput) fp.altInput.value = 'All time';
+    fp.clear(false);
   } else {
     // Before flatpickr attaches: the control reads "All time", not a placeholder.
     range.value = 'All time';
   }
-}
-
-function syncPresetChips() {
-  const range = document.getElementById('a-range');
-  const { start, end } = readRange();
-  const now = new Date();
-  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const matches = {
-    LAST7: start === iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)) && end === iso(now),
-    MONTH: start === iso(new Date(now.getFullYear(), now.getMonth(), 1)) && end === iso(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
-    LASTMONTH: start === iso(new Date(now.getFullYear(), now.getMonth() - 1, 1)) && end === iso(new Date(now.getFullYear(), now.getMonth(), 0)),
-    QUARTER: start === iso(new Date(now.getFullYear(), now.getMonth() - 2, 1)) && end === iso(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
-    YEAR: start === iso(new Date(now.getFullYear(), 0, 1)) && end === iso(new Date(now.getFullYear(), 11, 31)),
-  };
-  const allTime = !start && !end;
-  document.querySelectorAll('#a-presets [data-preset]').forEach(btn => {
-    const id = btn.dataset.preset;
-    const on = id === 'ALL' ? allTime : !!matches[id];
-    btn.classList.toggle('is-on', on);
-    btn.setAttribute('aria-pressed', String(on));
-  });
-  if (allTime && range?._flatpickr?.altInput) range._flatpickr.altInput.value = 'All time';
-  scrollActivePresetIntoView();
-}
-
-/** Centre the selected quick range without ever scrolling the page itself. */
-function scrollActivePresetIntoView() {
-  const scroller = document.getElementById('a-presets');
-  if (!scroller || scroller.scrollWidth <= scroller.clientWidth) return;
-  const active = scroller.querySelector('.is-on');
-  if (!active) return;
-  const left = active.getBoundingClientRect().left - scroller.getBoundingClientRect().left + scroller.scrollLeft;
-  const target = left - (scroller.clientWidth - active.offsetWidth) / 2;
-  scroller.scrollLeft = Math.max(0, target);
 }
 
 function readRange() {
@@ -349,7 +305,7 @@ function browserTzOffsetMinutes() {
 }
 
 function buildParams() {
-  const timelineType = document.getElementById('a-timeline')?.value || 'MONTHLY';
+  const timelineType = document.getElementById('a-timeline')?.value || DEFAULT_FILTERS.timeline;
   const { start, end } = readRange();
   const params = { userId: Auth.getUserId(), timelineType, tzOffsetMinutes: browserTzOffsetMinutes() };
   if (start) params.startDate = start + 'T00:00:00';
@@ -368,8 +324,8 @@ function updateResetVisibility() {
   const clear = document.getElementById('a-clear');
   if (!clear) return;
   const differs = (document.getElementById('a-preset')?.value || 'ALL') !== DEFAULT_FILTERS.preset
-    || (document.getElementById('a-timeline')?.value || 'MONTHLY') !== DEFAULT_FILTERS.timeline
-    || !!document.getElementById('a-range')?.value;
+    || (document.getElementById('a-timeline')?.value || DEFAULT_FILTERS.timeline) !== DEFAULT_FILTERS.timeline
+    || !!readRange().start;
   clear.hidden = !differs;
 }
 
@@ -404,13 +360,9 @@ function renderKpis(income, expense, count, netValue = null) {
     setFigureValue(netEl, net, currency);
     netEl.style.color = net >= 0 ? 'var(--pos)' : 'var(--neg)';
   }
-  const incEl = document.getElementById('a-income');
-  if (incEl) {
-    setFigureValue(incEl, income, currency);
-    incEl.style.color = income > 0 ? 'var(--pos)' : 'var(--text)';
-  }
+  setFigureValue(document.getElementById('a-income'), income, currency);
   const expEl = document.getElementById('a-expense');
-  if (expEl) setFigureValue(expEl, expense, currency);
+  setFigureValue(expEl, expense, currency);
   const countEl = document.getElementById('a-count');
   if (countEl) countEl.textContent = String(count ?? 0);
   const scopeEl = document.getElementById('a-count-scope');
@@ -419,6 +371,7 @@ function renderKpis(income, expense, count, netValue = null) {
 
 async function loadAnalytics(userId) {
   const token = ++loadToken;
+  lastTimeline = null;
   charts.forEach(c => destroyChart(c));
   charts = [];
 
@@ -432,13 +385,14 @@ async function loadAnalytics(userId) {
     endDate: params.endDate ? params.endDate.slice(0, 10) : null,
   };
 
-  const [expResult, incResult, totalsResult] = await Promise.allSettled([
+  const [expResult, incResult, totalsResult, timelineResult] = await Promise.allSettled([
     api.get('/analytics/category-pie-chart', { ...params, transactionFilter: 'EXPENSE' }),
     api.get('/analytics/category-pie-chart', { ...params, transactionFilter: 'INCOME' }),
     getTotals(rangeForTotals),
+    api.get('/analytics/timeline-chart', params),
   ]);
 
-  if (token !== loadToken) return; // superseded by a newer request
+  if (token !== loadToken || !document.getElementById('a-kpis')) return;
 
   const expPie = expResult.status === 'fulfilled' ? expResult.value : null;
   const incPie = incResult.status === 'fulfilled' ? incResult.value : null;
@@ -459,9 +413,12 @@ async function loadAnalytics(userId) {
   const totalCount = available ? totals.count : 0;
   renderKpis(incomeTotal, expenseTotal, totalCount, netTotal);
 
-  api.get('/analytics/timeline-chart', params)
-    .then(timeline => { if (token === loadToken) mountTimeline('a-timeline-wrap', 'a-timeline-chart', timeline, params.timelineType); })
-    .catch(err => { if (token === loadToken) showError('a-timeline-wrap', err.message); });
+  if (timelineResult.status === 'fulfilled') {
+    lastTimeline = { timeline: timelineResult.value, timelineType: params.timelineType };
+    redrawTimeline();
+  } else {
+    showError('a-timeline-wrap', timelineResult.reason?.message);
+  }
 }
 
 function showError(wrapId, message) {
@@ -507,14 +464,12 @@ function mountCategoryList(wrapId, data, foldLabel, kind) {
 
   const rowHtml = (r, { folded = false } = {}) => {
     const pct = total > 0 ? (r.value / total) * 100 : 0;
-    const width = max > 0 ? Math.max(1, (Math.abs(r.value) / max) * 100) : 0;
-    const dot = isIncome
-      ? '<span class="cat-dot" data-tone="2" aria-hidden="true"></span>'
-      : categoryDot(r.raw);
+    const scale = hasRecoveries ? max : total;
+    const width = scale > 0 ? Math.min(100, (Math.abs(r.value) / scale) * 100) : 0;
     return `
       <div class="barlist-row ${folded ? 'is-folded' : ''}" ${folded ? 'data-fold' : `data-category="${esc(r.raw)}"`} role="button" tabindex="0" aria-label="${esc(r.label)}, ${formatMoney(r.value, currency)}, ${pctLabel(pct)} of total">
-        <div class="barlist-label">${folded ? '' : dot}<span>${esc(r.label)}</span></div>
-        <div class="barlist-track"><div class="barlist-fill" style="width:${width.toFixed(1)}%${folded ? '' : `;background:${isIncome ? 'var(--pos)' : 'var(--brand)'}`}"></div></div>
+        <div class="barlist-label"><span>${esc(r.label)}</span></div>
+        <div class="barlist-track"><div class="barlist-fill${r.value < 0 ? ' barlist-recovered' : ''}" style="width:${width.toFixed(1)}%"></div></div>
         <div class="barlist-value">${formatMoney(r.value, currency, { decimals: 0 })}</div>
         <div class="barlist-pct">${r.value < 0 ? 'Recovered' : hasRecoveries ? '—' : pctLabel(pct)}</div>
       </div>`;
@@ -523,7 +478,7 @@ function mountCategoryList(wrapId, data, foldLabel, kind) {
   // A dominant "Others" bar is a useless chart. Say what it is and make the
   // fix one click away, rather than leaving a 96% empty column.
   const uncat = rows.find(r => String(r.raw).toUpperCase() === 'OTHERS');
-  const uncatShare = uncat ? (uncat.value / total) * 100 : 0;
+  const uncatShare = uncat && !hasRecoveries && total > 0 ? (uncat.value / total) * 100 : 0;
   const uncatNote = !isIncome && uncatShare >= 40
     ? `<div class="uncat-note">
         <div>
@@ -535,12 +490,12 @@ function mountCategoryList(wrapId, data, foldLabel, kind) {
     : '';
 
   wrap.innerHTML = `
-    <div class="barlist">
+    <div class="barlist ${isIncome ? 'barlist-income' : 'barlist-spending'}">
       ${top.map(r => rowHtml(r)).join('')}
       ${rest.length ? rowHtml({ label: foldLabel || 'Other', value: rest.reduce((s, r) => s + r.value, 0) }, { folded: true }) : ''}
     </div>
     <button type="button" class="barlist-showall" ${rows.length > 5 ? '' : 'hidden'}>Show all ${rows.length} categories</button>
-    <div class="barlist-extra" hidden>${mobileExtra.map(r => rowHtml(r)).join('')}</div>
+    <div class="barlist-extra ${isIncome ? 'barlist-income' : 'barlist-spending'}" hidden>${mobileExtra.map(r => rowHtml(r)).join('')}</div>
     <div class="barlist-total">Total ${formatMoney(total, currency)}</div>
     ${uncatNote}`;
 
@@ -618,7 +573,7 @@ function seriesByName(datasets, name) {
   return found ? found.data.map(v => Number(v) || 0) : null;
 }
 
-function mountTimeline(wrapId, canvasId, timeline) {
+function mountTimeline(wrapId, canvasId, timeline, timelineType) {
   const wrap = document.getElementById(wrapId);
   if (!wrap) return;
   if (!timeline?.labels?.length || !timeline.datasets) {
@@ -626,38 +581,20 @@ function mountTimeline(wrapId, canvasId, timeline) {
     return;
   }
 
-  lastTimeline = timeline;
-  const timelineType = document.getElementById('a-timeline')?.value || 'MONTHLY';
   const filled = timelineType === 'MONTHLY'
     ? fillMonthlyGaps(timeline.labels, timeline.datasets)
     : { labels: timeline.labels, datasets: timeline.datasets };
 
-  let rawLabels = filled.labels.slice();
-  let income = (seriesByName(filled.datasets, 'income') || filled.labels.map(() => 0)).slice();
-  let expense = (seriesByName(filled.datasets, 'expense') || filled.labels.map(() => 0)).slice();
-  const mobile = isMobileAnalytics();
-  let aggregated = false;
-
-  if (mobile && timelineType === 'MONTHLY') {
-    // A decade of empty months squeezes the real data into a few pixels.
-    const yearly = aggregateMonthlyToYearly(rawLabels, income, expense);
-    if (yearly) {
-      rawLabels = yearly.labels;
-      income = yearly.income;
-      expense = yearly.expense;
-      aggregated = true;
-    }
-  }
-
-  if (mobile) {
-    const trimmed = trimEmptyBuckets(rawLabels, income, expense);
-    rawLabels = trimmed.labels;
-    income = trimmed.income;
-    expense = trimmed.expense;
+  const income = seriesByName(filled.datasets, 'income') || filled.labels.map(() => 0);
+  const expense = seriesByName(filled.datasets, 'expense') || filled.labels.map(() => 0);
+  const rawLabels = filled.labels;
+  if (!income.some(Boolean) && !expense.some(Boolean)) {
+    wrap.innerHTML = '<div class="empty-state"><p>No income or spending in this period.</p></div>';
+    return;
   }
 
   const net = rawLabels.map((_, i) => (income[i] || 0) - (expense[i] || 0));
-  const labels = timelineType === 'MONTHLY' && !aggregated ? rawLabels.map(formatMonth) : rawLabels;
+  const labels = timelineType === 'MONTHLY' ? rawLabels.map(formatMonth) : rawLabels;
 
   const summaryText = labels.map((label, i) =>
     `${label}: income ${formatMoney(income[i] || 0, Auth.getDefaultCurrency())}, expenses ${formatMoney(expense[i] || 0, Auth.getDefaultCurrency())}, net ${formatMoney(net[i] || 0, Auth.getDefaultCurrency())}`
@@ -668,98 +605,32 @@ function mountTimeline(wrapId, canvasId, timeline) {
   const chart = createBarChart(document.getElementById(canvasId), {
     labels, income, expense, net,
     currency: Auth.getDefaultCurrency(),
-    mobile,
-    showIncome: expensesOnly ? false : showIncome,
-    showExpense,
-    showNet: expensesOnly ? false : showNet,
+    mobile: window.matchMedia?.('(max-width: 767px)').matches,
+    showIncome, showExpense, showNet,
   });
-  // The phone axis is capped at a percentile so one huge month cannot flatten
-  // every other bar; say so rather than leaving an unexplained cut.
-  if (chart?.$pfaClipped) {
-    const note = document.createElement('p');
-    note.className = 'chart-clip-note';
-    note.textContent = 'Tall bars are clipped so smaller months stay readable.';
-    wrap.appendChild(note);
-  }
   charts.push(chart);
 }
 
-function isMobileAnalytics() {
-  try {
-    return typeof window !== 'undefined'
-      && typeof window.matchMedia === 'function'
-      && window.matchMedia('(max-width: 767px)').matches;
-  } catch { return false; }
+function redrawTimeline() {
+  if (!lastTimeline) return;
+  charts.forEach(destroyChart);
+  charts = [];
+  const { timeline, timelineType } = lastTimeline;
+  mountTimeline('a-timeline-wrap', 'a-timeline-chart', timeline, timelineType);
 }
 
-/** Over long histories, monthly bars are too dense to read: roll them into years. */
-function aggregateMonthlyToYearly(labels, income, expense) {
-  if (labels.length <= 36) return null;
-  if (!labels.every(l => /^\d{4}-\d{2}$/.test(String(l)))) return null;
-  const order = [];
-  const byYear = new Map();
-  labels.forEach((label, i) => {
-    const year = String(label).slice(0, 4);
-    if (!byYear.has(year)) { byYear.set(year, { income: 0, expense: 0 }); order.push(year); }
-    const bucket = byYear.get(year);
-    bucket.income += Number(income[i]) || 0;
-    bucket.expense += Number(expense[i]) || 0;
-  });
-  return {
-    labels: order,
-    income: order.map(y => byYear.get(y).income),
-    expense: order.map(y => byYear.get(y).expense),
-  };
-}
-
-/** Drop leading and trailing all-zero buckets (keep one neighbour for context). */
-function trimEmptyBuckets(labels, income, expense) {
-  const hasData = labels.map((_, i) => (Number(income[i]) || 0) !== 0 || (Number(expense[i]) || 0) !== 0);
-  let first = hasData.indexOf(true);
-  let last = hasData.lastIndexOf(true);
-  if (first === -1) {
-    first = Math.max(0, labels.length - 12);
-    last = labels.length - 1;
-  } else {
-    first = Math.max(0, first - 1);
-    last = Math.min(labels.length - 1, last + 1);
-  }
-  return {
-    labels: labels.slice(first, last + 1),
-    income: income.slice(first, last + 1),
-    expense: expense.slice(first, last + 1),
-  };
-}
-
-function wireLegend(userId) {
+function wireLegend() {
   const legend = document.getElementById('a-legend');
-  if (!legend) return;
   legend.querySelectorAll('[data-series]').forEach(btn => {
     btn.onclick = () => {
-      const series = btn.dataset.series;
-      if (series === 'expenses-only') {
-        expensesOnly = !expensesOnly;
-        btn.classList.toggle('is-on', expensesOnly);
-        btn.setAttribute('aria-pressed', String(expensesOnly));
-        legend.querySelectorAll('[data-series="income"], [data-series="net"]').forEach(b => b.disabled = expensesOnly);
-      } else if (series === 'income') {
-        showIncome = !showIncome;
-        btn.classList.toggle('is-on', showIncome);
-        btn.setAttribute('aria-pressed', String(showIncome));
-      } else if (series === 'expense') {
-        showExpense = !showExpense;
-        btn.classList.toggle('is-on', showExpense);
-        btn.setAttribute('aria-pressed', String(showExpense));
-      } else if (series === 'net') {
-        showNet = !showNet;
-        btn.classList.toggle('is-on', showNet);
-        btn.setAttribute('aria-pressed', String(showNet));
-      }
-      // Redraw from the last payload without refetching.
-      charts.forEach(c => destroyChart(c));
-      charts = [];
-      if (lastTimeline) mountTimeline('a-timeline-wrap', 'a-timeline-chart', lastTimeline);
-      else loadAnalytics(userId);
+      const enabled = btn.getAttribute('aria-pressed') !== 'true';
+      if (!enabled && legend.querySelectorAll('[aria-pressed="true"]').length === 1) return;
+      if (btn.dataset.series === 'income') showIncome = enabled;
+      else if (btn.dataset.series === 'expense') showExpense = enabled;
+      else showNet = enabled;
+      btn.classList.toggle('is-on', enabled);
+      btn.setAttribute('aria-pressed', String(enabled));
+      redrawTimeline();
     };
   });
 }

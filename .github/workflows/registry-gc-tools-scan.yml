@@ -34,7 +34,8 @@ jobs:
           docker run --rm --entrypoint /bin/sh pfa/registry-gc-tools:candidate -eu -c '
             version="$(kubectl version --client=true --output=json | jq -r .clientVersion.gitVersion)"
             echo "kubectl ${version}"
-            test "$(printf "%s" "$version" | cut -d. -f1-2)" = v1.36
+            minor="$(printf "%s" "$version" | cut -d. -f1-2)"
+            case "$minor" in v1.36|v1.37) ;; *) echo "kubectl ${version} is outside the supported cluster skew" >&2; exit 1 ;; esac
             jq --version
             curl --version
             bash --version

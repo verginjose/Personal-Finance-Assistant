@@ -9,11 +9,42 @@ RUN apt-get update \
     && apt-get -y upgrade \
     && rm -rf /var/lib/apt/lists/*
 
+# Repository workflows use JavaScript and shell actions plus rootless BuildKit
+# for image builds. They do not invoke Docker or containerd inside the runner;
+# Docker commands in build workflows execute on GitHub-hosted runners. Remove
+# the upstream static Docker engine/client bundle and Buildx plugin, which are
+# unnecessary in this unprivileged Kubernetes runner and carry their own Go
+# dependency advisories.
+RUN set -eux; \
+    rm -f \
+      /usr/bin/docker \
+      /usr/bin/dockerd \
+      /usr/bin/docker-init \
+      /usr/bin/docker-proxy \
+      /usr/bin/containerd \
+      /usr/bin/containerd-shim \
+      /usr/bin/containerd-shim-runc-v2 \
+      /usr/bin/ctr \
+      /usr/bin/runc; \
+    rm -f \
+      /usr/local/lib/docker/cli-plugins/docker-buildx \
+      /usr/lib/docker/cli-plugins/docker-buildx \
+      /usr/libexec/docker/cli-plugins/docker-buildx; \
+    rmdir /usr/local/lib/docker/cli-plugins /usr/local/lib/docker 2>/dev/null || true; \
+    for tool in docker dockerd docker-init docker-proxy containerd containerd-shim containerd-shim-runc-v2 ctr runc; do \
+      if command -v "$tool" >/dev/null 2>&1; then \
+        echo "unexpected bundled tool remains: $tool" >&2; \
+        exit 1; \
+      fi; \
+    done; \
+    test ! -e /usr/local/lib/docker/cli-plugins/docker-buildx; \
+    test ! -e /usr/lib/docker/cli-plugins/docker-buildx; \
+    test ! -e /usr/libexec/docker/cli-plugins/docker-buildx
+
 # Actions use the Node executable directly; they do not invoke npm or npx.
 # Keep the embedded Node runtimes required by JavaScript Actions, but remove
 # their unused package managers and dependency trees (including vulnerable
-# transitive packages such as cross-spawn). The repository workflows do not
-# call npm or npx; application builds happen in separate BuildKit containers.
+# transitive packages such as cross-spawn).
 RUN set -eux; \
     for runtime in node20 node24; do \
       prefix="/home/runner/externals/${runtime}"; \

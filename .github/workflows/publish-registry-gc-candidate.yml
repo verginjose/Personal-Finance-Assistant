@@ -64,10 +64,7 @@ jobs:
 
           digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "${metadata}")"
           image_ref="${image}@${digest}"
-          gh api --method PUT "user/packages/container/pfa-registry-gc-tools/visibility" \
-            --field visibility=public
-          visibility="$(gh api "users/${owner}/packages/container/pfa-registry-gc-tools" --jq '.visibility')"
-          test "${visibility}" = public
+          visibility=verify-by-anonymous-pull
           printf 'digest=%s\nimage_ref=%s\nvisibility=%s\n' \
             "$digest" "$image_ref" "$visibility" >> "$GITHUB_OUTPUT"
           printf 'CANDIDATE_IMAGE=%s\n' "$image_ref" >> "$GITHUB_ENV"
@@ -75,7 +72,7 @@ jobs:
             echo '## Registry-GC candidate published'
             echo
             echo "- Image: \`${image_ref}\`"
-            echo "- GHCR visibility: \`${visibility}\`"
+            echo "- Visibility check: \`${visibility}\`"
             echo '- CronJob manifest is not changed by this workflow.'
           } >> "$GITHUB_STEP_SUMMARY"
 

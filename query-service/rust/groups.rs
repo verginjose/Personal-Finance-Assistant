@@ -43,22 +43,35 @@ const SPENDING_CACHE_TTL: u64 = 60;
 const SPENDING_CACHE_TIMEOUT: Duration = Duration::from_millis(100);
 
 const SPENDING_SQL: &str = r#"
-SELECT jsonb_build_object(
-    'month', to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM'),
-    'currency', upper(trim(e.currency)),
-    'totalSpent', sum(e.amount),
-    'myShare', coalesce(sum(shares.amount), 0)
+WITH expenses AS (
+    SELECT e.id, e.amount, to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM') AS month,
+           upper(trim(e.currency)) AS currency
+    FROM groups.shared_expenses e
+    WHERE e.group_id = $1 AND e.split_type <> 'SETTLEMENT'
+), totals AS (
+    SELECT month, currency, sum(amount) AS total_spent
+    FROM expenses
+    GROUP BY month, currency
+), shares AS (
+    SELECT e.month, e.currency, s.user_id, sum(s.amount) AS amount,
+           max(nullif(trim(s.user_name), '')) AS recorded_name
+    FROM expenses e
+    JOIN groups.expense_splits s ON s.shared_expense_id = e.id
+    GROUP BY e.month, e.currency, s.user_id
 )
-FROM groups.shared_expenses e
-LEFT JOIN LATERAL (
-    SELECT sum(s.amount) AS amount
-    FROM groups.expense_splits s
-    WHERE s.shared_expense_id = e.id AND s.user_id = $2
-) shares ON true
-WHERE e.group_id = $1 AND e.split_type <> 'SETTLEMENT'
-GROUP BY to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM'),
-         upper(trim(e.currency))
-ORDER BY to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM')
+SELECT jsonb_build_object(
+    'month', t.month, 'currency', t.currency, 'totalSpent', t.total_spent,
+    'myShare', coalesce(max(s.amount) FILTER (WHERE s.user_id = $2), 0),
+    'memberShares', coalesce(jsonb_agg(jsonb_build_object(
+        'userId', s.user_id, 'name', coalesce(nullif(trim(m.name), ''), s.recorded_name),
+        'amount', s.amount
+    ) ORDER BY s.user_id) FILTER (WHERE s.amount > 0), '[]'::jsonb)
+)
+FROM totals t
+LEFT JOIN shares s ON s.month = t.month AND s.currency = t.currency
+LEFT JOIN groups.group_members m ON m.group_id = $1 AND m.user_id = s.user_id
+GROUP BY t.month, t.currency, t.total_spent
+ORDER BY t.month, t.currency
 "#;
 async fn spending_cache_entry(
     redis: &mut ConnectionManager,
@@ -82,7 +95,7 @@ async fn spending_cache_entry(
     let generation = generation.unwrap_or_default();
     // Each payload includes the viewer's share. Both tokens version it while
     // Command publishes the generation and replay position in separate writes.
-    let key = format!("finance:query:v1:group-spending:{group}:{viewer}:{generation}:{wal}");
+    let key = format!("finance:query:v2:group-spending:{group}:{viewer}:{generation}:{wal}");
     let payload: Option<String> = redis.get(&key).await.ok()?;
     let rows = payload.and_then(|json| serde_json::from_str(&json).ok());
     Some((key, wal, rows))

@@ -621,7 +621,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       }
     });
 
-    const loadSpending = groupSpending(el.querySelector('#sp-spending'), group, currency, spendingSelection);
+    const loadSpending = groupSpending(el.querySelector('#sp-spending'), group, currency, userId, spendingSelection);
     const setPanel = (panel) => {
       activePanel = panel;
       document.querySelectorAll('.tab').forEach(b => {

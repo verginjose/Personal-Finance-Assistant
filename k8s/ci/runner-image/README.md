@@ -5,7 +5,10 @@ Buildx, containerd, and runc. This repository's workflows need Node to run
 JavaScript Actions but do not invoke npm or npx. Image builds use rootless
 BuildKit in a separate pod, so the runner does not need a Docker engine or
 client. The derived image retains the Node runtimes and removes the unused
-package managers, dependency trees, and container tooling.
+package managers, dependency trees, and container tooling. It also removes
+Ubuntu's unused service-manager and package-management daemons. It does not run
+`apt autoremove`, which would remove Python and other shared libraries expected
+by runner jobs.
 
 Build and smoke-check the amd64 candidate from the repository root:
 
@@ -17,6 +20,7 @@ docker build --platform linux/amd64 \
 
 docker run --rm --entrypoint /bin/bash pfa-ci-runner:candidate -euc '
   test -x /home/runner/run.sh
+  /home/runner/bin/Runner.Listener --version
   for runtime in node20 node24; do
     prefix="/home/runner/externals/${runtime}"
     test -x "${prefix}/bin/node"

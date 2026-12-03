@@ -5,11 +5,12 @@ umask 077
 
 if [[ $# != 1 || ${1:-} != --confirm-ldap-unused ]]; then
   echo "Usage: bash $0 --confirm-ldap-unused" >&2
-  echo "Confirm LDAP is unused and take a storage backup first." >&2
+  echo "Confirm LDAP is unused; back up any existing data and IAM configuration first." >&2
   exit 2
 fi
 
 command -v mc >/dev/null
+command -v python3 >/dev/null
 # Restrict this procedure to the documented local port-forward alias.
 if ! mc alias list pfa-minio --json | python3 -c '
 import json, sys
@@ -30,9 +31,8 @@ if ! mc admin config export pfa-minio > "$backup" || [[ ! -s "$backup" ]]; then
   exit 1
 fi
 echo "Private configuration backup: $backup (move to secure storage)"
-if ! grep -E '^identity_ldap(:_)?[[:space:]]' "$backup" | grep -q 'sts_trusted_proxies='; then
-  echo "Expected incompatible LDAP key not found in export; no reset attempted."
-  exit 0
+if ! grep -E '^identity_ldap(:_)?[[:space:]]' "$backup" | grep 'sts_trusted_proxies=' >/dev/null; then
+  echo "The export does not show the key. Check the live startup error before proceeding."
 fi
 read -r -p "Reset unused LDAP subsystem on pfa-minio? Type RESET: " answer
 [[ "$answer" == RESET ]] || { echo "Cancelled."; exit 1; }

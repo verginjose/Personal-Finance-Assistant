@@ -1,4 +1,4 @@
-name: Publish and scan registry OS update candidate
+name: Build and scan private registry OS candidate
 
 on:
   workflow_dispatch:
@@ -57,6 +57,7 @@ jobs:
             echo
             echo "- Exact image: \`${image_ref}\`"
             echo '- Active manifests were not changed.'
+            echo '- Package visibility is private; do not pin or deploy until public read access is configured in GHCR.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Smoke-check registry startup
@@ -95,14 +96,3 @@ jobs:
           jq -r '[.Results[]?.Vulnerabilities[]?] | length' registry-candidate.json \
             | awk '{print "Total findings: " $1}' >> "$GITHUB_STEP_SUMMARY"
           echo 'Candidate report contains package versions and CVE identifiers only.' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Make candidate package public for anonymous pull validation
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          gh api --method PATCH "user/packages/container/pfa-registry-os-patched/visibility" \
-            --field visibility=public
-          docker logout ghcr.io
-          docker pull "$CANDIDATE_IMAGE"

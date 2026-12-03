@@ -8,7 +8,7 @@ import {
   esc, avatar, applyTheme, getThemePreference, setThemePreference,
   openModal, displayName, confirmModal,
 } from './utils/ui.js';
-import { renderDashboard }     from './views/dashboard.js';
+import { openDashboardTransaction, renderDashboard }     from './views/dashboard.js';
 import { renderTransactions }  from './views/transactions.js';
 import { renderBillScanner }   from './views/bill-scanner.js';
 import { renderSplit }         from './views/split.js';
@@ -527,6 +527,12 @@ function updateNavActive(view) {
 }
 
 function openAddTransaction() {
+  if (currentView === 'dashboard') {
+    openDashboardTransaction(() => {
+      if (currentView === 'dashboard') renderView();
+    });
+    return;
+  }
   if (currentView !== 'transactions') navigateTo('transactions');
   document.getElementById('t-add')?.click();
 }

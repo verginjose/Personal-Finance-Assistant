@@ -1661,7 +1661,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .group-balance.is-pos { color: var(--pos); }
 .group-balance.is-neg { color: var(--neg); }
 .group-balance.is-zero { color: var(--text-2); font-weight: 400; }
-.group-balance.is-owe { color: var(--text); }
+.group-balance.is-owe { color: var(--warn); }
 .sp-pending-actions, .sp-archived-actions { margin-top: var(--s3); display: flex; gap: var(--s2); }
 
 .group-compact-header {
@@ -1745,7 +1745,17 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .expense-row-share { font-size: 0.75rem; color: var(--text-2); display: block; margin-top: 1px; }
 .payment-row { min-height: 44px; color: var(--text-2); }
 .payment-row .expense-row-title { color: var(--text-2); font-weight: 400; }
-.payment-row .row-icon { color: var(--text-2); }
+.payment-row .row-icon,
+.payment-tag {
+  color: var(--brand);
+  background: var(--brand-soft);
+  border-radius: var(--r-control);
+}
+.payment-tag {
+  padding: 1px 7px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
 .settlement-group { margin-top: var(--s5); }
 .settlement-group-title { font-size: var(--fs-sm); color: var(--text-2); margin-bottom: 4px; }
 .expense-row-share.is-pos { color: var(--pos); }
@@ -1838,6 +1848,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   line-height: 1.15;
 }
 .split-side-amount.is-pos { color: var(--pos); }
+.split-side-amount.is-owe, .side-balance-amount.is-owe, .balance-person-amount.is-owe { color: var(--warn); }
 .split-side-amount.is-settled { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-md); color: var(--text-2); }
 
 .side-balance-list { display: flex; flex-direction: column; }
@@ -1915,20 +1926,61 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   align-items: center;
   gap: var(--s1);
 }
-.group-spending-controls .btn,
-.group-spending-controls select { min-height: 44px; }
+.group-spending-controls .btn { min-height: 44px; }
 .group-spending-month-controls {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px;
-  flex: 1 1 205px;
+  flex: 1 1 232px;
   max-width: 260px;
 }
 .group-spending-month-controls .btn-ghost { padding-inline: 0; }
-.group-spending-month-controls select {
-  width: 100%;
-  min-width: 0;
-  padding-inline: 6px;
+.group-spending-month-picker { position: relative; min-width: 0; }
+.group-spending-month-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s1);
+  min-height: 44px;
+  padding-inline: var(--s2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  list-style: none;
+  background: var(--hover);
+  cursor: pointer;
   font-size: var(--fs-sm);
+}
+.group-spending-month-trigger span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-spending-month-trigger::-webkit-details-marker { display: none; }
+.group-spending-month-trigger .icon-svg { flex-shrink: 0; color: var(--text-2); }
+.group-spending-month-picker[open] .group-spending-month-trigger { border-color: var(--brand); }
+.group-spending-month-menu {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + var(--s1));
+  z-index: 15;
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: var(--s1);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-control);
+  background: var(--raised);
+  box-shadow: var(--shadow-float);
+}
+.group-spending-month-picker.opens-above .group-spending-month-menu { top: auto; bottom: calc(100% + var(--s1)); }
+.group-spending-month-menu button {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: var(--s1) var(--s2);
+  border-radius: var(--r-control);
+  text-align: start;
+  font-size: var(--fs-sm);
+}
+.group-spending-month-menu button:is(:hover, :focus-visible) { background: var(--hover); }
+.group-spending-month-menu button[aria-current="date"] {
+  color: var(--brand);
+  background: var(--brand-soft);
+  font-weight: 600;
 }
 .group-spending-controls [aria-pressed="true"] {
   border-color: var(--brand);

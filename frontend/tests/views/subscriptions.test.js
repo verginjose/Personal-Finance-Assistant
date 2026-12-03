@@ -76,6 +76,35 @@ describe('renderSubscriptions — countdowns', () => {
     expect(container.querySelector('.subs-card-amount').textContent).not.toContain('per month');
   });
 
+  it('distinguishes daily and monthly estimates for equal charge amounts', async () => {
+    const container = await render([
+      sub({ amount: 60 }),
+      sub({ id: 2, amount: 60, period: 'monthly' }),
+    ]);
+    const amount = id => container.querySelector(`#sub-row-${id} .subs-card-amount`).textContent;
+    container.querySelector('[data-sort="daily"]').click();
+    expect(amount(1)).toContain('₹60.00 per day');
+    expect(amount(2)).toContain('₹2.00 per day');
+    container.querySelector('[data-sort="monthly"]').click();
+    expect(amount(1)).toContain('₹1,800.00 per month');
+    expect(amount(2)).toContain('₹60.00 per month');
+  });
+
+  it('previews and saves a changed subscription frequency', async () => {
+    await render([sub({ amount: 60 })]);
+    document.querySelector('#sub-row-1').click();
+    const form = document.querySelector('#edit-sub-form');
+    const period = form.elements.namedItem('period');
+    period.value = 'MONTHLY';
+    period.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(form.querySelector('#s-cost-preview').textContent).toContain('₹2.00 per day · ₹60.00 per month');
+    form.requestSubmit();
+    await vi.waitFor(() => {
+      const save = global.fetch.mock.calls.find(([, options]) => options.method === 'PUT');
+      expect(JSON.parse(save[1].body)).toEqual({ name: 'Amul milk delivery', amount: 60, period: 'MONTHLY' });
+    });
+  });
+
   it('marks each upcoming daily and weekly occurrence in the current month', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {

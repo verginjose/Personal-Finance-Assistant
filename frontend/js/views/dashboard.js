@@ -4,12 +4,76 @@ import {
   transactionKindLabel, aiPanelHtml, renderAiData, categoryIconHtml,
   formatMoney, formatCategory, formatDayLabel, formatDue, dateTooltip, daysUntilDate, esc,
   segmentedControl, wireSegmented, skeletonRows,
-  displayAmountFor, displayName, humanizeNamesIn,
+  displayAmountFor, displayName, humanizeNamesIn, openModal, modalActions,
 } from '../utils/ui.js';
 import {
   PERIODS, periodRange, periodRangeDateTime, previousRange, periodHeading, periodScopeLabel,
   comparisonLabel, getTotals,
 } from '../utils/totals.js';
+
+import { addPersonalTransaction } from './transactions.js';
+import { addExpenseModal } from './split.js';
+
+export async function openDashboardTransaction(onSaved) {
+  const userId = Auth.getUserId();
+  const { overlay, close } = openModal('Add transaction', `
+    <form>
+      <div class="form-group">
+        <label for="transaction-destination">Add to</label>
+        <select id="transaction-destination" class="form-select">
+          <option value="">Personal transactions</option>
+        </select>
+        <p class="meta" role="status">Loading groups…</p>
+      </div>
+      ${modalActions('Cancel', 'Continue')}
+    </form>`);
+  const form = overlay.querySelector('form');
+  const destination = form.querySelector('select');
+  const submit = form.querySelector('[type="submit"]');
+  const status = form.querySelector('[role="status"]');
+  const groups = new Map();
+
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const group = groups.get(destination.value);
+    if (!group) {
+      close();
+      addPersonalTransaction(userId, onSaved);
+      return;
+    }
+
+    submit.disabled = true;
+    status.textContent = 'Loading group members…';
+    try {
+      const members = await api.get(`/upsert/groups/${group.id}/members`);
+      if (!overlay.isConnected) return;
+      const accepted = members.filter(member => member.status === 'ACCEPTED');
+      if (!accepted.length) throw new Error('This group has no active members.');
+      close();
+      addExpenseModal(group.id, accepted, userId, null, group.currency, group.name, onSaved);
+    } catch (err) {
+      status.textContent = err.message || 'Could not load group members.';
+    } finally {
+      submit.disabled = false;
+    }
+  };
+
+  try {
+    const result = await api.get('/upsert/groups', { userId });
+    if (!overlay.isConnected) return;
+    for (const group of result) {
+      if (group.isArchived || group.currentUserStatus !== 'ACCEPTED') continue;
+      const value = String(group.id);
+      groups.set(value, group);
+      if (destination.tomselect) destination.tomselect.addOption({ value, text: group.name });
+      else destination.add(new Option(group.name, value));
+    }
+    destination.tomselect?.refreshOptions(false);
+    status.textContent = groups.size ? '' : 'No active groups available.';
+  } catch {
+    status.textContent = 'Could not load groups. Personal transactions are still available.';
+  }
+}
 
 let currentPeriod = 'month';
 /** Recent transactions is a glance, not a ledger. */

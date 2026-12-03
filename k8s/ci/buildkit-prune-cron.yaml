@@ -69,7 +69,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: prune
-              image: ghcr.io/verginjose/pfa-buildkit@sha256:2e75f58e7e3c7d252aa1e287bf2651631eb29588fee9f10f3cd3ff29f872f191
+              image: ghcr.io/verginjose/pfa-buildkit@sha256:9ce6ade9881d8d09927221a11e6ddc99839359c0c1e8feae86b7db4823e2926a
               command: ["/bin/sh", "-c"]
               args:
                 - |

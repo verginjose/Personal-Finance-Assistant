@@ -35,3 +35,9 @@ No historical amounts or category IDs are rewritten. Historical records with exc
 Coverage includes catalog parity across frontend/Java/OCR, OCR movement and recovery detection, CSV metadata, scanner handoff without currency conversion, signed category displays, ownership/currency/cap validation, PostgreSQL summary/budget/category/timeline totals, and two simultaneous partial refunds. The migration was tested on a legacy schema, a rerun, and a fresh schema.
 
 The command-service suite has seven pre-existing failures in GoalBudgetControllerTest, SplitControllerTest, GoalBudgetServiceTest, and SplitServiceUpdateTest; all seven were reproduced against the unchanged HEAD in an isolated checkout. The focused accounting tests, PostgreSQL accounting tests, query-service unit suite, frontend suite, and OCR suites pass.
+
+## Splitwise group imports
+
+Apply [012_splitwise_compatibility.sql](../db-init/012_splitwise_compatibility.sql) to the existing primary PostgreSQL database before deploying the updated services. It widens the category constraints, creates the completed-import record, and indexes group expenses by their effective date. The script can be rerun.
+
+A group admin can use **Group options → Import Splitwise CSV** and match each exported participant to an accepted Varavu group member. The importer reads single-payer expenses and payments, keeps the original date and currency, and skips balance summary rows. Splitwise's CSV describes each participant's net change, so the importer reconstructs exact shares assuming one payer per expense. It rejects rows where the amounts or payer cannot be inferred. Exact retries with the same file are safe. Separate overlapping exports are treated as separate imports.

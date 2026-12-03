@@ -33,6 +33,19 @@ class LocalParserTests(unittest.TestCase):
         self.assertEqual(docs[0]['expenseCategory'], 'HOME_MAINTENANCE')
         self.assertTrue(docs[0]['recurring'])
 
+    def test_splitwise_group_csv_is_rejected_by_statement_import(self):
+        csv_text = (
+            '"Date","Description","Category","Cost","Currency","Alice","Bob"\n'
+            '2026-03-01,Dinner,Dining out,30.00,USD,15.00,-15.00\n'
+        )
+        with self.assertRaisesRegex(ValueError, "Splitwise group CSVs require a group import"):
+            parse_file_text(csv_text, is_csv=True, is_batch=True)
+
+    def test_csv_round_trips_an_expanded_expense_category(self):
+        csv_text = "name,amount,type,category\nConcert,50,EXPENSE,MUSIC\n"
+        docs = parse_file_text(csv_text, is_csv=True, is_batch=True)
+        self.assertEqual(docs[0]["expenseCategory"], "MUSIC")
+
     def test_invalid_csv_stops_import(self):
         for row in ['date,name,debit,credit\n2019-01-01,Cafe,10,20\n',
                     'name,amount,type\nCafe,NaN,Expense\n',

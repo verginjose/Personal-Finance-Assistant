@@ -40,41 +40,21 @@ export async function renderDashboard(container) {
       <div class="dash-col dash-col--main">
         <section class="statement" id="d-kpis" aria-live="polite">
           <div class="statement-figure">
-            <div class="statement-label" id="d-hero-label">Net this month</div>
+            <div class="statement-label">Net · Income minus spending</div>
             <div class="dash-hero-top">
               <span class="hero-number" id="d-net">—</span>
               <span class="dash-delta" id="d-delta"></span>
             </div>
           </div>
 
-          <div class="statement-bars">
-            <div class="statement-bar-row">
-              <span class="statement-bar-label">Earned</span>
-              <span class="statement-bar-track" role="img" aria-label="Income compared with spending">
-                <span class="statement-bar-fill is-pos" id="d-earned-bar"></span>
-              </span>
-              <span class="statement-bar-value" id="d-earned">—</span>
-            </div>
-            <div class="statement-bar-row">
-              <span class="statement-bar-label">Spent</span>
-              <span class="statement-bar-track" role="img" aria-label="Spending compared with income">
-                <span class="statement-bar-fill is-spent" id="d-spent-bar"></span>
-              </span>
-              <span class="statement-bar-value" id="d-spent">—</span>
-            </div>
-          </div>
+          <dl class="statement-amounts">
+            <div class="statement-amount"><dt>Income</dt><dd id="d-earned">—</dd></div>
+            <div class="statement-amount"><dt>Spending</dt><dd id="d-spent">—</dd></div>
+          </dl>
 
           <p class="statement-sentence" id="d-sentence"></p>
           <div class="dash-pace" id="d-pace"></div>
 
-          <div class="dash-saved" id="d-saved-wrap" hidden>
-            <div class="dash-saved-label"><span id="d-saved-label"></span><span id="d-saved-pct"></span></div>
-            <div class="progress-wrap">
-              <div class="progress-track" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
-                <div class="progress-fill" style="width:0%"></div>
-              </div>
-            </div>
-          </div>
         </section>
 
         <section aria-labelledby="d-recent-title">
@@ -201,32 +181,18 @@ function renderFigures(totals, previous) {
   const income = Number(totals?.income) || 0;
   const expense = Number(totals?.expense) || 0;
   const net = Number(totals?.net) || 0;
-  const noIncome = income <= 0;
+  lastTotals = { totals, currency, income, expense, net };
 
-  lastTotals = { totals, previous, currency, income, expense, net, noIncome };
-
-  const labelEl = document.getElementById('d-hero-label');
   const netValue = document.getElementById('d-net');
   const earnedEl = document.getElementById('d-earned');
   const spentEl = document.getElementById('d-spent');
-  const earnedBar = document.getElementById('d-earned-bar');
-  const spentBar = document.getElementById('d-spent-bar');
-
-  // The hero shows the figure that means something for the period. Early in a
-  // month, before income lands, a negative net is normal, not an alarm.
-  if (labelEl) labelEl.textContent = noIncome ? 'Spent this period' : 'Net this period';
+  const available = totals?.available;
   if (netValue) {
-    const value = noIncome ? expense : net;
-    netValue.textContent = formatMoney(value, currency);
-    netValue.className = `hero-number ${noIncome ? 'is-neg' : net >= 0 ? 'is-pos' : 'is-neg'}`;
+    netValue.textContent = available ? formatMoney(net, currency) : '—';
+    netValue.className = `hero-number ${available && net !== 0 ? (net > 0 ? 'is-pos' : 'is-neg') : ''}`;
   }
-  if (earnedEl) earnedEl.textContent = formatMoney(income, currency);
-  if (spentEl) spentEl.textContent = formatMoney(expense, currency);
-
-  // One scale for both bars, so the comparison is honest.
-  const scale = Math.max(income, expense, 1);
-  if (earnedBar) earnedBar.style.width = `${Math.min(100, (income / scale) * 100)}%`;
-  if (spentBar) spentBar.style.width = `${Math.min(100, (expense / scale) * 100)}%`;
+  if (earnedEl) earnedEl.textContent = available ? formatMoney(income, currency) : '—';
+  if (spentEl) spentEl.textContent = available ? formatMoney(expense, currency) : '—';
 
   // Like-for-like comparison: the same days of the previous month, short of
   // comparing four days of spending against a whole month.
@@ -256,31 +222,6 @@ function renderFigures(totals, previous) {
     }
   }
 
-  const savedWrap = document.getElementById('d-saved-wrap');
-  if (savedWrap) {
-    // Only show the kept-income bar when there is something kept; the
-    // statement sentence already covers a negative month.
-    savedWrap.hidden = !(income > 0 && net > 0);
-    if (income > 0 && net > 0) {
-      const savedRate = Math.max(0, (net / income) * 100);
-      const label = document.getElementById('d-saved-label');
-      const pct = document.getElementById('d-saved-pct');
-      if (label) {
-        label.textContent = net > 0
-          ? `Kept ${savedRate.toFixed(0)}% of income`
-          : 'Nothing saved this period.';
-      }
-      if (pct) pct.textContent = net > 0 ? formatMoney(net, currency) : '';
-      const fill = savedWrap.querySelector('.progress-fill');
-      const track = savedWrap.querySelector('.progress-track');
-      if (fill) fill.style.background = savedRate >= 20 ? 'var(--pos)' : 'var(--warn)';
-      if (track) {
-        track.setAttribute('aria-valuenow', savedRate.toFixed(0));
-        if (fill) fill.style.width = `${Math.min(savedRate, 100)}%`;
-      }
-    }
-  }
-
   updateSentence();
 }
 
@@ -288,22 +229,31 @@ function renderFigures(totals, previous) {
 function updateSentence() {
   const el = document.getElementById('d-sentence');
   if (!el || !lastTotals) return;
-  const { currency, income, expense, net } = lastTotals;
+  const { totals, currency, income, expense, net } = lastTotals;
+  if (!totals?.available) {
+    el.textContent = 'Totals are unavailable for this period.';
+    return;
+  }
   const top = lastTopCategory
     ? (String(lastTopCategory).toUpperCase() === 'OTHERS'
       ? 'uncategorized spending'
       : formatCategory(lastTopCategory).toLowerCase())
     : '';
 
-  if (expense <= 0) {
+  if (expense === 0) {
     el.textContent = income > 0
       ? `You earned ${formatMoney(income, currency)} and have not spent any of it yet.`
       : 'Nothing recorded for this period yet. Add a transaction to start the ledger.';
     return;
   }
 
+  if (expense < 0) {
+    el.textContent = 'Refunds and reimbursements were higher than spending this period.';
+    return;
+  }
+
   if (income <= 0) {
-    el.textContent = `You have spent ${formatMoney(expense, currency)} this period. No income is recorded yet.`;
+    el.textContent = 'No income was recorded this period.';
     return;
   }
 
@@ -315,8 +265,7 @@ function updateSentence() {
   }
 
   const saved = (net / income) * 100;
-  el.innerHTML = `You kept <strong class="is-pos">${esc(formatMoney(net, currency))}</strong> of the `
-    + `${esc(formatMoney(income, currency))} you earned this period — ${saved.toFixed(0)}% of your income.`
+  el.innerHTML = `You kept <strong class="is-pos">${saved.toFixed(0)}% of your income</strong> this period.`
     + (top ? ` The largest expense was ${esc(top.toLowerCase())}.` : '');
 }
 

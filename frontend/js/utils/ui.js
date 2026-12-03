@@ -1007,7 +1007,9 @@ export const EXPENSE_CATS = [
   'CLOTHING', 'ELECTRONICS', 'HOME_APPLIANCES', 'PERSONAL_CARE', 'GIFTS_GIVEN',
   'MOVIES_AND_EVENTS', 'GAMING', 'SPORTS_AND_HOBBIES', 'BOOKS_AND_MAGAZINES', 'TRAVEL_VACATION', 'HOTEL_AND_STAYS',
   'BANK_CHARGES', 'CARD_FEES', 'LOAN_INTEREST', 'SOFTWARE_SUBSCRIPTIONS', 'CLOUD_STORAGE', 'PROFESSIONAL_MEMBERSHIPS', 'LIFE_INSURANCE', 'VEHICLE_INSURANCE', 'CREDIT_CARD_PAYMENT', 'LOAN_REPAYMENT', 'MUTUAL_FUNDS_SIP', 'STOCKS_AND_TRADING', 'CRYPTO', 'EMERGENCY_FUND', 'FIXED_DEPOSIT',
-  'CHARITY_AND_DONATIONS', 'TAXES', 'FINES_AND_PENALTIES', 'PETS', 'CHILDCARE', 'ELDER_CARE', 'GOAL', 'SETTLEMENT', 'OTHERS', 'OWN_ACCOUNT_TRANSFER', 'BORROWING', 'LENDING', 'LOAN_PRINCIPAL', 'INVESTMENT_WITHDRAWAL'
+  'CHARITY_AND_DONATIONS', 'TAXES', 'FINES_AND_PENALTIES', 'PETS', 'CHILDCARE', 'ELDER_CARE', 'GOAL', 'SETTLEMENT', 'OTHERS', 'OWN_ACCOUNT_TRANSFER', 'BORROWING', 'LENDING', 'LOAN_PRINCIPAL', 'INVESTMENT_WITHDRAWAL',
+  'BICYCLE', 'BUS_AND_TRAIN', 'CAR', 'CLEANING', 'EDUCATION', 'HOME_SERVICES', 'INSURANCE', 'LIQUOR', 'MEDICAL_EXPENSES', 'MOVIES', 'MUSIC',
+  'OTHER_ENTERTAINMENT', 'OTHER_FOOD_AND_DRINK', 'OTHER_HOME', 'OTHER_LIFE', 'OTHER_TRANSPORTATION', 'OTHER_UTILITIES', 'PLANE', 'SPORTS', 'TRASH', 'TV_PHONE_INTERNET'
 ];
 
 export const INCOME_CATS = [
@@ -1054,10 +1056,58 @@ export function transactionKindLabel(t) {
   return MOVEMENT_CATS.includes(cat) ? 'Money movement' : '';
 }
 
+// Splitwise catalog aliases let users find equivalent Varavu categories by their original names.
+const SPLITWISE_CATEGORY_SEARCH = {
+  CLEANING: "Utilities",
+  ELECTRICITY: "Utilities",
+  GAS: "Utilities Heat/gas",
+  OTHER_UTILITIES: "Utilities",
+  TRASH: "Utilities",
+  TV_PHONE_INTERNET: "Utilities TV/Phone/Internet",
+  WATER: "Utilities",
+  OTHERS: "Uncategorized General",
+  GAMING: "Entertainment Games",
+  MOVIES: "Entertainment",
+  MUSIC: "Entertainment",
+  OTHER_ENTERTAINMENT: "Entertainment",
+  SPORTS: "Entertainment",
+  RESTAURANTS: "Food and drink Dining out",
+  GROCERIES: "Food and drink",
+  LIQUOR: "Food and drink",
+  OTHER_FOOD_AND_DRINK: "Food and drink",
+  ELECTRONICS: "Home",
+  FURNITURE: "Home",
+  HOUSEHOLD_SUPPLIES: "Home",
+  HOME_MAINTENANCE: "Home",
+  HOME_LOAN_EMI: "Home Mortgage",
+  OTHER_HOME: "Home",
+  PETS: "Home",
+  RENT: "Home",
+  HOME_SERVICES: "Home",
+  BICYCLE: "Transportation",
+  BUS_AND_TRAIN: "Transportation Bus/train",
+  CAR: "Transportation",
+  FUEL: "Transportation Gas/fuel",
+  HOTEL_AND_STAYS: "Transportation",
+  OTHER_TRANSPORTATION: "Transportation",
+  PARKING_AND_TOLLS: "Transportation",
+  PLANE: "Transportation",
+  CAB_AND_AUTO: "Transportation Taxi",
+  CHILDCARE: "Life",
+  CLOTHING: "Life",
+  EDUCATION: "Life",
+  GIFTS_GIVEN: "Life",
+  INSURANCE: "Life",
+  MEDICAL_EXPENSES: "Life",
+  OTHER_LIFE: "Life",
+  TAXES: "Life",
+};
+
 export function categoryOptions(cats, selected) {
-  return cats.map(c =>
-    `<option value="${escAttr(c)}" title="${escAttr(CATEGORY_HELP[c] || '')}" ${selected === c ? 'selected' : ''}>${esc(formatCategory(c))}</option>`
-  ).join('');
+  return cats.map(c => {
+    const alias = SPLITWISE_CATEGORY_SEARCH[c] || '';
+    return `<option value="${escAttr(c)}" data-alias="${escAttr(alias)}" title="${escAttr(CATEGORY_HELP[c] || '')}" ${selected === c ? 'selected' : ''}>${esc(formatCategory(c))}</option>`;
+  }).join('');
 }
 
 export function categoryIconHtml(cat, size = 'sm') {
@@ -1076,6 +1126,7 @@ export function setupCategorySearch(select) {
       plugins: { dropdown_input: {} },
       placeholder: 'Search categories…',
       maxOptions: null,
+      searchField: ['text', 'alias'],
       onInitialize() {
         this.dropdown.querySelector('input')?.setAttribute('aria-label', 'Search categories');
       },
@@ -1100,7 +1151,7 @@ export function setupCategorySearch(select) {
     const query = search.value.trim().toLowerCase();
     const selected = select.value;
     select.replaceChildren(...options.filter(option =>
-      option.value === selected || option.text.toLowerCase().includes(query)));
+      option.value === selected || `${option.text} ${SPLITWISE_CATEGORY_SEARCH[option.value] || ''}`.toLowerCase().includes(query)));
     select.value = selected;
   };
 }

@@ -176,7 +176,7 @@ export async function renderTransactions(container) {
       <div class="search-box page-search">${icon('search', 'sm')}<input class="form-input" id="t-search" placeholder="Search by name or note…" aria-label="Search transactions" autocomplete="off"></div>
       <button class="btn btn-ghost btn-sm" id="t-filter-btn">${icon('filter', 'sm')} Filters</button>
       <button class="btn btn-ghost btn-sm" id="t-export">${icon('download', 'sm')} Export CSV</button>
-      <button class="btn btn-ghost btn-sm" id="t-batch-import">${icon('upload', 'sm')} Batch import</button>
+      <button class="btn btn-ghost btn-sm" id="t-batch-import">${icon('upload', 'sm')} Import statement</button>
       <input type="file" id="t-batch-file" accept=".pdf,.csv" hidden>
     </div>
     <div class="filter-chips" id="t-filter-chips" hidden></div>
@@ -341,7 +341,7 @@ export async function renderTransactions(container) {
       btn.innerHTML = `${icon('loader', 'sm')} Processing…`;
     } catch {
       toast('Could not upload that file. Check it is a PDF or CSV under 10 MB.', 'error');
-      btn.innerHTML = `${icon('upload', 'sm')} Batch import`;
+      btn.innerHTML = `${icon('upload', 'sm')} Import statement`;
       btn.disabled = false;
     }
     e.target.value = '';
@@ -352,7 +352,7 @@ export async function renderTransactions(container) {
     if (detail.type === 'batch-ocr-completed' && detail.userId === userId) {
       const btn = document.getElementById('t-batch-import');
       if (btn) {
-        btn.innerHTML = `${icon('upload', 'sm')} Batch import`;
+        btn.innerHTML = `${icon('upload', 'sm')} Import statement`;
         btn.disabled = false;
       }
       if (detail.status === 'SUCCESS' && Array.isArray(detail.data) && detail.data.length > 0) {

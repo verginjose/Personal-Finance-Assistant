@@ -93,6 +93,24 @@ describe('renderAnalytics', () => {
       expect(kpis).toContain('All time');
     });
   });
+  it('starts with spending and income bars and uses a distinct dashed net line on request', async () => {
+    mockAnalyticsApis();
+    await renderAnalytics(container);
+    await vi.waitFor(() => expect(Chart).toHaveBeenCalled());
+
+    const datasets = () => Chart.mock.calls.at(-1)[1].data.datasets;
+    expect(container.querySelector('#a-timeline').value).toBe('YEARLY');
+    expect(datasets().map(d => d.label)).toEqual(['Income', 'Spending']);
+    const toggle = container.querySelector('[data-series="net"]');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    toggle.click();
+
+    const [, spending, net] = datasets();
+    expect(net.data).toEqual([38000]);
+    expect(net.borderDash).toEqual([7, 5]);
+    expect(net.borderColor).not.toBe(spending.backgroundColor);
+  });
+
   it('shows recoveries as negative category totals', async () => {
     mockAnalyticsApis();
     const fallback = global.fetch.getMockImplementation();

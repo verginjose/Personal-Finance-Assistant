@@ -6,6 +6,7 @@ import {
   pictureLightbox,
 } from '../utils/ui.js';
 import { icon } from '../utils/icons.js';
+import { openSplitwiseImport } from './splitwise-import.js';
 
 let currentGroupId = null;
 let groupListRequest = 0;
@@ -175,7 +176,6 @@ async function enrichGroupCards(groups, el, cards, userId, requestId) {
           const slot = card.querySelector('[data-members]');
           if (slot) slot.innerHTML = groupMembersHtml(list);
         }
-        wireGroupCardActions(el, userId);
       } catch { /* optional enrichment must not hide usable group cards */ }
     }
   }
@@ -202,10 +202,9 @@ function groupMembersHtml(members) {
   const extra = Math.max(0, members.length - shown.length);
   return shown.length ? `
     <div class="group-members">
-      ${shown.map(m => `<button type="button" class="group-member-avatar"
-          data-picture-src="${escAttr(m.profilePicture || '')}"
-          data-name="${escAttr(m.name || m.userName || '')}"
-          aria-label="View ${escAttr(displayName(m.name || m.userName, 'member'))}'s picture">${avatar(displayName(m.name || m.userName, 'Member'), 26, m.profilePicture)}</button>`).join('')}
+      <span class="group-avatar-stack" aria-hidden="true">
+        ${shown.map(m => avatar(displayName(m.name || m.userName, 'Member'), 26, m.profilePicture)).join('')}
+      </span>
       ${extra ? `<span class="group-members-count">+${extra}</span>` : `<span class="group-members-count">${members.length} member${members.length === 1 ? '' : 's'}</span>`}
     </div>` : '';
 
@@ -243,13 +242,6 @@ function groupCard(g, members) {
 }
 
 function wireGroupCardActions(el, userId) {
-  el.querySelectorAll('.group-member-avatar').forEach(btn => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      pictureLightbox(btn.dataset.pictureSrc || '', displayName(btn.dataset.name, 'Member'));
-    };
-  });
-
   el.querySelectorAll('.sp-outside-accept').forEach(btn => {
     btn.onclick = async (e) => {
       e.stopPropagation();
@@ -291,6 +283,7 @@ function wireGroupCardActions(el, userId) {
       open();
     };
     card.onkeydown = (e) => {
+      if (e.target !== card) return;
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
     };
   });
@@ -359,6 +352,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     }
 
     const eligibleMembers = members.filter(m => m.status === 'ACCEPTED');
+    const pendingMembers = members.filter(m => m.status === 'PENDING').length;
     const nameOf = (id) => {
       const m = members.find(x => x.userId === id);
       return m ? m.displayName : displayNameFromId(id);
@@ -486,6 +480,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           <div class="overflow-wrap">
             <button class="btn-group-menu" id="sp-group-menu-btn" aria-label="Group options" aria-haspopup="menu" aria-expanded="false">${icon('settings', 'sm')}</button>
             <div id="sp-group-menu" class="overflow-menu" role="menu" hidden>
+              ${iAmAdmin && !group.isArchived ? `<button type="button" role="menuitem" id="sp-import-splitwise">${icon('upload', 'sm')} Import Splitwise CSV</button>` : ''}
               ${iAmAdmin ? `<button type="button" role="menuitem" id="sp-edit-group">${icon('edit', 'sm')} Edit group</button>` : ''}
               <button type="button" role="menuitem" id="sp-archive-group">${group.isArchived ? icon('arrow-up', 'sm') + ' Unarchive' : icon('arrow-down', 'sm') + ' Archive'}</button>
               <button type="button" role="menuitem" id="sp-leave-group">${icon('log-out', 'sm')} Leave group</button>
@@ -496,13 +491,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         <h1 class="split-title">${esc(group.name)}</h1>
         ${group.description ? `<p class="group-description">${esc(group.description)}</p>` : ''}
         <div class="split-meta-line">
-          <button type="button" class="group-compact-members" id="sp-view-members">${icon('users', 'sm')} ${members.length} member${members.length === 1 ? '' : 's'}</button>
+          <button type="button" class="group-compact-members" id="sp-view-members">${icon('users', 'sm')} ${eligibleMembers.length} member${eligibleMembers.length === 1 ? '' : 's'}${pendingMembers ? ` · ${pendingMembers} pending` : ''}</button>
           ${spentTotal != null ? `<span>${formatMoney(spentTotal, currency)} spent in total</span>` : ''}
         </div>
         <div class="group-balance-preview">${sideHero}</div>
         <div class="split-header-actions">
           <button type="button" class="btn btn-primary" id="sp-add-expense" ${eligibleMembers.length ? '' : 'disabled'}>${icon('plus', 'sm')} Add expense</button>
-          ${iAmAdmin ? `<button type="button" class="btn btn-secondary" id="sp-add-member">${icon('user-plus', 'sm')} Add member</button>` : ''}
+          ${iAmAdmin ? `<button type="button" class="btn btn-secondary" id="sp-add-member">${icon('user-plus', 'sm')} Add members</button>` : ''}
         </div>
       </header>
 
@@ -578,6 +573,10 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     };
     document.getElementById('sp-view-members').onclick = () => viewMembersModal(members, groupId, userId, group);
     document.getElementById('sp-add-member')?.addEventListener('click', () => addMemberModal(groupId, userId, members));
+    const openGroupImport = () => openSplitwiseImport(groupId, eligibleMembers, () => {
+      if (isCurrent()) loadGroupDetail(groupId, userId);
+    });
+    el.querySelector('#sp-import-splitwise')?.addEventListener('click', openGroupImport);
 
     // Any avatar in the detail view (side panel, who-owes-who, expense meta)
     // opens the same picture viewer as the members list.
@@ -663,7 +662,10 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       if (!rows.length) {
         list.innerHTML = emptyState('receipt',
           feedSearch ? 'No matching expenses' : 'No expenses yet',
-          feedSearch ? 'Try a different search term.' : 'Add the first shared cost for this group.');
+          feedSearch ? 'Try a different search term.' : 'Add the first shared cost for this group.',
+          !feedSearch && feedFilter === 'all' && expensesTotal === 1 && !lastExpenses.length && iAmAdmin && !group.isArchived
+            ? '<button type="button" class="btn btn-secondary" id="sp-empty-import">Import Splitwise CSV</button>' : '');
+        list.querySelector('#sp-empty-import')?.addEventListener('click', openGroupImport);
         renderExpensesPagination();
         return;
       }
@@ -1117,7 +1119,7 @@ function viewMembersModal(members, groupId, userId, group) {
         </div>`;
       }).join('')}
     </div>
-    ${iAmAdmin ? `<button class="btn btn-secondary" style="width:100%" id="vm-add-member">${icon('user-plus', 'sm')} Add member</button>` : ''}
+    ${iAmAdmin ? `<button class="btn btn-secondary" style="width:100%" id="vm-add-member">${icon('user-plus', 'sm')} Add members</button>` : ''}
   `);
 
   setTimeout(() => {
@@ -1209,38 +1211,69 @@ function createGroupModal(userId) {
       ${modalActions('Cancel', 'Create group')}
     </form>`, {
     onSubmit: async () => {
-      await api.post('/upsert/groups', {
+      const group = await api.post('/upsert/groups', {
         name: document.getElementById('cg-name').value.trim(),
         description: document.getElementById('cg-desc').value.trim() || undefined,
         createdBy: userId,
         currency: document.getElementById('cg-currency').value.trim().toUpperCase(),
       });
       toast('Group created', 'success');
-      loadGroups(userId);
+      if (group?.id) loadGroupDetail(group.id, userId);
+      else loadGroups(userId);
     }
   });
 }
 
 function addMemberModal(groupId, userId, members) {
   const existing = new Map(members.map(member => [String(member.userId), member]));
-  let selected = null;
-  const { overlay } = openModal('Add member', `
+  const selected = new Map();
+  const { overlay } = openModal('Add members', `
     <form id="am-form">
-      <p class="modal-lead">Find someone with a Varavu account and send them an invitation.</p>
+      <p class="modal-lead">Search for Varavu accounts and select everyone you want to invite.</p>
       <div class="form-group">
         <label for="am-search">Username or email</label>
         <input class="form-input" id="am-search" placeholder="Search username or email" autocomplete="off" aria-describedby="am-status">
         <p id="am-status" class="meta" role="status">Enter at least 2 characters.</p>
         <div id="am-results" class="user-search-results" hidden></div>
       </div>
-      ${modalActions('Cancel', 'Send invitation')}
+      <ul class="invite-selection" id="am-selection" aria-label="People to invite" hidden></ul>
+      ${modalActions('Cancel', 'Send invitations')}
     </form>`, {
     onSubmit: async () => {
-      if (!selected) return;
-      await api.post(`/upsert/groups/${groupId}/members`, { userId: selected.userId, name: selected.username });
-      toast('Invitation sent', 'success');
-      if (currentGroupId === groupId && document.getElementById('sp-content')) {
-        loadGroupDetail(groupId, userId, { preserveView: true });
+      if (!selected.size) return;
+      ++searchRequest;
+      input.disabled = true;
+      results.hidden = true;
+      selection.hidden = true;
+      status.textContent = 'Sending invitations…';
+      const path = `/upsert/groups/${groupId}/members`;
+      let sent = 0;
+      let failure;
+
+      try {
+        for (const [id, user] of selected) {
+          try {
+            const member = await api.post(path, { userId: user.userId, name: user.username });
+            existing.set(id, { ...member, status: 'PENDING' });
+            selected.delete(id);
+            sent++;
+          } catch (err) {
+            failure ||= err.message;
+          }
+        }
+      } finally {
+        input.disabled = false;
+        renderSelection();
+        if (sent) {
+          toast(sent === 1 ? 'Invitation sent' : `${sent} invitations sent`, 'success');
+          if (currentGroupId === groupId && document.getElementById('sp-content')) {
+            loadGroupDetail(groupId, userId, { preserveView: true });
+          }
+        }
+      }
+      if (selected.size) {
+        status.textContent = `${selected.size} invitation${selected.size === 1 ? '' : 's'} still to send.`;
+        throw new Error(failure || 'Could not send every invitation.');
       }
     },
   });
@@ -1249,9 +1282,27 @@ function addMemberModal(groupId, userId, members) {
   const results = overlay.querySelector('#am-results');
   const status = overlay.querySelector('#am-status');
   const submit = overlay.querySelector('[type="submit"]');
+  const selection = overlay.querySelector('#am-selection');
   let debounceTimer;
   let searchRequest = 0;
   submit.disabled = true;
+
+  function renderSelection() {
+    selection.hidden = !selected.size;
+    selection.replaceChildren();
+    for (const [id, user] of selected) {
+      const row = document.createElement('li');
+      const name = displayName(user.username);
+      row.innerHTML = `<span>${esc(name)}</span><button class="btn btn-ghost btn-icon" type="button" aria-label="Remove ${escAttr(name)} from invitations">${icon('close', 'xs')}</button>`;
+      row.querySelector('button').onclick = () => {
+        selected.delete(id);
+        renderSelection();
+        input.focus();
+      };
+      selection.append(row);
+    }
+    submit.disabled = !selected.size;
+  }
 
   async function search(query, page, requestId) {
     const isCurrent = () => overlay.isConnected && requestId === searchRequest;
@@ -1267,18 +1318,19 @@ function addMemberModal(groupId, userId, members) {
         const item = document.createElement('button');
         item.type = 'button';
         item.className = 'user-search-item';
-        item.disabled = Boolean(member);
+        const chosen = selected.has(String(user.userId));
+        item.disabled = Boolean(member) || chosen;
         const name = displayName(user.username);
-        const detail = member ? (member.status === 'PENDING' ? 'Invitation pending' : 'Already in this group') : user.email;
+        const detail = member ? (member.status === 'PENDING' ? 'Invitation pending' : 'Already in this group') : chosen ? 'Selected' : user.email;
         item.innerHTML = `<strong>${esc(name)}</strong><span>${esc(detail)}</span>`;
         item.onclick = () => {
           ++searchRequest;
-          selected = user;
-          input.value = name;
-          status.textContent = `Selected ${name}`;
+          selected.set(String(user.userId), user);
+          input.value = '';
+          status.textContent = `Selected ${name}. You can search for another person.`;
           results.hidden = true;
-          submit.disabled = false;
-          submit.focus();
+          renderSelection();
+          input.focus();
         };
         results.append(item);
       }
@@ -1303,8 +1355,6 @@ function addMemberModal(groupId, userId, members) {
     clearTimeout(debounceTimer);
     const requestId = ++searchRequest;
     const query = input.value.trim();
-    selected = null;
-    submit.disabled = true;
     results.replaceChildren();
     results.hidden = true;
     status.textContent = query.length < 2 ? 'Enter at least 2 characters.' : 'Searching…';
@@ -1349,7 +1399,9 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
     ? esc(String(initialData.expenseDate || initialData.createdAt).split('T')[0]) : '';
   const defaultReceipt = initialData && initialData.receiptUrl ? escAttr(initialData.receiptUrl) : '';
   const hasReceipt = !!defaultReceipt;
-  const defaultPaidBy = initialData && initialData.paidBy ? initialData.paidBy : userId;
+  const payerOptions = [...members].sort((a, b) =>
+    Number(String(b.userId) === String(userId)) - Number(String(a.userId) === String(userId)));
+  const defaultPaidBy = initialData?.paidBy || payerOptions[0].userId;
   const defaultSplitType = initialData && initialData.splitType ? initialData.splitType : 'EQUAL';
   const defaultCategory = initialData && initialData.expenseCategory ? initialData.expenseCategory : 'OTHERS';
 
@@ -1361,20 +1413,24 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
         <div class="form-group"><label for="ae-amt">Amount</label><input class="form-input" id="ae-amt" type="text" inputmode="decimal" required value="${defaultAmt}" placeholder="0.00"></div>
       </div>
       <div class="form-row expense-form-pair">
-        <div class="form-group"><label for="ae-paid">Paid by</label>
+        <div class="form-group"><label for="ae-paid">Who paid?</label>
           <select class="form-select" id="ae-paid" required>
-            ${members.map(m => `<option value="${m.userId}" ${defaultPaidBy === m.userId ? 'selected' : ''}>${esc(m.displayName || displayName(m.name))}</option>`).join('')}
+            ${payerOptions.map(member => {
+              const name = member.displayName || displayName(member.name);
+              const label = String(member.userId) === String(userId) ? `Me (${name})` : name;
+              return `<option value="${escAttr(member.userId)}" ${String(defaultPaidBy) === String(member.userId) ? 'selected' : ''}>${esc(label)}</option>`;
+            }).join('')}
           </select>
         </div>
-        <div class="form-group"><label for="ae-split-type">Split</label>
+        <div class="form-group"><label for="ae-split-type">How to split?</label>
           <select class="form-select" id="ae-split-type">
-            <option value="EQUAL" ${defaultSplitType === 'EQUAL' ? 'selected' : ''}>Equally</option>
+            <option value="EQUAL" ${defaultSplitType === 'EQUAL' ? 'selected' : ''}>Split equally</option>
             <option value="PERCENTAGE" ${defaultSplitType === 'PERCENTAGE' ? 'selected' : ''}>By percentage</option>
             <option value="EXACT" ${defaultSplitType === 'EXACT' ? 'selected' : ''}>By exact amount</option>
           </select>
         </div>
       </div>
-      <p id="ae-equal-hint" class="meta expense-split-hint">Split equally among ${members.length} accepted member${members.length === 1 ? '' : 's'}.</p>
+      <p id="ae-payer-summary" class="meta expense-split-hint" aria-live="polite"></p>
       <div id="ae-split-details" hidden></div>
       <div class="form-group"><label for="ae-cat">Category</label>
         <select class="form-select" id="ae-cat" data-searchable-category>${categoryOptions(SPENDING_CATS, defaultCategory)}</select>
@@ -1472,7 +1528,19 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
     }
   });
 
+  const payerSelect = document.getElementById('ae-paid');
+  const payerSummary = document.getElementById('ae-payer-summary');
   const splitTypeSelect = document.getElementById('ae-split-type');
+  const updatePayerSummary = () => {
+    const member = payerOptions.find(payer => String(payer.userId) === payerSelect.value);
+    const payer = payerSelect.value === String(userId) ? 'You paid' : `${member?.displayName || displayName(member?.name)} paid`;
+    const split = splitTypeSelect.value === 'EQUAL'
+      ? `Split equally among ${members.length} member${members.length === 1 ? '' : 's'}`
+      : splitTypeSelect.selectedOptions[0].textContent;
+    payerSummary.textContent = `${payer} · ${split}`;
+  };
+  payerSelect.addEventListener('change', updatePayerSummary);
+  updatePayerSummary();
   const splitDetailsEl = document.getElementById('ae-split-details');
   const amountInput = document.getElementById('ae-amt');
   const currencyInput = document.getElementById('ae-currency');
@@ -1621,7 +1689,7 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
   }
 
   splitTypeSelect.onchange = () => {
-    document.getElementById('ae-equal-hint').hidden = splitTypeSelect.value !== 'EQUAL';
+    updatePayerSummary();
     renderSplitDetails();
   };
 }

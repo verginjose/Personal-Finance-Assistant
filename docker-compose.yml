@@ -1,6 +1,6 @@
 services:
   postgres-primary:
-    image: postgres:15.20-trixie@sha256:91b9edc40277faf94bc1e3d7ae621b185fa70f3099b94309c4731a8296114870
+    image: postgres:15.20-alpine3.24@sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875
     container_name: postgres-primary
     deploy:
       resources:
@@ -24,7 +24,7 @@ services:
       - finance-network
 
   postgres-replica:
-    image: postgres:15.20-trixie@sha256:91b9edc40277faf94bc1e3d7ae621b185fa70f3099b94309c4731a8296114870
+    image: postgres:15.20-alpine3.24@sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875
     container_name: postgres-replica
     command: |
       bash -c "

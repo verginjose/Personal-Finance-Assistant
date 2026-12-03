@@ -166,6 +166,11 @@ class FinanceDeploymentTests(unittest.TestCase):
             w.stop(self.state)
         self.assertEqual(self.items('StatefulSet', 'pfa')[0]['spec']['replicas'], 1)
 
+    def test_discovery_requires_the_exact_sealed_secret_resource(self):
+        with patch.object(w, 'kubectl', return_value='sealedsecrets.bitnami.com.example\n'):
+            self.assertNotIn('SealedSecret', w.available_kinds())
+        self.assertIn('SealedSecret', w.available_kinds())
+
     def test_portable_job_and_sealed_secret(self):
         secret = obj('Secret', 'database')
         secret['metadata']['ownerReferences'] = [{'kind': 'SealedSecret', 'uid': 'old'}]

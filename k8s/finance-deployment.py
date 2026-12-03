@@ -99,8 +99,8 @@ RESOURCE_KINDS = (
 
 def available_kinds():
     resources = kubectl('api-resources', '--namespaced=true', '-o', 'name').splitlines()
-    return [kind for kind in RESOURCE_KINDS if kind != 'SealedSecret' or
-            'sealedsecrets.bitnami.com' in resources]
+    has_sealed_secrets = any(name == 'sealedsecrets.bitnami.com' for name in resources)
+    return [kind for kind in RESOURCE_KINDS if kind != 'SealedSecret' or has_sealed_secrets]
 
 
 def merge(target, value):

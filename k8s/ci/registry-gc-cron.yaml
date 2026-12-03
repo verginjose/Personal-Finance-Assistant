@@ -78,9 +78,10 @@ spec:
           restartPolicy: Never
           containers:
             - name: gc
-              # Pinned to the cluster's minor version; `registry` is not needed
-              # here because garbage-collect runs inside the registry pod.
-              image: alpine/k8s:1.36.7@sha256:43858221294d9744b8782bd5f7b11da782e9f635d3a7e07738800f8482a5a757
+              # Minimal helper with kubectl v1.37.3 (within the supported
+              # one-minor skew from the v1.36 cluster). The registry binary is
+              # not needed here because garbage-collect runs inside its pod.
+              image: ghcr.io/verginjose/pfa-registry-gc-tools@sha256:11ac0e8dbab133dd22ceffbbe87fb4b4ca9e3fd449f488c547cce35796f592ae
               command: ["/bin/sh", "-c"]
               args:
                 - |

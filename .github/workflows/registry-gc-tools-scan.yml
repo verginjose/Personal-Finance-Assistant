@@ -1,0 +1,70 @@
+name: registry-gc-tools-image
+
+on:
+  pull_request:
+    paths:
+      - "k8s/ci/registry-gc-tools/**"
+      - "k8s/ci/registry-gc-cron.yaml"
+      - ".github/workflows/registry-gc-tools-scan.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  build-smoke-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Build helper image
+        run: |
+          set -euo pipefail
+          docker pull chainguard/kubectl@sha256:c72018fb3a29ea34b1d6190ee2e0d7276bef976c1feb628adb5b1c81256169a8
+          docker image inspect chainguard/kubectl@sha256:c72018fb3a29ea34b1d6190ee2e0d7276bef976c1feb628adb5b1c81256169a8 --format 'resolved kubectl source: {{index .RepoDigests 0}}'
+          docker build --platform linux/amd64 --tag pfa/registry-gc-tools:candidate k8s/ci/registry-gc-tools
+
+      - name: Smoke-check tools used by the CronJob
+        run: |
+          set -euo pipefail
+          bash -n k8s/ci/registry-gc.sh
+          docker run --rm --entrypoint /bin/sh pfa/registry-gc-tools:candidate -eu -c '
+            version="$(kubectl version --client=true --output=json | jq -r .clientVersion.gitVersion)"
+            echo "kubectl ${version}"
+            minor="$(printf "%s" "$version" | cut -d. -f1-2)"
+            case "$minor" in v1.36|v1.37) ;; *) echo "kubectl ${version} is outside the supported cluster skew" >&2; exit 1 ;; esac
+            jq --version
+            curl --version
+            bash --version
+            for tool in date seq grep awk sed sort head tail mktemp; do command -v "$tool" >/dev/null; done
+            jq -n -e true
+          '
+
+      - name: Scan image with Trivy
+        id: trivy
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        with:
+          version: v0.76.2
+          image-ref: pfa/registry-gc-tools:candidate
+          scanners: vuln
+          format: sarif
+          output: registry-gc-tools.sarif
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          timeout: 15m
+
+      - name: Upload Trivy results
+        if: always() && steps.trivy.outcome != 'skipped'
+        uses: github/codeql-action/upload-sarif@bf58c2ac1f8060aa73f1225f461c80391348076a
+        with:
+          sarif_file: registry-gc-tools.sarif
+          category: registry-gc-tools-candidate
+
+      - name: Fail if fixable vulnerabilities remain
+        if: steps.trivy.outcome == 'failure'
+        run: exit 1

@@ -2,9 +2,9 @@
 # Start the local Personal Finance Assistant stack and print how to reach it.
 #
 # Starts k3s if it is not running, waits for the workloads in namespace pfa,
-# reports Argo CD's sync state, then prints every URL and credential (read from
-# .env and from the cluster). Removes hospital while retaining storage and
-# restores finance from the workspace snapshot when available.
+# reports Argo CD's sync state, then prints access URLs. Restores Finance from
+# its persisted stop snapshot
+# when available.
 #
 #   ./k8s/start.sh                      # start + status; forwards UIs; passwords hidden
 #   ./k8s/start.sh --secrets            # print only the credentials, then exit
@@ -13,7 +13,7 @@
 #   ./k8s/start.sh --stop-port-forwards # stop the forwards this script started, then exit
 #   ./k8s/start.sh --build-ocr-base     # rebuild+push finance/ocr-base (30+ min), then exit
 #
-# To stop everything later: ./k8s/stop.sh
+# To stop Finance: ./stop.sh; add --all to stop k3s as well.
 # To delete things:         ./k8s/cleanup.sh --help
 set -euo pipefail
 
@@ -29,23 +29,6 @@ if [[ "${EUID}" -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; the
   exec sudo -u "${SUDO_USER}" -H bash "${BASH_SOURCE[0]}" "$@"
 fi
 
-# Pick a kubeconfig that actually exists and is readable. `k3s` writes one to
-# /etc/rancher/k3s/k3s.yaml (root-only) and this repo's docs use ~/.kube/k3s.yaml.
-pick_kubeconfig() {
-  local candidate
-  for candidate in "${KUBECONFIG:-}" "${HOME}/.kube/k3s.yaml" \
-                   "${HOME}/.kube/config" "/etc/rancher/k3s/k3s.yaml"; do
-    [[ -n "${candidate}" && -r "${candidate}" ]] && { printf '%s' "${candidate}"; return 0; }
-  done
-  return 1
-}
-if kubeconfig="$(pick_kubeconfig)"; then
-  export KUBECONFIG="${kubeconfig}"
-else
-  echo "error: no readable kubeconfig - looked at \$KUBECONFIG, ~/.kube/k3s.yaml," >&2
-  echo "       ~/.kube/config and /etc/rancher/k3s/k3s.yaml. Is k3s installed?" >&2
-  exit 1
-fi
 NS=pfa
 SYS_NS=pfa-system
 # The registry is mTLS-only. This script runs on the host as the invoking user,
@@ -79,6 +62,25 @@ for arg in "$@"; do
     *) echo "Unknown argument: ${arg}" >&2; exit 2 ;;
   esac
 done
+
+# Pick a kubeconfig that actually exists and is readable. `k3s` writes one to
+# /etc/rancher/k3s/k3s.yaml (root-only) and this repo's docs use ~/.kube/k3s.yaml.
+pick_kubeconfig() {
+  local candidate
+  for candidate in "${KUBECONFIG:-}" "${HOME}/.kube/k3s.yaml" \
+                   "${HOME}/.kube/config" "/etc/rancher/k3s/k3s.yaml"; do
+    [[ -n "${candidate}" && -r "${candidate}" ]] && { printf '%s' "${candidate}"; return 0; }
+  done
+  return 1
+}
+if ! ${STOP_PF}; then
+  if ! kubeconfig="$(pick_kubeconfig)"; then
+    echo "error: no readable kubeconfig in KUBECONFIG, ~/.kube/k3s.yaml," >&2
+    echo "       ~/.kube/config or /etc/rancher/k3s/k3s.yaml." >&2
+    exit 1
+  fi
+  export KUBECONFIG="${kubeconfig}"
+fi
 
 step() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 ok()   { printf '\033[1;32m    ok\033[0m %s\n' "$*"; }
@@ -129,15 +131,19 @@ pf_pidfile() { printf '%s/pfa-port-forward-%s.pid' "${PF_DIR}" "$1"; }
 pf_logfile() { printf '%s/pfa-port-forward-%s.log' "${PF_DIR}" "$1"; }
 
 stop_port_forwards() {
-  local pidfile name pid stopped=false
+  local pidfile name pid args stopped=false
   for pidfile in "${PF_DIR}"/pfa-port-forward-*.pid; do
     [[ -e "${pidfile}" ]] || continue
     name="$(basename "${pidfile}" .pid)"; name="${name#pfa-port-forward-}"
     pid="$(cat "${pidfile}" 2>/dev/null || true)"
-    if [[ -n "${pid}" ]] && kill -0 "${pid}" 2>/dev/null; then
-      kill "${pid}" 2>/dev/null || true
-      ok "stopped ${name} port-forward (pid ${pid})"
-      stopped=true
+    if [[ "${pid}" =~ ^[1-9][0-9]*$ && -r "/proc/${pid}/cmdline" ]]; then
+      args="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
+      if [[ "${args%% *}" == kubectl || "${args%% *}" == */kubectl ]] &&
+         [[ " ${args} " == *" -n ${NS} port-forward "* || " ${args} " == *" -n argocd port-forward "* ]] &&
+         kill "${pid}" 2>/dev/null; then
+        ok "stopped ${name} port-forward (pid ${pid})"
+        stopped=true
+      fi
     fi
     rm -f "${pidfile}"
   done
@@ -429,14 +435,13 @@ for i in $(seq 1 90); do
 done
 ok "node Ready ($(kubectl get nodes -o jsonpath='{.items[0].metadata.name}'))"
 
-# Select this project before starting any workloads or maintenance builds.
-python3 "${ROOT_DIR}/../Advanced_Hospital_Management_System/scripts/workspace.py" switch finance
-
 if ! kubectl get namespace "${NS}" >/dev/null 2>&1; then
   warn "namespace ${NS} does not exist"
   echo "    deploy it with: ./k8s/apply.sh --with-cloudflared"
   exit 1
 fi
+
+python3 "${K8S_DIR}/finance-deployment.py" restore
 
 # One-shot maintenance mode: the workloads themselves are not needed, only
 # buildkitd and the registry, so stop here instead of waiting for the stack.

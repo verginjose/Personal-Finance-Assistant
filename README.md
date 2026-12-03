@@ -18,75 +18,72 @@
 
 A comprehensive, production-ready personal finance platform built on a microservices architecture. Varavu (Tamil *varavu*, the credit side of a ledger) enables users to track income and expenses, manage split bills, define savings goals, automatically extract structured data from scanned receipts, and receive AI-generated financial insights. 
 
-All services communicate securely via a JWT-secured API Gateway, utilizing Redis for high-performance caching and RabbitMQ for asynchronous event propagation. The system is also equipped with an enterprise-grade observability pipeline powered by Vector, ClickHouse, and Grafana for centralized logging and telemetry.
+A browser reaches the HTML and JavaScript frontend through Traefik, or through
+the Cloudflare Tunnel on the public instance. Traefik authenticates API requests
+with Auth and routes them to Command or Query.
 
 ---
 ## Architecture Overview
 
 ```mermaid
 flowchart LR
-    subgraph Client
-        UI[Web UI / Mobile]
+    Browser["Browser · Home, Groups, ledger"]
+    Cloudflare["Cloudflare"]
+    subgraph Cluster["Local k3s · Finance"]
+        Tunnel["Cloudflare Tunnel connector"]
+        Edge["Traefik edge router"]
+        Frontend["Nginx frontend"]
+        Auth["Rust Auth"]
+        Command["Rust Command · writes, uploads, SSE"]
+        Query["Rust Query · reads and analytics"]
+        Primary["PostgreSQL primary"]
+        Replica["PostgreSQL streaming replica"]
+        Redis["Redis · sessions, WAL markers, spending cache"]
+        Broker["RabbitMQ · OCR jobs"]
+        Objects["MinIO · private receipt storage"]
+        OCR["Python OCR worker"]
+        Vector["Vector · pod logs"]
+        ClickHouse["ClickHouse"]
+        Prometheus["Prometheus"]
+        Grafana["Grafana"]
+        GitOps["Argo CD"]
     end
-    subgraph Edge
-        GW[Traefik Edge Router]
-        Auth[Rust Auth Service]
-        Storage[Rust Storage Service]
-    end
-    subgraph Services
-        Command[Command Service]
-        Query[Query Service]
-        OCR[OCR Service]
-    end
-    subgraph Infrastructure
-        PG["PostgreSQL (Primary/Replica)"]
-        Redis[Redis Cache]
-        RMQ[RabbitMQ]
-        MinIO[MinIO Storage]
-        Groq[Groq LLM API]
-    end
-    subgraph Observability
-        Vector[Vector Log Aggregator]
-        CH[ClickHouse Logs DB]
-        Grafana[Grafana Dashboard]
-        Prometheus[Prometheus Metrics]
-    end
-    UI --> GW
-    GW --> Auth
-    GW --> Command
-    GW --> Query
-    GW --> Storage
-    Storage --> MinIO
-    Storage -.-> RMQ
-    Auth --> PG
-    Command --> PG
-    Query --> PG
+    GitHub["GitHub Actions · image builds and promotion"]
+    Browser --> Cloudflare --> Tunnel --> Edge
+    Edge --> Frontend
+    Edge -->|"ForwardAuth"| Auth
+    Edge -->|"Mutations, uploads, notifications"| Command
+    Edge -->|"Ledger, group and analytics reads"| Query
+    Auth --> Primary
     Auth --> Redis
+    Command --> Primary
     Command --> Redis
+    Primary -->|"WAL replication"| Replica
+    Query --> Replica
     Query --> Redis
-    Command -.-> RMQ
-    Query -.-> RMQ
-    OCR -.-> RMQ
-    OCR --> MinIO
-    Query --> Groq
-    OCR --> LocalParser[Local receipt parser]
-    Services -.-> Vector
-    Services -.-> Prometheus
-    GW -.-> Prometheus
-    Vector --> CH
-    Vector --> Prometheus
-    CH --> Grafana
+    Command --> Objects
+    Command -->|"OCR upload job"| Broker --> OCR
+    OCR --> Objects
+    OCR -->|"OCR result"| Command
+    Command -.->|"SSE via edge"| Browser
+    Command -.-> Vector
+    Query -.-> Vector
+    Vector --> ClickHouse --> Grafana
+    Prometheus -->|"Scrape metrics"| Command
+    Prometheus -->|"Scrape metrics"| Query
     Prometheus --> Grafana
+    GitHub -->|"Merge image-promotion PR"| GitOps
+    GitOps -->|"Reconcile manifests"| Frontend
 ```
 
 ---
 ## Key Features
 
-- **Income & Expense Tracking**: Fully-featured ledger to record, categorize, and query day-to-day financial transactions.
-- **Automated Subscription Detection**: A scheduled background job analyzes historical spending patterns to automatically detect recurring payments (e.g., Netflix, Gym), tracking active subscriptions and projecting upcoming charge dates.
+- **Income and expense tracking** lets you record, categorize, and search transactions by name or note. From Home, choose Personal or an active group when adding a transaction.
+- **Subscriptions** track recurring charges and upcoming dates. Compare the next charge with estimated daily and monthly costs, or change the billing frequency.
 - **Savings Goals**: Users can define target amounts and deadlines for specific goals (e.g., "Vacation Fund"). The platform tracks progress and calculates required monthly contributions.
 - **Category Budgets**: Set hard spending limits across different categories (e.g., "Food", "Entertainment"). Real-time analytics track your burn rate to prevent overspending.
-- **Group Split Bills**: Seamlessly share expenses among friends or roommates. The system automatically calculates complex debt relationships to determine exactly who owes whom.
+- **Group expenses** support equal, percentage, and exact-amount splits. Spending shows one pie for the selected month or all time, with named shares and a currency selector where needed. The Expenses feed labels recorded settlements, and outstanding amounts you owe are shown in amber.
 - **AI-Powered Financial Insights**: Aggregates your transaction history and feeds it securely into the Groq LLM API to generate personalized, actionable insights.
 - **OCR Receipt Parsing**: Upload an image of a receipt, and the backend uses PaddleOCR to instantly extract the merchant, total amount, and date for one-click ingestion.
 
@@ -114,9 +111,7 @@ All API traffic passes through **Traefik** (`edge-router:8080`).
 - **Compatibility**: Rust auth retains the existing `auth.users` schema, BCrypt
   passwords, JWT claims, refresh cookies and Redis session keys. Concurrent
   refreshes converge on one session pair during the 60-second grace period.
-- **Memory limits**: auth 256 MiB, Traefik 128 MiB, Command
-  512 MiB, Query 256 MiB. Every backend service is Rust now. Management
-  endpoints use private port 9090.
+- **Management endpoints** run on private port 9090 for the Rust services.
 
 ### 3. Core Business Services (CQRS Pattern)
 - **Auth Service**: See §2 — a Rust/Axum service (`auth-service:8082`)
@@ -125,14 +120,28 @@ All API traffic passes through **Traefik** (`edge-router:8080`).
 - **Query Service**: Rust/Axum (`query-service:8084`), reading from the streaming **PostgreSQL replica**. It serves the ledger, analytics, goals and group reads, and provides AI-powered insights through the configured LLM provider.
 - **OCR Service**: A Python/FastAPI ML worker. It uses **PaddleOCR** and the shared in-house deterministic parser for receipts and structured CSV imports, with local vector category fallback.
 
-### 4. Event-Driven Architecture (Asynchronous Flow)
-To ensure high performance and loose coupling, the system leverages **RabbitMQ** and **Redis** for state propagation.
-- **Cache Invalidation & Outbox**: When the Command Service commits a write it bumps `finance:gen:<scope>` and publishes the write's WAL position in `finance:wal:<scope>`, then deletes the affected Redis keys. The Query Service refuses to cache a fill whose generation moved or whose WAL the replica has not replayed; a small outbox retries the eviction if Redis is briefly unavailable.
-- **Batch AI Processing**: When a user uploads a multi-page Bank Statement PDF, the Rust storage service drops the file in MinIO and sends an `ocr.job` event to RabbitMQ. The OCR Service consumes the job, processes receipts and structured CSV locally, and posts the results back to an internal webhook. The Command Service then broadcasts this via SSE so the user's UI updates in real-time.
+### 4. Transaction entry, search, and events
+
+- **Personal and group writes.** Home opens either the personal transaction form
+  or the group expense form. Command records a group expense and its splits
+  together. Its outbox worker then creates the linked personal ledger entries.
+- **Transaction search.** Query searches active entries for the signed-in user
+  using case-insensitive name and note fragments. PostgreSQL trigram indexes on
+  both fields support selective partial matches, including the first 5–10
+  letters of a name. Results retain their date ordering and page counts.
+- **Group spending.** Query checks accepted membership, aggregates expense and
+  split amounts by month and currency, and excludes settlements. It caches the
+  named shares for 60 seconds per group and viewer. The group generation and
+  WAL position version that Redis entry after a write. Query avoids caching
+  results from a replica that has yet to replay the relevant WAL. The browser
+  reuses the response when switching months, currencies, or all time.
+- **Receipt OCR.** Command stores an uploaded receipt in private MinIO storage
+  and publishes an OCR job to RabbitMQ. The OCR worker downloads and parses it,
+  then returns the result to Command. The UI receives an update through SSE.
 
 ### 5. Telemetry & Observability Pipeline
 A robust, enterprise-grade observability stack monitors the entire cluster.
-- **Log Aggregation (Vector & ClickHouse)**: Every microservice outputs structured JSON logs. **Vector** acts as an ultra-fast, lightweight log aggregator that scrapes the Docker socket, sanitizes the payloads (redacting PII like emails and passwords), and ships the logs in bulk to **ClickHouse**—a columnar database optimized for massive analytical queries.
+- **Log Aggregation (Vector & ClickHouse)**: Every microservice outputs structured JSON logs. **Vector** acts as an ultra-fast, lightweight log aggregator that reads Kubernetes pod logs, sanitizes the payloads (redacting PII like emails and passwords), and ships the logs in bulk to **ClickHouse**—a columnar database optimized for massive analytical queries.
 - **Metrics Scraping (Prometheus)**: Every backend service exposes `/actuator/prometheus`. **Prometheus** periodically scrapes these endpoints to collect HTTP latencies, connection-pool statuses and process metrics. It also scrapes kubelet's **cAdvisor** endpoint (`/metrics/cadvisor`), which is where per-pod CPU, memory and restart metrics come from. Additionally, Vector computes real-time error rates from the log streams and exposes them as native Prometheus metrics.
 - **Visualization (Grafana)**: **Grafana** serves as the single pane of glass. It is pre-configured with ClickHouse and Prometheus data sources and four dashboards: *Finance Assistant — Overview & Debug*, *Pods — CPU / memory / restarts*, *Redis — Debug & Runbook*, and *Postgres — Debug & Runbook*.
 
@@ -238,54 +247,51 @@ Progress goes to `golden-soak-<timestamp>.log`; each run writes its own
 ---
 ## Kubernetes Deployment (local k3s)
 
-The stack also runs on a single-node [k3s](https://k3s.io) cluster. Delivery is
-automated end to end:
+The local [k3s](https://k3s.io) cluster runs one Finance deployment, with
+application workloads in `pfa` and platform services in `pfa-system`. Argo CD
+manages both namespaces from `master`.
 
-```
-git push → GitHub Actions (self-hosted runner in the cluster)
-         → BuildKit builds only the changed services
-         → pushes to the in-cluster registry (registry.pfa.svc:5000)
-         → commits the new tag into k8s/apps/<svc>.yaml
-         → Argo CD syncs master → Deployment rolls out
+```text
+Merge source PR → GitHub Actions on the in-cluster runner
+                → on-demand BuildKit builds the changed service images
+                → push images to the in-cluster registry
+                → merge the image-promotion PR
+                → Argo CD syncs the Deployment image references
 ```
 
-Only the six service directories trigger a build. Infrastructure and
-observability manifests are synced by Argo too (`argocd/apps/10-infra.yaml`),
-but they do not rebuild any image. Secrets are committed encrypted in
-`k8s/sealed/`; see [*What Argo manages*](k8s/README.md#what-argo-manages).
+Argo also syncs infrastructure, observability manifests, and encrypted secrets.
+See [What Argo manages](k8s/README.md#what-argo-manages) for ownership and
+[Start and stop](k8s/START-STOP.md) for local lifecycle details.
 
 ### Start and stop
 
-```bash
-export KUBECONFIG="$HOME/.kube/k3s.yaml"       # NOT ~/.kube/config
-cd ~/IdeaProjects/Personal-Finance-Assistant
-./k8s/start.sh
-```
-
-`start.sh` starts k3s if needed (it is enabled at boot), waits for every pod in
-`pfa` to be ready, reports Argo CD's Applications, starts the UI port-forwards
-and prints how to reach everything. Passwords stay hidden.
-
 | Command | Effect |
 |---|---|
-| `./k8s/start.sh` | start, wait for readiness, forward UIs |
-| `./k8s/start.sh --secrets` | print the credentials, then exit |
-| `./k8s/start.sh --no-port-forward` | skip the UI forwards |
-| `./k8s/stop.sh` | stop k3s; **no data is deleted** |
+| `./start.sh` | Start k3s if needed, restore Finance, and open UI port forwards |
+| `./start.sh --no-port-forward` | Start and check Finance without opening forwards |
+| `./start.sh --secrets` | Print credentials and exit |
+| `./stop.sh --yes` | Stop Finance, retain its volumes, and leave k3s running |
+| `./stop.sh --yes --all` | Also stop k3s and the cluster controllers |
 
-Everything lives on PVCs under `/var/lib/rancher/k3s/storage`, so stopping k3s
-or powering off is safe. `./k8s/cleanup.sh` is destructive and is not part of
-this flow.
+The public instance is at [verginjose.cloud](https://verginjose.cloud). For
+local access, run `kubectl -n pfa port-forward svc/frontend 3001:80` and open
+`http://localhost:3001`. Use `./k8s/ci/debug.sh` for application, CI, and Argo
+health.
 
-Reach it:
+### Apply transaction search indexes
+
+For an existing database, run
+[`013_transaction_search.sql`](db-init/013_transaction_search.sql) on the
+PostgreSQL primary with `psql` in its default autocommit mode. The script uses
+concurrent index builds so writes can continue, and streaming replication
+carries the indexes to the read replica. If initialization ran before the
+ledger table was restored, run the same script after restoring the schema.
 
 ```bash
-kubectl -n pfa port-forward svc/frontend 3001:80              # http://localhost:3001
-kubectl -n argocd port-forward svc/argocd-server 8080:443     # https://localhost:8080
-./k8s/ci/debug.sh                                             # app + CI + Argo health
+kubectl -n pfa exec -i postgres-primary-0 -c postgres -- \
+  sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U pfa_admin -d "$POSTGRES_DB"' \
+  < db-init/013_transaction_search.sql
 ```
-
-The public instance is at **https://verginjose.cloud** (Cloudflare tunnel).
 
 ### Update a secret (`.env`)
 

@@ -14,9 +14,9 @@ cd ~/IdeaProjects/Personal-Finance-Assistant
 ## TL;DR
 
 ```bash
-./k8s/start.sh        # k3s up, workloads ready, UI port-forwards started, URLs printed
-./k8s/stop.sh         # k3s down, nothing deleted
-# just power off — that is also safe
+./start.sh                  # start k3s if needed, then restore Finance and start UI forwards
+./stop.sh --yes             # stop Finance and retain its data volumes
+./stop.sh --yes --all       # also stop k3s and its shared controllers
 ```
 
 `./k8s/cleanup.sh` is the **destructive** script. It is not part of this
@@ -53,8 +53,9 @@ bash -n k8s/start.sh && bash -n k8s/stop.sh && echo "syntax ok"
 ## 3. Stop
 
 ```bash
-./k8s/stop.sh            # prompts for confirmation, then sudo password
-./k8s/stop.sh --yes      # no confirmation prompt
+./stop.sh                # prompts before stopping Finance
+./stop.sh --yes          # skip the confirmation prompt
+./stop.sh --yes --all    # stop k3s too and ask for sudo if needed
 ```
 
 Useful variants:
@@ -64,7 +65,9 @@ Useful variants:
 ./k8s/stop.sh --gc            # prune old registry tags before stopping
 ```
 
-Confirm it is actually down:
+The standard stop removes Finance workloads and saves their configuration in
+the cluster for the next start. To confirm that a stop with `--all` also
+stopped k3s:
 
 ```bash
 systemctl is-active k3s                                # expect: inactive
@@ -74,8 +77,8 @@ kubectl get nodes           # expect: connection refused — correct, the cluste
 
 `systemctl is-active` alone is **not** enough: the k3s unit uses
 `KillMode=process`, so its containerd shims can survive as orphans with every
-container still running. `stop.sh` now checks for them and falls back to
-`sudo /usr/local/bin/k3s-killall.sh` (which deletes no data). If you stopped
+container still running. `stop.sh --all` uses `sudo /usr/local/bin/k3s-killall.sh` when available
+and checks for remaining shims. If you stopped
 k3s by hand and see a non-zero count, run that script before `./k8s/start.sh`,
 or the old containers will still hold their pod IPs and host ports.
 

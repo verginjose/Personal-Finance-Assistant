@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
-# Shared project selection from either repository.
+# Run the local Finance deployment's stop command.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec "${ROOT_DIR}/../Advanced_Hospital_Management_System/scripts/workspace.sh" stop "$@"
+
+# Existing local shortcuts may still pass the project name.
+if [[ "${1:-}" == finance ]]; then
+  shift
+fi
+
+exec "${ROOT_DIR}/k8s/stop.sh" "$@"

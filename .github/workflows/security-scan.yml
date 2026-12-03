@@ -75,6 +75,49 @@ jobs:
                   {'repository': repository, **image}
                   for repository, image in sorted(images.items())
               ]) + '\n')
+  runner-candidate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Build hardened runner candidate
+        env:
+          IMAGE: pfa-ci-runner:${{ github.sha }}
+        run: |
+          docker build --pull --platform linux/amd64 \
+            --file k8s/ci/runner-image/Dockerfile \
+            --tag "$IMAGE" \
+            k8s/ci/runner-image
+      - name: Smoke-check runner and JavaScript action runtimes
+        env:
+          IMAGE: pfa-ci-runner:${{ github.sha }}
+        run: |
+          docker run --rm --entrypoint /bin/bash "$IMAGE" -euc '
+            test -x /home/runner/run.sh
+            for runtime in node20 node24; do
+              prefix="/home/runner/externals/${runtime}"
+              test -x "${prefix}/bin/node"
+              "${prefix}/bin/node" -e "require(\"fs\"); require(\"child_process\")"
+              test ! -e "${prefix}/lib/node_modules/npm"
+              test ! -e "${prefix}/bin/npm"
+              test ! -e "${prefix}/bin/npx"
+            done
+            command -v bash curl openssl jq git docker python3 kubectl helm
+          '
+      - name: Scan hardened runner candidate
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        with:
+          version: v0.76.2
+          image-ref: pfa-ci-runner:${{ github.sha }}
+          scanners: vuln
+          format: sarif
+          output: runner-candidate.sarif
+          timeout: 15m
+      - uses: github/codeql-action/upload-sarif@bf58c2ac1f8060aa73f1225f461c80391348076a
+        with:
+          sarif_file: runner-candidate.sarif
+          category: runner-candidate
   images:
     needs: discover-images
     runs-on: ubuntu-latest

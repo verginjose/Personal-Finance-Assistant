@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stop PFA only; remove Argo applications and resources, retaining data volumes.
-# Shared k3s, Argo CD and hospital are left running.
+# k3s and its shared controllers stay running unless --all is passed.
 #   ./k8s/stop.sh --yes
 #   ./k8s/stop.sh --cancel-runs  # also cancel GitHub Actions builds
 #   ./k8s/stop.sh --gc           # explicitly delete old registry tags first
@@ -67,15 +67,15 @@ fi
 
 
 if ${STOP_ALL} && ! systemctl is-active --quiet k3s 2>/dev/null; then
-  echo 'k3s is not running; skipping the project removal step.'
+  echo 'k3s is not running; skipping Finance resource removal.'
 else
-  python3 "${ROOT_DIR}/../Advanced_Hospital_Management_System/scripts/workspace.py" stop finance
+  python3 "${K8S_DIR}/finance-deployment.py" stop
 fi
+
+"${K8S_DIR}/start.sh" --stop-port-forwards
 
 if ${STOP_ALL}; then
-  "${ROOT_DIR}/../Advanced_Hospital_Management_System/scripts/host-stop.sh" finance
-  echo 'All workspace containers stopped; storage retained. Start again with ./start.sh <project>.'
-  exit 0
+  "${K8S_DIR}/host/stop-finance-host.sh"
 fi
 
-echo 'PFA stopped; storage retained. Start again with ./k8s/start.sh'
+echo 'Finance stopped; storage retained. Start again with ./start.sh.'

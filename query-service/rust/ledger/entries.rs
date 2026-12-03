@@ -28,7 +28,27 @@ pub async fn entries(
     let typ = p.get("type").or(p.get("transactionType"));
     let cat = p.get("category").or(p.get("categoryName"));
     let search = p.get("q").map(|q| format!("%{q}%"));
-    let filter = "t.user_id=$1 AND t.deleted_at IS NULL AND ($2::text IS NULL OR t.type::text=$2) AND ($3::text IS NULL OR t.category::text=$3) AND ($4::timestamp IS NULL OR t.created_at >=$4) AND ($5::timestamp IS NULL OR t.created_at <=$5) AND ($6::text IS NULL OR (t.name ILIKE $6 OR t.description ILIKE $6)) AND ($7::bigint IS NULL OR t.id=$7) AND (NOT $8 OR t.recurring) AND ($9::bigint IS NULL OR EXISTS(SELECT 1 FROM finance.transaction_goal_allocations ga WHERE ga.transaction_id=t.id AND ga.goal_id=$9))";
+    // Keep the nullable no-search condition out of prepared text searches so
+    // PostgreSQL can use the partial trigram indexes in a generic plan as well.
+    let text_filter = if search.is_some() {
+        "(t.name ILIKE $6 OR t.description ILIKE $6)"
+    } else {
+        "$6::text IS NULL"
+    };
+    let filter = format!(
+        "t.user_id=$1 AND t.deleted_at IS NULL
+         AND ($2::text IS NULL OR t.type::text=$2)
+         AND ($3::text IS NULL OR t.category::text=$3)
+         AND ($4::timestamp IS NULL OR t.created_at >=$4)
+         AND ($5::timestamp IS NULL OR t.created_at <=$5)
+         AND {text_filter}
+         AND ($7::bigint IS NULL OR t.id=$7)
+         AND (NOT $8 OR t.recurring)
+         AND ($9::bigint IS NULL OR EXISTS(
+             SELECT 1 FROM finance.transaction_goal_allocations ga
+             WHERE ga.transaction_id=t.id AND ga.goal_id=$9
+         ))"
+    );
     let query = format!(
         "SELECT to_jsonb(t)||jsonb_build_object('group_id',g.id,'group_name',g.name,'total_amount',e.amount,'my_share',s.amount) FROM finance.transaction_entries t LEFT JOIN groups.expense_transaction_links l ON l.transaction_entry_id=t.id LEFT JOIN groups.shared_expenses e ON e.id=l.shared_expense_id LEFT JOIN groups.expense_groups g ON g.id=e.group_id LEFT JOIN groups.expense_splits s ON s.shared_expense_id=e.id AND s.user_id=t.user_id WHERE {filter} ORDER BY t.created_at DESC,t.id DESC LIMIT $10 OFFSET $11"
     );

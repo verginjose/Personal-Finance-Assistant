@@ -577,8 +577,9 @@ PostgreSQL primary and replica use the pinned official PostgreSQL 15.20 Alpine
 Application connections and replication verify the server hostname against the
 private PostgreSQL CA. Plaintext connections and remote administrator logins
 are rejected; operator access remains available through the primary pod's
-local Unix socket as `pfa_admin`. The peer map covers `postgres` and the pinned
-Alpine image’s `ping` name for the pod’s fixed UID 999.
+local Unix socket as `pfa_admin`. The pods give UID 999 the local name
+`pfa_operator` so peer authentication can resolve it on Alpine. The generated
+passwd file lives in an `emptyDir`; the database volume does not change.
 
 #### Removing pgvector from an existing database
 

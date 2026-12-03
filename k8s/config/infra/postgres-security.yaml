@@ -21,6 +21,12 @@ data:
 
     '
   pg_ident.conf: |
-    # UID 999 resolves to ping in the pinned Alpine image.
     pfa-local postgres pfa_admin
-    pfa-local ping pfa_admin
+    pfa-local pfa_operator pfa_admin
+  init-local-user.sh: |
+    set -eu
+    # Alpine reserves GID 999 but has no passwd entry for UID 999.
+    # Copy the image's accounts and add the name needed by PostgreSQL peer auth.
+    awk -F: '$3 != 999 && $1 != "pfa_operator"' /etc/passwd > /local-user/passwd
+    printf '%s\n' 'pfa_operator:x:999:999:Varavu PostgreSQL:/var/lib/postgresql:/sbin/nologin' >> /local-user/passwd
+    chmod 0644 /local-user/passwd

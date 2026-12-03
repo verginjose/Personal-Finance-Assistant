@@ -64,7 +64,7 @@ jobs:
 
           digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "${metadata}")"
           image_ref="${image}@${digest}"
-          gh api --method PATCH "users/${owner}/packages/container/pfa-registry-gc-tools/visibility" \
+          gh api --method PUT "user/packages/container/pfa-registry-gc-tools/visibility" \
             --field visibility=public
           visibility="$(gh api "users/${owner}/packages/container/pfa-registry-gc-tools" --jq '.visibility')"
           test "${visibility}" = public
@@ -110,7 +110,6 @@ jobs:
           exit-code: "1"
 
       - uses: github/codeql-action/upload-sarif@bf58c2ac1f8060aa73f1225f461c80391348076a
-        if: always()
         with:
           sarif_file: registry-gc-candidate.sarif
           category: registry-gc-candidate

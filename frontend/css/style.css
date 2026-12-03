@@ -1898,7 +1898,12 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   max-width: 260px;
 }
 .group-spending-month-controls .btn-ghost { padding-inline: 0; }
-.group-spending-month-controls select { width: 100%; min-width: 0; }
+.group-spending-month-controls select {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 6px;
+  font-size: var(--fs-sm);
+}
 .group-spending-controls [aria-pressed="true"] {
   border-color: var(--brand);
   color: var(--brand);

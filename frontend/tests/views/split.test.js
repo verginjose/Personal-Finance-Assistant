@@ -103,8 +103,14 @@ describe('renderSplit', () => {
     expect(container.querySelectorAll('.group-spending-column')).toHaveLength(3);
     expect(container.querySelector('[aria-label="Next month"]').disabled).toBe(true);
 
-    container.querySelector('[aria-label="Previous month"]').click();
+    const monthPicker = container.querySelector('[aria-label="Spending month"]');
+    const november = [...monthPicker.options].find(option => option.textContent === 'November 2026');
+    expect(november).toBeTruthy();
+    monthPicker.value = november.value;
+    monthPicker.dispatchEvent(new Event('change'));
     expect(amounts()).toEqual(['₹0.00', '₹0.00']);
+    container.querySelector('[aria-label="Next month"]').click();
+    expect(amounts()).toEqual(['₹13,014.00', '₹7,313.00']);
     container.querySelector('button[aria-label^="October 2026"]').click();
     expect(amounts()).toEqual(['₹20,000.00', '₹10,000.00']);
 

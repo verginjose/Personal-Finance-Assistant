@@ -5,11 +5,18 @@ import { esc, escAttr, formatMoney } from '../utils/ui.js';
 const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const shortMonthName = new Intl.DateTimeFormat('en-IN', { month: 'short', year: '2-digit', timeZone: 'UTC' });
 
-function monthLabel(month, formatter = monthName) {
-  return formatter.format(new Date(Date.UTC(Math.floor(month / 12), month % 12, 1)));
+function monthNumber(date) {
+  const [year, month] = date.slice(0, 7).split('-').map(Number);
+  return year * 12 + month - 1;
 }
 
-function renderSpending(container, rows, groupCurrency, selection) {
+function monthLabel(month, formatter = monthName) {
+  const date = new Date(0);
+  date.setUTCFullYear(Math.floor(month / 12), month % 12, 1);
+  return formatter.format(date);
+}
+
+function renderSpending(container, rows, group, groupCurrency, selection) {
   const title = '<h2>Monthly group spending</h2>';
   if (!rows.length) {
     container.innerHTML = `${title}<p class="meta">No group expenses to chart yet.</p>`;
@@ -19,10 +26,20 @@ function renderSpending(container, rows, groupCurrency, selection) {
   const currencies = [...new Set(rows.map(row => row.currency))].sort();
   const today = new Date();
   const currentMonth = today.getFullYear() * 12 + today.getMonth();
+  const expenseMonths = rows.map(row => monthNumber(row.month));
+  const createdMonth = monthNumber(group.createdAt || '');
+  const firstMonth = Math.min(currentMonth, ...expenseMonths, Number.isFinite(createdMonth) ? createdMonth : currentMonth);
+  const lastMonth = Math.max(currentMonth, ...expenseMonths);
+  const monthOptions = Array.from({ length: lastMonth - firstMonth + 1 }, (_, index) => {
+    const month = lastMonth - index;
+    return `<option value="${month}">${monthLabel(month)}</option>`;
+  }).join('');
   if (!currencies.includes(selection.currency)) {
     selection.currency = currencies.includes(groupCurrency) ? groupCurrency : currencies[0];
   }
-  selection.period ??= currentMonth;
+  if (selection.period !== 'all') {
+    selection.period = Math.min(lastMonth, Math.max(firstMonth, selection.period ?? currentMonth));
+  }
 
   container.innerHTML = `
     <div class="group-spending-heading">
@@ -36,7 +53,7 @@ function renderSpending(container, rows, groupCurrency, selection) {
       <button type="button" class="btn btn-secondary" data-period="all" aria-pressed="false">All time</button>
       <div class="group-spending-month-controls">
         <button type="button" class="btn btn-ghost" data-period="previous" aria-label="Previous month">${icon('chevron-left', 'md')}</button>
-        <select class="form-select" aria-label="Spending month"></select>
+        <select class="form-select" aria-label="Spending month">${monthOptions}</select>
         <button type="button" class="btn btn-ghost" data-period="next" aria-label="Next month">${icon('chevron-right', 'md')}</button>
       </div>
     </div>
@@ -51,7 +68,7 @@ function renderSpending(container, rows, groupCurrency, selection) {
   const chart = container.querySelector('.group-spending-chart');
   const totals = container.querySelector('.group-spending-totals');
 
-  let months, firstMonth, lastMonth;
+  let months;
   const empty = { total: 0, share: 0 };
   const getSpending = month => months.get(month) || empty;
 
@@ -61,11 +78,6 @@ function renderSpending(container, rows, groupCurrency, selection) {
     const visibleMonths = [anchor - 2, anchor - 1, anchor];
     const scale = (Math.max(...visibleMonths.map(month => getSpending(month).total)) || 1) * 1.1;
     const money = amount => formatMoney(amount, selection.currency);
-    const choices = [...new Set([...months.keys(), currentMonth, ...visibleMonths])]
-      .filter(month => month >= firstMonth)
-      .sort((a, b) => b - a);
-    picker.innerHTML = choices.map(month =>
-      `<option value="${month}">${monthLabel(month)}</option>`).join('');
     picker.value = anchor;
     allTime.setAttribute('aria-pressed', String(period === 'all'));
     previous.disabled = anchor <= firstMonth;
@@ -101,15 +113,9 @@ function renderSpending(container, rows, groupCurrency, selection) {
   }
 
   function chooseCurrency() {
-    months = new Map(rows.filter(row => row.currency === selection.currency).map(row => {
-      const [year, month] = row.month.split('-').map(Number);
-      return [year * 12 + month - 1, { total: Number(row.totalSpent), share: Number(row.myShare) }];
-    }));
-    firstMonth = Math.min(currentMonth, ...months.keys());
-    lastMonth = Math.max(currentMonth, ...months.keys());
-    if (selection.period !== 'all') {
-      selection.period = Math.min(lastMonth, Math.max(firstMonth, selection.period));
-    }
+    months = new Map(rows.filter(row => row.currency === selection.currency).map(row => [
+      monthNumber(row.month), { total: Number(row.totalSpent), share: Number(row.myShare) },
+    ]));
     update();
   }
 
@@ -138,7 +144,7 @@ function renderSpending(container, rows, groupCurrency, selection) {
   chooseCurrency();
 }
 
-export function groupSpending(container, groupId, currency, selection) {
+export function groupSpending(container, group, currency, selection) {
   let requested = false;
   container.className = 'group-spending';
 
@@ -147,8 +153,8 @@ export function groupSpending(container, groupId, currency, selection) {
     requested = true;
     container.innerHTML = '<p class="meta" role="status">Loading group spending…</p>';
     try {
-      const rows = await api.get(`/upsert/groups/${groupId}/spending`);
-      if (container.isConnected) renderSpending(container, rows, currency, selection);
+      const rows = await api.get(`/upsert/groups/${group.id}/spending`);
+      if (container.isConnected) renderSpending(container, rows, group, currency, selection);
     } catch {
       if (!container.isConnected) return;
       container.innerHTML = `

@@ -1,0 +1,85 @@
+name: Publish and scan BuildKit candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish-scan:
+    if: github.repository == 'verginjose/Personal-Finance-Assistant'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build and publish candidate
+        id: build
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/${owner}/pfa-buildkit"
+          tag="${GITHUB_SHA::12}-${GITHUB_RUN_ID}"
+          metadata="${RUNNER_TEMP}/buildkit-image-metadata.json"
+          docker buildx build --pull --platform linux/amd64 \
+            --file k8s/system/buildkit-image/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --tag "${image}:${tag}" --push --metadata-file "${metadata}" \
+            k8s/system/buildkit-image
+          digest="$(jq -er '.["containerimage.digest"] | select(test("^sha256:[a-f0-9]{64}$"))' "${metadata}")"
+          image_ref="${image}@${digest}"
+          printf 'image_ref=%s\n' "$image_ref" >> "$GITHUB_OUTPUT"
+          printf 'CANDIDATE_IMAGE=%s\n' "$image_ref" >> "$GITHUB_ENV"
+          echo "Candidate: ${image_ref}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pull digest and smoke-test rootless BuildKit
+        run: |
+          set -euo pipefail
+          docker pull "$CANDIDATE_IMAGE"
+          mkdir -p "${RUNNER_TEMP}/buildkit-smoke"
+          cat > "${RUNNER_TEMP}/buildkit-smoke/Dockerfile" <<'DOCKERFILE'
+          FROM alpine:3.24
+          RUN echo rootless-buildkit-smoke-ok > /proof
+          DOCKERFILE
+          docker run -d --name buildkit-candidate-smoke \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            -p 127.0.0.1:1234:1234 -e HOME=/home/user \
+            -v "${RUNNER_TEMP}/buildkit-smoke:/context:ro" "$CANDIDATE_IMAGE" \
+            --addr=tcp://0.0.0.0:1234 --oci-worker-no-process-sandbox \
+            --oci-worker-snapshotter=native
+          for attempt in $(seq 1 30); do
+            if docker exec buildkit-candidate-smoke buildctl \
+                --addr tcp://127.0.0.1:1234 debug workers; then break; fi
+            sleep 2
+          done
+          docker exec buildkit-candidate-smoke buildctl \
+            --addr tcp://127.0.0.1:1234 build --frontend dockerfile.v0 \
+            --local context=/context --local dockerfile=/context \
+            --output type=oci,dest=/tmp/buildkit-smoke.tar
+          docker stop buildkit-candidate-smoke
+          docker rm buildkit-candidate-smoke
+      - name: Scan exact pushed digest
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        with:
+          version: v0.76.2
+          image-ref: ${{ steps.build.outputs.image_ref }}
+          scanners: vuln
+          format: sarif
+          output: buildkit-candidate.sarif
+          timeout: 15m
+          exit-code: 0
+      - uses: github/codeql-action/upload-sarif@bf58c2ac1f8060aa73f1225f461c80391348076a
+        with:
+          sarif_file: buildkit-candidate.sarif
+          category: buildkit-candidate

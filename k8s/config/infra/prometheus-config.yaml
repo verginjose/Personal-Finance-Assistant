@@ -17,16 +17,20 @@ data:
     scrape_configs:
       - job_name: edge-router
         metrics_path: /metrics
+        # Prometheus 3 rejects missing or nonstandard Content-Type headers.
+        fallback_scrape_protocol: PrometheusText0.0.4
         static_configs:
           - targets: ['edge-router:9090']
 
       - job_name: auth-service
         metrics_path: /actuator/prometheus
+        fallback_scrape_protocol: PrometheusText0.0.4
         static_configs:
           - targets: ['auth-service:9090']
 
       - job_name: command-service
         metrics_path: /actuator/prometheus
+        fallback_scrape_protocol: PrometheusText0.0.4
         static_configs:
           - targets: ['command-service:8081']
         metric_relabel_configs:
@@ -39,10 +43,12 @@ data:
 
       - job_name: query-service
         metrics_path: /actuator/prometheus
+        fallback_scrape_protocol: PrometheusText0.0.4
         static_configs:
           - targets: ['query-service:8084']
 
       - job_name: vector
+        fallback_scrape_protocol: PrometheusText0.0.4
         static_configs:
           - targets: ['vector.pfa-system.svc.cluster.local:9090']
 
@@ -52,6 +58,7 @@ data:
       - job_name: kubelet-cadvisor
         scheme: https
         metrics_path: /metrics/cadvisor
+        fallback_scrape_protocol: PrometheusText0.0.4
         tls_config:
           ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
         bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token

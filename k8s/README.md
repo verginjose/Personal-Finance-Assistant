@@ -579,7 +579,7 @@ reachable with `port-forward` (they are `ClusterIP` services, matching the
 | Vector reads the Docker socket | Vector DaemonSet reads `/var/log/pods` via the Kubernetes API, filtered to the `pfa` namespace |
 | `cloudflared` on the compose network | `optional/cloudflared.yaml`, routed to `frontend.pfa.svc.cluster.local:80` |
 | Startup ordering via `depends_on` | services retry; the replica's init container explicitly waits for the primary |
-| MinIO image `minio/minio` | `pgsty/minio:RELEASE.2026-08-04T00-00-00Z` — the official Docker Hub repo was removed and Quay requires auth; this fork keeps the same entrypoint and API |
+| MinIO image `minio/minio` | `cgr.dev/chainguard/minio` — pinned digest; the image retains the MinIO server API and is scanned in the security inventory |
 | `auth.users` created by the gateway's `schema.sql` | also created by `db-init/007_create_auth_users.sql`, because command/query Hibernate could create a 3-column version first on a fresh DB |
 
 ## Operational notes and caveats

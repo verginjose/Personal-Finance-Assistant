@@ -41,10 +41,7 @@ spec:
     spec:
       containers:
         - name: minio
-          # The official `minio/minio` Docker Hub repo was removed and Quay now
-          # requires auth. pgsty/minio is a maintained fork with the same
-          # entrypoint and MinIO-compatible API.
-          image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+          image: cgr.dev/chainguard/minio@sha256:482c1279e6609a7e874c2e95f9de0968b33573c26cd12cf966fd343be0b83589
           imagePullPolicy: IfNotPresent
           args: ["server", "/data", "--console-address", ":9001"]
           env:
@@ -54,6 +51,8 @@ spec:
             - name: MINIO_ROOT_PASSWORD
               valueFrom:
                 secretKeyRef: {name: minio-secrets, key: MINIO_ROOT_PASSWORD}
+            - name: HOME
+              value: /tmp
           ports:
             - name: api
               containerPort: 9000
@@ -62,6 +61,8 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            - name: tmp
+              mountPath: /tmp
           resources:
             requests:
               cpu: 100m
@@ -97,9 +98,12 @@ spec:
         runAsNonRoot: true
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
+      volumes:
+        - name: tmp
+          emptyDir: {}
       initContainers:
         - name: volume-permissions
-          image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
+          image: busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
           command:
             - /bin/sh
             - -c

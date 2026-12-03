@@ -50,18 +50,28 @@ jobs:
         run: |
           import json, os, pathlib, re
           images = {}
-          for folder in ['apps', 'infrastructure', 'system', 'ci', 'optional', 'reloader']:
-              for path in (pathlib.Path('k8s') / folder).glob('*.yaml'):
-                  for ref in re.findall(r'^\s*(?:- )?image:\s*"?([^\s"\n]+)', path.read_text(), re.M):
-                      if '@sha256:' in ref and not ref.startswith('127.0.0.1:'):
-                          repository = ref.split('@', 1)[0].rsplit(':', 1)[0]
-                          if repository in images and images[repository] != ref:
-                              raise ValueError(f'Multiple pinned references for {repository}')
-                          images[repository] = ref
+          # Keep the GitHub Code Scanning category stable when a workload moves
+          # to a different image repository. Uploading the replacement under
+          # the old category closes its stale findings after the new scan lands.
+          category_aliases = {
+              'cgr.dev/chainguard/redis': 'image-redis',
+              'cgr.dev/chainguard/minio': 'image-pgsty/minio',
+          }
+          paths = [path for folder in ['apps', 'infrastructure', 'system', 'ci', 'optional', 'reloader']
+                   for path in (pathlib.Path('k8s') / folder).glob('*.yaml')]
+          paths.append(pathlib.Path('docker-compose.yml'))
+          for path in sorted(set(paths)):
+              for ref in re.findall(r'^\s*(?:- )?image:\s*"?([^\s"\n]+)', path.read_text(), re.M):
+                  if '@sha256:' in ref and not ref.startswith('127.0.0.1:'):
+                      repository = ref.split('@', 1)[0].rsplit(':', 1)[0]
+                      if repository in images and images[repository]['ref'] != ref:
+                          raise ValueError(f'Multiple pinned references for {repository}')
+                      images[repository] = {'ref': ref,
+                                            'category': category_aliases.get(repository, f'image-{repository}')}
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               out.write('images=' + json.dumps([
-                  {'repository': repository, 'ref': ref}
-                  for repository, ref in sorted(images.items())
+                  {'repository': repository, **image}
+                  for repository, image in sorted(images.items())
               ]) + '\n')
   images:
     needs: discover-images
@@ -84,4 +94,4 @@ jobs:
       - uses: github/codeql-action/upload-sarif@bf58c2ac1f8060aa73f1225f461c80391348076a
         with:
           sarif_file: image.sarif
-          category: image-${{ matrix.image.repository }}
+          category: ${{ matrix.image.category }}

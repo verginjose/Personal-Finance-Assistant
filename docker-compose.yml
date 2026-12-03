@@ -1,6 +1,6 @@
 services:
   postgres-primary:
-    image: ankane/pgvector:v0.5.1
+    image: pgvector/pgvector:pg15-trixie@sha256:becac1db6f17dc1570335730f92a0c7670cf5b039722527c5850b8cae7670a3d
     container_name: postgres-primary
     deploy:
       resources:
@@ -24,7 +24,7 @@ services:
       - finance-network
 
   postgres-replica:
-    image: ankane/pgvector:v0.5.1
+    image: pgvector/pgvector:pg15-trixie@sha256:becac1db6f17dc1570335730f92a0c7670cf5b039722527c5850b8cae7670a3d
     container_name: postgres-replica
     command: |
       bash -c "
@@ -59,7 +59,7 @@ services:
       - finance-network
 
   rabbitmq:
-    image: rabbitmq:3-management-alpine
+    image: rabbitmq:3.13.7-management@sha256:e582c0bc7766f3342496d8485efb5a1df782b5ce3886ad017e2eaae442311f69
     container_name: rabbitmq
     deploy:
       resources:
@@ -76,9 +76,18 @@ services:
     networks:
       - finance-network
 
+  minio-init:
+    image: busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+    user: "0:0"
+    command: ["sh", "-ec", "chown -R 1000:1000 /data"]
+    volumes:
+      - minio_data:/data
+    restart: "no"
+
   minio:
-    image: minio/minio
+    image: cgr.dev/chainguard/minio@sha256:482c1279e6609a7e874c2e95f9de0968b33573c26cd12cf966fd343be0b83589
     container_name: minio
+    user: "1000:1000"
     deploy:
       resources:
         limits:
@@ -89,11 +98,18 @@ services:
     environment:
       MINIO_ROOT_USER: admin
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      HOME: /tmp
+      MC_CONFIG_DIR: /tmp/.mc
     volumes:
       - minio_data:/data
+    tmpfs:
+      - /tmp
     command: server /data --console-address ":9001"
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      test: ["CMD-SHELL", "mc alias set local http://127.0.0.1:9000 \"$$MINIO_ROOT_USER\" \"$$MINIO_ROOT_PASSWORD\" >/dev/null && mc ready local --quiet"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -101,8 +117,9 @@ services:
       - finance-network
 
   redis:
-    image: redis:7-alpine
+    image: cgr.dev/chainguard/redis@sha256:100c98854147d060059454005ac12a8f168c2c5f498fadde4e7fe2be9e50cd28
     container_name: redis
+    user: "999:1000"
     deploy:
       resources:
         limits:
@@ -111,15 +128,29 @@ services:
       - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
+    depends_on:
+      redis-init:
+        condition: service_completed_successfully
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
-    command: ["sh", "-ec", 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    entrypoint: ["/usr/bin/sh", "-ec"]
+    command: ['exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
       interval: 5s
       timeout: 3s
       retries: 10
+    networks:
+      - finance-network
+
+  redis-init:
+    image: busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+    user: "0:0"
+    command: ["sh", "-ec", "chown -R 999:1000 /data"]
+    volumes:
+      - redis-data:/data
+    restart: "no"
     networks:
       - finance-network
 
@@ -279,7 +310,7 @@ services:
       - finance-network
 
   clickhouse:
-    image: clickhouse/clickhouse-server:24.8
+    image: clickhouse/clickhouse-server:24.8@sha256:1ffa82edee000a42c09313bd9f1293d94c570aee74babc1b3ca9983a35fa597b
     container_name: clickhouse
     profiles: [ "observability" ]
     deploy:
@@ -299,7 +330,7 @@ services:
       - finance-network
 
   prometheus:
-    image: prom/prometheus:v2.55.0
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
     container_name: prometheus
     profiles: [ "observability" ]
     deploy:
@@ -314,7 +345,7 @@ services:
       - finance-network
 
   grafana:
-    image: grafana/grafana:11.1.4
+    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
     container_name: grafana
     profiles: [ "observability" ]
     deploy:
@@ -371,7 +402,7 @@ services:
       - finance-network
 
   cloudflared:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
     container_name: cloudflared
     restart: unless-stopped
     command: tunnel run

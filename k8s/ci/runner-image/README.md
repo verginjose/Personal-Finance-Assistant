@@ -1,11 +1,11 @@
 # Hardened self-hosted runner image
 
-The official runner image bundles npm inside both Node runtimes. This
-repository's workflows need the Node executables to run JavaScript Actions but
-do not invoke npm or npx; application builds run in separate BuildKit
-containers. The derived image retains those Node runtimes and removes the
-unused npm trees, including vulnerable transitive packages such as
-`cross-spawn`.
+The official runner image bundles npm inside both Node runtimes and Docker,
+Buildx, containerd, and runc. This repository's workflows need Node to run
+JavaScript Actions but do not invoke npm or npx. Image builds use rootless
+BuildKit in a separate pod, so the runner does not need a Docker engine or
+client. The derived image retains the Node runtimes and removes the unused
+package managers, dependency trees, and container tooling.
 
 Build and smoke-check the amd64 candidate from the repository root:
 
@@ -26,6 +26,10 @@ docker run --rm --entrypoint /bin/bash pfa-ci-runner:candidate -euc '
     test ! -e "${prefix}/bin/npx"
   done
   command -v bash curl openssl jq
+  for tool in docker dockerd docker-init docker-proxy containerd containerd-shim containerd-shim-runc-v2 ctr runc; do
+    ! command -v "$tool" >/dev/null 2>&1
+  done
+  test ! -e /usr/local/lib/docker/cli-plugins/docker-buildx
 '
 
 trivy image --scanners vuln pfa-ci-runner:candidate

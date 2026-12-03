@@ -91,7 +91,13 @@ jobs:
               test ! -e "${prefix}/bin/npm"
               test ! -e "${prefix}/bin/npx"
             done
-            command -v bash curl openssl jq date
+            command -v bash curl openssl jq git python3 kubectl helm date
+            for tool in docker dockerd docker-init docker-proxy containerd containerd-shim containerd-shim-runc-v2 ctr runc; do
+              ! command -v "$tool" >/dev/null 2>&1
+            done
+            test ! -e /usr/local/lib/docker/cli-plugins/docker-buildx
+            test ! -e /usr/lib/docker/cli-plugins/docker-buildx
+            test ! -e /usr/libexec/docker/cli-plugins/docker-buildx
           '
 
       - name: Scan the exact pushed digest

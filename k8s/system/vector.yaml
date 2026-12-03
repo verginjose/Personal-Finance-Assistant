@@ -286,7 +286,7 @@ spec:
         - operator: Exists
       containers:
         - name: vector
-          image: timberio/vector:0.63.0-debian@sha256:66a72f7c2ba5e0a8a188cf8d5ea50eb7f9802b24150190fed33e577eb60bba54
+          image: ghcr.io/vectordotdev/vector:0.63.0-distroless-static@sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
           imagePullPolicy: IfNotPresent
           args: ["--config", "/etc/vector/vector.yaml"]
           env:

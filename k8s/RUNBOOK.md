@@ -572,15 +572,27 @@ actually deletes them (the PVC lives in namespace pfa).
 
 ### PostgreSQL service identities and TLS
 
-PostgreSQL primary and replica use the pinned PostgreSQL 15.20/pgvector image.
+PostgreSQL primary and replica use the pinned official PostgreSQL 15.20 Trixie
+image. The unused pgvector extension and its seed table are removed.
 Application connections and replication verify the server hostname against the
 private PostgreSQL CA. Plaintext connections and remote administrator logins
 are rejected; operator access remains available through the primary pod's
 local Unix socket as `pfa_admin`.
 
+#### Removing pgvector from an existing database
+
+The application never queries pgvector or `finance.financial_rules`. Before
+switching an existing PVC to the official PostgreSQL image, run
+`db-init/005_remove_unused_pgvector.sql` against the primary while the current
+pgvector image is still running. The init directory only runs automatically
+for an empty data directory; replication will carry the DDL to the standby.
+Then update both primary and replica images to the pinned official PostgreSQL
+15.20 Trixie digest. The PostgreSQL major version and Debian release stay the
+same, so the on-disk database format remains compatible.
+
 #### PostgreSQL Bookworm to Trixie image update
 
-The Trixie image keeps PostgreSQL 15 and pgvector versions unchanged, but its
+The Trixie image keeps PostgreSQL 15 unchanged, but its
 glibc collation data is newer. A test with a copy of a Bookworm data volume
 reported a collation version mismatch. Treat this as a maintenance migration:
 

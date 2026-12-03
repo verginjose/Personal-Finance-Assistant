@@ -1,0 +1,159 @@
+name: Publish and scan Grafana OS candidate
+
+on:
+  push:
+    branches:
+      - security/grafana-os-patched
+    paths:
+      - k8s/observability/grafana-image/Dockerfile
+
+permissions:
+  contents: read
+
+jobs:
+  publish-scan-smoke:
+    if: github.repository == 'verginjose/Personal-Finance-Assistant'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io \
+            --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and publish candidate
+        id: build
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/${owner}/pfa-grafana-os-patched"
+          tag="${GITHUB_SHA::12}"
+          metadata="${RUNNER_TEMP}/grafana-image-metadata.json"
+          docker buildx build \
+            --pull \
+            --platform linux/amd64 \
+            --provenance=false \
+            --file k8s/observability/grafana-image/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --tag "${image}:${tag}" \
+            --push \
+            --metadata-file "${metadata}" \
+            k8s/observability/grafana-image
+          digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "${metadata}")"
+          image_ref="${image}@${digest}"
+          printf 'image_ref=%s\n' "$image_ref" >> "$GITHUB_OUTPUT"
+          printf 'CANDIDATE_IMAGE=%s\n' "$image_ref" >> "$GITHUB_ENV"
+          {
+            echo '## Grafana OS-updated candidate published'
+            echo
+            echo "- Exact image: \`${image_ref}\`"
+            echo '- The active Grafana manifest was not changed by this workflow.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prepare the existing datasource and dashboard provisioning files
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet PyYAML
+          root="${RUNNER_TEMP}/grafana-smoke"
+          mkdir -p "$root/data" "$root/logs" "$root/plugins" \
+            "$root/provisioning/datasources" "$root/provisioning/dashboards" \
+            "$root/dashboards" "$root/postgres-ca"
+          python3 - <<'PY'
+          import pathlib
+          import yaml
+
+          root = pathlib.Path(__import__('os').environ['RUNNER_TEMP']) / 'grafana-smoke'
+          for source, target in [
+              ('k8s/config/infra/grafana-datasources.yaml', root / 'provisioning/datasources'),
+              ('k8s/config/infra/grafana-dashboard-provider.yaml', root / 'provisioning/dashboards'),
+              ('k8s/config/infra/grafana-dashboards.yaml', root / 'dashboards'),
+          ]:
+              document = yaml.safe_load(pathlib.Path(source).read_text())
+              for name, content in document['data'].items():
+                  (target / name).write_text(content)
+          (root / 'postgres-ca' / 'ca.crt').write_text('smoke-only placeholder\n')
+          PY
+          sudo chown -R 472:472 "$root/data" "$root/logs" "$root/plugins"
+
+      - name: Start Grafana with the repository provisioning and verify health
+        run: |
+          set -euo pipefail
+          root="${RUNNER_TEMP}/grafana-smoke"
+          docker pull "$CANDIDATE_IMAGE"
+          docker run -d --name grafana-os-candidate \
+            --read-only \
+            --publish 127.0.0.1:3000:3000 \
+            --env GF_SECURITY_ADMIN_USER=admin \
+            --env GF_SECURITY_ADMIN_PASSWORD=smoke-only-password \
+            --env GF_INSTALL_PLUGINS=grafana-clickhouse-datasource,redis-datasource \
+            --env POSTGRES_DS_DB=finance \
+            --env POSTGRES_DS_USER=smoke \
+            --env POSTGRES_DS_PASSWORD=smoke-only-password \
+            --env REDIS_PASSWORD=smoke-only-password \
+            --env CLICKHOUSE_PASSWORD=smoke-only-password \
+            --volume "$root/data:/var/lib/grafana" \
+            --volume "$root/logs:/var/log/grafana" \
+            --volume "$root/plugins:/var/lib/grafana/plugins" \
+            --volume "$root/provisioning/datasources:/etc/grafana/provisioning/datasources:ro" \
+            --volume "$root/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro" \
+            --volume "$root/dashboards:/var/lib/grafana/dashboards:ro" \
+            --volume "$root/postgres-ca:/etc/postgres-ca:ro" \
+            "$CANDIDATE_IMAGE"
+          cleanup() { docker logs grafana-os-candidate 2>&1 | tail -n 80 || true; docker rm -f grafana-os-candidate >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          healthy=false
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:3000/api/health > "$root/health.json"; then
+              healthy=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$healthy" != true ]; then
+            echo 'Grafana did not become healthy within 180 seconds.' >&2
+            exit 1
+          fi
+          jq -e '.database == "ok" and .version == "13.3.2"' "$root/health.json"
+          provisioned=false
+          for attempt in $(seq 1 30); do
+            datasources="$(curl --fail --silent --user admin:smoke-only-password http://127.0.0.1:3000/api/datasources || true)"
+            if printf '%s' "$datasources" | jq -e '[.[] | .name] | contains(["Prometheus", "ClickHouse", "Postgres", "Redis"])' >/dev/null 2>&1; then
+              provisioned=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$provisioned" != true ]; then
+            echo 'Grafana did not provision all four repository datasources.' >&2
+            exit 1
+          fi
+          echo 'Grafana 13.3.2 health and all four repository-provisioned datasources passed.'
+
+      - name: Scan exact published digest
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        with:
+          version: v0.76.2
+          image-ref: ${{ steps.build.outputs.image_ref }}
+          scanners: vuln
+          format: json
+          output: grafana-candidate.json
+          timeout: 15m
+          exit-code: 0
+
+      - name: Summarize candidate findings
+        run: |
+          set -euo pipefail
+          jq -r '[.Results[]?.Vulnerabilities[]? | .Severity] | group_by(.) | map("\(.[0]): \(length)") | .[]' grafana-candidate.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '[.Results[]?.Vulnerabilities[]?] | length' grafana-candidate.json \
+            | awk '{print "Total findings: " $1}' >> "$GITHUB_STEP_SUMMARY"

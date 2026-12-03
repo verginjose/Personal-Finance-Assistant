@@ -113,11 +113,16 @@ describe('renderSplit', () => {
     expect(pie.style.getPropertyValue('--spending-slices')).toContain('var(--dot-3)');
     expect(container.querySelector('[aria-label="Next month"]').disabled).toBe(true);
 
-    const monthPicker = container.querySelector('[aria-label="Spending month"]');
-    const november = [...monthPicker.options].find(option => option.textContent === 'November 2026');
-    expect(november).toBeTruthy();
-    monthPicker.value = november.value;
-    monthPicker.dispatchEvent(new Event('change'));
+    const monthPicker = container.querySelector('.group-spending-month-picker');
+    const trigger = monthPicker.querySelector('summary');
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    expect(monthPicker.open).toBe(true);
+    expect(document.activeElement.textContent).toBe('December 2026');
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement.textContent).toBe('November 2026');
+    document.activeElement.click();
+    expect(monthPicker.open).toBe(false);
+    expect(trigger.textContent.trim()).toBe('November 2026');
     expect(amounts()).toEqual(['₹0.00', '₹0.00']);
     expect(pie.hidden).toBe(true);
     container.querySelector('[aria-label="Next month"]').click();
@@ -125,7 +130,7 @@ describe('renderSplit', () => {
 
     container.querySelector('[data-period="all"]').click();
     expect(amounts()).toEqual(['₹33,014.00', '₹17,313.00', '₹14,000.00', '₹1,701.00']);
-    expect(monthPicker.value).toBe('');
+    expect(trigger.textContent.trim()).toBe('Choose month');
     const currency = container.querySelector('[aria-label="Spending currency"]');
     currency.value = 'USD';
     currency.dispatchEvent(new Event('change'));

@@ -5,7 +5,9 @@ import {
   confirmModal, openModal, modalActions, avatar, asDate, daysUntilDate,
 } from '../utils/ui.js';
 
-const PERIOD_MONTHS = { DAILY: 30, WEEKLY: 4.345, MONTHLY: 1, YEARLY: 1 / 12 };
+const DAYS_PER_MONTH = 30;
+const MONTHLY_CHARGES = { DAILY: DAYS_PER_MONTH, WEEKLY: 4.345, MONTHLY: 1, YEARLY: 1 / 12 };
+const COST_LABELS = { next: 'Upcoming charge amounts', daily: 'Estimated daily cost', monthly: 'Estimated monthly cost' };
 export async function renderSubscriptions(container) {
   let sortKey = 'next';
   const userId = Auth.getUserId();
@@ -68,6 +70,7 @@ export async function renderSubscriptions(container) {
           <span class="card-subtitle" id="subs-sort-caption"></span>
           <div class="subs-sort" role="group" aria-label="Show subscription costs">
             <button type="button" class="sort-btn" data-sort="next">Next charge</button>
+            <button type="button" class="sort-btn" data-sort="daily">Daily cost</button>
             <button type="button" class="sort-btn" data-sort="monthly">Monthly cost</button>
           </div>
         </div>
@@ -75,10 +78,9 @@ export async function renderSubscriptions(container) {
 
       const buttons = [...grid.querySelectorAll('[data-sort]')];
       const renderRows = () => {
-        const showMonthly = sortKey === 'monthly';
         const sorted = sortSubs(data);
-        grid.querySelector('#subs-sort-caption').textContent = showMonthly ? 'Estimated monthly cost' : 'Upcoming charge amounts';
-        grid.querySelector('.subs-list').innerHTML = sorted.map(sub => subRow(sub, showMonthly)).join('');
+        grid.querySelector('#subs-sort-caption').textContent = COST_LABELS[sortKey];
+        grid.querySelector('.subs-list').innerHTML = sorted.map(sub => subRow(sub, sortKey)).join('');
         buttons.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.sort === sortKey)));
         sorted.forEach(sub => wireRow(sub, uid));
       };
@@ -91,7 +93,7 @@ export async function renderSubscriptions(container) {
 
   function sortSubs(list) {
     const sorted = [...list];
-    if (sortKey === 'monthly') sorted.sort((a, b) => monthly(b) - monthly(a));
+    if (sortKey !== 'next') sorted.sort((a, b) => monthly(b) - monthly(a));
     else {
       sorted.sort((a, b) => {
         const av = a.nextChargeDate ? new Date(a.nextChargeDate).getTime() : Infinity;
@@ -136,7 +138,7 @@ export async function renderSubscriptions(container) {
 
   function editSub(sub, uid) {
     const periods = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'];
-    openModal('Edit subscription', `
+    const { overlay } = openModal('Edit subscription', `
       <form id="edit-sub-form">
         <div class="form-group">
           <label for="s-name">Name</label>
@@ -149,29 +151,50 @@ export async function renderSubscriptions(container) {
         <div class="form-group">
           <label for="s-period">Frequency</label>
           <select id="s-period" class="form-select" name="period" required>
-            ${periods.map(p => `<option value="${p}" ${p === sub.period ? 'selected' : ''}>${titleCase(p)}</option>`).join('')}
+            ${periods.map(p => `<option value="${p}" ${p === cadence(sub) ? 'selected' : ''}>${titleCase(p)}</option>`).join('')}
           </select>
         </div>
+        <p class="meta" id="s-cost-preview" aria-live="polite"></p>
         ${modalActions('Cancel', 'Save changes')}
       </form>
     `, {
       onSubmit: async (form) => {
         const body = {
-          name: form.name.value,
-          amount: parseFloat(form.amount.value),
-          period: form.period.value,
+          name: form.elements.namedItem('name').value,
+          amount: Number(form.elements.namedItem('amount').value),
+          period: form.elements.namedItem('period').value,
         };
         await api.put(`/upsert/subscriptions/${sub.id}`, body, { params: { userId: uid } });
         toast('Saved', 'success');
         await loadSubscriptions(uid);
       }
     });
+    const form = overlay.querySelector('form');
+    const preview = overlay.querySelector('#s-cost-preview');
+    const currency = sub.currency || Auth.getDefaultCurrency();
+    const updatePreview = () => {
+      const draft = {
+        amount: form.elements.namedItem('amount').value,
+        period: form.elements.namedItem('period').value,
+      };
+      preview.textContent = `Estimated ${formatMoney(daily(draft), currency)} per day · ${formatMoney(monthly(draft), currency)} per month`;
+    };
+    form.addEventListener('input', updatePreview);
+    form.addEventListener('change', updatePreview);
+    updatePreview();
   }
 }
 
+function cadence(sub) {
+  return String(sub.period || 'MONTHLY').trim().toUpperCase();
+}
+
 function monthly(sub) {
-  const factor = PERIOD_MONTHS[sub.period] ?? 1;
-  return Number(sub.amount || 0) * factor;
+  return Number(sub.amount || 0) * (MONTHLY_CHARGES[cadence(sub)] ?? 1);
+}
+
+function daily(sub) {
+  return monthly(sub) / DAYS_PER_MONTH;
 }
 
 function titleCase(value) {
@@ -194,7 +217,8 @@ function monthStrip(data, currency) {
     const d = asDate(sub.nextChargeDate);
     if (!d) return;
     if (d.getFullYear() !== year || d.getMonth() !== month || d.getDate() < today) return;
-    const step = sub.period === 'DAILY' ? 1 : sub.period === 'WEEKLY' ? 7 : days;
+    const period = cadence(sub);
+    const step = period === 'DAILY' ? 1 : period === 'WEEKLY' ? 7 : days;
     for (let day = d.getDate(); day <= days; day += step) {
       if (!byDay.has(day)) byDay.set(day, []);
       byDay.get(day).push(sub);
@@ -222,19 +246,24 @@ function monthStrip(data, currency) {
     </div>`;
 }
 
-function subRow(sub, showMonthly) {
+function subRow(sub, mode) {
   const cost = sub.currency || Auth.getDefaultCurrency();
+  const period = cadence(sub);
+  const amount = mode === 'monthly' ? monthly(sub) : mode === 'daily' ? daily(sub) : sub.amount;
+  const unit = mode === 'monthly' ? 'per month' : mode === 'daily' ? 'per day' : 'per charge';
+  const sameAsCharge = mode === 'next' || (mode === 'monthly' && period === 'MONTHLY') ||
+    (mode === 'daily' && period === 'DAILY');
   return `
     <div class="subs-card-row" data-sub-id="${sub.id}">
       <button type="button" class="subs-card-open" id="sub-row-${sub.id}" aria-label="Edit ${esc(sub.name)}">
         ${avatar(sub.name, 32)}
         <span class="subs-card-main">
           <span class="subs-card-name">${esc(sub.name)}</span>
-          <span class="subs-card-meta">${esc(titleCase(sub.period))} · ${esc(formatUpcoming(sub.nextChargeDate, daysUntilDate(sub.nextChargeDate)))}</span>
+          <span class="subs-card-meta">${esc(titleCase(period))} · ${esc(formatUpcoming(sub.nextChargeDate, daysUntilDate(sub.nextChargeDate)))}</span>
         </span>
         <span class="subs-card-amount">
-          <strong>${formatMoney(showMonthly ? monthly(sub) : sub.amount, cost)} <span class="subs-card-per">${showMonthly ? 'per month' : 'per charge'}</span></strong>
-          ${showMonthly && sub.period !== 'MONTHLY' ? `<span>${formatMoney(sub.amount, cost)} per charge</span>` : ''}
+          <strong>${formatMoney(amount, cost)} <span class="subs-card-per">${unit}</span></strong>
+          ${!sameAsCharge ? `<span>${formatMoney(sub.amount, cost)} per charge</span>` : ''}
         </span>
       </button>
       <span class="overflow-wrap">

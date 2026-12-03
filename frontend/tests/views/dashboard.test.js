@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { renderDashboard } from '../../js/views/dashboard.js';
+import { openDashboardTransaction, renderDashboard } from '../../js/views/dashboard.js';
 import { Auth } from '../../js/utils/api.js';
 
 function jsonResponse(data) {
@@ -103,6 +103,57 @@ describe('renderDashboard', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('#d-ai-insights-list')?.textContent).toContain('Save more');
       expect(container.querySelector('#d-notes')?.hidden).toBe(false);
+    });
+  });
+});
+
+describe('dashboard transaction destination', () => {
+  const userId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+
+  beforeEach(() => {
+    Auth.save({ token: 't', refreshToken: 'r', userId, email: 'a@b.com' });
+  });
+
+  it('opens personal transactions even when groups cannot load', async () => {
+    global.fetch.mockRejectedValue(new Error('Offline'));
+    await openDashboardTransaction(vi.fn());
+    document.querySelector('.modal form').requestSubmit();
+    expect(document.querySelector('#txn-form')).toBeTruthy();
+    expect(document.querySelector('#ae-form')).toBeNull();
+    expect(document.querySelectorAll('.modal')).toHaveLength(1);
+  });
+
+  it('uses the selected active group and submits through the shared expense form', async () => {
+    global.fetch.mockImplementation(async url => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/groups')) return jsonResponse([
+        { id: 7, name: 'Trip', currency: 'USD', currentUserStatus: 'ACCEPTED' },
+        { id: 8, name: 'Archived', isArchived: true, currentUserStatus: 'ACCEPTED' },
+        { id: 9, name: 'Pending', currentUserStatus: 'PENDING' },
+      ]);
+      if (path.endsWith('/members')) return jsonResponse([{ userId, name: 'Morgan', status: 'ACCEPTED' }]);
+      return jsonResponse({});
+    });
+    const saved = vi.fn();
+
+    await openDashboardTransaction(saved);
+    const destination = document.querySelector('#transaction-destination');
+    expect([...destination.options].map(option => option.textContent)).toEqual(['Personal transactions', 'Trip']);
+    destination.value = '7';
+    destination.form.requestSubmit();
+
+    await vi.waitFor(() => expect(document.querySelector('#ae-currency')?.value).toBe('USD'));
+    expect(document.querySelector('.modal-lead')?.textContent).toContain('Trip');
+    document.querySelector('#ae-desc').value = 'Dinner';
+    document.querySelector('#ae-amt').value = '24';
+    document.querySelector('#ae-form').requestSubmit();
+
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    const [url, options] = global.fetch.mock.calls.find(([url]) => url.endsWith('/groups/7/expenses'));
+    expect(url).toContain('/upsert/groups/7/expenses');
+    expect(options.method).toBe('POST');
+    expect(JSON.parse(options.body)).toMatchObject({
+      description: 'Dinner', amount: 24, currency: 'USD', paidBy: userId, splitType: 'EQUAL',
     });
   });
 });

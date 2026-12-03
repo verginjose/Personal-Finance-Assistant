@@ -703,6 +703,10 @@ function renderPagination() {
   });
 }
 
+export function addPersonalTransaction(userId, onSaved) {
+  return showModal(userId, null, onSaved);
+}
+
 async function showModal(userId, existing, onDone, originalExpense = null) {
   const originals = new Map();
   if (originalExpense) originals.set(String(originalExpense.id), originalExpense);

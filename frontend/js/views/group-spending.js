@@ -37,7 +37,7 @@ function renderSpending(container, rows, group, groupCurrency, userId, selection
   const lastMonth = Math.max(currentMonth, ...expenseMonths);
   const monthOptions = Array.from({ length: lastMonth - firstMonth + 1 }, (_, index) => {
     const month = lastMonth - index;
-    return `<option value="${month}">${monthLabel(month)}</option>`;
+    return `<button type="button" data-month="${month}">${monthLabel(month)}</button>`;
   }).join('');
   if (!currencies.includes(selection.currency)) {
     selection.currency = currencies.includes(groupCurrency) ? groupCurrency : currencies[0];
@@ -58,10 +58,14 @@ function renderSpending(container, rows, group, groupCurrency, userId, selection
       <button type="button" class="btn btn-secondary" data-period="all" aria-pressed="false">All time</button>
       <div class="group-spending-month-controls">
         <button type="button" class="btn btn-ghost" data-period="previous" aria-label="Previous month">${icon('chevron-left', 'md')}</button>
-        <select class="form-select" aria-label="Spending month">
-          <option value="" disabled>Choose month</option>
-          ${monthOptions}
-        </select>
+        <details class="group-spending-month-picker">
+          <summary class="group-spending-month-trigger">
+            <span></span>${icon('chevron-down', 'sm')}
+          </summary>
+          <div class="group-spending-month-menu" role="group" aria-label="Spending month">
+            ${monthOptions}
+          </div>
+        </details>
         <button type="button" class="btn btn-ghost" data-period="next" aria-label="Next month">${icon('chevron-right', 'md')}</button>
       </div>
     </div>
@@ -74,7 +78,10 @@ function renderSpending(container, rows, group, groupCurrency, userId, selection
     </div>`;
 
   const currencyPicker = container.querySelector('[aria-label="Spending currency"]');
-  const picker = container.querySelector('[aria-label="Spending month"]');
+  const picker = container.querySelector('.group-spending-month-picker');
+  const trigger = picker.querySelector('summary');
+  const menu = picker.querySelector('.group-spending-month-menu');
+  const options = [...picker.querySelectorAll('[data-month]')];
   const allTime = container.querySelector('[data-period="all"]');
   const previous = container.querySelector('[data-period="previous"]');
   const next = container.querySelector('[data-period="next"]');
@@ -88,7 +95,13 @@ function renderSpending(container, rows, group, groupCurrency, userId, selection
     const period = selection.period;
     const anchor = period === 'all' ? lastMonth : period;
     const money = amount => formatMoney(amount, selection.currency);
-    picker.value = period === 'all' ? '' : period;
+    const monthText = period === 'all' ? 'Choose month' : monthLabel(period);
+    trigger.querySelector('span').textContent = monthText;
+    trigger.setAttribute('aria-label', `Spending month, ${monthText}`);
+    for (const option of options) {
+      if (Number(option.dataset.month) === period) option.setAttribute('aria-current', 'date');
+      else option.removeAttribute('aria-current');
+    }
     allTime.setAttribute('aria-pressed', String(period === 'all'));
     previous.disabled = anchor <= firstMonth;
     next.disabled = anchor >= lastMonth;
@@ -163,7 +176,44 @@ function renderSpending(container, rows, group, groupCurrency, userId, selection
   allTime.onclick = () => choosePeriod('all');
   previous.onclick = () => choosePeriod(monthAnchor() - 1);
   next.onclick = () => choosePeriod(monthAnchor() + 1);
-  picker.onchange = () => choosePeriod(Number(picker.value));
+  picker.onclick = event => {
+    const option = event.target.closest('[data-month]');
+    if (!option) return;
+    choosePeriod(Number(option.dataset.month));
+    trigger.focus();
+    picker.open = false;
+  };
+  picker.ontoggle = () => {
+    if (!picker.open) return;
+    const rect = trigger.getBoundingClientRect();
+    const nav = document.getElementById('bottom-nav')?.getBoundingClientRect();
+    const bottom = nav?.height ? Math.min(nav.top, window.innerHeight) : window.innerHeight;
+    const below = bottom - rect.bottom - 8;
+    const above = rect.top - 8;
+    const ideal = Math.min(menu.scrollHeight, 256);
+    const opensAbove = below < ideal && above > below;
+    picker.classList.toggle('opens-above', opensAbove);
+    menu.style.maxHeight = `${Math.max(40, Math.min(256, opensAbove ? above : below))}px`;
+  };
+  picker.onfocusout = event => {
+    if (!picker.contains(event.relatedTarget)) picker.open = false;
+  };
+  picker.onkeydown = event => {
+    if (event.key === 'Escape' && picker.open) {
+      event.preventDefault();
+      trigger.focus();
+      picker.open = false;
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const focused = options.indexOf(document.activeElement);
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    const selected = options.find(option => option.hasAttribute('aria-current'));
+    const next = focused < 0 ? selected || (step > 0 ? options[0] : options.at(-1))
+      : options[Math.min(options.length - 1, Math.max(0, focused + step))];
+    picker.open = true;
+    next.focus();
+  };
   chooseCurrency();
 }
 

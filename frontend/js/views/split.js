@@ -405,11 +405,11 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         <div class="side-balance-row">
           ${pictureAvatar(member.userId, 30)}
           <span class="side-balance-name">${esc(member.displayName)}</span>
-          <span class="side-balance-amount ${owesMe ? 'is-pos' : ''}">
+          <span class="side-balance-amount ${owesMe ? 'is-pos' : 'is-owe'}">
             ${formatMoney(amount, currency)}
             ${owesMe ? '' : '<span class="side-balance-hint">you owe</span>'}
           </span>
-          <button type="button" class="btn btn-ghost btn-sm settle-btn"
+          <button type="button" class="btn btn-secondary btn-sm settle-btn"
             data-from="${owesMe ? member.userId : userId}" data-to="${owesMe ? userId : member.userId}"
             data-from-name="${esc(owesMe ? member.displayName : nameOf(userId))}"
             data-to-name="${esc(owesMe ? nameOf(userId) : member.displayName)}">Settle up</button>
@@ -452,9 +452,9 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     const sideHero = owedToMe > 0 && iOwe === 0
       ? `<div class="split-side-label">You are owed</div><div class="split-side-amount is-pos">${formatMoney(owedToMe, currency)}</div>`
       : iOwe > 0 && owedToMe === 0
-        ? `<div class="split-side-label">You owe</div><div class="split-side-amount">${formatMoney(iOwe, currency)}</div>`
+        ? `<div class="split-side-label">You owe</div><div class="split-side-amount is-owe">${formatMoney(iOwe, currency)}</div>`
         : owedToMe > 0 && iOwe > 0
-          ? `<div class="split-side-label">Net balance</div><div class="split-side-amount ${owedToMe - iOwe >= 0 ? 'is-pos' : ''}">${formatMoney(owedToMe - iOwe, currency)}</div>`
+          ? `<div class="split-side-label">Net balance</div><div class="split-side-amount ${owedToMe - iOwe >= 0 ? 'is-pos' : 'is-owe'}">${formatMoney(owedToMe - iOwe, currency)}</div>`
           : `<div class="split-side-amount is-settled">${icon('check-circle', 'sm')} All settled up</div>`;
 
     const sidePanel = `
@@ -540,7 +540,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
                   <div class="balance-person-row">
                     ${pictureAvatar(s.fromUserId, 28)}
                     <span class="balance-person-name">${esc(from)} ${s.fromUserId === userId ? 'owe' : 'owes'} ${esc(to)}</span>
-                    <span class="balance-person-amount ${s.toUserId === userId ? 'is-pos' : ''}">${formatMoney(s.amount, currency)}</span>
+                    <span class="balance-person-amount ${s.toUserId === userId ? 'is-pos' : s.fromUserId === userId ? 'is-owe' : ''}">${formatMoney(s.amount, currency)}</span>
                     <button class="btn btn-secondary btn-sm settle-btn"
                       data-from="${s.fromUserId}" data-to="${s.toUserId}"
                       data-from-name="${esc(s.fromUserName || nameOf(s.fromUserId))}"
@@ -734,7 +734,10 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             <div class="expense-row-main">
               <div class="expense-row-title expense-paidby">${pictureAvatar(e.paidBy, 16)}<span>${esc(settlementRowTitle(e, userId, nameOf))}</span></div>
             </div>
-            <div class="expense-row-amount"><span class="expense-row-total">${formatMoney(shown.amount, shown.currency)}</span></div>
+            <div class="expense-row-amount">
+              <span class="expense-row-total">${formatMoney(shown.amount, shown.currency)}</span>
+              <span class="payment-tag">Settlement</span>
+            </div>
           </div>`;
       }
       const outcome = outcomeFor(e);
@@ -1393,7 +1396,7 @@ function editExpense(e, groupId, userId, members) {
   addExpenseModal(groupId, members, userId, e, e.currency);
 }
 
-function addExpenseModal(groupId, members, userId, initialData = null, groupCurrency = null, groupName = '') {
+export function addExpenseModal(groupId, members, userId, initialData = null, groupCurrency = null, groupName = '', onSaved) {
   if (!members.length) {
     toast('Add a member before creating an expense', 'error');
     return;
@@ -1533,6 +1536,7 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
         toast('Expense added', 'success');
       }
       if (currentGroupId === groupId && document.getElementById('sp-content')) loadGroupDetail(groupId, userId);
+      onSaved?.();
     }
   });
 

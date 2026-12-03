@@ -1864,8 +1864,6 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .sp-mobile-summary .split-side-foot .btn { width: 100%; }
 
 .group-spending {
-  --spending-others: color-mix(in srgb, var(--brand) 31%, var(--surface));
-  --spending-share: var(--brand);
   display: grid;
   gap: var(--s4);
   margin-bottom: var(--s5);
@@ -1950,7 +1948,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   max-width: 100%;
   aspect-ratio: 1;
   border-radius: 50%;
-  background: conic-gradient(var(--spending-share) 0deg var(--share-angle), var(--spending-others) var(--share-angle) 360deg);
+  background: conic-gradient(var(--spending-slices));
 }
 .group-spending-totals { display: grid; gap: var(--s3); margin: 0; }
 .group-spending-totals > div {
@@ -1966,15 +1964,14 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   color: var(--text-2);
   font-size: var(--fs-sm);
 }
-.group-spending-own dt::before,
-.group-spending-others dt::before {
+.group-spending-member dt::before {
   content: "";
   flex: 0 0 9px;
   height: 9px;
   border-radius: 3px;
-  background: var(--spending-share);
+  background: var(--slice-color);
 }
-.group-spending-others dt::before { background: var(--spending-others); }
+.group-spending-member dt span { overflow-wrap: anywhere; }
 .group-spending-totals dd {
   margin: 0;
   text-align: right;

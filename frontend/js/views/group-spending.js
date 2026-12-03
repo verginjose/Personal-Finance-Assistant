@@ -1,8 +1,9 @@
 import { api } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
-import { esc, formatMoney } from '../utils/ui.js';
+import { displayName, esc, formatMoney } from '../utils/ui.js';
 
 const monthName = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const memberColors = ['--dot-5', '--dot-3', '--dot-4', '--dot-2', '--dot-6', '--dot-7', '--dot-8'];
 const percent = new Intl.NumberFormat('en-IN', { style: 'percent', maximumFractionDigits: 1 });
 
 function monthNumber(date) {
@@ -16,7 +17,7 @@ function monthLabel(month) {
   return monthName.format(date);
 }
 
-function renderSpending(container, rows, group, groupCurrency, selection) {
+function renderSpending(container, rows, group, groupCurrency, userId, selection) {
   const title = '<h2>Monthly group spending</h2>';
   if (!rows.length) {
     container.innerHTML = `${title}<p class="meta">No group expenses to chart yet.</p>`;
@@ -24,6 +25,10 @@ function renderSpending(container, rows, group, groupCurrency, selection) {
   }
 
   const currencies = [...new Set(rows.map(row => row.currency))].sort();
+  const memberIds = [...new Set(rows.flatMap(row => (row.memberShares || []).map(member => member.userId)))].sort();
+  const colors = new Map(memberIds.filter(id => id !== userId).map((id, index) => [
+    id, `var(${memberColors[index % memberColors.length]})`,
+  ]));
   const today = new Date();
   const currentMonth = today.getFullYear() * 12 + today.getMonth();
   const expenseMonths = rows.map(row => monthNumber(row.month));
@@ -77,9 +82,7 @@ function renderSpending(container, rows, group, groupCurrency, selection) {
   const emptyMessage = container.querySelector('.group-spending-visual p');
   const totals = container.querySelector('.group-spending-totals');
 
-  let months;
-  const empty = { total: 0, share: 0 };
-  const getSpending = month => months.get(month) || empty;
+  let currencyRows;
 
   function update() {
     const period = selection.period;
@@ -90,29 +93,57 @@ function renderSpending(container, rows, group, groupCurrency, selection) {
     previous.disabled = anchor <= firstMonth;
     next.disabled = anchor >= lastMonth;
 
-    const { total, share } = period === 'all'
-      ? [...months.values()].reduce((sum, month) => ({
-          total: sum.total + month.total,
-          share: sum.share + month.share,
-        }), empty)
-      : getSpending(period);
+    const periodRows = period === 'all' ? currencyRows : currencyRows.filter(row => monthNumber(row.month) === period);
+    const sums = new Map();
+    let total = 0;
+    let ownShare = 0;
+    for (const row of periodRows) {
+      total += Number(row.totalSpent);
+      ownShare += Number(row.myShare);
+      for (const member of row.memberShares || []) {
+        if (member.userId === userId) continue;
+        const previous = sums.get(member.userId);
+        sums.set(member.userId, {
+          name: displayName(member.name, previous?.name || 'Group member'),
+          amount: (previous?.amount || 0) + Number(member.amount),
+          color: colors.get(member.userId),
+        });
+      }
+    }
+
+    const slices = [
+      { name: 'Your share', amount: ownShare, color: 'var(--brand)' },
+      ...[...sums.values()].sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name)),
+    ];
+    const assigned = slices.reduce((sum, slice) => sum + slice.amount, 0);
+    const unassigned = total - assigned;
+    if (unassigned >= 0.005) {
+      slices.push({ name: 'Unassigned share', amount: unassigned, color: 'var(--text-2)' });
+    }
+
     const hasSpending = total > 0;
-    const proportion = hasSpending ? Math.min(1, Math.max(0, share / total)) : 0;
-    const remainder = Math.max(0, total - share);
-    const percentage = value => hasSpending ? ` · ${percent.format(value)}` : '';
+    const chartTotal = Math.max(total, assigned);
+    let angle = 0;
+    const visibleSlices = slices.filter(slice => slice.amount > 0);
+    const stops = visibleSlices.map((slice, index) => {
+      const start = angle;
+      angle = index === visibleSlices.length - 1 ? 360 : Math.min(360, start + slice.amount / chartTotal * 360);
+      return `${slice.color} ${start}deg, ${slice.color} ${angle}deg`;
+    });
     pie.hidden = !hasSpending;
     emptyMessage.hidden = hasSpending;
-    pie.style.setProperty('--share-angle', `${proportion * 360}deg`);
+    pie.style.setProperty('--spending-slices', stops.join(', '));
     totals.innerHTML = `
       <div class="group-spending-total"><dt>Total spent</dt><dd>${money(total)}</dd></div>
-      <div class="group-spending-own"><dt>Your share${percentage(proportion)}</dt><dd>${money(share)}</dd></div>
-      <div class="group-spending-others"><dt>Other members${percentage(1 - proportion)}</dt><dd>${money(remainder)}</dd></div>`;
+      ${slices.map(slice => `
+        <div class="group-spending-member" style="--slice-color:${slice.color}">
+          <dt><span>${esc(slice.name)}${hasSpending ? ` · ${percent.format(slice.amount / chartTotal)}` : ''}</span></dt>
+          <dd>${money(slice.amount)}</dd>
+        </div>`).join('')}`;
   }
 
   function chooseCurrency() {
-    months = new Map(rows.filter(row => row.currency === selection.currency).map(row => [
-      monthNumber(row.month), { total: Number(row.totalSpent), share: Number(row.myShare) },
-    ]));
+    currencyRows = rows.filter(row => row.currency === selection.currency);
     update();
   }
 
@@ -136,7 +167,7 @@ function renderSpending(container, rows, group, groupCurrency, selection) {
   chooseCurrency();
 }
 
-export function groupSpending(container, group, currency, selection) {
+export function groupSpending(container, group, currency, userId, selection) {
   let requested = false;
   container.className = 'group-spending';
 
@@ -146,7 +177,7 @@ export function groupSpending(container, group, currency, selection) {
     container.innerHTML = '<p class="meta" role="status">Loading group spending…</p>';
     try {
       const rows = await api.get(`/upsert/groups/${group.id}/spending`);
-      if (container.isConnected) renderSpending(container, rows, group, currency, selection);
+      if (container.isConnected) renderSpending(container, rows, group, currency, userId, selection);
     } catch {
       if (!container.isConnected) return;
       container.innerHTML = `

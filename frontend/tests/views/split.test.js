@@ -85,10 +85,15 @@ describe('renderSplit', () => {
   it('charts only the selected period and keeps all-time totals in the selected currency', async () => {
     vi.setSystemTime(new Date(2026, 11, 3));
     onTestFinished(() => vi.useRealTimers());
+    const jamie = { userId: 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff', name: 'Jamie' };
+    const taylor = { userId: 'cccccccc-dddd-eeee-ffff-000000000000', name: 'Taylor' };
     mockGroupDetailApi([{ id: 1, name: 'Morgan', userId, status: 'ACCEPTED' }], [
-      { month: '2026-10', currency: 'INR', totalSpent: 20000, myShare: 10000 },
-      { month: '2026-12', currency: 'INR', totalSpent: 13014, myShare: 7313 },
-      { month: '2026-12', currency: 'USD', totalSpent: 25, myShare: 10 },
+      { month: '2026-10', currency: 'INR', totalSpent: 20000, myShare: 10000,
+        memberShares: [{ ...jamie, amount: 10000 }] },
+      { month: '2026-12', currency: 'INR', totalSpent: 13014, myShare: 7313,
+        memberShares: [{ ...jamie, amount: 4000 }, { ...taylor, amount: 1701 }] },
+      { month: '2026-12', currency: 'USD', totalSpent: 25, myShare: 10,
+        memberShares: [{ ...taylor, amount: 15 }] },
     ]);
 
     await renderSplit(container);
@@ -99,10 +104,13 @@ describe('renderSplit', () => {
 
     container.querySelector('[data-panel="spending"]').click();
     const amounts = () => [...container.querySelectorAll('.group-spending-totals dd')].map(el => el.textContent);
-    await vi.waitFor(() => expect(amounts()).toEqual(['₹13,014.00', '₹7,313.00', '₹5,701.00']));
+    await vi.waitFor(() => expect(amounts()).toEqual(['₹13,014.00', '₹7,313.00', '₹4,000.00', '₹1,701.00']));
     const pie = container.querySelector('.group-spending-pie');
     expect(pie.hidden).toBe(false);
-    expect(parseFloat(pie.style.getPropertyValue('--share-angle'))).toBeCloseTo(7313 / 13014 * 360);
+    const legend = () => [...container.querySelectorAll('.group-spending-member dt')].map(el => el.textContent);
+    expect(legend()).toEqual(['Your share · 56.2%', 'Jamie · 30.7%', 'Taylor · 13.1%']);
+    expect(pie.style.getPropertyValue('--spending-slices')).toContain('var(--dot-5)');
+    expect(pie.style.getPropertyValue('--spending-slices')).toContain('var(--dot-3)');
     expect(container.querySelector('[aria-label="Next month"]').disabled).toBe(true);
 
     const monthPicker = container.querySelector('[aria-label="Spending month"]');
@@ -110,18 +118,19 @@ describe('renderSplit', () => {
     expect(november).toBeTruthy();
     monthPicker.value = november.value;
     monthPicker.dispatchEvent(new Event('change'));
-    expect(amounts()).toEqual(['₹0.00', '₹0.00', '₹0.00']);
+    expect(amounts()).toEqual(['₹0.00', '₹0.00']);
     expect(pie.hidden).toBe(true);
     container.querySelector('[aria-label="Next month"]').click();
-    expect(amounts()).toEqual(['₹13,014.00', '₹7,313.00', '₹5,701.00']);
+    expect(amounts()).toEqual(['₹13,014.00', '₹7,313.00', '₹4,000.00', '₹1,701.00']);
 
     container.querySelector('[data-period="all"]').click();
-    expect(amounts()).toEqual(['₹33,014.00', '₹17,313.00', '₹15,701.00']);
+    expect(amounts()).toEqual(['₹33,014.00', '₹17,313.00', '₹14,000.00', '₹1,701.00']);
     expect(monthPicker.value).toBe('');
     const currency = container.querySelector('[aria-label="Spending currency"]');
     currency.value = 'USD';
     currency.dispatchEvent(new Event('change'));
     expect(amounts()).toEqual(['$25.00', '$10.00', '$15.00']);
+    expect(legend()).toEqual(['Your share · 40%', 'Taylor · 60%']);
   });
 
   it('records a settlement when clicking Record Payment', async () => {

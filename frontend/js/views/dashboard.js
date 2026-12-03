@@ -24,8 +24,15 @@ export async function renderDashboard(container) {
   lastTopCategory = null;
 
   container.innerHTML = `
+    <header class="page-header dashboard-heading">
+      <div class="page-header-text"><h1>Overview</h1></div>
+      <div class="page-header-actions">
+        <button type="button" class="btn btn-secondary" data-nav="split">${icon('users', 'sm')} Groups</button>
+        <button type="button" class="btn btn-primary" id="d-add-transaction">${icon('plus', 'sm')} Add transaction</button>
+      </div>
+    </header>
     <div class="period-header">
-      <h1 id="d-period-label">${esc(periodHeading(currentPeriod))}</h1>
+      <h2 id="d-period-label">${esc(periodHeading(currentPeriod))}</h2>
       ${segmentedControl('dashboard-period', PERIODS, currentPeriod, 'Reporting period')}
     </div>
 
@@ -94,6 +101,8 @@ export async function renderDashboard(container) {
         </section>
       </aside>
     </div>`;
+
+  container.querySelector('#d-add-transaction').onclick = () => window.openAddTransaction();
 
   wireSegmented(container, (period) => {
     currentPeriod = period;

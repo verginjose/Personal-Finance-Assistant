@@ -938,12 +938,11 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
     });
   }
 
-  if (window.TomSelect) {
-    overlay.querySelectorAll('select.form-select').forEach(sel => {
-      if (sel.tomselect) return;
-      new TomSelect(sel, { create: false, controlInput: null, maxOptions: 200 });
-    });
-  }
+  overlay.querySelectorAll('select.form-select').forEach(sel => {
+    if (sel.tomselect) return;
+    if (sel.hasAttribute('data-searchable-category')) setupCategorySearch(sel);
+    else if (window.TomSelect) new TomSelect(sel, { create: false, controlInput: null, maxOptions: 200 });
+  });
 
   setTimeout(() => {
     const firstField = overlay.querySelector('input:not([type="hidden"]), textarea, select');
@@ -1065,19 +1064,45 @@ export function categoryIconHtml(cat, size = 'sm') {
   return `<span class="row-icon">${icon(categoryIcon(cat), size)}</span>`;
 }
 
-export function setupCategorySearch(inputId, selectId) {
-  const input = document.getElementById(inputId);
-  const selectElement = document.getElementById(selectId);
-  if (!selectElement) return;
-  if (input) input.style.display = 'none';
-  if (window.TomSelect && !selectElement.tomselect) {
-    new TomSelect(selectElement, {
-      create: false,
-      sortField: { field: 'text', direction: 'asc' },
-      placeholder: 'Search category…',
-      maxOptions: 100,
-    });
+export function setupCategorySearch(select) {
+  if (select.disabled) {
+    const search = select.previousElementSibling;
+    if (search?.matches('.category-search-fallback')) search.hidden = true;
+    return;
   }
+  if (window.TomSelect) {
+    new TomSelect(select, {
+      create: false,
+      plugins: { dropdown_input: {} },
+      placeholder: 'Search categories…',
+      maxOptions: null,
+      onInitialize() {
+        this.dropdown.querySelector('input')?.setAttribute('aria-label', 'Search categories');
+      },
+    });
+    return;
+  }
+
+  // Keep filtering available when the external select library fails to load.
+  let search = select.previousElementSibling;
+  if (!search?.matches('.category-search-fallback')) {
+    search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'form-input category-search-fallback';
+    search.placeholder = 'Search categories…';
+    search.setAttribute('aria-label', 'Search categories');
+    select.before(search);
+  }
+  const options = [...select.options];
+  search.hidden = false;
+  search.value = '';
+  search.oninput = () => {
+    const query = search.value.trim().toLowerCase();
+    const selected = select.value;
+    select.replaceChildren(...options.filter(option =>
+      option.value === selected || option.text.toLowerCase().includes(query)));
+    select.value = selected;
+  };
 }
 
 export async function openReceiptLightbox(url) {

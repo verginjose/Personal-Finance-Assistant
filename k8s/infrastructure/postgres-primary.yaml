@@ -42,7 +42,7 @@ spec:
       containers:
         - name: postgres
           image:
-            pgvector/pgvector:pg15-bookworm@sha256:e0b617fffc06dd37323ee99873c7a8683f19f1dce34633670262b0113ce32638
+            pgvector/pgvector:pg15-trixie@sha256:becac1db6f17dc1570335730f92a0c7670cf5b039722527c5850b8cae7670a3d
           imagePullPolicy: IfNotPresent
           # Each WAL flush on this host costs ~4.6 ms (LUKS + consumer NVMe),
           # so the default commit path measured 9 ms / 110 tps. Turning

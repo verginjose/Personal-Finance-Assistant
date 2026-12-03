@@ -6,6 +6,7 @@ import {
   pictureLightbox,
 } from '../utils/ui.js';
 import { icon } from '../utils/icons.js';
+import { groupSpending } from './group-spending.js';
 import { openSplitwiseImport } from './splitwise-import.js';
 
 let currentGroupId = null;
@@ -16,6 +17,7 @@ let activityPage = 0, activityTotal = 1;
 let activePanel = 'expenses';
 let feedFilter = 'all';
 let feedSearch = '';
+let spendingSelection = {};
 
 /* ── Global notifications ───────────────────────────────────────────────── */
 window.addEventListener('group-invite', () => {
@@ -297,6 +299,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     activePanel = 'expenses';
     feedFilter = 'all';
     feedSearch = '';
+    spendingSelection = {};
   }
   currentGroupId = groupId;
   const requestId = ++groupDetailRequest;
@@ -553,6 +556,8 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           </div>
 
           <div class="panel ${activePanel === 'spending' ? 'is-active' : ''}" id="panel-spending" role="tabpanel">
+            <div id="sp-spending"></div>
+            ${spendByHtml}
             <div class="sp-mobile-summary">
               <div class="split-side-hero">${sideHero}</div>
               ${myDebts.length > 1 ? `
@@ -560,7 +565,6 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
                   <button type="button" class="btn btn-secondary btn-sm" id="sp-settle-all-mobile">Settle all</button>
                 </div>` : ''}
             </div>
-            ${spendByHtml || `<p class="meta" style="padding:16px 0">${icon('check-circle', 'sm')} No spending recorded yet.</p>`}
           </div>
         </div>
         ${sidePanel}
@@ -617,6 +621,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       }
     });
 
+    const loadSpending = groupSpending(el.querySelector('#sp-spending'), group, currency, spendingSelection);
     const setPanel = (panel) => {
       activePanel = panel;
       document.querySelectorAll('.tab').forEach(b => {
@@ -626,6 +631,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       });
       document.querySelectorAll('.panel').forEach(p => p.classList.remove('is-active'));
       document.getElementById(`panel-${panel}`)?.classList.add('is-active');
+      if (panel === 'spending') loadSpending();
     };
     document.querySelectorAll('.tab').forEach(btn => { btn.onclick = () => setPanel(btn.dataset.panel); });
     setPanel(activePanel);

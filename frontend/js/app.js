@@ -85,95 +85,128 @@ function notifTime(value) {
 }
 
 function openNotificationsPanel() {
-  const rows = NOTIF.items.length ? NOTIF.items.map(n => `
-    <button type="button" class="notif-item ${n.readAt ? '' : 'is-unread'}"
-            data-notif-id="${n.id}" data-notif-group="${n.groupId ?? ''}">
-      <span class="notif-dot ${n.status === 'ERROR' ? 'is-neg' : n.status === 'SUCCESS' ? 'is-pos' : ''}"></span>
+  const rows = NOTIF.items.map((item, index) => {
+    const text = `
+      <span class="notif-dot ${item.status === 'ERROR' ? 'is-neg' : item.status === 'SUCCESS' ? 'is-pos' : ''}" aria-hidden="true"></span>
       <span class="notif-body">
-        <span class="notif-msg">${esc(n.message)}</span>
-        <span class="notif-time">${esc(notifTime(n.createdAt))}</span>
-      </span>
-    </button>`).join('')
-    : '<p class="meta" style="padding:16px 0">No notifications yet.</p>';
+        <span class="notif-msg" id="notif-message-${index}">${esc(item.message)}</span>
+        <span class="notif-time">${esc(notifTime(item.createdAt))}</span>
+      </span>`;
+    return `
+      <li class="notif-item ${item.readAt ? '' : 'is-unread'}" data-notif-index="${index}">
+        ${item.groupId
+          ? `<button type="button" class="notif-content" data-notif-open>${text}${icon('chevron-right', 'sm')}</button>`
+          : `<div class="notif-content">${text}</div>`}
+        ${item.readAt ? '' : `<button type="button" class="btn btn-ghost btn-sm notif-read" data-notif-read aria-describedby="notif-message-${index}">Mark as read</button>`}
+      </li>`;
+  }).join('');
+  const items = [...NOTIF.items];
 
-  openModal('Notifications', `
+  const { overlay, close } = openModal('Notifications', `
     <div class="notif-toolbar">
-      <button type="button" class="btn btn-ghost btn-sm" id="notif-read-all">Mark all read</button>
-      ${NOTIF.items.length ? '<button type="button" class="btn btn-ghost btn-sm" id="notif-clear">Clear all</button>' : ''}
+      <span class="notif-unread-count meta" aria-live="polite"></span>
+      <button type="button" class="btn btn-ghost btn-sm" id="notif-read-all">Mark all as read</button>
+      ${items.length ? '<button type="button" class="btn btn-ghost btn-sm" id="notif-clear">Clear all</button>' : ''}
       <button type="button" class="btn btn-ghost btn-sm" id="notif-permission">
         ${icon('bell', 'sm')} Enable browser notifications
       </button>
     </div>
-    <div class="notif-list">${rows}</div>`);
+    ${rows ? `<ul class="notif-list">${rows}</ul>` : '<p class="meta">No notifications yet.</p>'}`);
+  const readAll = overlay.querySelector('#notif-read-all');
+  const unreadCount = overlay.querySelector('.notif-unread-count');
 
-  setTimeout(() => {
-    document.getElementById('notif-read-all')?.addEventListener('click', async () => {
-      try { await api.post('/upsert/notifications/read-all', null); } catch { /* ignore */ }
-      NOTIF.items.forEach(n => { n.readAt = n.readAt || new Date().toISOString(); });
+  const syncReadState = () => {
+    updateNotifBadges();
+    unreadCount.textContent = `${NOTIF.unread} unread`;
+    readAll.disabled = NOTIF.unread === 0;
+  };
+
+  async function markRead(row, item) {
+    if (item.readAt) return;
+    const mark = row.querySelector('[data-notif-read]');
+    const open = row.querySelector('[data-notif-open]');
+    if (!mark || mark.disabled) return;
+    mark.disabled = true;
+    if (open) open.disabled = true;
+    try {
+      await api.post(`/upsert/notifications/${encodeURIComponent(item.id)}/read`, null);
+      const current = NOTIF.items.find(n => n.id === item.id);
+      if ((!current || !current.readAt) && !item.readAt) NOTIF.unread = Math.max(0, NOTIF.unread - 1);
+      const timestamp = current?.readAt || new Date().toISOString();
+      item.readAt = timestamp;
+      if (current) current.readAt = timestamp;
+      row.classList.remove('is-unread');
+      mark.hidden = true;
+      syncReadState();
+    } catch (err) {
+      mark.disabled = false;
+      toast(err.message || 'Could not mark the notification as read', 'error');
+    } finally {
+      if (open) open.disabled = false;
+    }
+  }
+
+  overlay.querySelectorAll('[data-notif-index]').forEach(row => {
+    const item = items[Number(row.dataset.notifIndex)];
+    row.querySelector('[data-notif-read]')?.addEventListener('click', () => markRead(row, item));
+    row.querySelector('[data-notif-open]')?.addEventListener('click', async () => {
+      await markRead(row, item);
+      if (!overlay.isConnected) return;
+      close();
+      window._pfaOpenGroupId = String(item.groupId);
+      navigateTo('split');
+    });
+  });
+
+  readAll.onclick = async () => {
+    readAll.disabled = true;
+    try {
+      await api.post('/upsert/notifications/read-all', null);
+      const timestamp = new Date().toISOString();
+      for (const item of [...items, ...NOTIF.items]) item.readAt ||= timestamp;
       NOTIF.unread = 0;
-      updateNotifBadges();
-      document.querySelector('.modal-close')?.click();
-      openNotificationsPanel();
-    });
+      overlay.querySelectorAll('.notif-item.is-unread').forEach(row => {
+        row.classList.remove('is-unread');
+        row.querySelector('[data-notif-read]').hidden = true;
+      });
+    } catch (err) {
+      toast(err.message || 'Could not mark all notifications as read', 'error');
+    } finally {
+      syncReadState();
+    }
+  };
 
-    document.getElementById('notif-clear')?.addEventListener('click', async () => {
-      if (!(await confirmModal('Clear notifications',
-          'Every notification in your inbox will be removed. This cannot be undone.', 'Clear all'))) return;
-      try {
-        await api.delete('/upsert/notifications');
-      } catch (err) {
-        toast(err.message || 'Could not clear notifications', 'error');
-        return;
-      }
-      NOTIF.items = [];
-      NOTIF.unread = 0;
-      NOTIF.announced = true;      // nothing left to announce later
-      updateNotifBadges();
-      document.querySelector('.modal-close')?.click();
-      openNotificationsPanel();
-    });
+  overlay.querySelector('#notif-clear')?.addEventListener('click', async () => {
+    if (!(await confirmModal('Clear notifications',
+        'Every notification in your inbox will be removed. This cannot be undone.', 'Clear all'))) return;
+    try {
+      await api.delete('/upsert/notifications');
+    } catch (err) {
+      toast(err.message || 'Could not clear notifications', 'error');
+      return;
+    }
+    NOTIF.items = [];
+    NOTIF.unread = 0;
+    NOTIF.announced = true;
+    updateNotifBadges();
+    close();
+    openNotificationsPanel();
+  });
 
-    document.getElementById('notif-permission')?.addEventListener('click', async () => {
-      const state = await requestBrowserNotificationPermission();
-      toast(state === 'granted' ? 'Browser notifications enabled' : 'Browser notifications not enabled',
-        state === 'granted' ? 'success' : 'info');
-    });
-
-    document.querySelectorAll('[data-notif-id]').forEach(btn => {
-      btn.onclick = async () => {
-        const id = btn.dataset.notifId;
-        try { await api.post(`/upsert/notifications/${id}/read`, null); } catch { /* ignore */ }
-        const item = NOTIF.items.find(n => String(n.id) === String(id));
-        if (item && !item.readAt) {
-          item.readAt = new Date().toISOString();
-          NOTIF.unread = Math.max(0, NOTIF.unread - 1);
-          updateNotifBadges();
-        }
-        const groupId = btn.dataset.notifGroup;
-        document.querySelector('.modal-close')?.click();
-        if (groupId) {
-          window._pfaOpenGroupId = groupId;
-          navigateTo('split');
-        } else {
-          openNotificationsPanel();
-        }
-      };
-    });
-  }, 20);
+  overlay.querySelector('#notif-permission').onclick = async () => {
+    const state = await requestBrowserNotificationPermission();
+    toast(state === 'granted' ? 'Browser notifications enabled' : 'Browser notifications not enabled',
+      state === 'granted' ? 'success' : 'info');
+  };
+  syncReadState();
 }
 
-window.addEventListener('app-notification', (e) => {
+window.addEventListener('app-notification', () => {
   if (!Auth.isLoggedIn()) return;
-  const id = e.detail?.notificationId;
-  // Seen live → read. Arrived while the tab was in the background → keep it
-  // unread so the inbox badge is honest when the user comes back.
-  if (document.visibilityState === 'visible' && id != null) {
-    api.post(`/upsert/notifications/${id}/read`, null)
-      .catch(() => { /* the next badge refresh recovers */ })
-      .finally(refreshNotifications);
-  } else {
-    refreshNotifications();
-  }
+  // The live notification already has its own toast. Keep its unread state
+  // until the user reads it in the inbox or opens the linked group.
+  NOTIF.announced = true;
+  refreshNotifications();
 });
 
 function viewFromPath() {

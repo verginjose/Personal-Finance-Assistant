@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderSubscriptions } from '../../js/views/subscriptions.js';
 import { Auth } from '../../js/utils/api.js';
 
@@ -62,6 +62,36 @@ describe('renderSubscriptions — countdowns', () => {
     const container = await render([sub({ nextChargeDate: isoDay(-2), daysUntilCharge: 1 })]);
 
     expect(container.querySelector('.upcoming-strip')).toBeNull();
+  });
+
+  it('switches between per-charge and monthly amounts without fetching again', async () => {
+    const container = await render([sub({ amount: 64, nextChargeDate: isoDay(1) })]);
+    container.querySelector('[data-sort="monthly"]').click();
+    const amount = container.querySelector('.subs-card-amount').textContent;
+    expect(amount).toContain('1,920.00 per month');
+    expect(amount).toContain('64.00 per charge');
+    expect(container.querySelector('[data-sort="monthly"]').getAttribute('aria-pressed')).toBe('true');
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    container.querySelector('[data-sort="next"]').click();
+    expect(container.querySelector('.subs-card-amount').textContent).not.toContain('per month');
+  });
+
+  it('marks each upcoming daily and weekly occurrence in the current month', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 3, 12));
+      const container = await render([
+        sub({ nextChargeDate: '2026-12-04' }),
+        sub({ id: 2, name: 'Vegetables', period: 'WEEKLY', nextChargeDate: '2026-12-08' }),
+      ]);
+      const days = [...container.querySelectorAll('.month-strip-day')];
+      expect(days[2].classList.contains('has-charge')).toBe(false);
+      expect(days[3].classList.contains('has-charge')).toBe(true);
+      expect(days[14].getAttribute('aria-label')).toContain('Vegetables');
+      expect(days[30].classList.contains('has-charge')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('asks for the countdown in the browser timezone', async () => {

@@ -6,9 +6,8 @@ import {
 } from '../utils/ui.js';
 
 const PERIOD_MONTHS = { DAILY: 30, WEEKLY: 4.345, MONTHLY: 1, YEARLY: 1 / 12 };
-let sortKey = 'next';
-
 export async function renderSubscriptions(container) {
+  let sortKey = 'next';
   const userId = Auth.getUserId();
   container.innerHTML = `
     ${pageHeader('Subscriptions', '')}
@@ -29,6 +28,7 @@ export async function renderSubscriptions(container) {
         userId: uid,
         tzOffsetMinutes: -new Date().getTimezoneOffset(),
       });
+      if (!grid.isConnected) return;
       if (!data?.length) {
         if (summary) summary.innerHTML = '';
         if (month) month.innerHTML = '';
@@ -56,7 +56,6 @@ export async function renderSubscriptions(container) {
         .filter(x => x.days != null && x.days >= 0 && x.days <= 7)
         .sort((a, b) => a.days - b.days);
 
-      const sorted = sortSubs(data);
       grid.innerHTML = `
         ${upcoming.length ? `
           <div class="upcoming-strip">
@@ -66,21 +65,27 @@ export async function renderSubscriptions(container) {
             ).join(', ')}</span>
           </div>` : ''}
         <div class="subs-columns">
-          <span class="card-subtitle">${sortKey === 'next' ? 'Next charge first' : 'Most expensive first'}</span>
-          <div class="subs-sort">
-            <button type="button" class="sort-btn" data-sort="next" aria-pressed="${sortKey === 'next'}">Next charge</button>
-            <button type="button" class="sort-btn" data-sort="monthly" aria-pressed="${sortKey === 'monthly'}">Monthly cost</button>
+          <span class="card-subtitle" id="subs-sort-caption"></span>
+          <div class="subs-sort" role="group" aria-label="Show subscription costs">
+            <button type="button" class="sort-btn" data-sort="next">Next charge</button>
+            <button type="button" class="sort-btn" data-sort="monthly">Monthly cost</button>
           </div>
         </div>
-        <div class="subs-list">
-          ${sorted.map(sub => subRow(sub)).join('')}
-        </div>`;
+        <div class="subs-list"></div>`;
 
-      grid.querySelectorAll('[data-sort]').forEach(btn => {
-        btn.onclick = () => { sortKey = btn.dataset.sort; loadSubscriptions(uid); };
+      const buttons = [...grid.querySelectorAll('[data-sort]')];
+      const renderRows = () => {
+        const showMonthly = sortKey === 'monthly';
+        const sorted = sortSubs(data);
+        grid.querySelector('#subs-sort-caption').textContent = showMonthly ? 'Estimated monthly cost' : 'Upcoming charge amounts';
+        grid.querySelector('.subs-list').innerHTML = sorted.map(sub => subRow(sub, showMonthly)).join('');
+        buttons.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.sort === sortKey)));
+        sorted.forEach(sub => wireRow(sub, uid));
+      };
+      buttons.forEach(btn => {
+        btn.onclick = () => { sortKey = btn.dataset.sort; renderRows(); };
       });
-
-      sorted.forEach(sub => wireRow(sub, uid));
+      renderRows();
     } catch (err) { toast(err.message, 'error'); }
   }
 
@@ -173,10 +178,7 @@ function titleCase(value) {
   return String(value || '').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 }
 
-/**
- * The month strip: every day of the current month, with a mark where a
- * subscription is due. It is a calendar for the next 31 days, nothing more.
- */
+/** Show upcoming charges within the current calendar month. */
 function monthStrip(data, currency) {
   const now = new Date();
   const year = now.getFullYear();
@@ -191,10 +193,12 @@ function monthStrip(data, currency) {
     // would be UTC midnight and can land on the previous day west of Greenwich.
     const d = asDate(sub.nextChargeDate);
     if (!d) return;
-    if (d.getFullYear() !== year || d.getMonth() !== month) return;
-    const day = d.getDate();
-    if (!byDay.has(day)) byDay.set(day, []);
-    byDay.get(day).push(sub);
+    if (d.getFullYear() !== year || d.getMonth() !== month || d.getDate() < today) return;
+    const step = sub.period === 'DAILY' ? 1 : sub.period === 'WEEKLY' ? 7 : days;
+    for (let day = d.getDate(); day <= days; day += step) {
+      if (!byDay.has(day)) byDay.set(day, []);
+      byDay.get(day).push(sub);
+    }
   });
 
   const cells = Array.from({ length: 31 }, (_, i) => {
@@ -211,14 +215,14 @@ function monthStrip(data, currency) {
   return `
     <div class="month-strip">
       <div class="month-strip-head">
-        <span>Charges in ${esc(monthName)}</span>
-        <span>${byDay.size ? `${byDay.size} day${byDay.size === 1 ? '' : 's'}` : 'None this month'}</span>
+        <span>Upcoming in ${esc(monthName)}</span>
+        <span>${byDay.size ? `${byDay.size} charge day${byDay.size === 1 ? '' : 's'}` : 'No upcoming charges'}</span>
       </div>
       <div class="month-strip-days">${cells}</div>
     </div>`;
 }
 
-function subRow(sub) {
+function subRow(sub, showMonthly) {
   const cost = sub.currency || Auth.getDefaultCurrency();
   return `
     <div class="subs-card-row" data-sub-id="${sub.id}">
@@ -229,7 +233,8 @@ function subRow(sub) {
           <span class="subs-card-meta">${esc(titleCase(sub.period))} · ${esc(formatUpcoming(sub.nextChargeDate, daysUntilDate(sub.nextChargeDate)))}</span>
         </span>
         <span class="subs-card-amount">
-          <strong>${formatMoney(sub.amount, cost)} <span class="subs-card-per">per charge</span></strong>
+          <strong>${formatMoney(showMonthly ? monthly(sub) : sub.amount, cost)} <span class="subs-card-per">${showMonthly ? 'per month' : 'per charge'}</span></strong>
+          ${showMonthly && sub.period !== 'MONTHLY' ? `<span>${formatMoney(sub.amount, cost)} per charge</span>` : ''}
         </span>
       </button>
       <span class="overflow-wrap">

@@ -37,6 +37,30 @@ describe('app shell navigation', () => {
     expect(global.fetch.mock.calls.some(([url]) => String(url).includes('/notifications/unread-count'))).toBe(false);
   });
 
+  it('marks one notification as read without opening its group or closing the inbox', async () => {
+    const fallback = global.fetch.getMockImplementation();
+    global.fetch.mockImplementation((url, opts) => {
+      const address = String(url);
+      if (address.endsWith('/notifications/11/read')) return Promise.resolve(jsonResponse({}));
+      if (address.includes('/upsert/notifications?')) return Promise.resolve(jsonResponse({
+        items: [
+          { id: 11, groupId: 9, message: 'New expense in a group' },
+          { id: 12, message: 'Receipt is ready' },
+        ],
+        unread: 2,
+      }));
+      return fallback(url, opts);
+    });
+    window.dispatchEvent(new Event('auth-change'));
+    await vi.waitFor(() => expect(document.querySelector('[data-notif-badge]').textContent).toBe('2'));
+    document.getElementById('sidebar-bell').click();
+    document.querySelector('[data-notif-read]').click();
+    await vi.waitFor(() => expect(document.querySelector('[data-notif-badge]').textContent).toBe('1'));
+    expect(document.querySelectorAll('.notif-item.is-unread')).toHaveLength(1);
+    expect(document.querySelector('.notif-item.is-unread').textContent).toContain('Receipt is ready');
+    expect(location.pathname).toBe('/dashboard');
+  });
+
   it('exposes every destination on desktop and mobile', () => {
     expect(document.querySelectorAll('#sidebar-nav a')).toHaveLength(8);
 

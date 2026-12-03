@@ -480,11 +480,11 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           <div class="overflow-wrap">
             <button class="btn-group-menu" id="sp-group-menu-btn" aria-label="Group options" aria-haspopup="menu" aria-expanded="false">${icon('settings', 'sm')}</button>
             <div id="sp-group-menu" class="overflow-menu" role="menu" hidden>
-              ${iAmAdmin && !group.isArchived ? `<button type="button" role="menuitem" id="sp-import-splitwise">${icon('upload', 'sm')} Import Splitwise CSV</button>` : ''}
-              ${iAmAdmin ? `<button type="button" role="menuitem" id="sp-edit-group">${icon('edit', 'sm')} Edit group</button>` : ''}
-              <button type="button" role="menuitem" id="sp-archive-group">${group.isArchived ? icon('arrow-up', 'sm') + ' Unarchive' : icon('arrow-down', 'sm') + ' Archive'}</button>
-              <button type="button" role="menuitem" id="sp-leave-group">${icon('log-out', 'sm')} Leave group</button>
-              ${iAmAdmin ? `<button type="button" role="menuitem" id="sp-delete-group" style="color:var(--neg)">${icon('trash', 'sm')} Delete group</button>` : ''}
+              ${iAmAdmin && !group.isArchived ? `<button type="button" role="menuitem" id="sp-import-splitwise">${icon('upload', 'sm')} <span>Import Splitwise CSV</span></button>` : ''}
+              ${iAmAdmin ? `<button type="button" role="menuitem" id="sp-edit-group">${icon('edit', 'sm')} <span>Edit group</span></button>` : ''}
+              <button type="button" role="menuitem" id="sp-archive-group">${icon(group.isArchived ? 'arrow-up' : 'arrow-down', 'sm')} <span>${group.isArchived ? 'Unarchive' : 'Archive'}</span></button>
+              <button type="button" role="menuitem" id="sp-leave-group">${icon('log-out', 'sm')} <span>Leave group</span></button>
+              ${iAmAdmin ? `<button type="button" role="menuitem" id="sp-delete-group" style="color:var(--neg)">${icon('trash', 'sm')} <span>Delete group</span></button>` : ''}
             </div>
           </div>
         </div>

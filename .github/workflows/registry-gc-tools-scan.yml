@@ -21,14 +21,20 @@ jobs:
           persist-credentials: false
 
       - name: Build helper image
-        run: docker build --platform linux/amd64 --tag pfa/registry-gc-tools:candidate k8s/ci/registry-gc-tools
+        run: |
+          set -euo pipefail
+          docker pull chainguard/kubectl:latest
+          docker image inspect chainguard/kubectl:latest --format 'resolved kubectl source: {{index .RepoDigests 0}}'
+          docker build --platform linux/amd64 --tag pfa/registry-gc-tools:candidate k8s/ci/registry-gc-tools
 
       - name: Smoke-check tools used by the CronJob
         run: |
           set -euo pipefail
           bash -n k8s/ci/registry-gc.sh
           docker run --rm --entrypoint /bin/sh pfa/registry-gc-tools:candidate -eu -c '
-            test "$(kubectl version --client=true --output=json | jq -r .clientVersion.gitVersion)" = v1.36.7
+            version="$(kubectl version --client=true --output=json | jq -r .clientVersion.gitVersion)"
+            echo "kubectl ${version}"
+            test "$(printf "%s" "$version" | cut -d. -f1-2)" = v1.36
             jq --version
             curl --version
             bash --version

@@ -1,6 +1,12 @@
 name: Publish and scan runner candidate
 
 on:
+  push:
+    branches:
+      - security/code-scanning-remediation-20261203
+    paths:
+      - .github/workflows/publish-runner-candidate.yml
+      - k8s/ci/runner-image/Dockerfile
   workflow_dispatch:
 
 permissions:

@@ -64,6 +64,7 @@ jobs:
               'cgr.dev/chainguard/minio': 'image-pgsty/minio',
               'postgres': 'image-pgvector/pgvector',
               'ghcr.io/vectordotdev/vector': 'image-timberio/vector',
+              'ghcr.io/verginjose/pfa-registry-gc-tools': 'image-alpine/k8s',
               'ghcr.io/verginjose/pfa-ci-runner': 'image-ghcr.io/actions/actions-runner',
           }
           paths = [path for folder in ['apps', 'infrastructure', 'system', 'ci', 'optional', 'reloader']

@@ -210,7 +210,7 @@ Caveats:
 |---|---|---|---|
 | `ci-runner` | `myoung34/github-runner` | Runs the workflow steps: detect, `buildctl`, commit the tag bump | GitHub (HTTPS), `buildkitd:1234`, git |
 | `buildkitd` | `moby/buildkit` (rootless) | Executes the Dockerfile layers and pushes OCI blobs | `registry:5000`, cache PVC |
-| `registry` | `registry:2.8.3` | Stores image blobs, serves them to containerd | PVC `registry-data` |
+| `registry` | `registry:3.1.2` | Stores image blobs, serves them to containerd | PVC `registry-data` |
 | `argocd-repo-server` | `argocd` | Clones `master` with the PAT, renders `k8s/apps/` | GitHub |
 | `argocd-application-controller` | `argocd` | Diffs rendered manifests against the live cluster, applies them | k3s API |
 | `argocd-server` | `argocd` | UI / REST API | you |
@@ -271,7 +271,7 @@ the work:
 |---|---|---|
 | any `kubectl apply` | k3s binaries (API server, controllers, scheduler, kubelet, containerd) | Kubernetes / k3s |
 | `Deployment`, `Service`, `PVC` | k3s controllers (continuous reconciliation) | Kubernetes |
-| `registry.yaml` | `registry:2.8.3` image | distribution/distribution |
+| `registry.yaml` | `registry:3.1.2` image | distribution/distribution |
 | `system/buildkit.yaml` | `moby/buildkit` image (namespace `pfa-system`) | moby/buildkit |
 | `runner.yaml` | `myoung34/github-runner` image | actions/runner |
 | `argocd/apply.sh` | installs the `argocd` image (controller + repo-server) | argoproj/argo-cd |

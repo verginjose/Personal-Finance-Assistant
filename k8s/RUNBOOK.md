@@ -572,8 +572,8 @@ actually deletes them (the PVC lives in namespace pfa).
 
 ### PostgreSQL service identities and TLS
 
-PostgreSQL primary and replica use the pinned official PostgreSQL 15.20 Trixie
-image. The unused pgvector extension and its seed table are removed.
+PostgreSQL primary and replica use the pinned official PostgreSQL 15.20 Alpine
+3.24 image. The unused pgvector extension and its seed table are removed.
 Application connections and replication verify the server hostname against the
 private PostgreSQL CA. Plaintext connections and remote administrator logins
 are rejected; operator access remains available through the primary pod's
@@ -586,36 +586,39 @@ switching an existing PVC to the official PostgreSQL image, run
 `db-init/005_remove_unused_pgvector.sql` against the primary while the current
 pgvector image is still running. The init directory only runs automatically
 for an empty data directory; replication will carry the DDL to the standby.
-Then update both primary and replica images to the pinned official PostgreSQL
-15.20 Trixie digest. The PostgreSQL major version and Debian release stay the
-same, so the on-disk database format remains compatible.
+This cleanup was completed before changing the image. The SQL remains in
+`db-init` so a fresh database doesn't recreate the extension.
 
-#### PostgreSQL Bookworm to Trixie image update
+#### PostgreSQL Trixie to Alpine image update
 
-The Trixie image keeps PostgreSQL 15 unchanged, but its
-glibc collation data is newer. A test with a copy of a Bookworm data volume
-reported a collation version mismatch. Treat this as a maintenance migration:
+The Alpine candidate keeps PostgreSQL 15 and uses the existing pod security
+context UID/GID 999, preserving the volume owner. Its OS libc changes from glibc
+to musl, which may change collation behavior. The PostgreSQL major version is
+unchanged, but the libc change can affect collation-dependent indexes. This
+candidate was checked with disposable local data, including primary startup and
+replica `pg_basebackup`; no live PVC was migrated. Reinitialize disposable
+development data when adopting the candidate. Before reusing an existing
+production PVC, validate collation versions and rebuild affected indexes during
+a maintenance window.
 
 1. Take and verify a restorable database backup, then schedule a write outage.
-2. Update the primary image and wait for it to become ready. Check
-   `pg_database.datcollversion` against `pg_database_collation_actual_version(oid)`
-   for each database. Do not clear a mismatch until its affected indexes have
-   been rebuilt.
+2. Compare `pg_database.datcollversion` with
+   `pg_database_collation_actual_version(oid)` for each database and collation.
+   Do not proceed if the checks fail.
 3. Rebuild indexes that depend on the changed libc collation (use
    `REINDEX DATABASE` for each affected database during the outage), then run
    `ALTER DATABASE <name> REFRESH COLLATION VERSION` for each database with a
    mismatch. Confirm there are no remaining mismatches.
-4. Confirm the replica has replayed all primary WAL and is healthy, then update
-   its image and verify streaming replication and read-only queries.
+4. Change the primary and replica to the same image. Confirm primary readiness,
+   replica WAL replay, replication lag, and read-only query behavior.
 5. Resume writes only after primary and replica checks pass. If checks fail,
    keep writes stopped and restore using the tested rollback procedure; do not
    attach the newer primary's data directory to an older PostgreSQL image.
 
-The image change reduces the candidate's locally scanned critical findings,
-but does not clear all of them. The Trixie candidate still reports a bundled
-Go runtime advisory in `gosu` and a libxml2 advisory with no fixed version in
-the scanner database. Review the refreshed GitHub scan before treating those
-as resolved.
+The local Trivy 0.76.2 scan reduced findings from 581 to 101 package/CVE
+instances (critical 2 to 1, high 154 to 38). One critical Go standard-library
+finding remains in the bundled `gosu`. Refresh the GitHub scan before treating
+the image as remediated.
 
 The local ignored `.env` holds separate `AUTH_DB_USER`/`AUTH_DB_PASSWORD`,
 `COMMAND_DB_USER`/`COMMAND_DB_PASSWORD`, `QUERY_DB_USER`/`QUERY_DB_PASSWORD`,

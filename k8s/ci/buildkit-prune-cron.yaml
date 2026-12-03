@@ -69,7 +69,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: prune
-              image: moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be
+              image: ghcr.io/verginjose/pfa-buildkit@sha256:2e75f58e7e3c7d252aa1e287bf2651631eb29588fee9f10f3cd3ff29f872f191
               command: ["/bin/sh", "-c"]
               args:
                 - |

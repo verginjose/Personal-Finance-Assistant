@@ -1,0 +1,105 @@
+name: Publish and scan runner candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-scan:
+    if: github.repository == 'verginjose/Personal-Finance-Assistant'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    outputs:
+      image_ref: ${{ steps.build.outputs.image_ref }}
+      digest: ${{ steps.build.outputs.digest }}
+      visibility: ${{ steps.build.outputs.visibility }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io \
+            --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and publish the candidate
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/${owner}/pfa-ci-runner"
+          tag="${GITHUB_SHA::12}"
+          metadata="${RUNNER_TEMP}/runner-image-metadata.json"
+          docker buildx build \
+            --pull \
+            --platform linux/amd64 \
+            --file k8s/ci/runner-image/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --tag "${image}:${tag}" \
+            --push \
+            --metadata-file "${metadata}" \
+            k8s/ci/runner-image
+
+          digest="$(jq -er '.["containerimage.digest"] | select(test("^sha256:[a-f0-9]{64}$"))' "${metadata}")"
+          image_ref="${image}@${digest}"
+          visibility="$(gh api "users/${owner}/packages/container/pfa-ci-runner" --jq '.visibility')"
+          printf 'digest=%s\nimage_ref=%s\nvisibility=%s\n' \
+            "$digest" "$image_ref" "$visibility" >> "$GITHUB_OUTPUT"
+          printf 'CANDIDATE_IMAGE=%s\n' "$image_ref" >> "$GITHUB_ENV"
+          {
+            echo '## Runner candidate published'
+            echo
+            echo "- Image: \`${image_ref}\`"
+            echo "- GHCR visibility: \`${visibility}\`"
+            echo '- Manifest references were not changed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Pull the immutable digest and smoke-check runner and action runtimes
+        run: |
+          set -euo pipefail
+          docker pull "$CANDIDATE_IMAGE"
+          docker run --rm --pull=always --entrypoint /bin/bash "$CANDIDATE_IMAGE" -euc '
+            test -x /home/runner/run.sh
+            for runtime in node20 node24; do
+              prefix="/home/runner/externals/${runtime}"
+              test -x "${prefix}/bin/node"
+              "${prefix}/bin/node" --version
+              "${prefix}/bin/node" -e "require(\"fs\"); require(\"child_process\")"
+              test ! -e "${prefix}/lib/node_modules/npm"
+              test ! -e "${prefix}/bin/npm"
+              test ! -e "${prefix}/bin/npx"
+            done
+            command -v bash curl openssl jq date
+          '
+
+      - name: Scan the exact pushed digest
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        with:
+          version: v0.76.2
+          image-ref: ${{ steps.build.outputs.image_ref }}
+          scanners: vuln
+          format: sarif
+          output: runner-candidate.sarif
+          timeout: 15m
+          exit-code: 0
+
+      - uses: github/codeql-action/upload-sarif@bf58c2ac1f8060aa73f1225f461c80391348076a
+        with:
+          sarif_file: runner-candidate.sarif
+          category: runner-candidate

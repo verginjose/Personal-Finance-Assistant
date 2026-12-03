@@ -289,7 +289,7 @@ spec:
   restartPolicy: Never
   containers:
     - name: gc
-      image: registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
+      image: ghcr.io/verginjose/pfa-registry-os-patched@sha256:61ad5fa2818c3c35ccdc9e6d549ac3269c09466126a002b0a144245f2408ff65
       command: ["registry", "garbage-collect", "--delete-untagged", "/etc/docker/registry/config.yml"]
       volumeMounts:
         - name: data

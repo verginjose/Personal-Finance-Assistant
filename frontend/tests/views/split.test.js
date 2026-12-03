@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest';
 import { renderSplit } from '../../js/views/split.js';
 import { Auth } from '../../js/utils/api.js';
 
@@ -15,7 +15,7 @@ function mockFetchJson(data, status = 200) {
  * group, members, expenses and balances concurrently, so a queued
  * mockResolvedValueOnce sequence breaks whenever the fetch order changes.
  */
-function mockGroupDetailApi(members) {
+function mockGroupDetailApi(members, spending = []) {
   global.fetch.mockImplementation(async (url, opts = {}) => {
     const p = new URL(url).pathname;
     const method = (opts.method || 'GET').toUpperCase();
@@ -26,6 +26,7 @@ function mockGroupDetailApi(members) {
       return json(members.map(m => ({ userId: m.userId, name: m.name })));
     }
     if (p.endsWith('/groups/members')) return json({ 5: members });
+    if (p.endsWith('/spending')) return json(spending);
     if (p.endsWith('/activity')) return json({ content: [], totalPages: 1 });
     if (p.endsWith('/members')) return json(members);
     if (p.endsWith('/expenses')) return json({ content: [], totalPages: 1 });
@@ -79,6 +80,40 @@ describe('renderSplit', () => {
     container.querySelector('.group-avatar-stack .avatar').click();
     await vi.waitFor(() => expect(container.querySelector('.split-title')?.textContent).toBe('Trip'));
     expect(document.querySelector('.modal--lightbox')).toBeNull();
+  });
+
+  it('compares monthly spending and keeps all-time totals in the selected currency', async () => {
+    vi.setSystemTime(new Date(2026, 11, 3));
+    onTestFinished(() => vi.useRealTimers());
+    mockGroupDetailApi([{ id: 1, name: 'Morgan', userId, status: 'ACCEPTED' }], [
+      { month: '2026-10', currency: 'INR', totalSpent: 20000, myShare: 10000 },
+      { month: '2026-12', currency: 'INR', totalSpent: 13014, myShare: 7313 },
+      { month: '2026-12', currency: 'USD', totalSpent: 25, myShare: 10 },
+    ]);
+
+    await renderSplit(container);
+    await vi.waitFor(() => expect(container.querySelector('.group-card')).toBeTruthy());
+    container.querySelector('.group-card').click();
+    await vi.waitFor(() => expect(container.querySelector('[data-panel="spending"]')).toBeTruthy());
+    expect(global.fetch.mock.calls.some(([url]) => new URL(url).pathname.endsWith('/spending'))).toBe(false);
+
+    container.querySelector('[data-panel="spending"]').click();
+    const amounts = () => [...container.querySelectorAll('.group-spending-totals dd')].map(el => el.textContent);
+    await vi.waitFor(() => expect(amounts()).toEqual(['₹13,014.00', '₹7,313.00']));
+    expect(container.querySelectorAll('.group-spending-column')).toHaveLength(3);
+    expect(container.querySelector('[aria-label="Next month"]').disabled).toBe(true);
+
+    container.querySelector('[aria-label="Previous month"]').click();
+    expect(amounts()).toEqual(['₹0.00', '₹0.00']);
+    container.querySelector('button[aria-label^="October 2026"]').click();
+    expect(amounts()).toEqual(['₹20,000.00', '₹10,000.00']);
+
+    container.querySelector('[data-period="all"]').click();
+    expect(amounts()).toEqual(['₹33,014.00', '₹17,313.00']);
+    const currency = container.querySelector('[aria-label="Spending currency"]');
+    currency.value = 'USD';
+    currency.dispatchEvent(new Event('change'));
+    expect(amounts()).toEqual(['$25.00', '$10.00']);
   });
 
   it('records a settlement when clicking Record Payment', async () => {

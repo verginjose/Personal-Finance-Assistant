@@ -35,6 +35,24 @@ LEFT JOIN paid p ON p.user_id = m.user_id
 LEFT JOIN owed o ON o.user_id = m.user_id
 WHERE m.group_id = $1
 "#;
+const SPENDING_SQL: &str = r#"
+SELECT jsonb_build_object(
+    'month', to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM'),
+    'currency', upper(trim(e.currency)),
+    'totalSpent', sum(e.amount),
+    'myShare', coalesce(sum(shares.amount), 0)
+)
+FROM groups.shared_expenses e
+LEFT JOIN LATERAL (
+    SELECT sum(s.amount) AS amount
+    FROM groups.expense_splits s
+    WHERE s.shared_expense_id = e.id AND s.user_id = $2
+) shares ON true
+WHERE e.group_id = $1 AND e.split_type <> 'SETTLEMENT'
+GROUP BY to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM'),
+         upper(trim(e.currency))
+ORDER BY to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM')
+"#;
 pub async fn membership(a: &App, id: Uuid, g: i64, accepted: bool) -> Result<()> {
     let ok=sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM groups.group_members m JOIN groups.expense_groups g ON g.id=m.group_id WHERE m.user_id=$1 AND m.group_id=$2 AND NOT g.is_deleted AND (NOT $3 OR m.status='ACCEPTED'))").bind(id).bind(g).bind(accepted).fetch_one(&a.db).await?;
     if !ok {
@@ -164,6 +182,14 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
     match parts[1] {
         "members" => Ok(Value::Array(members(a, id, g).await?)),
         "balances" => balances(a, id, g).await,
+        "spending" => {
+            let months = sqlx::query_scalar::<_, Value>(SPENDING_SQL)
+                .bind(g)
+                .bind(id)
+                .fetch_all(&a.db)
+                .await?;
+            Ok(Value::Array(months))
+        }
         "expenses" | "activity" => {
             let (n, size) = paging(p, 20)?;
             let activity = parts[1] == "activity";

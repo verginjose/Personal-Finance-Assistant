@@ -44,7 +44,7 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: "1", memory: 256Mi}
-          image: pgvector/pgvector:pg15-bookworm@sha256:e0b617fffc06dd37323ee99873c7a8683f19f1dce34633670262b0113ce32638
+          image: pgvector/pgvector:pg15-trixie@sha256:becac1db6f17dc1570335730f92a0c7670cf5b039722527c5850b8cae7670a3d
           imagePullPolicy: IfNotPresent
           env:
             - name: POSTGRES_USER
@@ -91,7 +91,7 @@ spec:
                 - ALL
       containers:
         - name: postgres
-          image: pgvector/pgvector:pg15-bookworm@sha256:e0b617fffc06dd37323ee99873c7a8683f19f1dce34633670262b0113ce32638
+          image: pgvector/pgvector:pg15-trixie@sha256:becac1db6f17dc1570335730f92a0c7670cf5b039722527c5850b8cae7670a3d
           imagePullPolicy: IfNotPresent
           # max_connections must be >= the primary's or the standby refuses to
           # accept connections; shared_buffers stays at 1 GiB to match.

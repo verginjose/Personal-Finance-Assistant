@@ -578,6 +578,33 @@ private PostgreSQL CA. Plaintext connections and remote administrator logins
 are rejected; operator access remains available through the primary pod's
 local Unix socket as `pfa_admin`.
 
+#### PostgreSQL Bookworm to Trixie image update
+
+The Trixie image keeps PostgreSQL 15 and pgvector versions unchanged, but its
+glibc collation data is newer. A test with a copy of a Bookworm data volume
+reported a collation version mismatch. Treat this as a maintenance migration:
+
+1. Take and verify a restorable database backup, then schedule a write outage.
+2. Update the primary image and wait for it to become ready. Check
+   `pg_database.datcollversion` against `pg_database_collation_actual_version(oid)`
+   for each database. Do not clear a mismatch until its affected indexes have
+   been rebuilt.
+3. Rebuild indexes that depend on the changed libc collation (use
+   `REINDEX DATABASE` for each affected database during the outage), then run
+   `ALTER DATABASE <name> REFRESH COLLATION VERSION` for each database with a
+   mismatch. Confirm there are no remaining mismatches.
+4. Confirm the replica has replayed all primary WAL and is healthy, then update
+   its image and verify streaming replication and read-only queries.
+5. Resume writes only after primary and replica checks pass. If checks fail,
+   keep writes stopped and restore using the tested rollback procedure; do not
+   attach the newer primary's data directory to an older PostgreSQL image.
+
+The image change reduces the candidate's locally scanned critical findings,
+but does not clear all of them. The Trixie candidate still reports a bundled
+Go runtime advisory in `gosu` and a libxml2 advisory with no fixed version in
+the scanner database. Review the refreshed GitHub scan before treating those
+as resolved.
+
 The local ignored `.env` holds separate `AUTH_DB_USER`/`AUTH_DB_PASSWORD`,
 `COMMAND_DB_USER`/`COMMAND_DB_PASSWORD`, `QUERY_DB_USER`/`QUERY_DB_PASSWORD`,
 `GRAFANA_DB_USER`/`GRAFANA_DB_PASSWORD` and

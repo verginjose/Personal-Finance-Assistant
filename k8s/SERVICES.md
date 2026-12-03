@@ -178,7 +178,7 @@ slow first start = model download into the PVC.
 
 | Workload | Image | Port | Storage | Notes |
 |---|---|---|---|---|
-| `postgres-primary` | `ankane/pgvector:0.5.1` | 5432 | `data-postgres-primary` | writes; schemas `auth`, `finance`, `groups`, `activity` |
+| `postgres-primary` | `pgvector/pgvector:pg15-trixie` (pinned digest) | 5432 | `data-postgres-primary` | writes; schemas `auth`, `finance`, `groups`, `activity` |
 | `postgres-replica` | same | 5432 | `data-postgres-replica` | streaming replica; read-only |
 | `redis` | `redis:7-alpine` | 6379 | PVC | tokens, rate limits, query cache |
 | `rabbitmq` | `rabbitmq:3.13.7-management` | 5672 / 15672 | PVC | exchange `finance-events`, queue `ocr-jobs` |

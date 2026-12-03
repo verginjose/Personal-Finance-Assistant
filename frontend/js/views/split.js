@@ -1469,21 +1469,22 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
       ${modalActions('Cancel', isEdit ? 'Save changes' : 'Add expense')}
     </form>`, {
     onSubmit: async (form) => {
-      const splitType = document.getElementById('ae-split-type').value;
-      const amount = Number(document.getElementById('ae-amt').value);
+      const fieldValue = (id) => form.querySelector(`#${id}`)?.value ?? '';
+      const splitType = fieldValue('ae-split-type');
+      const amount = Number(fieldValue('ae-amt'));
       if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter an amount greater than zero.');
-      const description = document.getElementById('ae-desc').value.trim();
+      const description = fieldValue('ae-desc').trim();
       if (!description) throw new Error('Enter a description.');
-      const expenseDate = document.getElementById('ae-date').value;
+      const expenseDate = fieldValue('ae-date');
 
       const payload = {
         description,
         amount,
-        currency: document.getElementById('ae-currency').value.trim().toUpperCase(),
-        paidBy: document.getElementById('ae-paid').value,
+        currency: fieldValue('ae-currency').trim().toUpperCase(),
+        paidBy: fieldValue('ae-paid'),
         splitType,
-        expenseCategory: document.getElementById('ae-cat')?.value || 'OTHERS',
-        receiptUrl: document.getElementById('ae-receipt-url').value || null,
+        expenseCategory: fieldValue('ae-cat') || 'OTHERS',
+        receiptUrl: fieldValue('ae-receipt-url') || null,
       };
 
       let timeStr = '00:00:00';

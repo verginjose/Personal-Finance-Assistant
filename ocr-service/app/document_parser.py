@@ -27,6 +27,9 @@ def parse_file_text(text, *, is_csv=False, is_batch=False, default_currency="INR
         reader = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
         if not reader.fieldnames:
             raise ValueError("CSV needs a header row")
+        headers = [header.strip().casefold() for header in reader.fieldnames]
+        if headers[:5] == ["date", "description", "category", "cost", "currency"] and len(headers) > 5:
+            raise ValueError("Splitwise group CSVs require a group import. Statement import cannot preserve member balances or payments.")
         results = []
         for number, raw in enumerate(reader, 2):
             if not any(raw.values()):

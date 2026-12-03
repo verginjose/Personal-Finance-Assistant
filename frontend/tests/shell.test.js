@@ -25,6 +25,7 @@ function mockApis() {
 
 describe('app shell navigation', () => {
   beforeEach(() => {
+    history.replaceState({}, '', '/dashboard');
     Auth.save({ token: 't', refreshToken: 'r', userId: 'u1', email: 'a@b.com' });
     document.body.innerHTML = '<div id="app"></div>';
     mockApis();
@@ -39,9 +40,9 @@ describe('app shell navigation', () => {
   it('exposes every destination on desktop and mobile', () => {
     expect(document.querySelectorAll('#sidebar-nav a')).toHaveLength(8);
 
-    // Bottom bar: Dashboard, Transactions, (crucially, Add), Split, More.
+    // The bottom bar contains destinations only.
     const barViews = [...document.querySelectorAll('#bottom-nav [data-view]')].map(a => a.dataset.view);
-    expect(barViews).toEqual(['dashboard', 'transactions', 'split']);
+    expect(barViews).toEqual(['dashboard', 'split', 'transactions']);
 
     // Everything else is grouped under More — including Bill Scanner.
     const moreViews = [...document.querySelectorAll('#more-menu-sheet [data-view]')].map(a => a.dataset.view);
@@ -58,8 +59,8 @@ describe('app shell navigation', () => {
     expect(document.getElementById('mobile-more-btn').hasAttribute('aria-current')).toBe(false);
   });
 
-  it('opens the transaction form from the mobile Add button', async () => {
-    document.getElementById('mobile-fab').click();
+  it('opens the transaction form from the dashboard action', async () => {
+    document.getElementById('d-add-transaction').click();
 
     await vi.waitFor(() => {
       expect(document.querySelector('.modal-overlay')).toBeTruthy();
@@ -74,10 +75,11 @@ describe('app shell navigation', () => {
     });
   });
 
-  it('keeps one primary add action off the sidebar', () => {
-    // The pinned sidebar button was removed; the action lives where the task
-    // happens (the Transactions header) and as the mobile Add button.
-    expect(document.getElementById('sidebar-add-txn')).toBeNull();
-    expect(document.getElementById('mobile-fab')).toBeTruthy();
+  it('opens Groups directly from the bottom bar and keeps add actions on their pages', () => {
+    document.querySelector('#bottom-nav [data-view="split"]').click();
+    expect(location.pathname).toBe('/split');
+    expect(document.querySelector('#view-root h1').textContent).toBe('Groups');
+    expect(document.querySelectorAll('#bottom-nav button')).toHaveLength(1);
+    expect(document.getElementById('mobile-fab')).toBeNull();
   });
 });

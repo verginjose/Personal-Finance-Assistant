@@ -5,7 +5,7 @@ import {
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
   setupCategorySearch, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
-  categoryDot, SPENDING_CATS, MOVEMENT_CATS, CATEGORY_HELP, transactionCategories, transactionKindLabel,
+  categoryIconHtml, SPENDING_CATS, MOVEMENT_CATS, CATEGORY_HELP, transactionCategories, transactionKindLabel,
 } from '../utils/ui.js';
 
 let currentPage = 0, totalPages = 0;
@@ -71,7 +71,7 @@ function titleCase(value) {
 /** Read-only category label for the ledger rows. */
 function categoryDisplayHtml(t, { dot = true } = {}) {
   const cat = txCategory(t) || 'OTHERS';
-  return `<span class="cat-label">${dot ? categoryDot(cat) : ''}<span>${esc(formatCategory(cat))}${t.subcategory ? ` · ${esc(t.subcategory)}` : ''}</span></span>`;
+  return `<span class="cat-label">${dot ? categoryIconHtml(cat) : ''}<span>${esc(formatCategory(cat))}${t.subcategory ? ` · ${esc(t.subcategory)}` : ''}</span></span>`;
 }
 
 /** The category chip in the detail sheet is also the control: change it there. */
@@ -80,7 +80,7 @@ function categoryButtonHtml(t, { dot = true } = {}) {
   const label = esc(formatCategory(cat));
   if (['REFUND', 'REIMBURSEMENT'].includes(t.transactionKind)) return `<span>${label}</span>`;
   return `<button type="button" class="cat-edit-btn" data-cat-id="${esc(String(t.id))}" title="Change category" aria-label="Change category: ${label}">
-      ${dot ? categoryDot(cat) : ''}<span>${label}</span>${icon('chevron-down', 'xs')}
+      ${dot ? categoryIconHtml(cat) : ''}<span>${label}</span>${icon('chevron-down', 'xs')}
     </button>`;
 }
 
@@ -176,7 +176,7 @@ export async function renderTransactions(container) {
       <div class="search-box page-search">${icon('search', 'sm')}<input class="form-input" id="t-search" placeholder="Search by name or note…" aria-label="Search transactions" autocomplete="off"></div>
       <button class="btn btn-ghost btn-sm" id="t-filter-btn">${icon('filter', 'sm')} Filters</button>
       <button class="btn btn-ghost btn-sm" id="t-export">${icon('download', 'sm')} Export CSV</button>
-      <button class="btn btn-ghost btn-sm" id="t-batch-import">${icon('upload', 'sm')} Batch import</button>
+      <button class="btn btn-ghost btn-sm" id="t-batch-import">${icon('upload', 'sm')} Import statement</button>
       <input type="file" id="t-batch-file" accept=".pdf,.csv" hidden>
     </div>
     <div class="filter-chips" id="t-filter-chips" hidden></div>
@@ -341,7 +341,7 @@ export async function renderTransactions(container) {
       btn.innerHTML = `${icon('loader', 'sm')} Processing…`;
     } catch {
       toast('Could not upload that file. Check it is a PDF or CSV under 10 MB.', 'error');
-      btn.innerHTML = `${icon('upload', 'sm')} Batch import`;
+      btn.innerHTML = `${icon('upload', 'sm')} Import statement`;
       btn.disabled = false;
     }
     e.target.value = '';
@@ -352,7 +352,7 @@ export async function renderTransactions(container) {
     if (detail.type === 'batch-ocr-completed' && detail.userId === userId) {
       const btn = document.getElementById('t-batch-import');
       if (btn) {
-        btn.innerHTML = `${icon('upload', 'sm')} Batch import`;
+        btn.innerHTML = `${icon('upload', 'sm')} Import statement`;
         btn.disabled = false;
       }
       if (detail.status === 'SUCCESS' && Array.isArray(detail.data) && detail.data.length > 0) {
@@ -646,7 +646,7 @@ function renderMobileTransactions(items, currency, userId) {
         <div class="ledger-row ${settlement ? 'is-settlement' : ''}" role="button" tabindex="0" data-txn-id="${esc(String(t.id || ''))}">
           ${settlement
             ? `<span class="row-icon">${icon('arrow-right', 'sm')}</span>`
-            : categoryDot(cat)}
+            : categoryIconHtml(cat)}
           <div class="ledger-name">
             <span class="txn-title">${esc(title)}</span>
             <div class="txn-sub">${sub}</div>
@@ -714,7 +714,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   const hasReceipt = !!(existing?.receiptUrl);
 
   openModal(isEdit ? 'Edit transaction' : 'Add transaction', `
-    <form id="txn-form">
+    <form id="txn-form" class="expense-form">
       <div class="form-row">
         <div class="form-group" style="flex:2"><label for="m-name">Name</label><input class="form-input" id="m-name" required value="${escAttr(existing?.name || '')}" placeholder="e.g. Grocery store"></div>
         <div class="form-group" style="flex:1"><label for="m-amount">Amount</label><input class="form-input" id="m-amount" type="text" inputmode="decimal" required value="${escAttr(existing?.amount ?? '')}" placeholder="0.00"></div>
@@ -726,7 +726,6 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
             <option value="INCOME" ${existing?.type === 'INCOME' ? 'selected' : ''}>Income</option>
           </select>
         </div>
-        <div class="form-group"><label for="m-currency">Currency</label><select class="form-select" id="m-currency" required>${currencyOptionHtml(existing?.currency || Auth.getDefaultCurrency())}</select></div>
         <div class="form-group"><label for="m-date">Date</label><input class="form-input" id="m-date" type="date" value="${existing?.createdAt ? existing.createdAt.split('T')[0] : new Date().toISOString().split('T')[0]}"></div>
       </div>
       <div class="form-group">
@@ -749,36 +748,40 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
         <select class="form-select" id="m-cat" required></select>
         <p class="meta" id="m-cat-help" aria-live="polite"></p>
       </div>
-      <div class="form-group"><label for="m-subcategory">Subcategory <span class="meta">(optional)</span></label><input class="form-input" id="m-subcategory" maxlength="80" value="${escAttr(existing?.subcategory || '')}" placeholder="e.g. Cleaning supplies, consulting, weekend gigs"><p class="meta">Your own label within the selected category.</p></div>
-      <div class="form-group"><label for="m-desc">Note <span class="meta">(optional)</span></label><textarea class="form-textarea" id="m-desc" placeholder="Add a note…" style="min-height:64px">${esc(existing?.description || '')}</textarea></div>
-      <div class="form-row" style="align-items:center;gap:var(--s4)">
-        <div class="form-check">
-          <input type="checkbox" id="m-recurring" ${existing?.recurring ? 'checked' : ''}>
-          <label for="m-recurring">Recurring</label>
+      <details class="expense-options" ${hasReceipt || existing?.recurring || existing?.subcategory || existing?.description ? 'open' : ''}>
+        <summary>Currency, notes and receipt</summary>
+        <div class="form-group"><label for="m-currency">Currency</label><select class="form-select" id="m-currency" required>${currencyOptionHtml(existing?.currency || Auth.getDefaultCurrency())}</select></div>
+        <div class="form-group"><label for="m-subcategory">Subcategory <span class="meta">(optional)</span></label><input class="form-input" id="m-subcategory" maxlength="80" value="${escAttr(existing?.subcategory || '')}" placeholder="e.g. Cleaning supplies, consulting, weekend gigs"><p class="meta">Your own label within the selected category.</p></div>
+        <div class="form-group"><label for="m-desc">Note <span class="meta">(optional)</span></label><textarea class="form-textarea" id="m-desc" placeholder="Add a note…" style="min-height:64px">${esc(existing?.description || '')}</textarea></div>
+        <div class="form-row" style="align-items:center;gap:var(--s4)">
+          <div class="form-check">
+            <input type="checkbox" id="m-recurring" ${existing?.recurring ? 'checked' : ''}>
+            <label for="m-recurring">Recurring</label>
+          </div>
+          <div class="form-group" id="m-rec-period-group" style="display:${existing?.recurring ? 'block' : 'none'};margin-bottom:0;flex:1">
+            <select class="form-select" id="m-recurring-period">
+              <option value="DAILY" ${existing?.recurringPeriod === 'DAILY' ? 'selected' : ''}>Daily</option>
+              <option value="WEEKLY" ${existing?.recurringPeriod === 'WEEKLY' ? 'selected' : ''}>Weekly</option>
+              <option value="MONTHLY" ${existing?.recurringPeriod === 'MONTHLY' || !existing?.recurringPeriod ? 'selected' : ''}>Monthly</option>
+              <option value="YEARLY" ${existing?.recurringPeriod === 'YEARLY' ? 'selected' : ''}>Yearly</option>
+            </select>
+          </div>
         </div>
-        <div class="form-group" id="m-rec-period-group" style="display:${existing?.recurring ? 'block' : 'none'};margin-bottom:0;flex:1">
-          <select class="form-select" id="m-recurring-period">
-            <option value="DAILY" ${existing?.recurringPeriod === 'DAILY' ? 'selected' : ''}>Daily</option>
-            <option value="WEEKLY" ${existing?.recurringPeriod === 'WEEKLY' ? 'selected' : ''}>Weekly</option>
-            <option value="MONTHLY" ${existing?.recurringPeriod === 'MONTHLY' || !existing?.recurringPeriod ? 'selected' : ''}>Monthly</option>
-            <option value="YEARLY" ${existing?.recurringPeriod === 'YEARLY' ? 'selected' : ''}>Yearly</option>
-          </select>
-        </div>
-      </div>
 
-      <div class="form-group" style="margin-top:4px">
-        <label>Receipt or bill</label>
-        <div id="m-receipt-preview" class="receipt-preview-wrap" style="display:${hasReceipt ? 'block' : 'none'}">
-          ${hasReceipt ? `<img src="${escAttr(safeImageUrl(existing.receiptUrl))}" alt="Receipt"><button type="button" class="receipt-remove" id="m-receipt-remove" aria-label="Remove receipt">×</button>` : ''}
+        <div class="form-group" style="margin-top:4px">
+          <label>Receipt or bill</label>
+          <div id="m-receipt-preview" class="receipt-preview-wrap" style="display:${hasReceipt ? 'block' : 'none'}">
+            ${hasReceipt ? `<img src="${escAttr(safeImageUrl(existing.receiptUrl))}" alt="Receipt"><button type="button" class="receipt-remove" id="m-receipt-remove" aria-label="Remove receipt">×</button>` : ''}
+          </div>
+          <label id="m-receipt-upload" class="receipt-upload-zone" style="display:${hasReceipt ? 'none' : 'flex'}" for="m-receipt-file">
+            ${icon('upload', 'sm')}
+            <span class="upload-label">Choose a receipt</span>
+            <span class="upload-hint">Image or PDF, up to 10 MB</span>
+            <input type="file" id="m-receipt-file" accept="image/*,application/pdf">
+          </label>
+          <input type="hidden" id="m-receipt-url" value="${escAttr(existing?.receiptUrl || '')}">
         </div>
-        <label id="m-receipt-upload" class="receipt-upload-zone" style="display:${hasReceipt ? 'none' : 'flex'}" for="m-receipt-file">
-          ${icon('upload', 'sm')}
-          <span class="upload-label">Choose a receipt</span>
-          <span class="upload-hint">Image or PDF, up to 10 MB</span>
-          <input type="file" id="m-receipt-file" accept="image/*,application/pdf">
-        </label>
-        <input type="hidden" id="m-receipt-url" value="${escAttr(existing?.receiptUrl || '')}">
-      </div>
+      </details>
       ${modalActions('Cancel', isEdit ? 'Save changes' : 'Add transaction')}
     </form>`, {
     onSubmit: async () => {
@@ -969,9 +972,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
     if (catSelect.tomselect) catSelect.tomselect.destroy();
     catSelect.disabled = recovery;
     catSelect.innerHTML = categoryOptions(cats, sel);
-    if (window.TomSelect && !recovery) {
-      new TomSelect(catSelect, { create: false, placeholder: 'Search category…', maxOptions: 100, onChange: setCategoryHelp });
-    }
+    setupCategorySearch(catSelect);
     document.getElementById('m-original-group').hidden = !recovery;
     document.getElementById('m-original').required = recovery;
     document.getElementById('m-currency').disabled = recovery;

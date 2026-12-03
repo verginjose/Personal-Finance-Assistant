@@ -19,13 +19,19 @@ import { renderGoals }         from './views/goals.js';
 
 const NAV_ITEMS = [
   { id: 'dashboard',     icon: 'dashboard',     label: 'Dashboard',        path: '/dashboard' },
+  { id: 'split',         icon: 'split',         label: 'Groups',   path: '/split' },
   { id: 'transactions',  icon: 'transactions',  label: 'Transactions',     path: '/transactions' },
   { id: 'bill-scanner',  icon: 'bill-scanner',  label: 'Bill scanner',     path: '/bill-scanner' },
-  { id: 'split',         icon: 'split',         label: 'Split expenses',   path: '/split' },
   { id: 'analytics',     icon: 'analytics',     label: 'Analytics',        path: '/analytics' },
   { id: 'subscriptions', icon: 'subscriptions', label: 'Subscriptions',    path: '/subscriptions' },
   { id: 'goals',         icon: 'goals',         label: 'Goals and budgets', path: '/goals' },
   { id: 'profile',       icon: 'profile',       label: 'Profile',          path: '/profile' },
+];
+
+const NAV_SECTIONS = [
+  { label: 'Overview', views: ['dashboard', 'split', 'transactions'] },
+  { label: 'Tools', views: ['bill-scanner', 'analytics', 'subscriptions', 'goals'] },
+  { label: 'Account', views: ['profile'] },
 ];
 
 const VIEW_BY_PATH = Object.fromEntries(NAV_ITEMS.map(n => [n.path, n.id]));
@@ -219,11 +225,16 @@ function renderShell() {
           </div>
         </div>
         <nav id="sidebar-nav" aria-label="Main navigation">
-          ${NAV_ITEMS.map(n => `
-            <a href="${n.path}" data-view="${n.id}" class="${n.id === currentView ? 'active' : ''}"
-               aria-current="${n.id === currentView ? 'page' : 'false'}" aria-label="${esc(n.label)}">
-              <span class="icon">${icon(n.icon, 'sm')}</span><span class="nav-label">${esc(n.label)}</span>
-            </a>`).join('')}
+          ${NAV_SECTIONS.map(section => `
+            <div class="sidebar-section" role="group" aria-label="${esc(section.label)}">
+              <span class="sidebar-section-label" aria-hidden="true">${esc(section.label)}</span>
+              ${section.views.map(id => {
+                const n = NAV_ITEMS.find(item => item.id === id);
+                return `<a href="${n.path}" data-view="${n.id}" aria-label="${esc(n.label)}">
+                  <span class="icon">${icon(n.icon, 'sm')}</span><span class="nav-label">${esc(n.label)}</span>
+                </a>`;
+              }).join('')}
+            </div>`).join('')}
         </nav>
         <div class="sidebar-user-wrap">
           <button type="button" class="sidebar-user" id="sidebar-user" aria-haspopup="menu" aria-expanded="false" aria-label="Open account menu">
@@ -249,27 +260,26 @@ function renderShell() {
       </aside>
       <div class="main-content">
         <button type="button" class="sidebar-expand" id="sidebar-expand" aria-label="Expand navigation">${icon('menu')}</button>
-        <button type="button" class="mobile-notif" id="mobile-notif" aria-label="Notifications">
-          ${icon('bell', 'sm')}<span class="notif-badge" data-notif-badge hidden></span>
-        </button>
-        <div id="view-root"></div>
+        <header class="mobile-header">
+          <a class="logo" href="/dashboard" data-view="dashboard" aria-label="Varavu home">
+            <img class="logo-mark" src="/assets/varavu-mark.png" alt="" width="28" height="28">
+            <span class="logo-text">Varavu</span>
+          </a>
+          <button type="button" class="mobile-notif" id="mobile-notif" aria-label="Notifications">
+            ${icon('bell')}<span class="notif-badge" data-notif-badge hidden></span>
+          </button>
+        </header>
+        <main id="view-root"></main>
       </div>
 
-      <!-- Mobile bottom tab bar -->
       <nav class="bottom-nav" id="bottom-nav" aria-label="Main navigation">
-        <a href="/dashboard" data-view="dashboard" class="bottom-nav-item ${currentView === 'dashboard' ? 'active' : ''}">
-          ${icon('dashboard')}<span>Dashboard</span>
-        </a>
-        <a href="/transactions" data-view="transactions" class="bottom-nav-item ${currentView === 'transactions' ? 'active' : ''}">
-          ${icon('transactions')}<span>Transactions</span>
-        </a>
-        <button type="button" id="mobile-fab" class="bottom-nav-add" aria-label="Add transaction">
-          ${icon('plus')}
-        </button>
-        <a href="/split" data-view="split" class="bottom-nav-item ${currentView === 'split' ? 'active' : ''}">
-          ${icon('split')}<span>Split</span>
-        </a>
-        <button type="button" id="mobile-more-btn" class="bottom-nav-item ${MORE_VIEWS.includes(currentView) ? 'active' : ''}" aria-label="More">
+        ${[['dashboard', 'Home'], ['split', 'Groups'], ['transactions', 'Transactions']].map(([id, label]) => {
+          const n = NAV_ITEMS.find(item => item.id === id);
+          return `<a href="${n.path}" data-view="${id}" class="bottom-nav-item">
+            ${icon(n.icon)}<span>${label}</span>
+          </a>`;
+        }).join('')}
+        <button type="button" id="mobile-more-btn" class="bottom-nav-item" aria-haspopup="dialog" aria-expanded="false" aria-controls="more-menu-sheet">
           ${icon('menu')}<span>More</span>
         </button>
       </nav>
@@ -321,8 +331,6 @@ function wireShell() {
     };
   });
 
-  document.getElementById('mobile-fab').onclick = openAddTransaction;
-
   const shell = document.getElementById('app-shell');
   const setSidebarCollapsed = (collapsed) => {
     shell.classList.toggle('sidebar-collapsed', collapsed);
@@ -343,19 +351,21 @@ function wireShell() {
     moreSheet.classList.remove('open');
     moreSheet.hidden = true;
     document.body.classList.remove('sheet-open');
+    moreBtn.setAttribute('aria-expanded', 'false');
   };
   const openMore = () => {
     moreOverlay.classList.add('open');
     moreSheet.classList.add('open');
     moreSheet.hidden = false;
     document.body.classList.add('sheet-open');
+    moreBtn.setAttribute('aria-expanded', 'true');
     sheetItems()[0]?.focus();
   };
   moreBtn.onclick = () => {
     if (moreSheet.classList.contains('open')) closeMore();
     else openMore();
   };
-  moreOverlay.onclick = closeMore;
+  moreOverlay.onclick = () => { closeMore(); moreBtn.focus(); };
 
   // Trap focus in the sheet and let Escape dismiss it.
   moreSheet.addEventListener('keydown', (e) => {
@@ -439,6 +449,7 @@ function closeBottomSheets() {
   if (overlay) overlay.classList.remove('open');
   if (sheet) { sheet.classList.remove('open'); sheet.hidden = true; }
   document.body.classList.remove('sheet-open');
+  document.getElementById('mobile-more-btn')?.setAttribute('aria-expanded', 'false');
 }
 
 /** Navigate to a top-level view and reflect it in the URL. */
@@ -484,12 +495,7 @@ function updateNavActive(view) {
 
 function openAddTransaction() {
   if (currentView !== 'transactions') navigateTo('transactions');
-  // renderTransactions paints its header synchronously, so the button exists
-  // on the next tick.
-  setTimeout(() => {
-    const addBtn = document.getElementById('t-add');
-    if (addBtn) addBtn.click();
-  }, 60);
+  document.getElementById('t-add')?.click();
 }
 
 function renderView() {

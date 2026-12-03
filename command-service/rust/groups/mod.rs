@@ -26,6 +26,7 @@ mod models;
 mod personal_entries;
 mod settlements;
 mod splits;
+mod splitwise;
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -53,6 +54,14 @@ pub fn routes() -> Router<App> {
             rt::put(set_admin),
         )
         .route("/upsert/groups/{group_id}/expenses", rt::post(add_expense))
+        .route(
+            "/upsert/groups/{group_id}/splitwise/preview",
+            rt::post(splitwise::preview),
+        )
+        .route(
+            "/upsert/groups/{group_id}/splitwise/import",
+            rt::post(splitwise::import),
+        )
         .route(
             "/upsert/groups/{group_id}/expenses/{expense_id}",
             rt::put(update_expense).delete(delete_expense),

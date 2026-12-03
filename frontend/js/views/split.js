@@ -2,13 +2,15 @@ import { api, Auth, toast } from '../utils/api.js';
 import {
   esc, escAttr, safeImageUrl, emptyState, formatMoney, formatDate, formatCategory, dateTooltip,
   openModal, confirmModal, modalActions, avatar, displayName, chip, displayAmountFor,
-  skeletonRows, SPENDING_CATS, categoryOptions, currencyOptionHtml, categoryDot,
+  skeletonRows, SPENDING_CATS, categoryOptions, currencyOptionHtml, categoryIconHtml,
   pictureLightbox,
 } from '../utils/ui.js';
 import { icon } from '../utils/icons.js';
+import { openSplitwiseImport } from './splitwise-import.js';
 
 let currentGroupId = null;
 let groupListRequest = 0;
+let groupDetailRequest = 0;
 let expensesPage = 0, expensesTotal = 1;
 let activityPage = 0, activityTotal = 1;
 let activePanel = 'expenses';
@@ -43,7 +45,7 @@ export async function renderSplit(container) {
   const userId = Auth.getUserId();
 
   container.innerHTML = `
-    <div id="sp-list-header">${splitListHeader(userId)}</div>
+    <div id="sp-list-header">${splitListHeader()}</div>
     <div id="sp-content"></div>`;
   wireListHeader(userId);
 
@@ -174,17 +176,16 @@ async function enrichGroupCards(groups, el, cards, userId, requestId) {
           const slot = card.querySelector('[data-members]');
           if (slot) slot.innerHTML = groupMembersHtml(list);
         }
-        wireGroupCardActions(el, userId);
       } catch { /* optional enrichment must not hide usable group cards */ }
     }
   }
   await Promise.all([work(), work()]);
 }
 
-function splitListHeader(userId) {
+function splitListHeader() {
   return `
     <div class="page-header">
-      <div class="page-header-text"><h1>Split expenses</h1></div>
+      <div class="page-header-text"><h1>Groups</h1></div>
       <div class="page-header-actions">
         <button class="btn btn-primary" id="sp-create">${icon('plus', 'sm')} New group</button>
       </div>
@@ -201,10 +202,9 @@ function groupMembersHtml(members) {
   const extra = Math.max(0, members.length - shown.length);
   return shown.length ? `
     <div class="group-members">
-      ${shown.map(m => `<button type="button" class="group-member-avatar"
-          data-picture-src="${escAttr(m.profilePicture || '')}"
-          data-name="${escAttr(m.name || m.userName || '')}"
-          aria-label="View ${escAttr(displayName(m.name || m.userName, 'member'))}'s picture">${avatar(displayName(m.name || m.userName, 'Member'), 26, m.profilePicture)}</button>`).join('')}
+      <span class="group-avatar-stack" aria-hidden="true">
+        ${shown.map(m => avatar(displayName(m.name || m.userName, 'Member'), 26, m.profilePicture)).join('')}
+      </span>
       ${extra ? `<span class="group-members-count">+${extra}</span>` : `<span class="group-members-count">${members.length} member${members.length === 1 ? '' : 's'}</span>`}
     </div>` : '';
 
@@ -242,13 +242,6 @@ function groupCard(g, members) {
 }
 
 function wireGroupCardActions(el, userId) {
-  el.querySelectorAll('.group-member-avatar').forEach(btn => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      pictureLightbox(btn.dataset.pictureSrc || '', displayName(btn.dataset.name, 'Member'));
-    };
-  });
-
   el.querySelectorAll('.sp-outside-accept').forEach(btn => {
     btn.onclick = async (e) => {
       e.stopPropagation();
@@ -290,6 +283,7 @@ function wireGroupCardActions(el, userId) {
       open();
     };
     card.onkeydown = (e) => {
+      if (e.target !== card) return;
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
     };
   });
@@ -305,8 +299,10 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     feedSearch = '';
   }
   currentGroupId = groupId;
+  const requestId = ++groupDetailRequest;
   const el = document.getElementById('sp-content');
   if (!el) return;
+  const isCurrent = () => el.isConnected && requestId === groupDetailRequest && currentGroupId === groupId;
   const listHeader = document.getElementById('sp-list-header');
   if (listHeader) listHeader.hidden = true;
   el.innerHTML = `
@@ -323,7 +319,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     </div>`;
 
   try {
-    const activityPromise = api.get(`/upsert/groups/${groupId}/activity`, { page: activityPage, size: 8 });
+    const activityPromise = api.get(`/upsert/groups/${groupId}/activity`, { page: activityPage, size: 8 }).catch(() => null);
     const [group, membersRaw, expensesResult, balances] = await Promise.all([
       api.get(`/upsert/groups/${groupId}`),
       api.get(`/upsert/groups/${groupId}/members`),
@@ -331,6 +327,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       api.get(`/upsert/groups/${groupId}/balances`),
     ]);
 
+    if (!isCurrent()) return;
     expensesTotal = expensesResult.totalPages || 1;
     const expenses = expensesResult.content || [];
 
@@ -345,7 +342,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       pendingScan = window._pfaPendingScan;
       delete window._pfaPendingScan;
       const eligible = members.filter(m => m.status === 'ACCEPTED');
-      try { addExpenseModal(groupId, eligible, userId, pendingScan); } catch { /* modal can retry */ }
+      try { addExpenseModal(groupId, eligible, userId, pendingScan, group.currency, group.name); } catch { /* modal can retry */ }
     }
 
     const me = members.find(m => m.userId === userId);
@@ -355,6 +352,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     }
 
     const eligibleMembers = members.filter(m => m.status === 'ACCEPTED');
+    const pendingMembers = members.filter(m => m.status === 'PENDING').length;
     const nameOf = (id) => {
       const m = members.find(x => x.userId === id);
       return m ? m.displayName : displayNameFromId(id);
@@ -476,15 +474,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       </aside>`;
 
     el.innerHTML = `
-      <div class="split-crumb">
-        <a href="#" class="split-crumb-link" id="sp-back">Split expenses</a>
-        <span class="split-crumb-sep" aria-hidden="true">/</span>
-        <h1 class="split-title">${esc(group.name)}</h1>
-        <div class="split-header-actions">
-          <button class="btn-add-expense" id="sp-add-expense" ${eligibleMembers.length ? '' : 'disabled'}>${icon('plus', 'sm')} Add expense</button>
+      <header class="group-header">
+        <div class="group-header-top">
+          <a href="/split" class="split-crumb-link" id="sp-back">${icon('chevron-left', 'sm')} All groups</a>
           <div class="overflow-wrap">
             <button class="btn-group-menu" id="sp-group-menu-btn" aria-label="Group options" aria-haspopup="menu" aria-expanded="false">${icon('settings', 'sm')}</button>
             <div id="sp-group-menu" class="overflow-menu" role="menu" hidden>
+              ${iAmAdmin && !group.isArchived ? `<button type="button" role="menuitem" id="sp-import-splitwise">${icon('upload', 'sm')} Import Splitwise CSV</button>` : ''}
               ${iAmAdmin ? `<button type="button" role="menuitem" id="sp-edit-group">${icon('edit', 'sm')} Edit group</button>` : ''}
               <button type="button" role="menuitem" id="sp-archive-group">${group.isArchived ? icon('arrow-up', 'sm') + ' Unarchive' : icon('arrow-down', 'sm') + ' Archive'}</button>
               <button type="button" role="menuitem" id="sp-leave-group">${icon('log-out', 'sm')} Leave group</button>
@@ -492,11 +488,18 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             </div>
           </div>
         </div>
-      </div>
-      <div class="split-meta-line">
-        <button type="button" class="group-compact-members" id="sp-view-members">${icon('users', 'sm')} ${members.length} member${members.length === 1 ? '' : 's'}</button>
-        ${spentTotal != null ? `<span>·</span><span>${formatMoney(spentTotal, currency)} spent in total</span>` : ''}
-      </div>
+        <h1 class="split-title">${esc(group.name)}</h1>
+        ${group.description ? `<p class="group-description">${esc(group.description)}</p>` : ''}
+        <div class="split-meta-line">
+          <button type="button" class="group-compact-members" id="sp-view-members">${icon('users', 'sm')} ${eligibleMembers.length} member${eligibleMembers.length === 1 ? '' : 's'}${pendingMembers ? ` · ${pendingMembers} pending` : ''}</button>
+          ${spentTotal != null ? `<span>${formatMoney(spentTotal, currency)} spent in total</span>` : ''}
+        </div>
+        <div class="group-balance-preview">${sideHero}</div>
+        <div class="split-header-actions">
+          <button type="button" class="btn btn-primary" id="sp-add-expense" ${eligibleMembers.length ? '' : 'disabled'}>${icon('plus', 'sm')} Add expense</button>
+          ${iAmAdmin ? `<button type="button" class="btn btn-secondary" id="sp-add-member">${icon('user-plus', 'sm')} Add members</button>` : ''}
+        </div>
+      </header>
 
       <div class="split-layout">
         <div class="split-main">
@@ -569,6 +572,11 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       loadGroups(userId);
     };
     document.getElementById('sp-view-members').onclick = () => viewMembersModal(members, groupId, userId, group);
+    document.getElementById('sp-add-member')?.addEventListener('click', () => addMemberModal(groupId, userId, members));
+    const openGroupImport = () => openSplitwiseImport(groupId, eligibleMembers, () => {
+      if (isCurrent()) loadGroupDetail(groupId, userId);
+    });
+    el.querySelector('#sp-import-splitwise')?.addEventListener('click', openGroupImport);
 
     // Any avatar in the detail view (side panel, who-owes-who, expense meta)
     // opens the same picture viewer as the members list.
@@ -624,7 +632,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
 
     document.getElementById('sp-settle-all')?.addEventListener('click', () => settleAll(groupId, userId, myDebts));
     document.getElementById('sp-settle-all-mobile')?.addEventListener('click', () => settleAll(groupId, userId, myDebts));
-    document.getElementById('sp-add-expense').onclick = () => addExpenseModal(groupId, eligibleMembers, userId, null, group.currency);
+    document.getElementById('sp-add-expense').onclick = () => addExpenseModal(groupId, eligibleMembers, userId, null, currency, group.name);
 
     const memberCount = Math.max(eligibleMembers.length, 1);
     const shareOf = (e) => {
@@ -654,7 +662,10 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       if (!rows.length) {
         list.innerHTML = emptyState('receipt',
           feedSearch ? 'No matching expenses' : 'No expenses yet',
-          feedSearch ? 'Try a different search term.' : 'Add the first shared cost for this group.');
+          feedSearch ? 'Try a different search term.' : 'Add the first shared cost for this group.',
+          !feedSearch && feedFilter === 'all' && expensesTotal === 1 && !lastExpenses.length && iAmAdmin && !group.isArchived
+            ? '<button type="button" class="btn btn-secondary" id="sp-empty-import">Import Splitwise CSV</button>' : '');
+        list.querySelector('#sp-empty-import')?.addEventListener('click', openGroupImport);
         renderExpensesPagination();
         return;
       }
@@ -721,6 +732,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           </div>`;
       }
       const outcome = outcomeFor(e);
+      const category = e.expenseCategory || 'OTHERS';
       const mine = e.paidBy === userId ? 'You paid' : `${nameOf(e.paidBy)} paid`;
       // A badge, not inline text with a separator that can orphan on wrapping.
       const metaSecondary = shown.secondary
@@ -728,12 +740,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         : '';
       return `
         <div class="expense-row" data-exp='${escAttr(JSON.stringify({ ...e, paidByName: nameOf(e.paidBy) }))}' role="button" tabindex="0">
-          ${categoryDot(e.expenseCategory || 'OTHERS')}
+          ${categoryIconHtml(category)}
           <div class="expense-row-main">
             <div class="expense-row-title">${esc(e.description || 'Expense')}</div>
             <div class="expense-row-meta">
               <span class="expense-paidby">${pictureAvatar(e.paidBy, 16)}<span>${esc(mine)}</span></span>
               ${chip(splitTypeLabel(e.splitType), 'neutral')}
+              <span>${esc(formatCategory(category))}</span>
               ${metaSecondary}
               ${e.receiptUrl ? `<button type="button" class="attach-btn" data-receipt="${escAttr(e.receiptUrl)}" aria-label="Receipt attached" title="Receipt attached">${icon('paperclip', 'xs')}</button>` : ''}
             </div>
@@ -845,17 +858,26 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     renderExpenses(expenses);
 
     activityPromise.then(result => {
+      if (!isCurrent()) return;
+      if (!result) {
+        el.querySelector('#activity-list').innerHTML = '<p class="meta" role="status">Could not load activity.</p>';
+        return;
+      }
       activityTotal = result.totalPages || 1;
       renderActivity(result.content || []);
-    }).catch(() => {
-      const container = document.getElementById('activity-list');
-      if (container) container.innerHTML = '<p style="color:var(--neg);padding:20px 0">Could not load activity.</p>';
     });
 
     wireGroupMenu(group, groupId, userId);
     wireSettlementButtons(groupId, userId);
   } catch (err) {
-    el.innerHTML = `<p style="color:var(--neg)">${esc(err.message)}</p>`;
+    if (!isCurrent()) return;
+    el.innerHTML = `
+      <p role="alert">${esc(err.message)}</p>
+      <button type="button" class="btn btn-secondary" id="sp-back">All groups</button>`;
+    el.querySelector('#sp-back').onclick = () => {
+      currentGroupId = null;
+      loadGroups(userId);
+    };
   }
 }
 
@@ -886,6 +908,7 @@ function settlementRowTitle(e, userId, nameOf) {
 
 function renderInvitation(el, group, groupId, userId) {
   el.innerHTML = `
+    <a href="/split" class="split-crumb-link" id="sp-back">${icon('chevron-left', 'sm')} All groups</a>
     <div class="card" style="max-width:560px;text-align:center;padding:var(--s7)">
       <h2 style="margin-bottom:6px">You've been invited</h2>
       <p class="meta" style="margin-bottom:var(--s5)">Join <strong style="color:var(--text)">${esc(group.name)}</strong> to split expenses with this group.</p>
@@ -895,6 +918,11 @@ function renderInvitation(el, group, groupId, userId) {
       </div>
     </div>`;
 
+  el.querySelector('#sp-back').onclick = (e) => {
+    e.preventDefault();
+    currentGroupId = null;
+    loadGroups(userId);
+  };
   document.getElementById('sp-accept-invite').onclick = async () => {
     try {
       await api.post(`/upsert/groups/${groupId}/members/${userId}/accept`);
@@ -1093,14 +1121,14 @@ function viewMembersModal(members, groupId, userId, group) {
         </div>`;
       }).join('')}
     </div>
-    ${iAmAdmin ? `<button class="btn btn-secondary" style="width:100%" id="vm-add-member">${icon('user-plus', 'sm')} Add member</button>` : ''}
+    ${iAmAdmin ? `<button class="btn btn-secondary" style="width:100%" id="vm-add-member">${icon('user-plus', 'sm')} Add members</button>` : ''}
   `);
 
   setTimeout(() => {
     if (iAmAdmin) {
       document.getElementById('vm-add-member').onclick = () => {
         document.querySelector('.modal-close').click();
-        addMemberModal(groupId, userId);
+        addMemberModal(groupId, userId, members);
       };
     }
 
@@ -1185,106 +1213,157 @@ function createGroupModal(userId) {
       ${modalActions('Cancel', 'Create group')}
     </form>`, {
     onSubmit: async () => {
-      await api.post('/upsert/groups', {
+      const group = await api.post('/upsert/groups', {
         name: document.getElementById('cg-name').value.trim(),
         description: document.getElementById('cg-desc').value.trim() || undefined,
         createdBy: userId,
         currency: document.getElementById('cg-currency').value.trim().toUpperCase(),
       });
       toast('Group created', 'success');
-      loadGroups(userId);
+      if (group?.id) loadGroupDetail(group.id, userId);
+      else loadGroups(userId);
     }
   });
 }
 
-function addMemberModal(groupId, userId) {
-  openModal('Add member', `
+function addMemberModal(groupId, userId, members) {
+  const existing = new Map(members.map(member => [String(member.userId), member]));
+  const selected = new Map();
+  const { overlay } = openModal('Add members', `
     <form id="am-form">
+      <p class="modal-lead">Search for Varavu accounts and select everyone you want to invite.</p>
       <div class="form-group">
-        <label for="am-search">Search by username or email</label>
-        <input class="form-input" id="am-search" placeholder="Type at least 2 characters…" autocomplete="off" required>
+        <label for="am-search">Username or email</label>
+        <input class="form-input" id="am-search" placeholder="Search username or email" autocomplete="off" aria-describedby="am-status">
+        <p id="am-status" class="meta" role="status">Enter at least 2 characters.</p>
         <div id="am-results" class="user-search-results" hidden></div>
-        <input type="hidden" id="am-uid">
-        <input type="hidden" id="am-name">
-        <p id="am-selected" class="meta" style="margin-top:8px"></p>
       </div>
-      ${modalActions('Cancel', 'Add member')}
+      <ul class="invite-selection" id="am-selection" aria-label="People to invite" hidden></ul>
+      ${modalActions('Cancel', 'Send invitations')}
     </form>`, {
     onSubmit: async () => {
-      const memberId = document.getElementById('am-uid').value;
-      const memberName = document.getElementById('am-name').value;
-      if (!memberId) throw new Error('Select a registered user from the search results');
-      await api.post(`/upsert/groups/${groupId}/members`, { userId: memberId, name: memberName });
-      toast('Member added', 'success');
-      loadGroupDetail(groupId, userId);
-    }
+      if (!selected.size) return;
+      ++searchRequest;
+      input.disabled = true;
+      results.hidden = true;
+      selection.hidden = true;
+      status.textContent = 'Sending invitations…';
+      const path = `/upsert/groups/${groupId}/members`;
+      let sent = 0;
+      let failure;
+
+      try {
+        for (const [id, user] of selected) {
+          try {
+            const member = await api.post(path, { userId: user.userId, name: user.username });
+            existing.set(id, { ...member, status: 'PENDING' });
+            selected.delete(id);
+            sent++;
+          } catch (err) {
+            failure ||= err.message;
+          }
+        }
+      } finally {
+        input.disabled = false;
+        renderSelection();
+        if (sent) {
+          toast(sent === 1 ? 'Invitation sent' : `${sent} invitations sent`, 'success');
+          if (currentGroupId === groupId && document.getElementById('sp-content')) {
+            loadGroupDetail(groupId, userId, { preserveView: true });
+          }
+        }
+      }
+      if (selected.size) {
+        status.textContent = `${selected.size} invitation${selected.size === 1 ? '' : 's'} still to send.`;
+        throw new Error(failure || 'Could not send every invitation.');
+      }
+    },
   });
 
-  const searchInput = document.getElementById('am-search');
-  const resultsEl = document.getElementById('am-results');
-  const selectedEl = document.getElementById('am-selected');
-  let debounceTimer = null;
-  let searchPage = 0;
+  const input = overlay.querySelector('#am-search');
+  const results = overlay.querySelector('#am-results');
+  const status = overlay.querySelector('#am-status');
+  const submit = overlay.querySelector('[type="submit"]');
+  const selection = overlay.querySelector('#am-selection');
+  let debounceTimer;
+  let searchRequest = 0;
+  submit.disabled = true;
 
-  const performSearch = async (append = false) => {
-    const q = searchInput.value.trim();
-    if (q.length < 2) {
-      resultsEl.hidden = true;
-      resultsEl.innerHTML = '';
-      return;
+  function renderSelection() {
+    selection.hidden = !selected.size;
+    selection.replaceChildren();
+    for (const [id, user] of selected) {
+      const row = document.createElement('li');
+      const name = displayName(user.username);
+      row.innerHTML = `<span>${esc(name)}</span><button class="btn btn-ghost btn-icon" type="button" aria-label="Remove ${escAttr(name)} from invitations">${icon('close', 'xs')}</button>`;
+      row.querySelector('button').onclick = () => {
+        selected.delete(id);
+        renderSelection();
+        input.focus();
+      };
+      selection.append(row);
     }
+    submit.disabled = !selected.size;
+  }
+
+  async function search(query, page, requestId) {
+    const isCurrent = () => overlay.isConnected && requestId === searchRequest;
+    if (!isCurrent()) return;
+    status.textContent = 'Searching…';
     try {
       const limit = 8;
-      const users = await api.get('/auth/users/search', { q, limit, page: searchPage });
-      const loadMoreBtn = document.getElementById('am-load-more');
-      if (loadMoreBtn) loadMoreBtn.remove();
-
-      const html = users.map(u => `
-        <button type="button" class="user-search-item" data-id="${escAttr(u.userId)}" data-name="${escAttr(u.username)}">
-          <strong>${esc(displayName(u.username))}</strong>
-          <span>${esc(u.email)}</span>
-        </button>`).join('');
-
-      if (!users.length && !append) resultsEl.innerHTML = '<div class="user-search-empty">No users found</div>';
-      else if (append) resultsEl.insertAdjacentHTML('beforeend', html);
-      else resultsEl.innerHTML = html;
-
-      resultsEl.querySelectorAll('.user-search-item').forEach(btn => {
-        btn.onclick = () => {
-          document.getElementById('am-uid').value = btn.dataset.id;
-          document.getElementById('am-name').value = btn.dataset.name;
-          searchInput.value = displayName(btn.dataset.name);
-          selectedEl.textContent = `Selected: ${displayName(btn.dataset.name)}`;
-          resultsEl.hidden = true;
+      const users = await api.get('/auth/users/search', { q: query, limit, page });
+      if (!isCurrent()) return;
+      status.textContent = !users.length && page === 0 ? 'No matching accounts.' : '';
+      for (const user of users) {
+        const member = existing.get(String(user.userId));
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'user-search-item';
+        const chosen = selected.has(String(user.userId));
+        item.disabled = Boolean(member) || chosen;
+        const name = displayName(user.username);
+        const detail = member ? (member.status === 'PENDING' ? 'Invitation pending' : 'Already in this group') : chosen ? 'Selected' : user.email;
+        item.innerHTML = `<strong>${esc(name)}</strong><span>${esc(detail)}</span>`;
+        item.onclick = () => {
+          ++searchRequest;
+          selected.set(String(user.userId), user);
+          input.value = '';
+          status.textContent = `Selected ${name}. You can search for another person.`;
+          results.hidden = true;
+          renderSelection();
+          input.focus();
         };
-      });
-
-      if (users.length === limit) {
-        resultsEl.insertAdjacentHTML('beforeend', '<button type="button" id="am-load-more" class="user-search-item" style="align-items:center;color:var(--brand)">Load more</button>');
-        document.getElementById('am-load-more').onclick = () => {
-          searchPage++;
-          document.getElementById('am-load-more').textContent = 'Loading…';
-          performSearch(true);
-        };
+        results.append(item);
       }
-      resultsEl.hidden = false;
-    } catch (e) {
-      resultsEl.innerHTML = `<div class="user-search-empty">${esc(e.message)}</div>`;
-      resultsEl.hidden = false;
+      if (users.length === limit) {
+        const more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'user-search-item';
+        more.textContent = 'Load more accounts';
+        more.onclick = () => {
+          more.remove();
+          search(query, page + 1, requestId);
+        };
+        results.append(more);
+      }
+      results.hidden = !results.childElementCount;
+    } catch (err) {
+      if (isCurrent()) status.textContent = err.message || 'Could not search accounts.';
     }
-  };
+  }
 
-  searchInput.oninput = () => {
+  input.oninput = () => {
     clearTimeout(debounceTimer);
-    document.getElementById('am-uid').value = '';
-    document.getElementById('am-name').value = '';
-    selectedEl.textContent = '';
-    searchPage = 0;
-    debounceTimer = setTimeout(() => performSearch(false), 300);
+    const requestId = ++searchRequest;
+    const query = input.value.trim();
+    results.replaceChildren();
+    results.hidden = true;
+    status.textContent = query.length < 2 ? 'Enter at least 2 characters.' : 'Searching…';
+    if (query.length >= 2) debounceTimer = setTimeout(() => search(query, 0, requestId), 250);
   };
 }
 
-/* ── Shared expense form ────────────────────────────────────────────────── */
 function splitTypeLabel(type) {
   const map = { EQUAL: 'Equal', PERCENTAGE: 'Percentage', EXACT: 'By amount', SETTLEMENT: 'Payment' };
   return map[(type || 'EQUAL').toUpperCase()] || 'Equal';
@@ -1308,7 +1387,7 @@ function editExpense(e, groupId, userId, members) {
   addExpenseModal(groupId, members, userId, e, e.currency);
 }
 
-function addExpenseModal(groupId, members, userId, initialData = null, groupCurrency = null) {
+function addExpenseModal(groupId, members, userId, initialData = null, groupCurrency = null, groupName = '') {
   if (!members.length) {
     toast('Add a member before creating an expense', 'error');
     return;
@@ -1322,80 +1401,74 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
     ? esc(String(initialData.expenseDate || initialData.createdAt).split('T')[0]) : '';
   const defaultReceipt = initialData && initialData.receiptUrl ? escAttr(initialData.receiptUrl) : '';
   const hasReceipt = !!defaultReceipt;
-  const defaultPaidBy = initialData && initialData.paidBy ? initialData.paidBy : userId;
+  const payerOptions = [...members].sort((a, b) =>
+    Number(String(b.userId) === String(userId)) - Number(String(a.userId) === String(userId)));
+  const defaultPaidBy = initialData?.paidBy || payerOptions[0].userId;
   const defaultSplitType = initialData && initialData.splitType ? initialData.splitType : 'EQUAL';
   const defaultCategory = initialData && initialData.expenseCategory ? initialData.expenseCategory : 'OTHERS';
 
   openModal(isEdit ? 'Edit shared expense' : 'Add shared expense', `
-    <form id="ae-form">
-      <div class="form-row">
-        <div class="form-group" style="flex:2"><label for="ae-desc">Description</label><input class="form-input" id="ae-desc" required maxlength="100" value="${defaultDesc}" placeholder="e.g. Dinner, groceries"></div>
-        <div class="form-group" style="flex:1"><label for="ae-amt">Amount</label><input class="form-input" id="ae-amt" type="text" inputmode="decimal" required value="${defaultAmt}" placeholder="0.00"></div>
+    <form id="ae-form" class="expense-form">
+      ${groupName ? `<p class="modal-lead">Group <strong>${esc(groupName)}</strong></p>` : ''}
+      <div class="form-row expense-form-pair">
+        <div class="form-group"><label for="ae-desc">Description</label><input class="form-input" id="ae-desc" required maxlength="100" value="${defaultDesc}" placeholder="e.g. Dinner, groceries"></div>
+        <div class="form-group"><label for="ae-amt">Amount</label><input class="form-input" id="ae-amt" type="text" inputmode="decimal" required value="${defaultAmt}" placeholder="0.00"></div>
       </div>
-      <div class="form-row">
-        <div class="form-group"><label for="ae-paid">Paid by</label>
+      <div class="form-row expense-form-pair">
+        <div class="form-group"><label for="ae-paid">Who paid?</label>
           <select class="form-select" id="ae-paid" required>
-            ${members.map(m => `<option value="${m.userId}" ${defaultPaidBy === m.userId ? 'selected' : ''}>${esc(m.displayName || displayName(m.name))}</option>`).join('')}
+            ${payerOptions.map(member => {
+              const name = member.displayName || displayName(member.name);
+              const label = String(member.userId) === String(userId) ? `Me (${name})` : name;
+              return `<option value="${escAttr(member.userId)}" ${String(defaultPaidBy) === String(member.userId) ? 'selected' : ''}>${esc(label)}</option>`;
+            }).join('')}
           </select>
         </div>
-        <div class="form-group"><label for="ae-currency">Currency</label><select class="form-select" id="ae-currency" required>${currencyOptionHtml(defaultCur)}</select></div>
-        <div class="form-group"><label for="ae-date">Date</label><input class="form-input" id="ae-date" type="date" value="${defaultDate}"></div>
-      </div>
-      <div class="form-row">
-        <div class="form-group"><label for="ae-split-type">Split</label>
+        <div class="form-group"><label for="ae-split-type">How to split?</label>
           <select class="form-select" id="ae-split-type">
-            <option value="EQUAL" ${defaultSplitType === 'EQUAL' ? 'selected' : ''}>Equally</option>
+            <option value="EQUAL" ${defaultSplitType === 'EQUAL' ? 'selected' : ''}>Split equally</option>
             <option value="PERCENTAGE" ${defaultSplitType === 'PERCENTAGE' ? 'selected' : ''}>By percentage</option>
             <option value="EXACT" ${defaultSplitType === 'EXACT' ? 'selected' : ''}>By exact amount</option>
           </select>
         </div>
-        <div class="form-group"><label for="ae-cat">Category</label>
-          <select class="form-select" id="ae-cat">${categoryOptions(SPENDING_CATS, defaultCategory)}</select>
-        </div>
       </div>
+      <p id="ae-payer-summary" class="meta expense-split-hint" aria-live="polite"></p>
       <div id="ae-split-details" hidden></div>
-      <div class="form-group" style="margin-top:4px">
-        <label>Receipt or bill</label>
-        <div id="ae-receipt-preview" class="receipt-preview-wrap" style="display:${hasReceipt ? 'block' : 'none'}">
-          ${hasReceipt ? `<img src="${defaultReceipt}" alt="Receipt"><button type="button" class="receipt-remove" id="ae-receipt-remove" aria-label="Remove receipt">×</button>` : ''}
-        </div>
-        <label id="ae-receipt-upload" class="receipt-upload-zone" style="display:${hasReceipt ? 'none' : 'flex'}" for="ae-receipt-file">
-          ${icon('upload', 'sm')}
-          <span class="upload-label">Choose a receipt</span>
-          <span class="upload-hint">Image or PDF, up to 10 MB</span>
-          <input type="file" id="ae-receipt-file" accept="image/*,application/pdf">
-        </label>
-        <input type="hidden" id="ae-receipt-url" value="${defaultReceipt}">
+      <div class="form-group"><label for="ae-cat">Category</label>
+        <select class="form-select" id="ae-cat" data-searchable-category>${categoryOptions(SPENDING_CATS, defaultCategory)}</select>
       </div>
+      <details class="expense-options" ${hasReceipt ? 'open' : ''}>
+        <summary>Date, currency and receipt <span class="meta" id="ae-currency-summary">(${esc(defaultCur)})</span></summary>
+        <div class="form-row">
+          <div class="form-group"><label for="ae-date">Date</label><input class="form-input" id="ae-date" type="date" value="${defaultDate}"></div>
+          <div class="form-group"><label for="ae-currency">Currency</label><select class="form-select" id="ae-currency" required>${currencyOptionHtml(defaultCur)}</select></div>
+        </div>
+        <div class="form-group">
+          <label>Receipt or bill</label>
+          <div id="ae-receipt-preview" class="receipt-preview-wrap" style="display:${hasReceipt ? 'block' : 'none'}">
+            ${hasReceipt ? `<img src="${defaultReceipt}" alt="Receipt"><button type="button" class="receipt-remove" id="ae-receipt-remove" aria-label="Remove receipt">×</button>` : ''}
+          </div>
+          <label id="ae-receipt-upload" class="receipt-upload-zone" style="display:${hasReceipt ? 'none' : 'flex'}" for="ae-receipt-file">
+            ${icon('upload', 'sm')}
+            <span class="upload-label">Choose a receipt</span>
+            <span class="upload-hint">Image or PDF, up to 10 MB</span>
+            <input type="file" id="ae-receipt-file" accept="image/*,application/pdf">
+          </label>
+          <input type="hidden" id="ae-receipt-url" value="${defaultReceipt}">
+        </div>
+      </details>
       ${modalActions('Cancel', isEdit ? 'Save changes' : 'Add expense')}
     </form>`, {
-    onSubmit: async () => {
+    onSubmit: async (form) => {
       const splitType = document.getElementById('ae-split-type').value;
-      const amount = parseFloat(document.getElementById('ae-amt').value);
+      const amount = Number(document.getElementById('ae-amt').value);
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter an amount greater than zero.');
+      const description = document.getElementById('ae-desc').value.trim();
+      if (!description) throw new Error('Enter a description.');
       const expenseDate = document.getElementById('ae-date').value;
 
-      const submitBtn = document.querySelector('#ae-form button[type="submit"]');
-      const fileInput = document.getElementById('ae-receipt-file');
-      if (fileInput && fileInput.files.length > 0) {
-        submitBtn.disabled = true;
-        const originalText = submitBtn.textContent;
-        submitBtn.innerHTML = '<span class="spinner"></span> Uploading…';
-        try {
-          const fd = new FormData();
-          fd.append('file', fileInput.files[0]);
-          const upRes = await api.upload(`/receipt/upload/${userId}`, fd);
-          if (upRes && upRes.url) document.getElementById('ae-receipt-url').value = upRes.url;
-        } catch (e) {
-          toast('Could not upload the receipt: ' + e.message, 'error');
-          submitBtn.disabled = false;
-          submitBtn.textContent = originalText;
-          return;
-        }
-        submitBtn.textContent = originalText;
-      }
-
       const payload = {
-        description: document.getElementById('ae-desc').value.trim(),
+        description,
         amount,
         currency: document.getElementById('ae-currency').value.trim().toUpperCase(),
         paidBy: document.getElementById('ae-paid').value,
@@ -1434,6 +1507,17 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
         payload.splitDetails = splitDetails;
       }
 
+      const fileInput = form.querySelector('#ae-receipt-file');
+      const receiptUrl = form.querySelector('#ae-receipt-url');
+      if (fileInput.files.length && !receiptUrl.value) {
+        const fd = new FormData();
+        fd.append('file', fileInput.files[0]);
+        const uploaded = await api.upload(`/receipt/upload/${userId}`, fd);
+        if (!uploaded?.url) throw new Error('Could not upload the receipt.');
+        receiptUrl.value = uploaded.url;
+        payload.receiptUrl = uploaded.url;
+      }
+
       if (isEdit) {
         payload.id = initialData.id;
         await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, payload);
@@ -1442,13 +1526,30 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
         await api.post(`/upsert/groups/${groupId}/expenses`, payload);
         toast('Expense added', 'success');
       }
-      loadGroupDetail(groupId, userId);
+      if (currentGroupId === groupId && document.getElementById('sp-content')) loadGroupDetail(groupId, userId);
     }
   });
 
+  const payerSelect = document.getElementById('ae-paid');
+  const payerSummary = document.getElementById('ae-payer-summary');
   const splitTypeSelect = document.getElementById('ae-split-type');
+  const updatePayerSummary = () => {
+    const member = payerOptions.find(payer => String(payer.userId) === payerSelect.value);
+    const payer = payerSelect.value === String(userId) ? 'You paid' : `${member?.displayName || displayName(member?.name)} paid`;
+    const split = splitTypeSelect.value === 'EQUAL'
+      ? `Split equally among ${members.length} member${members.length === 1 ? '' : 's'}`
+      : splitTypeSelect.selectedOptions[0].textContent;
+    payerSummary.textContent = `${payer} · ${split}`;
+  };
+  payerSelect.addEventListener('change', updatePayerSummary);
+  updatePayerSummary();
   const splitDetailsEl = document.getElementById('ae-split-details');
   const amountInput = document.getElementById('ae-amt');
+  const currencyInput = document.getElementById('ae-currency');
+  currencyInput.onchange = () => {
+    document.getElementById('ae-currency-summary').textContent = `(${currencyInput.value})`;
+    updateSplitSummary();
+  };
 
   document.getElementById('ae-receipt-remove')?.addEventListener('click', () => {
     document.getElementById('ae-receipt-preview').style.display = 'none';
@@ -1516,7 +1617,7 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
       summary.style.color = ok ? 'var(--pos)' : 'var(--neg)';
     } else {
       const ok = Math.abs(total - amount) <= 0.0001;
-      summary.textContent = `Total: ${formatMoney(total)} ${ok ? '' : `(must equal ${formatMoney(amount)})`}`;
+      summary.textContent = `Total: ${formatMoney(total, currencyInput.value)} ${ok ? '' : `(must equal ${formatMoney(amount, currencyInput.value)})`}`;
       summary.style.color = ok ? 'var(--pos)' : 'var(--neg)';
     }
   }
@@ -1589,5 +1690,8 @@ function addExpenseModal(groupId, members, userId, initialData = null, groupCurr
     };
   }
 
-  splitTypeSelect.onchange = renderSplitDetails;
+  splitTypeSelect.onchange = () => {
+    updatePayerSummary();
+    renderSplitDetails();
+  };
 }

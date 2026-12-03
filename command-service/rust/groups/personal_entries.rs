@@ -3,6 +3,7 @@ use super::SPLIT_COLS;
 use super::models::{ExpenseRow, SplitRow};
 use crate::not_found;
 use crate::{App, Result};
+use chrono::NaiveDateTime;
 use rust_decimal::Decimal;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
@@ -15,6 +16,7 @@ struct NewPersonalEntry<'a> {
     category: &'a str,
     currency: &'a str,
     description: &'a str,
+    date: NaiveDateTime,
 }
 
 async fn insert_entry(
@@ -25,7 +27,7 @@ async fn insert_entry(
         "INSERT INTO finance.transaction_entries \
          (user_id,name,amount,type,category,currency,description,created_at,updated_at,\
           recurring,transaction_kind) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,now(),now(),false,'STANDARD') RETURNING id",
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now(),false,'STANDARD') RETURNING id",
     )
     .bind(entry.user)
     .bind(entry.name)
@@ -34,6 +36,7 @@ async fn insert_entry(
     .bind(entry.category)
     .bind(entry.currency)
     .bind(entry.description)
+    .bind(entry.date)
     .fetch_one(&mut **tx)
     .await?)
 }
@@ -92,6 +95,7 @@ pub(crate) async fn create_personal_transactions(
                     category: &category,
                     currency: &expense.currency,
                     description: &description,
+                    date: expense.expense_date.unwrap_or(expense.created_at),
                 },
             )
             .await?;

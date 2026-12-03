@@ -997,6 +997,20 @@ tbody tr:hover { background: transparent; }
   flex-shrink: 0;
 }
 
+.category-icon {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  flex-shrink: 0;
+  border-radius: var(--r-control);
+  color: var(--brand);
+  background: var(--brand-soft);
+}
+.category-option { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
+.category-option > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.category-option .category-icon, .cat-label .category-icon, .cat-edit-btn .category-icon { inline-size: 22px; block-size: 22px; }
+
 /* ── Avatars ────────────────────────────────────────────────────────────── */
 .avatar {
   display: inline-grid;

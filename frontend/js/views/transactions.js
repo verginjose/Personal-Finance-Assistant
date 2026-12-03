@@ -5,7 +5,7 @@ import {
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
   setupCategorySearch, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
-  categoryDot, SPENDING_CATS, MOVEMENT_CATS, CATEGORY_HELP, transactionCategories, transactionKindLabel,
+  categoryIconHtml, SPENDING_CATS, MOVEMENT_CATS, CATEGORY_HELP, transactionCategories, transactionKindLabel,
 } from '../utils/ui.js';
 
 let currentPage = 0, totalPages = 0;
@@ -71,7 +71,7 @@ function titleCase(value) {
 /** Read-only category label for the ledger rows. */
 function categoryDisplayHtml(t, { dot = true } = {}) {
   const cat = txCategory(t) || 'OTHERS';
-  return `<span class="cat-label">${dot ? categoryDot(cat) : ''}<span>${esc(formatCategory(cat))}${t.subcategory ? ` · ${esc(t.subcategory)}` : ''}</span></span>`;
+  return `<span class="cat-label">${dot ? categoryIconHtml(cat) : ''}<span>${esc(formatCategory(cat))}${t.subcategory ? ` · ${esc(t.subcategory)}` : ''}</span></span>`;
 }
 
 /** The category chip in the detail sheet is also the control: change it there. */
@@ -80,7 +80,7 @@ function categoryButtonHtml(t, { dot = true } = {}) {
   const label = esc(formatCategory(cat));
   if (['REFUND', 'REIMBURSEMENT'].includes(t.transactionKind)) return `<span>${label}</span>`;
   return `<button type="button" class="cat-edit-btn" data-cat-id="${esc(String(t.id))}" title="Change category" aria-label="Change category: ${label}">
-      ${dot ? categoryDot(cat) : ''}<span>${label}</span>${icon('chevron-down', 'xs')}
+      ${dot ? categoryIconHtml(cat) : ''}<span>${label}</span>${icon('chevron-down', 'xs')}
     </button>`;
 }
 
@@ -646,7 +646,7 @@ function renderMobileTransactions(items, currency, userId) {
         <div class="ledger-row ${settlement ? 'is-settlement' : ''}" role="button" tabindex="0" data-txn-id="${esc(String(t.id || ''))}">
           ${settlement
             ? `<span class="row-icon">${icon('arrow-right', 'sm')}</span>`
-            : categoryDot(cat)}
+            : categoryIconHtml(cat)}
           <div class="ledger-name">
             <span class="txn-title">${esc(title)}</span>
             <div class="txn-sub">${sub}</div>

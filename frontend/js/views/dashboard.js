@@ -1,7 +1,7 @@
 import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
-  transactionKindLabel, aiPanelHtml, renderAiData, categoryDot,
+  transactionKindLabel, aiPanelHtml, renderAiData, categoryIconHtml,
   formatMoney, formatCategory, formatDayLabel, formatDue, dateTooltip, daysUntilDate, esc,
   segmentedControl, wireSegmented, skeletonRows,
   displayAmountFor, displayName, humanizeNamesIn,
@@ -332,7 +332,7 @@ function renderRecent(result) {
       const isSettlement = String(cat).toUpperCase() === 'SETTLEMENT';
       const marker = isSettlement
         ? `<span class="row-icon">${icon('arrow-right', 'sm')}</span>`
-        : categoryDot(cat);
+        : categoryIconHtml(cat);
       return `
         <div class="ledger-row" role="button" tabindex="0" data-txn="${esc(String(t.id || ''))}">
           ${marker}

@@ -2,7 +2,7 @@ import { api, Auth, toast } from '../utils/api.js';
 import {
   esc, escAttr, safeImageUrl, emptyState, formatMoney, formatDate, formatCategory, dateTooltip,
   openModal, confirmModal, modalActions, avatar, displayName, chip, displayAmountFor,
-  skeletonRows, SPENDING_CATS, categoryOptions, currencyOptionHtml, categoryDot,
+  skeletonRows, SPENDING_CATS, categoryOptions, currencyOptionHtml, categoryIconHtml,
   pictureLightbox,
 } from '../utils/ui.js';
 import { icon } from '../utils/icons.js';
@@ -732,6 +732,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           </div>`;
       }
       const outcome = outcomeFor(e);
+      const category = e.expenseCategory || 'OTHERS';
       const mine = e.paidBy === userId ? 'You paid' : `${nameOf(e.paidBy)} paid`;
       // A badge, not inline text with a separator that can orphan on wrapping.
       const metaSecondary = shown.secondary
@@ -739,12 +740,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         : '';
       return `
         <div class="expense-row" data-exp='${escAttr(JSON.stringify({ ...e, paidByName: nameOf(e.paidBy) }))}' role="button" tabindex="0">
-          ${categoryDot(e.expenseCategory || 'OTHERS')}
+          ${categoryIconHtml(category)}
           <div class="expense-row-main">
             <div class="expense-row-title">${esc(e.description || 'Expense')}</div>
             <div class="expense-row-meta">
               <span class="expense-paidby">${pictureAvatar(e.paidBy, 16)}<span>${esc(mine)}</span></span>
               ${chip(splitTypeLabel(e.splitType), 'neutral')}
+              <span>${esc(formatCategory(category))}</span>
               ${metaSecondary}
               ${e.receiptUrl ? `<button type="button" class="attach-btn" data-receipt="${escAttr(e.receiptUrl)}" aria-label="Receipt attached" title="Receipt attached">${icon('paperclip', 'xs')}</button>` : ''}
             </div>

@@ -1111,7 +1111,7 @@ export function categoryOptions(cats, selected) {
 }
 
 export function categoryIconHtml(cat, size = 'sm') {
-  return `<span class="row-icon">${icon(categoryIcon(cat), size)}</span>`;
+  return `<span class="category-icon" aria-hidden="true">${icon(categoryIcon(cat), size)}</span>`;
 }
 
 export function setupCategorySearch(select) {
@@ -1121,9 +1121,14 @@ export function setupCategorySearch(select) {
     return;
   }
   if (window.TomSelect) {
+    const categoryLabel = (option, className) => `<div class="${className}">${categoryIconHtml(option.value)}<span>${esc(option.text)}</span></div>`;
     new TomSelect(select, {
       create: false,
       plugins: { dropdown_input: {} },
+      render: {
+        option: option => categoryLabel(option, 'category-option'),
+        item: option => categoryLabel(option, 'category-option'),
+      },
       placeholder: 'Search categories…',
       maxOptions: null,
       searchField: ['text', 'alias'],

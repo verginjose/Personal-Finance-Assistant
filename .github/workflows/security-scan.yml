@@ -9,6 +9,11 @@ on:
         type: boolean
         required: false
         default: false
+      retire_stale_runner_image_category:
+        description: Upload empty SARIF once for the obsolete pre-alias runner image category
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
   security-events: write
@@ -103,6 +108,27 @@ jobs:
         with:
           sarif_file: runner-candidate-empty.sarif
           category: runner-candidate
+  retire-stale-runner-image-category:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.retire_stale_runner_image_category }}
+    needs: images
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create an empty SARIF report for the obsolete runner image category
+        run: |
+          cat > stale-runner-image-empty.sarif <<'EOF'
+          {
+            "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+            "version": "2.1.0",
+            "runs": [{
+              "tool": {"driver": {"name": "Trivy"}},
+              "results": []
+            }]
+          }
+          EOF
+      - uses: github/codeql-action/upload-sarif@bf58c2ac1f8060aa73f1225f461c80391348076a
+        with:
+          sarif_file: stale-runner-image-empty.sarif
+          category: image-ghcr.io/verginjose/pfa-ci-runner
   images:
     needs: discover-images
     runs-on: ubuntu-latest

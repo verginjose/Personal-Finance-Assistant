@@ -56,9 +56,24 @@ jobs:
               docker logs "$container" 2>&1 || true
             fi
             docker rm -f "$container" >/dev/null 2>&1 || true
+            if [ -n "${original_userns_setting:-}" ]; then
+              sudo sysctl -w "kernel.apparmor_restrict_unprivileged_userns=${original_userns_setting}" >/dev/null
+            fi
             return "$status"
           }
           trap diagnostics EXIT
+          userns_sysctl=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          original_userns_setting=""
+          if [ -r "$userns_sysctl" ]; then
+            original_userns_setting="$(cat "$userns_sysctl")"
+            if [ "$original_userns_setting" = 1 ]; then
+              # GitHub's Ubuntu runner enables this host AppArmor gate by
+              # default, which blocks rootlesskit even in an unconfined test
+              # container. This job is ephemeral; restore the original value
+              # in the EXIT trap after the smoke test.
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            fi
+          fi
           mkdir -p "${RUNNER_TEMP}/buildkit-smoke"
           cat > "${RUNNER_TEMP}/buildkit-smoke/Dockerfile" <<'DOCKERFILE'
           FROM alpine:3.24
@@ -72,7 +87,7 @@ jobs:
             --oci-worker-snapshotter=native
           ready=false
           for attempt in $(seq 1 30); do
-            if docker exec buildkit-candidate-smoke buildctl \
+            if docker exec "$container" buildctl \
                 --addr tcp://127.0.0.1:1234 debug workers; then ready=true; break; fi
             state="$(docker inspect "$container" --format '{{.State.Status}}' 2>/dev/null || true)"
             if [ "$state" != running ]; then
@@ -85,12 +100,11 @@ jobs:
             echo "BuildKit did not become ready within 60 seconds." >&2
             exit 1
           fi
-          docker exec buildkit-candidate-smoke buildctl \
+          docker exec "$container" buildctl \
             --addr tcp://127.0.0.1:1234 build --frontend dockerfile.v0 \
             --local context=/context --local dockerfile=/context \
             --output type=oci,dest=/tmp/buildkit-smoke.tar
           docker stop "$container" >/dev/null
-          trap - EXIT
           docker rm "$container" >/dev/null
       - name: Scan exact pushed digest
         uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec

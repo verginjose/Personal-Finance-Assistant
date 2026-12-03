@@ -1,0 +1,108 @@
+name: Publish and scan registry OS update candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish-scan:
+    if: github.repository == 'verginjose/Personal-Finance-Assistant'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_ref: ${{ steps.build.outputs.image_ref }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io \
+            --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and publish candidate
+        id: build
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/${owner}/pfa-registry-os-patched"
+          tag="${GITHUB_SHA::12}"
+          metadata="${RUNNER_TEMP}/registry-image-metadata.json"
+          docker buildx build \
+            --pull \
+            --platform linux/amd64 \
+            --provenance=false \
+            --file k8s/ci/registry-os-image/Dockerfile \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --tag "${image}:${tag}" \
+            --push \
+            --metadata-file "${metadata}" \
+            k8s/ci/registry-os-image
+
+          digest="$(jq -er '."containerimage.digest" | select(test("^sha256:[a-f0-9]{64}$"))' "${metadata}")"
+          image_ref="${image}@${digest}"
+          printf 'image_ref=%s\n' "$image_ref" >> "$GITHUB_OUTPUT"
+          printf 'CANDIDATE_IMAGE=%s\n' "$image_ref" >> "$GITHUB_ENV"
+          {
+            echo '## Registry OS-updated candidate published'
+            echo
+            echo "- Exact image: \`${image_ref}\`"
+            echo '- Active manifests were not changed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Smoke-check registry startup
+        run: |
+          set -euo pipefail
+          docker pull "$CANDIDATE_IMAGE"
+          docker run --detach --rm --name registry-os-candidate \
+            --publish 127.0.0.1:5005:5000 "$CANDIDATE_IMAGE"
+          trap 'docker stop registry-os-candidate >/dev/null 2>&1 || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:5005/v2/ >/dev/null; then
+              echo 'Registry /v2/ endpoint returned HTTP 200.'
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs registry-os-candidate
+          exit 1
+
+      - name: Scan the exact published digest
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        with:
+          version: v0.76.2
+          image-ref: ${{ steps.build.outputs.image_ref }}
+          scanners: vuln
+          format: json
+          output: registry-candidate.json
+          timeout: 15m
+          exit-code: 0
+
+      - name: Summarize candidate scan
+        run: |
+          set -euo pipefail
+          jq -r '[.Results[]?.Vulnerabilities[]? | .Severity] | group_by(.) | map("\(.[0]): \(length)") | .[]' registry-candidate.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '[.Results[]?.Vulnerabilities[]?] | length' registry-candidate.json \
+            | awk '{print "Total findings: " $1}' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Candidate report contains package versions and CVE identifiers only.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Make candidate package public for anonymous pull validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          gh api --method PATCH "user/packages/container/pfa-registry-os-patched/visibility" \
+            --field visibility=public
+          docker logout ghcr.io
+          docker pull "$CANDIDATE_IMAGE"

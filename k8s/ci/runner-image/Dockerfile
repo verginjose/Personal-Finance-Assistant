@@ -9,6 +9,20 @@ RUN apt-get update \
     && apt-get -y upgrade \
     && rm -rf /var/lib/apt/lists/*
 
+# This is a non-booted container, so service-manager and desktop package
+# management daemons are unused. Removing their executables (without running
+# autoremove) also keeps Python and the shared Ubuntu libraries used by runner
+# jobs.
+RUN apt-get purge -y \
+      packagekit \
+      polkitd \
+      systemd \
+      systemd-dev \
+      systemd-sysv \
+      software-properties-common \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 # Repository workflows use JavaScript and shell actions plus rootless BuildKit
 # for image builds. They do not invoke Docker or containerd inside the runner;
 # Docker commands in build workflows execute on GitHub-hosted runners. Remove

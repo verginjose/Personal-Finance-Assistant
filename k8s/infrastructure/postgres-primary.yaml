@@ -42,7 +42,7 @@ spec:
       containers:
         - name: postgres
           image:
-            postgres:15.20-alpine3.24@sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875
+            ghcr.io/verginjose/pfa-postgres@sha256:6918c1ca3b4a727742675a3deb689b04918ab1e0339817ebdf58398f8946cf44
           imagePullPolicy: IfNotPresent
           # Each WAL flush on this host costs ~4.6 ms (LUKS + consumer NVMe),
           # so the default commit path measured 9 ms / 110 tps. Turning

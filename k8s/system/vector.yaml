@@ -290,6 +290,10 @@ spec:
           imagePullPolicy: IfNotPresent
           args: ["--config", "/etc/vector/vector.yaml"]
           env:
+            # Vector >= 0.57 requires explicit opt-in for ${...} interpolation.
+            # Required by the ClickHouse sink and log reset cutoff configuration.
+            - name: VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION
+              value: "true"
             - name: PFA_LOG_START_TIME
               valueFrom:
                 configMapKeyRef:

@@ -52,8 +52,6 @@ jobs:
           image_ref="${image}@${digest}"
           printf 'image_ref=%s\ndigest=%s\n' "$image_ref" "$digest" >> "$GITHUB_OUTPUT"
           printf 'CANDIDATE_IMAGE=%s\n' "$image_ref" >> "$GITHUB_ENV"
-          gh api -X PATCH "users/${owner}/packages/container/pfa-postgres/visibility" \
-            -f visibility=public >/dev/null
           {
             echo '## PostgreSQL candidate published'
             echo

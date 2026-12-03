@@ -77,7 +77,7 @@ spec:
       # and a container restart always finds a fresh token.
       initContainers:
         - name: mint-registration-token
-          image: ghcr.io/verginjose/pfa-ci-runner@sha256:6f3f50c6ca7defd4cded2bf7959465a516d818a69d7fca43250f3510a5d30ff1
+          image: ghcr.io/verginjose/pfa-ci-runner@sha256:51f296df44c5c148b64b852e9f98ba71bccaeb889f0e29c871c14ea82e668642
           imagePullPolicy: IfNotPresent
           # Native sidecar (k8s >= 1.29): starts before the runner and stays up.
           restartPolicy: Always
@@ -133,7 +133,7 @@ spec:
               mountPath: /runner-registration
       containers:
         - name: runner
-          image: ghcr.io/verginjose/pfa-ci-runner@sha256:6f3f50c6ca7defd4cded2bf7959465a516d818a69d7fca43250f3510a5d30ff1
+          image: ghcr.io/verginjose/pfa-ci-runner@sha256:51f296df44c5c148b64b852e9f98ba71bccaeb889f0e29c871c14ea82e668642
           imagePullPolicy: IfNotPresent
           # Registration and job execution both run as the unprivileged runner.
           securityContext:

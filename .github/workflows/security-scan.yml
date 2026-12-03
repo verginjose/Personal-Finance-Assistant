@@ -67,7 +67,8 @@ jobs:
           category_aliases = {
               'cgr.dev/chainguard/redis': 'image-redis',
               'cgr.dev/chainguard/minio': 'image-pgsty/minio',
-              'postgres': 'image-pgvector/pgvector',
+              'ghcr.io/verginjose/pfa-postgres': 'image-pgvector/pgvector',
+              'ghcr.io/verginjose/pfa-registry-os-patched': 'image-registry',
               'ghcr.io/vectordotdev/vector': 'image-timberio/vector',
               'ghcr.io/verginjose/pfa-registry-gc-tools': 'image-alpine/k8s',
               'ghcr.io/verginjose/pfa-buildkit': 'image-moby/buildkit',

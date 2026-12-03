@@ -111,12 +111,13 @@ spec:
           image: ghcr.io/verginjose/pfa-postgres@sha256:6918c1ca3b4a727742675a3deb689b04918ab1e0339817ebdf58398f8946cf44
           imagePullPolicy: IfNotPresent
           # max_connections must be >= the primary's or the standby refuses to
-          # accept connections; shared_buffers stays at 1 GiB to match.
+          # accept connections. Related reads use the same 512 MiB buffer
+          # budget as the primary.
           args:
             - "-c"
             - "max_connections=200"
             - "-c"
-            - "shared_buffers=1GB"
+            - "shared_buffers=512MB"
             - "-c"
             - "effective_cache_size=2GB"
             - -c

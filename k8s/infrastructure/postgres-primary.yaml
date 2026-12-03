@@ -19,6 +19,9 @@ kind: StatefulSet
 metadata:
   name: postgres-primary
   namespace: pfa
+  annotations:
+    # Wait for the read replica to be healthy before updating the writer.
+    argocd.argoproj.io/sync-wave: "1"
   labels:
     app: postgres-primary
     app.kubernetes.io/part-of: personal-finance-assistant
@@ -72,19 +75,16 @@ spec:
           # does not apply to process crashes, OOM kills or pod restarts -- the
           # page cache survives those. Revert to "on" if that window matters.
           #
-          # Sized for this host (16 vCPU / 23 GiB shared with the desktop):
-          #   200 connections covers the service pools (40+25+30 Hikari plus
-          #   auth-service's R2DBC pool) with room to spike, while a 4 GiB
-          #   container keeps shared_buffers at 1 GiB and leaves the OS page
-          #   cache for the rest. max_connections must match on the replica or
-          #   it refuses hot standby.
+          # A 512 MiB buffer pool leaves headroom for queries, maintenance,
+          # and the filesystem cache on the single-node cluster. The standby
+          # must support at least the primary's max_connections.
           args:
             - "-c"
             - "synchronous_commit=off"
             - "-c"
             - "max_connections=200"
             - "-c"
-            - "shared_buffers=1GB"
+            - "shared_buffers=512MB"
             - "-c"
             - "effective_cache_size=3GB"
             - "-c"

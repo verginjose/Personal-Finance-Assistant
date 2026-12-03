@@ -40,6 +40,23 @@ spec:
       # pg_basebackup only runs on first boot: the PVC is seeded once, then the
       # main container starts streaming replication using the -R recovery config.
       initContainers:
+        - name: local-user
+          image: ghcr.io/verginjose/pfa-postgres@sha256:6918c1ca3b4a727742675a3deb689b04918ab1e0339817ebdf58398f8946cf44
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "/etc/postgres-security/init-local-user.sh"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+          volumeMounts:
+            - name: local-user
+              mountPath: /local-user
+            - name: postgres-security
+              mountPath: /etc/postgres-security
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
         - name: basebackup
           resources:
             requests: {cpu: 10m, memory: 16Mi}
@@ -136,6 +153,10 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+            - name: local-user
+              mountPath: /etc/passwd
+              subPath: passwd
+              readOnly: true
             - name: socket
               mountPath: /var/run/postgresql
             - name: postgres-tls
@@ -186,6 +207,8 @@ spec:
         fsGroup: 999
         fsGroupChangePolicy: OnRootMismatch
       volumes:
+        - name: local-user
+          emptyDir: {}
         - name: socket
           emptyDir: {}
         - name: postgres-tls

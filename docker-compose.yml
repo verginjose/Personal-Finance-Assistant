@@ -59,7 +59,7 @@ services:
       - finance-network
 
   rabbitmq:
-    image: ghcr.io/verginjose/pfa-rabbitmq@sha256:c39d8582e77e55ac09fe111d41ebfc8e8a268326a00a1a724ff0f0eb04f36976
+    image: ghcr.io/verginjose/pfa-rabbitmq@sha256:260c212a8b5b9fd58349ced7663f73cc839b052026c99c97e3cbdaca18465236
     container_name: rabbitmq
     deploy:
       resources:

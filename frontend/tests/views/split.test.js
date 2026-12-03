@@ -82,7 +82,7 @@ describe('renderSplit', () => {
     expect(document.querySelector('.modal--lightbox')).toBeNull();
   });
 
-  it('compares monthly spending and keeps all-time totals in the selected currency', async () => {
+  it('charts only the selected period and keeps all-time totals in the selected currency', async () => {
     vi.setSystemTime(new Date(2026, 11, 3));
     onTestFinished(() => vi.useRealTimers());
     mockGroupDetailApi([{ id: 1, name: 'Morgan', userId, status: 'ACCEPTED' }], [
@@ -99,8 +99,10 @@ describe('renderSplit', () => {
 
     container.querySelector('[data-panel="spending"]').click();
     const amounts = () => [...container.querySelectorAll('.group-spending-totals dd')].map(el => el.textContent);
-    await vi.waitFor(() => expect(amounts()).toEqual(['₹13,014.00', '₹7,313.00']));
-    expect(container.querySelectorAll('.group-spending-column')).toHaveLength(3);
+    await vi.waitFor(() => expect(amounts()).toEqual(['₹13,014.00', '₹7,313.00', '₹5,701.00']));
+    const pie = container.querySelector('.group-spending-pie');
+    expect(pie.hidden).toBe(false);
+    expect(parseFloat(pie.style.getPropertyValue('--share-angle'))).toBeCloseTo(7313 / 13014 * 360);
     expect(container.querySelector('[aria-label="Next month"]').disabled).toBe(true);
 
     const monthPicker = container.querySelector('[aria-label="Spending month"]');
@@ -108,18 +110,18 @@ describe('renderSplit', () => {
     expect(november).toBeTruthy();
     monthPicker.value = november.value;
     monthPicker.dispatchEvent(new Event('change'));
-    expect(amounts()).toEqual(['₹0.00', '₹0.00']);
+    expect(amounts()).toEqual(['₹0.00', '₹0.00', '₹0.00']);
+    expect(pie.hidden).toBe(true);
     container.querySelector('[aria-label="Next month"]').click();
-    expect(amounts()).toEqual(['₹13,014.00', '₹7,313.00']);
-    container.querySelector('button[aria-label^="October 2026"]').click();
-    expect(amounts()).toEqual(['₹20,000.00', '₹10,000.00']);
+    expect(amounts()).toEqual(['₹13,014.00', '₹7,313.00', '₹5,701.00']);
 
     container.querySelector('[data-period="all"]').click();
-    expect(amounts()).toEqual(['₹33,014.00', '₹17,313.00']);
+    expect(amounts()).toEqual(['₹33,014.00', '₹17,313.00', '₹15,701.00']);
+    expect(monthPicker.value).toBe('');
     const currency = container.querySelector('[aria-label="Spending currency"]');
     currency.value = 'USD';
     currency.dispatchEvent(new Event('change'));
-    expect(amounts()).toEqual(['$25.00', '$10.00']);
+    expect(amounts()).toEqual(['$25.00', '$10.00', '$15.00']);
   });
 
   it('records a settlement when clicking Record Payment', async () => {

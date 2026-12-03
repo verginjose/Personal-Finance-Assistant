@@ -2,11 +2,15 @@ use crate::app::App;
 use crate::data::list;
 use crate::error::{Error, Result, bad};
 use crate::ledger::{decimal, money};
+use crate::replica::replica_reached;
 use crate::request::{Params, paging};
 use crate::serialization::{camel, page};
 use axum::http::StatusCode;
+use redis::{AsyncCommands, aio::ConnectionManager};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::timeout;
 use uuid::Uuid;
 
 // Aggregate each group's expenses once, rather than repeating the scans for
@@ -35,6 +39,9 @@ LEFT JOIN paid p ON p.user_id = m.user_id
 LEFT JOIN owed o ON o.user_id = m.user_id
 WHERE m.group_id = $1
 "#;
+const SPENDING_CACHE_TTL: u64 = 60;
+const SPENDING_CACHE_TIMEOUT: Duration = Duration::from_millis(100);
+
 const SPENDING_SQL: &str = r#"
 SELECT jsonb_build_object(
     'month', to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM'),
@@ -53,6 +60,65 @@ GROUP BY to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM'),
          upper(trim(e.currency))
 ORDER BY to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM')
 "#;
+async fn spending_cache_entry(
+    redis: &mut ConnectionManager,
+    group: i64,
+    viewer: Uuid,
+) -> Option<(String, String, Option<Vec<Value>>)> {
+    let (generation, wal): (Option<i64>, Option<String>) = redis
+        .mget(&[
+            format!("finance:gen:group:{group}"),
+            format!("finance:wal:group:{group}"),
+        ])
+        .await
+        .ok()?;
+    let wal = match (generation, wal) {
+        (_, Some(wal)) => wal,
+        // Older groups may never have published a replication marker.
+        (None, None) => "0/0".to_owned(),
+        // Command has bumped the group generation but hasn't published its WAL.
+        (Some(_), None) => return None,
+    };
+    let generation = generation.unwrap_or_default();
+    // Each payload includes the viewer's share. Both tokens version it while
+    // Command publishes the generation and replay position in separate writes.
+    let key = format!("finance:query:v1:group-spending:{group}:{viewer}:{generation}:{wal}");
+    let payload: Option<String> = redis.get(&key).await.ok()?;
+    let rows = payload.and_then(|json| serde_json::from_str(&json).ok());
+    Some((key, wal, rows))
+}
+
+async fn spending(a: &App, viewer: Uuid, group: i64) -> Result<Value> {
+    let mut redis = a.redis.clone();
+    let entry = timeout(
+        SPENDING_CACHE_TIMEOUT,
+        spending_cache_entry(&mut redis, group, viewer),
+    )
+    .await
+    .ok()
+    .flatten();
+    let fill_key = match entry {
+        Some((_, _, Some(rows))) => return Ok(Value::Array(rows)),
+        // A replica that times out in the read-your-writes guard can still answer,
+        // but its result must not populate the cache for the new version.
+        Some((key, wal, None)) if replica_reached(a, &wal).await.unwrap_or(false) => Some(key),
+        _ => None,
+    };
+    let rows: Vec<Value> = sqlx::query_scalar(SPENDING_SQL)
+        .bind(group)
+        .bind(viewer)
+        .fetch_all(&a.db)
+        .await?;
+    let value = Value::Array(rows);
+    if let Some(key) = fill_key {
+        let _ = timeout(
+            SPENDING_CACHE_TIMEOUT,
+            redis.set_ex::<_, _, ()>(key, value.to_string(), SPENDING_CACHE_TTL),
+        )
+        .await;
+    }
+    Ok(value)
+}
 pub async fn membership(a: &App, id: Uuid, g: i64, accepted: bool) -> Result<()> {
     let ok=sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM groups.group_members m JOIN groups.expense_groups g ON g.id=m.group_id WHERE m.user_id=$1 AND m.group_id=$2 AND NOT g.is_deleted AND (NOT $3 OR m.status='ACCEPTED'))").bind(id).bind(g).bind(accepted).fetch_one(&a.db).await?;
     if !ok {
@@ -182,14 +248,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
     match parts[1] {
         "members" => Ok(Value::Array(members(a, id, g).await?)),
         "balances" => balances(a, id, g).await,
-        "spending" => {
-            let months = sqlx::query_scalar::<_, Value>(SPENDING_SQL)
-                .bind(g)
-                .bind(id)
-                .fetch_all(&a.db)
-                .await?;
-            Ok(Value::Array(months))
-        }
+        "spending" => spending(a, id, g).await,
         "expenses" | "activity" => {
             let (n, size) = paging(p, 20)?;
             let activity = parts[1] == "activity";

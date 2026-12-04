@@ -1114,16 +1114,17 @@ export function categoryIconHtml(cat, size = 'sm') {
   return `<span class="category-icon" aria-hidden="true">${icon(categoryIcon(cat), size)}</span>`;
 }
 
-export function setupCategorySearch(select) {
+export function setupCategorySearch(select, { allowEmptyOption = false } = {}) {
   if (select.disabled) {
     const search = select.previousElementSibling;
     if (search?.matches('.category-search-fallback')) search.hidden = true;
     return;
   }
   if (window.TomSelect) {
-    const categoryLabel = (option, className) => `<div class="${className}">${categoryIconHtml(option.value)}<span>${esc(option.text)}</span></div>`;
+    const categoryLabel = (option, className) => `<div class="${className}">${option.value ? categoryIconHtml(option.value) : ''}<span>${esc(option.text)}</span></div>`;
     new TomSelect(select, {
       create: false,
+      allowEmptyOption,
       plugins: { dropdown_input: {} },
       render: {
         option: option => categoryLabel(option, 'category-option'),
@@ -1133,7 +1134,9 @@ export function setupCategorySearch(select) {
       maxOptions: null,
       searchField: ['text', 'alias'],
       onInitialize() {
-        this.dropdown.querySelector('input')?.setAttribute('aria-label', 'Search categories');
+        const input = this.dropdown.querySelector('input');
+        input?.setAttribute('aria-label', 'Search categories');
+        input?.setAttribute('placeholder', 'Search categories…');
       },
     });
     return;
@@ -1171,14 +1174,23 @@ function setupSelectSearchFallback(select, label, optionText) {
     search.setAttribute('aria-label', label);
     select.before(search);
   }
-  const options = [...select.options];
+  const entries = [...select.children].map(element => ({
+    element,
+    options: element.tagName === 'OPTGROUP' ? [...element.children] : [element],
+  }));
   search.hidden = false;
   search.value = '';
   search.oninput = () => {
     const query = search.value.trim().toLowerCase();
     const selected = select.value;
-    select.replaceChildren(...options.filter(option =>
-      !option.value || option.value === selected || optionText(option).toLowerCase().includes(query)));
+    const visibleEntries = entries.flatMap(({ element, options }) => {
+      const matching = options.filter(option =>
+        !option.value || option.value === selected || optionText(option).toLowerCase().includes(query));
+      if (!matching.length) return [];
+      if (element.tagName === 'OPTGROUP') element.replaceChildren(...matching);
+      return [element];
+    });
+    select.replaceChildren(...visibleEntries);
     select.value = selected;
   };
 }

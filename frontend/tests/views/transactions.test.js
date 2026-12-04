@@ -63,6 +63,30 @@ describe('renderTransactions', () => {
     expect(group.value).toBe('');
   });
 
+  it('searches filter categories and preserves the all-categories option', async () => {
+    const empty = { content: [], totalPages: 0 };
+    mockFetchJson(empty);
+    await renderTransactions(container);
+    const search = container.querySelector('[aria-label="Search categories"]');
+    const category = container.querySelector('#t-category');
+
+    search.value = 'restaurant';
+    search.dispatchEvent(new Event('input'));
+    expect([...category.options].map(option => option.value)).toEqual(['', 'RESTAURANTS']);
+    expect(category.querySelector('optgroup').label).toBe('Expenses');
+    category.value = 'RESTAURANTS';
+
+    mockFetchJson(empty);
+    container.querySelector('#t-filter-apply').click();
+    expect(new URL(global.fetch.mock.lastCall[0]).searchParams.get('category')).toBe('RESTAURANTS');
+    expect(container.querySelector('[data-clear="category"]')).toBeTruthy();
+
+    mockFetchJson(empty);
+    container.querySelector('#t-filter-reset').click();
+    expect(category.value).toBe('');
+    expect(new URL(global.fetch.mock.lastCall[0]).searchParams.has('category')).toBe(false);
+  });
+
   it('displays transaction rows from API', async () => {
     mockFetchJson({
       content: [{

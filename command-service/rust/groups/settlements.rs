@@ -91,11 +91,8 @@ pub(crate) async fn settle_debt(
     let user = actor(&h)?;
     let from = q_uuid(&q, "fromUserId")?;
     let to = q_uuid(&q, "toUserId")?;
-    let key = idempotency::key(&h)?
+    let key = idempotency::online_key(&h)?
         .ok_or_else(|| bad("X-Idempotency-Key is required for a settlement"))?;
-    if key.starts_with("varavu-offline:") {
-        return Err(bad("Offline ledger keys cannot be used for settlements"));
-    }
     let mut tx = a.db.begin().await?;
     if let Some(response) = idempotency::claim(
         &mut tx,

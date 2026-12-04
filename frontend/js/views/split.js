@@ -67,9 +67,11 @@ export async function renderSplit(container) {
     try {
       const pendingScan = JSON.parse(pendingScanRaw);
       localStorage.removeItem('pfa_pending_scan');
-      window._pfaPendingScan = pendingScan;
-      loadGroupDetail(pendingScan.groupId, userId);
-      return;
+      if (pendingScan.owner === userId && pendingScan.groupId !== 'PERSONAL') {
+        window._pfaPendingScan = pendingScan;
+        loadGroupDetail(pendingScan.groupId, userId);
+        return;
+      }
     } catch { /* ignore a broken queued scan */ }
   }
 
@@ -412,6 +414,9 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
 
     const title = group.name;
     let pendingScan = null;
+    if (window._pfaPendingScan && window._pfaPendingScan.owner !== userId) {
+      delete window._pfaPendingScan;
+    }
     if (window._pfaPendingScan && String(window._pfaPendingScan.groupId) === String(groupId)) {
       pendingScan = window._pfaPendingScan;
       delete window._pfaPendingScan;
@@ -1480,6 +1485,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
   }
 
   const isEdit = !!(initialData && initialData.id);
+  const key = initialData?.receiptId ? `ocr-confirm:${initialData.receiptId}` : crypto.randomUUID();
   const defaultDesc = initialData ? esc(initialData.description) : '';
   const defaultAmt = initialData && initialData.amount ? initialData.amount : '';
   const defaultCur = groupCurrency || initialData?.currency || Auth.getDefaultCurrency();
@@ -1640,7 +1646,9 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
         await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, payload);
         toast('Saved', 'success');
       } else {
-        await api.post(`/upsert/groups/${groupId}/expenses`, payload);
+        await api.post(`/upsert/groups/${groupId}/expenses`, payload, {
+          headers: { 'X-Idempotency-Key': key },
+        });
         toast('Expense added', 'success');
       }
       refreshAfterSave();

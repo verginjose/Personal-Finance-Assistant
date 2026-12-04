@@ -329,7 +329,9 @@ export async function renderTransactions(container) {
   if (pendingScanRaw) {
     try {
       const pendingScan = JSON.parse(pendingScanRaw);
-      if (pendingScan.groupId === 'PERSONAL') {
+      if (pendingScan.owner !== userId) {
+        localStorage.removeItem('pfa_pending_scan');
+      } else if (pendingScan.groupId === 'PERSONAL') {
         localStorage.removeItem('pfa_pending_scan');
         setTimeout(() => {
           let isoDate = null;
@@ -350,6 +352,7 @@ export async function renderTransactions(container) {
             transactionKind: pendingScan.transactionKind || 'STANDARD',
             originalTransactionId: pendingScan.originalTransactionId || null,
             subcategory: pendingScan.subcategory || null,
+            receiptId: pendingScan.receiptId,
             receiptUrl: pendingScan.receiptUrl
           }, load);
         }, 100);
@@ -393,7 +396,7 @@ export async function renderTransactions(container) {
         btn.disabled = false;
       }
       if (detail.status === 'SUCCESS' && Array.isArray(detail.data) && detail.data.length > 0) {
-        showBatchModal(userId, detail.data, load);
+        showBatchModal(userId, detail.data, load, detail.receiptId);
       } else {
         toast('No transactions were found in that statement.', 'warning');
       }
@@ -454,7 +457,8 @@ export async function renderTransactions(container) {
   load();
 }
 
-function showBatchModal(userId, transactions, onSuccess) {
+function showBatchModal(userId, transactions, onSuccess, receiptId) {
+  const key = receiptId ? `ocr-batch:${receiptId}` : crypto.randomUUID();
   const displayAmount = (t) => {
     return t.amount || 0;
   };
@@ -509,7 +513,7 @@ function showBatchModal(userId, transactions, onSuccess) {
           createdAt: isoDate
         };
       });
-      await api.post('/upsert/create/bulk', payload);
+      await api.post('/upsert/create/bulk', payload, { headers: { 'X-Idempotency-Key': key } });
       toast(`Imported ${payload.length} transactions`, 'success');
       onSuccess();
     }
@@ -766,6 +770,8 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   let originalQuery = '';
   let originalLoaded = false;
   let originalRequest = 0;
+  const receiptId = existing?.receiptId || null;
+  const createKey = receiptId ? `ocr-confirm:${receiptId}` : crypto.randomUUID();
   const isEdit = !!(existing && existing.id);
   const hasReceipt = !!(existing?.receiptUrl);
 
@@ -871,7 +877,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
       if (dateVal) {
         const today = new Date();
         const todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
-        if (dateVal === todayStr) {
+        if (!receiptId && dateVal === todayStr) {
           timeStr = String(today.getHours()).padStart(2, '0') + ':' +
                     String(today.getMinutes()).padStart(2, '0') + ':' +
                     String(today.getSeconds()).padStart(2, '0');
@@ -903,7 +909,10 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
         const result = await api.put('/upsert/update', payload);
         toast(result?.pendingSync ? 'Saved on this device' : 'Saved', 'success');
       } else {
-        const result = await api.post('/upsert/create', payload);
+        const result = await api.post('/upsert/create', payload, {
+          headers: { 'X-Idempotency-Key': createKey },
+          receiptId,
+        });
         toast(result?.pendingSync ? 'Saved on this device' : 'Transaction added', 'success');
         if (!result?.pendingSync) await new Promise(r => setTimeout(r, 500));
       }

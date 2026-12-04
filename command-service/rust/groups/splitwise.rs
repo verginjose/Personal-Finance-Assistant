@@ -3,7 +3,7 @@ use super::{
     helpers::{actor, lock_group, members, require_admin},
     models::{ExpenseRequest, SplitDetail},
 };
-use crate::{App, JsonBody, Result, bad, cache, forbidden};
+use crate::{App, JsonBody, Result, bad, cache, forbidden, idempotency};
 use axum::{
     Json,
     extract::{Path, State},
@@ -11,7 +11,7 @@ use axum::{
 };
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
@@ -28,7 +28,7 @@ pub(crate) struct PreviewRequest {
     csv: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ImportRequest {
     csv: String,
@@ -328,8 +328,21 @@ pub(crate) async fn import(
     JsonBody(input): JsonBody<ImportRequest>,
 ) -> Result<Json<Value>> {
     let user = actor(&headers)?;
+    let key = idempotency::online_key(&headers)?;
     let mut tx = app.db.begin().await?;
+    let replay = idempotency::claim(
+        &mut tx,
+        user,
+        key,
+        "group.splitwise.import",
+        &(group_id, &input),
+    )
+    .await?;
     check_admin(&mut tx, group_id, user).await?;
+    if let Some(response) = replay {
+        tx.commit().await?;
+        return Ok(Json(response));
+    }
     let csv = parse_csv(&input.csv)?;
     let current_members = members(&mut tx, group_id).await?;
     let mapped: HashSet<Uuid> = input.member_ids.iter().copied().collect();
@@ -360,7 +373,10 @@ pub(crate) async fn import(
     .execute(&mut *tx)
     .await?;
     if inserted.rows_affected() == 0 {
-        return Ok(Json(json!({"alreadyImported":true,"imported":0})));
+        let response = json!({"alreadyImported":true,"imported":0});
+        idempotency::finish(&mut tx, user, key, &response).await?;
+        tx.commit().await?;
+        return Ok(Json(response));
     }
 
     let mut evict = HashSet::new();
@@ -369,6 +385,8 @@ pub(crate) async fn import(
             add_expense_core(&mut tx, group_id, &row.expense(&input.member_ids), user).await?;
         evict.extend(outcome.evict_users);
     }
+    let response = json!({"alreadyImported":false,"imported":csv.rows.len()});
+    idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
     cache::evict_users(&app, &evict.into_iter().collect::<Vec<_>>()).await;
     cache::evict_group(
@@ -380,9 +398,7 @@ pub(crate) async fn import(
             .collect::<Vec<_>>(),
     )
     .await;
-    Ok(Json(
-        json!({"alreadyImported":false,"imported":csv.rows.len()}),
-    ))
+    Ok(Json(response))
 }
 
 #[cfg(test)]

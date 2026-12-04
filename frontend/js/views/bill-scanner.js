@@ -517,6 +517,8 @@ export async function renderBillScanner(container) {
       if (dest === 'PERSONAL') {
         localStorage.setItem('pfa_pending_scan', JSON.stringify({
           groupId: 'PERSONAL',
+          owner: uid,
+          receiptId: window._bsReceiptId,
           transactionKind: document.getElementById('bs-kind').value,
           originalTransactionId: scannedAccounting.originalTransactionId,
           subcategory: document.getElementById('bs-subcategory').value.trim() || null,
@@ -536,6 +538,8 @@ export async function renderBillScanner(container) {
       } else {
         localStorage.setItem('pfa_pending_scan', JSON.stringify({
           groupId: dest,
+          owner: uid,
+          receiptId: window._bsReceiptId,
           amount,
           currency,
           description: name + (description ? ` - ${description}` : ''),

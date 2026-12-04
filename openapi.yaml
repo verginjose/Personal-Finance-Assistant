@@ -137,6 +137,7 @@ paths:
     post:
       summary: Create a new financial entry
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: X-User-Id
           in: header
           required: true
@@ -161,10 +162,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateEntryResponse'
+  /upsert/create/bulk:
+    post:
+      summary: Create personal entries in one transaction
+      parameters:
+        - $ref: '#/components/parameters/OperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/CreateEntryRequest'
+      responses:
+        '201':
+          description: Entries created
+        '200':
+          description: No entries submitted
+        '409':
+          description: The operation key conflicts
   /upsert/update:
     put:
       summary: Full update of an existing entry
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: X-User-Id
           in: header
           required: true
@@ -190,6 +212,7 @@ paths:
     patch:
       summary: Patch only the amount of an entry
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: id
           in: path
           required: true
@@ -220,6 +243,7 @@ paths:
     delete:
       summary: Soft‑delete an entry
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: id
           in: path
           required: true
@@ -248,6 +272,7 @@ paths:
       summary: Bulk soft‑delete entries
       description: All requested deletions commit together. A rejected entry rolls back the batch.
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: userId
           in: query
           required: true
@@ -723,6 +748,7 @@ paths:
       summary: Add a shared expense
       description: An accepted group member may add an expense with an accepted member as payer.
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: groupId
           in: path
           required: true
@@ -762,6 +788,7 @@ paths:
                   $ref: '#/components/schemas/SharedExpense'
   /upsert/groups/{groupId}/expenses/{expenseId}:
     parameters:
+      - $ref: '#/components/parameters/OperationKey'
       - name: groupId
         in: path
         required: true
@@ -804,6 +831,36 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GroupBalanceResponse'
+  /upsert/groups/{groupId}/splitwise/import:
+    post:
+      summary: Import an authorized Splitwise statement
+      parameters:
+        - $ref: '#/components/parameters/OperationKey'
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [csv, memberIds]
+              properties:
+                csv:
+                  type: string
+                memberIds:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          description: Import result
+        '409':
+          description: The operation key conflicts
   /upsert/groups/{groupId}/settle:
     post:
       summary: Record a settlement between two members
@@ -1166,6 +1223,15 @@ paths:
                   service:
                     type: string
 components:
+  parameters:
+    OperationKey:
+      name: X-Idempotency-Key
+      in: header
+      description: Replays the original outcome for the same user, operation, resource and request. A conflicting request or unavailable historical outcome returns 409. Online results are available for 24 hours. Offline ledger and OCR confirmation results are available for 30 days.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 120
   securitySchemes:
     bearerAuth:
       type: http

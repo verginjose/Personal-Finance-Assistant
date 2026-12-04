@@ -412,6 +412,98 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.snapshot_projection(expense["id"], users), before)
 
 
+    def test_entry_idempotency_is_bound_to_operation_resource_and_payload(self):
+        owner, peer = (str(uuid.uuid4()) for _ in range(2))
+        body = {"userId": owner, "name": "Synthetic personal entry", "type": "EXPENSE",
+                "category": "OTHERS", "amount": "10.00", "currency": "INR"}
+        key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+            calls = [pool.submit(self.request, "POST", "/create", owner, body, headers=key)
+                     for _ in range(50)]
+            replies = [call.result() for call in calls]
+        result = replies[0]
+        self.assertEqual(result[0], 201, result)
+        self.assertTrue(all(reply == result for reply in replies))
+        entry_id = result[1]["id"]
+        self.assertEqual(self.sql(f"SELECT count(*) FROM finance.transaction_entries WHERE user_id='{owner}'"), "1")
+        self.assertEqual(self.request("POST", "/create", owner, {**body, "amount": "20.00"}, headers=key)[0], 409)
+        self.assertEqual(self.request("PUT", "/update", owner, {**body, "id": entry_id}, headers=key)[0], 409)
+        self.assertEqual(self.request("DELETE", f"/delete/{entry_id}?userId={owner}", owner, headers=key)[0], 409)
+        peer_result = self.request("POST", "/create", peer, {**body, "userId": peer}, headers=key)
+        self.assertEqual(peer_result[0], 201, peer_result)
+        self.assertNotEqual(peer_result[1]["id"], entry_id)
+        self.assertEqual(self.patch(owner, entry_id)[0], 200)
+        self.assertEqual(self.request("POST", "/create", owner, body, headers=key), result)
+        self.assertEqual(self.request("DELETE", f"/delete/{entry_id}?userId={owner}", owner)[0], 200)
+        self.assertEqual(self.request("POST", "/create", owner, body, headers=key), result)
+
+    def test_bulk_mutations_and_offline_window_have_durable_outcomes(self):
+        owner = str(uuid.uuid4())
+        body = {"userId": owner, "name": "Synthetic entry", "type": "EXPENSE",
+                "category": "OTHERS", "amount": "10.00", "currency": "INR"}
+        create_key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        batch = [body, {**body, "name": "Synthetic second entry"}]
+        response = self.request("POST", "/create/bulk", owner, batch, headers=create_key)
+        self.assertEqual(response[0], 201, response)
+        self.assertEqual(self.request("POST", "/create/bulk", owner, batch, headers=create_key), response)
+        ids = [entry["id"] for entry in response[1]]
+        delete_key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        path = f"/delete/bulk?userId={owner}"
+        removed = self.request("POST", path, owner, ids, headers=delete_key)
+        self.assertEqual(removed[0], 200, removed)
+        self.assertEqual(self.request("POST", path, owner, ids, headers=delete_key), removed)
+        self.assertEqual(self.request("POST", path, owner, ids[:1], headers=delete_key)[0], 409)
+
+        offline_key = f"varavu-offline:create:{uuid.uuid4()}"
+        headers = {"X-Idempotency-Key": offline_key}
+        original = self.request("POST", "/create", owner, body, headers=headers)
+        self.assertEqual(original[0], 201, original)
+        self.sql(f"UPDATE finance.idempotency_records SET created_at=now() - interval '6 days', expires_at=now() + interval '24 days' "
+                 f"WHERE user_id='{owner}' AND idempotency_key='{offline_key}'")
+        self.assertEqual(self.request("POST", "/create", owner, body, headers=headers), original)
+        self.sql(f"UPDATE finance.idempotency_records SET expires_at=now() - interval '1 day' "
+                 f"WHERE user_id='{owner}' AND idempotency_key='{offline_key}'")
+        self.assertEqual(self.request("POST", "/create", owner, body, headers=headers)[0], 409)
+        self.assertEqual(self.sql(f"SELECT count(*) FROM finance.transaction_entries WHERE user_id='{owner}'"), "3")
+
+
+    def test_receipt_confirmation_key_is_bound_to_destination(self):
+        group, users = self.group()
+        owner = users[0]
+        key = {"X-Idempotency-Key": f"ocr-confirm:{uuid.uuid4()}"}
+        payload = {"description": "Synthetic OCR confirmation", "amount": "30.00", "paidBy": owner}
+        path = f"/groups/{group}/expenses"
+        result = self.request("POST", path, owner, payload, headers=key)
+        self.assertEqual(result[0], 201, result)
+        self.wait_for_fanout(result[1]["id"], 2)
+        self.assertEqual(self.request("POST", path, owner, payload, headers=key), result)
+        self.assertEqual(self.request("POST", path, owner, {**payload, "amount": "40.00"}, headers=key)[0], 409)
+        personal = {"name": "Synthetic OCR confirmation", "userId": owner, "amount": "30.00",
+                    "type": "EXPENSE", "category": "OTHERS", "currency": "INR"}
+        self.assertEqual(self.request("POST", "/create", owner, personal, headers=key)[0], 409)
+        delete = f"{path}/{result[1]['id']}"
+        delete_key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        removed = self.request("DELETE", delete, owner, headers=delete_key)
+        self.assertEqual(removed[0], 200, removed)
+        self.assertEqual(self.request("DELETE", delete, owner, headers=delete_key), removed)
+        self.assertEqual(self.request("POST", path, owner, payload, headers=key), result)
+
+
+    def test_splitwise_import_replays_the_initial_result(self):
+        group, users = self.group()
+        owner, peer = users
+        csv = ("Date,Description,Category,Cost,Currency,Alex,Sam\n"
+               "2026-06-01,Synthetic dinner,Dining out,30.50,INR,10.00,-10.00\n")
+        body = {"csv": csv, "memberIds": users}
+        key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        path = f"/groups/{group}/splitwise/import"
+        result = self.request("POST", path, owner, body, headers=key)
+        self.assertEqual(result, (200, {"alreadyImported": False, "imported": 1}))
+        self.assertEqual(self.request("POST", path, owner, body, headers=key), result)
+        self.assertEqual(self.request("POST", path, owner, {**body, "memberIds": [peer, owner]}, headers=key)[0], 409)
+        self.assertEqual(self.sql(f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"), "1")
+
+
 
 if __name__ == "__main__":
     unittest.main()

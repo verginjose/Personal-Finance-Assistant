@@ -9,7 +9,7 @@ use super::models::{ExpenseRequest, ExpenseRow, MemberRow, SplitRow};
 use super::personal_entries::{create_personal_transactions, delete_personal_transactions};
 use super::splits::{insert_splits, parse_amount, receipt_owned};
 use crate::{App, JsonBody, Result};
-use crate::{bad, cache, forbidden, not_found};
+use crate::{bad, cache, forbidden, idempotency, not_found};
 use axum::{
     Json,
     extract::{Path, State},
@@ -255,9 +255,25 @@ pub(crate) async fn add_expense(
     {
         return Err(bad("Use the settlement endpoint to record a payment"));
     }
+    let key = idempotency::online_key(&h)?;
     let mut tx = a.db.begin().await?;
+    if let Some(response) = idempotency::claim(
+        &mut tx,
+        user,
+        key,
+        "group.expense.create",
+        &(group_id, &body),
+    )
+    .await?
+    {
+        lock_group(&mut tx, group_id).await?;
+        require_accepted_member(&mut tx, group_id, user).await?;
+        tx.commit().await?;
+        return Ok((StatusCode::CREATED, Json(response)).into_response());
+    }
     let outcome = add_expense_core(&mut tx, group_id, &body, user).await?;
     let json = outcome.json.clone();
+    idempotency::finish(&mut tx, user, key, &json).await?;
     tx.commit().await?;
     apply_outcome(&a, group_id, outcome).await;
     Ok((StatusCode::CREATED, Json(json)).into_response())
@@ -270,10 +286,23 @@ pub(crate) async fn update_expense(
     JsonBody(body): JsonBody<ExpenseRequest>,
 ) -> Result<Response> {
     let user = actor(&h)?;
+    let key = idempotency::online_key(&h)?;
     let mut tx = a.db.begin().await?;
+    let replay = idempotency::claim(
+        &mut tx,
+        user,
+        key,
+        "group.expense.update",
+        &(group_id, expense_id, &body),
+    )
+    .await?;
     let g = lock_group(&mut tx, group_id).await?;
-    let all = members(&mut tx, group_id).await?;
     let actor_row = require_accepted_member(&mut tx, group_id, user).await?;
+    if let Some(response) = replay {
+        tx.commit().await?;
+        return Ok(Json(response).into_response());
+    }
+    let all = members(&mut tx, group_id).await?;
     let old = sqlx::query_as::<_, ExpenseRow>(&format!(
         "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 AND group_id=$2 FOR UPDATE"
     ))
@@ -302,7 +331,10 @@ pub(crate) async fn update_expense(
             return Err(bad("Invalid expense category"));
         }
         if old.expense_category.as_deref() == Some(category.as_str()) {
-            return Ok(Json(expense_json(&old)).into_response());
+            let response = expense_json(&old);
+            idempotency::finish(&mut tx, user, key, &response).await?;
+            tx.commit().await?;
+            return Ok(Json(response).into_response());
         }
         let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
             "UPDATE groups.shared_expenses SET expense_category=$2 WHERE id=$1 RETURNING {EXPENSE_COLS}"
@@ -335,10 +367,12 @@ pub(crate) async fn update_expense(
         )
         .await?;
         let affected = all.iter().map(|member| member.user_id).collect::<Vec<_>>();
+        let response = expense_json(&expense);
+        idempotency::finish(&mut tx, user, key, &response).await?;
         tx.commit().await?;
         cache::evict_users(&a, &users).await;
         cache::evict_group(&a, group_id, &affected).await;
-        return Ok(Json(expense_json(&expense)).into_response());
+        return Ok(Json(response).into_response());
     }
     let paid_by = body.paid_by.ok_or_else(|| bad("paidBy is required"))?;
     if !all
@@ -475,13 +509,15 @@ pub(crate) async fn update_expense(
             )
         })
         .collect();
+    let response = expense_json(&expense);
+    idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
     evict_users.extend(splits.iter().map(|s| s.user_id));
     evict_users.push(paid_by);
     cache::evict_users(&a, &evict_users).await;
     cache::evict_group(&a, group_id, &affected).await;
     send_notices(&a, notices).await;
-    Ok(Json(expense_json(&expense)).into_response())
+    Ok(Json(response).into_response())
 }
 
 pub(crate) async fn delete_expense(
@@ -490,10 +526,23 @@ pub(crate) async fn delete_expense(
     Path((group_id, expense_id)): Path<(i64, i64)>,
 ) -> Result<Response> {
     let user = actor(&h)?;
+    let key = idempotency::online_key(&h)?;
     let mut tx = a.db.begin().await?;
-    let _ = lock_group(&mut tx, group_id).await?;
-    let all = members(&mut tx, group_id).await?;
+    let replay = idempotency::claim(
+        &mut tx,
+        user,
+        key,
+        "group.expense.delete",
+        &(group_id, expense_id),
+    )
+    .await?;
+    lock_group(&mut tx, group_id).await?;
     let actor_row = require_accepted_member(&mut tx, group_id, user).await?;
+    if let Some(response) = replay {
+        tx.commit().await?;
+        return Ok(Json(response).into_response());
+    }
+    let all = members(&mut tx, group_id).await?;
     let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
         "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 AND group_id=$2 FOR UPDATE"
     ))
@@ -541,12 +590,14 @@ pub(crate) async fn delete_expense(
     )
     .await?;
     let affected: Vec<Uuid> = all.iter().map(|m| m.user_id).collect();
+    let response = json!({"message":"Expense deleted successfully"});
+    idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
     evict_users.extend(splits.iter().map(|s| s.user_id));
     evict_users.push(expense.paid_by);
     cache::evict_users(&a, &evict_users).await;
     cache::evict_group(&a, group_id, &affected).await;
-    Ok(Json(json!({"message":"Expense deleted successfully"})).into_response())
+    Ok(Json(response).into_response())
 }
 
 fn require_expense_editor(member: &MemberRow, expense: &ExpenseRow) -> Result<()> {

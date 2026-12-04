@@ -180,10 +180,13 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     }
   }
 
-  async function enqueue(owner, kind, input) {
+  async function enqueue(owner, kind, input, receiptId) {
     const entry = await local(async (db) => {
       assertOwner(owner);
-      const uuid = crypto.randomUUID();
+      const idFromReceipt = kind === 'create' && typeof receiptId === 'string'
+        && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(receiptId);
+      const uuid = idFromReceipt ? receiptId : crypto.randomUUID();
+      const key = idFromReceipt ? `ocr-confirm:${uuid}` : `${KEY_PREFIX}${kind}:${uuid}`;
       const supplied = Number(input.id);
       const resolved = kind === 'create' ? null : await alias(db, owner, supplied);
       const target = kind === 'create' ? -parseInt(uuid.replaceAll('-', '').slice(0, 12), 16) - 1 : resolved?.id ?? supplied;
@@ -202,12 +205,20 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         if (!original) throw new Error('Wait for the original transaction to sync before linking a refund or reimbursement.');
         body.originalTransactionId = original.id;
       }
+      const previous = pending.find((op) => op.key === key);
+      if (previous) {
+        const previousBody = storedEntry(previous.body);
+        if (JSON.stringify({ ...body, createdAt: input.createdAt || previousBody.createdAt }) !== previous.body) {
+          throw new Error('This receipt already has a pending confirmation. Review the queued transaction.');
+        }
+        return { ...previousBody, id: previous.target, pendingSync: true };
+      }
       const version = resolved?.version ?? (Object.hasOwn(input, 'updatedAt') && supplied > 0
         ? versionOf(input) : versionOf(current || {}));
       assertOwner(owner);
       await db.write([sql(
         'INSERT INTO ledger_pending (owner, key, kind, target, body, version) VALUES (?, ?, ?, ?, ?, ?)',
-        owner, `${KEY_PREFIX}${kind}:${uuid}`, kind, target, body ? JSON.stringify(body) : null, version,
+        owner, key, kind, target, body ? JSON.stringify(body) : null, version,
       )]);
       return body ? { ...body, id: target, pendingSync: true } : { pendingSync: true };
     });

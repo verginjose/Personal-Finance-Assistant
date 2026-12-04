@@ -238,12 +238,25 @@ async fn maintenance(a: App) {
     loop {
         if let Err(e) = sqlx::query(
             "DELETE FROM finance.idempotency_records WHERE created_at < now() - interval '24 hours'
-             AND idempotency_key NOT LIKE 'varavu-offline:%'",
+             AND NOT starts_with(idempotency_key, 'varavu-offline:')
+             AND NOT starts_with(idempotency_key, 'ocr-confirm:')
+             AND NOT starts_with(idempotency_key, 'ocr-batch:')",
         )
         .execute(&a.db)
         .await
         {
             tracing::warn!(error = %e, "idempotency cleanup failed");
+        }
+        if let Err(e) = sqlx::query(
+            "UPDATE finance.idempotency_records SET response=NULL, transaction_id=NULL
+             WHERE expires_at <= now() AND (starts_with(idempotency_key, 'varavu-offline:')
+                    OR starts_with(idempotency_key, 'ocr-confirm:') OR starts_with(idempotency_key, 'ocr-batch:'))
+               AND (response IS NOT NULL OR transaction_id IS NOT NULL)",
+        )
+        .execute(&a.db)
+        .await
+        {
+            tracing::warn!(error = %e, "offline idempotency outcome cleanup failed");
         }
         if let Err(e) = sqlx::query(
             "DELETE FROM finance.notifications WHERE created_at < now() - interval '30 days'",

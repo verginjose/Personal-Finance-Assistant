@@ -24,6 +24,14 @@ pub(crate) fn key(headers: &HeaderMap) -> Result<Option<&str>> {
         .transpose()
 }
 
+pub(crate) fn online_key(headers: &HeaderMap) -> Result<Option<&str>> {
+    let key = key(headers)?;
+    if key.is_some_and(|key| key.starts_with("varavu-offline:")) {
+        return Err(bad("Offline ledger keys cannot be used for this operation"));
+    }
+    Ok(key)
+}
+
 pub(crate) async fn claim(
     tx: &mut Transaction<'_, Postgres>,
     user: Uuid,
@@ -37,8 +45,10 @@ pub(crate) async fn claim(
     let hash = Sha256::digest(encoded);
     let inserted = sqlx::query(
         "INSERT INTO finance.idempotency_records
-         (user_id,idempotency_key,created_at,operation,request_hash)
-         VALUES ($1,$2,now(),$3,$4) ON CONFLICT (user_id,idempotency_key) DO NOTHING",
+         (user_id,idempotency_key,created_at,operation,request_hash,expires_at)
+         VALUES ($1,$2,now(),$3,$4, now() + CASE WHEN starts_with($2, 'varavu-offline:')
+                OR starts_with($2, 'ocr-confirm:') OR starts_with($2, 'ocr-batch:')
+                THEN interval '30 days' ELSE interval '24 hours' END) ON CONFLICT (user_id,idempotency_key) DO NOTHING",
     )
     .bind(user)
     .bind(key)
@@ -53,7 +63,10 @@ pub(crate) async fn claim(
     // PostgreSQL waits for a concurrent owner to commit or abort the claim.
     // Keep the row locked while reading the outcome so cleanup cannot race it.
     let existing = sqlx::query_as::<_, (Option<String>, Option<Vec<u8>>, Option<Value>)>(
-        "SELECT operation,request_hash,response FROM finance.idempotency_records
+        "SELECT operation,request_hash,
+                CASE WHEN COALESCE(expires_at, created_at + interval '24 hours') > now()
+                     THEN response END
+         FROM finance.idempotency_records
          WHERE user_id=$1 AND idempotency_key=$2 FOR UPDATE",
     )
     .bind(user)
@@ -64,9 +77,12 @@ pub(crate) async fn claim(
         && name == operation
         && fingerprint == hash.as_slice()
     {
-        return response
-            .map(Some)
-            .ok_or_else(|| server_error("Stored operation is missing its response"));
+        return response.map(Some).ok_or_else(|| {
+            Error(
+                StatusCode::CONFLICT,
+                "The original result has expired. Refresh your ledger before retrying.".into(),
+            )
+        });
     }
     Err(Error(
         StatusCode::CONFLICT,

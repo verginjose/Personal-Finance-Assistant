@@ -14,9 +14,10 @@ review remains the backlog. Production launch remains gated.
 - [x] Check runtime without writes. k3s was active, all seven Argo apps were
   Synced and Healthy, the GitHub runner was online and idle, and the tunnel
   frontend and three service health routes returned HTTP 200.
-- [ ] OCR baseline. The host Python environment lacks pytest and the OCR runtime.
-  Existing external receipt fixtures require provenance review before use under
-  the synthetic-only test restriction.
+- [ ] Full OCR baseline. The eight OCR accounting unittest cases passed.
+  The host Python environment lacks pytest and the OCR runtime. Existing
+  external receipt fixtures require provenance review under the synthetic-only
+  test restriction.
 - [ ] P0-15 fresh schema and restore. On clean PostgreSQL 15, applying the SQL
   files in filename order with `ON_ERROR_STOP=1` failed at
   `008_group_admin_notifications.sql` because `groups.group_members` is
@@ -124,7 +125,32 @@ review remains the backlog. Production launch remains gated.
     preflight query are below. Roll back to the prior compatible application
     version with the additive operation columns retained. Continuing settlement
     writes on the old service reopens the duplicate-payment risk.
-- [ ] **P0-05** Operation-scoped idempotency.
+- [x] **P0-05**. The baseline replayed a create for a changed amount and
+  created duplicate rows on bulk retry. The seventeen-case HTTP suite passed
+  after the fix. Fifty simultaneous requests produced one row. The suite also
+  verifies owner scoping, conflicting operation or payload, immutable results
+  across edits/deletions, bulk retries, Splitwise retries, and one OCR key shared
+  across personal and group destinations. A separate dropped-response check
+  stopped and restarted Command after the initial SQL commit. The retry
+  recovered the identical response and PostgreSQL still had one row.
+  - Command stores the user, key, operation, SHA-256 fingerprint of the typed
+    request (including resource and version) and immutable response in the
+    financial transaction. The client keeps stable identifiers in the native
+    queue and uses the receipt ID for OCR review submissions. The full
+    OCR callback and job lifecycle remain P0-09 and P0-10.
+  - Apply migrations 017 and 018 before Command. Historical key fingerprints
+    are unknown and return 409 when reused. The existing 24-hour online
+    window is retained. Owner-approved offline outcomes replay for 30 days.
+    OCR confirmation also uses this window to support retry across clients.
+    Expired offline or OCR keys remain as tombstones. The worker clears
+    their stored result and linked legacy transaction ID after expiry.
+    Ordinary keys can be reused after the cleanup window, so use a fresh
+    key for each new operation.
+  - Keep additive columns for rollback and stop mutation traffic during a
+    rollback to legacy idempotency. Legacy binaries cannot safely replay
+    operation-aware rows. The current results verify application persistence
+    and process restart. Physical Android and OCR end-to-end checks remain
+    release gates.
 - [ ] **P0-06** Consistent money, currency and reporting across clients and services.
 
 ## Split integrity preflight
@@ -170,7 +196,7 @@ docker exec -i "$VARAVU_TEST_PG_CONTAINER" psql -Xq -v ON_ERROR_STOP=1 -U postgr
 Start Command with the database and loopback-published test instances of Redis,
 RabbitMQ and MinIO, using the variables in
 `command-service/rust/startup.rs` and `command-service/rust/storage`.
-Load migrations 015 through 017 after the fixture for the current branch. For the
+Load migration 012 and migrations 015 through 018 after the fixture for the current branch. For the
 Query authorization test, also load migration 007 in each test database to
 create the auth schema. Start Query with a second disposable PostgreSQL
 container as its read database, and use `DB_PRIMARY_HOST` and

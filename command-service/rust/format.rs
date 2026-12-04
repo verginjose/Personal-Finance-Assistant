@@ -1,6 +1,43 @@
 use crate::{Result, bad};
 use chrono::{NaiveDate, NaiveDateTime};
+use rust_decimal::Decimal;
 use serde_json::Value;
+
+pub(crate) fn max_amount() -> Decimal {
+    Decimal::new(999_999_999_999, 2)
+}
+
+pub(crate) fn parse_amount(value: &Value) -> Result<Decimal> {
+    let number;
+    let raw = match value {
+        Value::String(raw) => raw.as_str(),
+        Value::Number(value) => {
+            number = value.to_string();
+            &number
+        }
+        _ => return Err(bad("Invalid amount")),
+    };
+    parse_amount_text(raw)
+}
+
+pub(crate) fn parse_amount_text(raw: &str) -> Result<Decimal> {
+    let (integer, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+    if integer.is_empty()
+        || !integer.bytes().all(|byte| byte.is_ascii_digit())
+        || fraction.len() > 2
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+        || raw.ends_with('.')
+    {
+        return Err(bad(
+            "Use a nonnegative amount with at most two decimal places",
+        ));
+    }
+    let amount = Decimal::from_str_exact(raw).map_err(|_| bad("Invalid amount"))?;
+    if amount > max_amount() {
+        return Err(bad("Amount exceeds 9,999,999,999.99"));
+    }
+    Ok(amount)
+}
 
 pub fn money(d: rust_decimal::Decimal) -> Value {
     serde_json::from_str(&d.to_string()).unwrap_or(Value::Null)

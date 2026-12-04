@@ -59,7 +59,7 @@ pub async fn entries(
          ))"
     );
     let query = format!(
-        "SELECT to_jsonb(t)||jsonb_build_object('group_id',g.id,'group_name',g.name,'total_amount',e.amount,'my_share',s.amount) FROM finance.transaction_entries t LEFT JOIN groups.expense_transaction_links l ON l.transaction_entry_id=t.id LEFT JOIN groups.shared_expenses e ON e.id=l.shared_expense_id LEFT JOIN groups.expense_groups g ON g.id=e.group_id LEFT JOIN groups.expense_splits s ON s.shared_expense_id=e.id AND s.user_id=t.user_id WHERE {filter} ORDER BY t.created_at DESC,t.id DESC LIMIT $11 OFFSET $12"
+        "SELECT to_jsonb(t)||jsonb_build_object('amount_decimal',t.amount::text,'group_id',g.id,'group_name',g.name,'total_amount',e.amount,'my_share',s.amount) FROM finance.transaction_entries t LEFT JOIN groups.expense_transaction_links l ON l.transaction_entry_id=t.id LEFT JOIN groups.shared_expenses e ON e.id=l.shared_expense_id LEFT JOIN groups.expense_groups g ON g.id=e.group_id LEFT JOIN groups.expense_splits s ON s.shared_expense_id=e.id AND s.user_id=t.user_id WHERE {filter} ORDER BY t.created_at DESC,t.id DESC LIMIT $11 OFFSET $12"
     );
     let mut rows: Vec<Value> = sqlx::query_scalar(&query)
         .bind(id)
@@ -90,6 +90,7 @@ pub async fn entries(
                         "userId",
                         "name",
                         "amount",
+                        "amountDecimal",
                         "type",
                         "category",
                         "currency",
@@ -121,6 +122,7 @@ pub async fn entries(
                     "userId",
                     "name",
                     "amount",
+                    "amountDecimal",
                     "type",
                     "category",
                     "currency",
@@ -191,7 +193,7 @@ pub async fn analytics_entries(a: &App, id: Uuid, p: &Params, recent: bool) -> R
         String::new()
     };
     let sql = format!(
-        "SELECT to_jsonb(t) FROM finance.transaction_entries t WHERE {filter}{sort} LIMIT $6 OFFSET $7"
+        "SELECT to_jsonb(t) || jsonb_build_object('amount_decimal',t.amount::text) FROM finance.transaction_entries t WHERE {filter}{sort} LIMIT $6 OFFSET $7"
     );
     let rows: Vec<Value> = sqlx::query_scalar(&sql)
         .bind(id)

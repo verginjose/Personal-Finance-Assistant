@@ -34,7 +34,7 @@
 | **Split** | POST | /upsert/groups/{groupId}/expenses | `groupId` path | `CreateSharedExpenseRequest` | `SharedExpense` |
 | **Split** | GET | /upsert/groups/{groupId}/expenses | `groupId` path | – | `[SharedExpense]` |
 | **Split** | GET | /upsert/groups/{groupId}/balances | `groupId` path | – | `GroupBalanceResponse` |
-| **Split** | POST | /upsert/groups/{groupId}/settle | `groupId` path, `fromUserId` query, `toUserId` query | – | `{ message:"Settlement recorded" }` |
+| **Split** | POST | /upsert/groups/{groupId}/settle | `groupId` path, `fromUserId` query, `toUserId` query, `X-Idempotency-Key` header | – | `{ message, settlementId }` |
 | **Bill OCR** | POST | /bill/process/{userId} | `Authorization: Bearer <jwt>` | multipart `file` (image/pdf) | `CreateEntryResponse` |
 | **Analytics** | GET | /analytics/category-pie-chart | `Authorization: Bearer <jwt>`, `userId` query, optional filters | – | `ChartData` |
 | **Analytics** | GET | /analytics/timeline-chart | `Authorization: Bearer <jwt>`, `userId` query, optional timelineType, filters | – | `ChartData` |

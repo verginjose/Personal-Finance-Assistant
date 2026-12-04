@@ -1,0 +1,643 @@
+"""HTTP regressions against a local Command and disposable PostgreSQL fixture."""
+
+import concurrent.futures
+import csv
+import json
+import os
+import random
+import subprocess
+import time
+import unittest
+import uuid
+from decimal import Decimal
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
+
+BASE = os.environ.get("VARAVU_TEST_COMMAND", "")
+PG = os.environ.get("VARAVU_TEST_PG_CONTAINER", "")
+QUERY = os.environ.get("VARAVU_TEST_QUERY", "")
+QUERY_PG = os.environ.get("VARAVU_TEST_QUERY_PG_CONTAINER", "")
+
+
+@unittest.skipUnless(BASE and PG, "requires disposable Command and PostgreSQL")
+class LedgerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        for endpoint in filter(None, (BASE, QUERY)):
+            url = urlsplit(endpoint)
+            if url.scheme != "http" or url.hostname != "127.0.0.1":
+                raise ValueError("Test endpoints must use local HTTP")
+
+    def sql(self, statement, container=PG):
+        return subprocess.check_output(
+            ["docker", "exec", container, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
+             "-U", "postgres", "-d", "varavu_test", "-c", statement],
+            text=True,
+            timeout=15,
+        ).strip()
+
+    def request(self, method, path, actor, data=None, base=BASE, headers=None):
+        request = Request(
+            base + "/upsert" + path,
+            method=method,
+            headers={"X-User-Id": actor, "Content-Type": "application/json", **(headers or {})},
+            data=json.dumps(data).encode() if data is not None else None,
+        )
+        try:
+            response = urlopen(request, timeout=10)
+        except HTTPError as error:
+            response = error
+        with response:
+            body = response.read()
+            return response.status, json.loads(body) if body else None
+
+    def group(self, size=2, currency="INR"):
+        users = [str(uuid.uuid4()) for _ in range(size)]
+        group = int(self.sql(
+            "INSERT INTO groups.expense_groups (name,created_by,currency)"
+            f" VALUES ('Synthetic test','{users[0]}','{currency}') RETURNING id"
+        ))
+        for index, user in enumerate(users):
+            role = "ADMIN" if index == 0 else "MEMBER"
+            self.sql(
+                "INSERT INTO groups.group_members (group_id,user_id,name,status,role)"
+                f" VALUES ({group},'{user}','Test member','ACCEPTED','{role}')"
+            )
+        return group, users
+
+    def create_group_expense(self, group, payer, **overrides):
+        return self.request("POST", f"/groups/{group}/expenses", payer, {
+            "description": "Synthetic expense",
+            "amount": "100.00",
+            "paidBy": payer,
+            **overrides,
+        })
+
+    def wait_for_fanout(self, expense, count):
+        query = (
+            "SELECT l.user_id, l.transaction_entry_id FROM groups.expense_transaction_links l "
+            f"WHERE l.shared_expense_id={expense} AND EXISTS (SELECT 1 FROM finance.outbox_events "
+            f"WHERE entity_id={expense} AND event_type='FANOUT' AND status='PROCESSED') ORDER BY l.user_id"
+        )
+        for _ in range(40):
+            links = self.sql(query).splitlines()
+            if len(links) == count:
+                return [line.split("|") for line in links]
+            time.sleep(0.15)
+        self.fail(f"fanout did not finish for synthetic expense {expense}")
+
+    def patch(self, user, entry_id, amount="70.00"):
+        return self.request("PATCH", f"/entries/{entry_id}/amount?userId={user}", user, {"amount": amount})
+
+    def snapshot_projection(self, expense, users):
+        actors = ",".join(f"'{user}'" for user in users)
+        return (
+            self.sql(f"SELECT * FROM groups.shared_expenses WHERE id={expense}"),
+            self.sql(f"SELECT * FROM groups.expense_splits WHERE shared_expense_id={expense} ORDER BY id"),
+            self.sql(f"SELECT * FROM groups.expense_transaction_links WHERE shared_expense_id={expense} ORDER BY user_id"),
+            self.sql(f"SELECT * FROM finance.transaction_entries WHERE user_id IN ({actors}) ORDER BY id"),
+            self.sql(f"SELECT id,entity_id,event_type FROM finance.outbox_events WHERE user_id IN ({actors}) ORDER BY id"),
+        )
+
+    def test_group_projection_is_read_only_from_personal_ledger(self):
+        group, users = self.group()
+        status, expense = self.create_group_expense(group, users[0])
+        self.assertEqual(status, 201, expense)
+        links = self.wait_for_fanout(expense["id"], 2)
+        before = self.snapshot_projection(expense["id"], users)
+        responses = [self.patch(owner, entry_id) for owner, entry_id in links]
+        self.assertEqual(self.snapshot_projection(expense["id"], users), before)
+        for status, error in responses:
+            self.assertEqual(status, 400)
+            self.assertIn("managed by a group expense", error["message"])
+
+    def test_personal_amount_patch_and_atomic_bulk_delete(self):
+        group, users = self.group()
+        owner = users[0]
+        status, expense = self.create_group_expense(group, owner)
+        self.assertEqual(status, 201, expense)
+        links = dict(self.wait_for_fanout(expense["id"], 2))
+        entry_id = int(self.sql(
+            "INSERT INTO finance.transaction_entries (user_id,name,amount,type,category,currency,created_at,recurring)"
+            f" VALUES ('{owner}','Personal fixture',10,'EXPENSE','OTHERS','INR',now(),false) RETURNING id"
+        ))
+        status, result = self.patch(owner, entry_id, "15.00")
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.sql(f"SELECT amount FROM finance.transaction_entries WHERE id={entry_id}"), "15.00")
+
+        before = self.snapshot_projection(expense["id"], users)
+        status, error = self.request(
+            "DELETE", f"/delete/{links[owner]}?userId={owner}", owner
+        )
+        self.assertEqual(status, 400, error)
+        status, error = self.request(
+            "POST", f"/delete/bulk?userId={owner}", owner, [entry_id, int(links[owner])]
+        )
+        self.assertEqual(status, 400, error)
+        self.assertEqual(self.snapshot_projection(expense["id"], users), before)
+
+    def test_group_category_edit_and_personal_patch_can_race_safely(self):
+        group, users = self.group()
+        status, expense = self.create_group_expense(group, users[0])
+        self.assertEqual(status, 201, expense)
+        links = dict(self.wait_for_fanout(expense["id"], 2))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            edit = pool.submit(
+                self.request, "PUT", f"/groups/{group}/expenses/{expense['id']}",
+                users[0], {"expenseCategory": "GROCERIES"}
+            )
+            patch = pool.submit(self.patch, users[1], links[users[1]])
+            self.assertEqual(edit.result()[0], 200)
+            self.assertEqual(patch.result()[0], 400)
+        self.assertEqual(self.sql(
+            "SELECT amount,category FROM finance.transaction_entries "
+            f"WHERE id IN ({','.join(links.values())}) ORDER BY id"
+        ), "50.00|GROCERIES\n50.00|GROCERIES")
+
+    def test_invalid_split_details_roll_back_expense(self):
+        group, users = self.group(3)
+        actor = users[0]
+        def entry(user, value):
+            return {"userId": user, "value": value}
+
+        outsider = str(uuid.uuid4())
+        invalid = [
+            ("EXACT", [entry(actor, "40"), entry(actor, "60")]),
+            ("EXACT", [entry(actor, "100"), entry(outsider, "0")]),
+            ("EXACT", [entry(actor, "101"), entry(users[1], "-1")]),
+            ("EXACT", [entry(actor, "100"), entry(users[1], "no amount")]),
+            ("EXACT", [entry(actor, "100"), {"userId": users[1]}]),
+            ("EXACT", [entry(actor, "100"), {"value": 0}]),
+            ("EXACT", [entry(actor, "100.001")]),
+            ("EXACT", [entry(actor, "1e2")]),
+            ("EXACT", [entry(actor, "999999999999999999999999999999999")]),
+            ("EXACT", []),
+            ("PERCENTAGE", None),
+            ("PERCENTAGE", [entry(actor, "100.001")]),
+            ("SETTLEMENT", []),
+            ("EQUAL", [entry(actor, "100")]),
+        ]
+        for split_type, details in invalid:
+            with self.subTest(split_type=split_type, details=details):
+                status, result = self.create_group_expense(
+                    group, actor, splitType=split_type, splitDetails=details
+                )
+                self.assertEqual(status, 400, result)
+        self.assertEqual(self.sql(
+            f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"
+        ), "0")
+        self.assertEqual(self.sql(
+            f"SELECT count(*) FROM finance.outbox_events WHERE user_id='{actor}'"
+        ), "0")
+
+    def test_split_conservation_and_rounding(self):
+        group, users = self.group(3)
+        actor = users[0]
+        test_cases = [
+            ("100.00", "EQUAL", None, ["33.34", "33.33", "33.33"]),
+            ("0.01", "EQUAL", None, ["0.01", "0", "0"]),
+            ("100.00", "PERCENTAGE", ["33.33", "33.33", "33.34"], ["33.33", "33.33", "33.34"]),
+            ("0.01", "PERCENTAGE", ["0", "50", "50"], ["0", "0.01", "0"]),
+            ("100.00", "EXACT", ["100.00"], ["100.00", "0", "0"]),
+            ("9999999999.99", "PERCENTAGE", ["1.00", "33.33", "65.67"], None),
+        ]
+        rng = random.Random(231)
+        for _ in range(12):
+            amount = str(Decimal(rng.randint(1, 999999999999)).scaleb(-2))
+            first, second = sorted(rng.choices(range(10001), k=2))
+            parts = [str(Decimal(n).scaleb(-2)) for n in (first, second - first, 10000 - second)]
+            test_cases.append((amount, "PERCENTAGE", parts, None))
+
+        for amount, split_type, details, expected in test_cases:
+            with self.subTest(amount=amount, split_type=split_type):
+                status, result = self.create_group_expense(
+                    group, actor, amount=amount, splitType=split_type, splitDetails=(
+                        [{"userId": user, "value": value} for user, value in zip(users, details)]
+                        if details is not None else None
+                    )
+                )
+                self.assertEqual(status, 201, result)
+                rows = self.sql(
+                    "SELECT user_id, amount FROM groups.expense_splits "
+                    f"WHERE shared_expense_id={result['id']} ORDER BY id"
+                )
+                shares = [(user, Decimal(value)) for user, value in
+                          (row.split("|") for row in rows.splitlines())]
+                self.assertEqual([user for user, _ in shares], users)
+                values = [value for _, value in shares]
+                self.assertTrue(all(value >= 0 for value in values))
+                self.assertEqual(sum(values), Decimal(amount))
+                if expected is not None:
+                    self.assertEqual(values, list(map(Decimal, expected)))
+
+    def test_group_amount_rejects_precision_and_overflow_before_storage(self):
+        group, users = self.group()
+        for amount in ("0.009", "10000000000.00", "1e2"):
+            with self.subTest(amount=amount):
+                status, result = self.create_group_expense(group, users[0], amount=amount)
+                self.assertEqual(status, 400, result)
+        self.assertEqual(self.sql(
+            f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"
+        ), "0")
+
+    def test_accepted_expense_creator_payer_and_admin_permissions(self):
+        group, users = self.group(4)
+        admin, creator, payer, viewer = users
+        status, expense = self.create_group_expense(
+            group, creator, paidBy=payer,
+            splitType="EXACT",
+            splitDetails=[{"userId": payer, "value": "100.00"}],
+        )
+        self.assertEqual(status, 201, expense)
+        self.assertEqual(expense["createdBy"], creator)
+        self.wait_for_fanout(expense["id"], 1)
+        path = f"/groups/{group}/expenses/{expense['id']}"
+        for member in (viewer, str(uuid.uuid4())):
+            self.assertEqual(self.request("PUT", path, member, {"expenseCategory": "GROCERIES"})[0], 403)
+            self.assertEqual(self.request("DELETE", path, member)[0], 403)
+        for member, category in zip((creator, payer, admin), ("GROCERIES", "RENT", "WATER")):
+            with self.subTest(member=member):
+                self.assertEqual(self.request("PUT", path, member, {"expenseCategory": category})[0], 200)
+        self.assertEqual(self.request("DELETE", path, creator)[0], 200)
+
+    def test_private_receipt_and_writes_require_accepted_membership(self):
+        group, users = self.group(3)
+        admin, invited, peer = users
+        receipt = f"/api/storage/receipts/{admin}/synthetic-receipt.png"
+        status, expense = self.create_group_expense(
+            group, admin, receiptUrl=receipt, splitType="EXACT",
+            splitDetails=[{"userId": admin, "value": "100.00"}],
+        )
+        self.assertEqual(status, 201, expense)
+        self.wait_for_fanout(expense["id"], 1)
+        path = f"/groups/{group}/expenses/{expense['id']}"
+        storage = "/storage-access?" + urlencode({"url": receipt})
+        settle = f"/groups/{group}/settle?" + urlencode({"fromUserId": invited, "toUserId": admin})
+        self.assertEqual(self.request("GET", storage, peer)[0], 204)
+        for membership in ("PENDING", "REJECTED"):
+            self.sql(f"UPDATE groups.group_members SET status='{membership}', role='ADMIN' WHERE user_id='{invited}'")
+            self.assertEqual(self.create_group_expense(group, invited)[0], 403)
+            self.assertEqual(self.create_group_expense(group, admin, paidBy=invited)[0], 403)
+            self.assertEqual(self.request("PUT", path, invited, {"expenseCategory": "GROCERIES"})[0], 403)
+            self.assertEqual(self.request("DELETE", path, invited)[0], 403)
+            self.assertEqual(self.request("POST", settle, invited, headers={"X-Idempotency-Key": str(uuid.uuid4())})[0], 403)
+            self.assertEqual(self.request("GET", storage, invited)[0], 404)
+        self.assertEqual(self.request("DELETE", f"/groups/{group}/members/{peer}?settle=false", admin)[0], 200)
+        self.assertEqual(self.request("GET", storage, peer)[0], 404)
+        self.assertEqual(self.create_group_expense(group, peer)[0], 403)
+
+    def test_waiting_mutation_observes_membership_change_after_group_lock(self):
+        group, users = self.group()
+        admin, member = users
+        with subprocess.Popen(
+            ["docker", "exec", "-i", PG, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
+             "-U", "postgres", "-d", "varavu_test"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        ) as revocation, concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                revocation.stdin.write(
+                    f"BEGIN; SELECT id FROM groups.expense_groups WHERE id={group} FOR UPDATE;\n"
+                )
+                revocation.stdin.flush()
+                self.assertEqual(revocation.stdout.readline().strip(), str(group))
+                mutation = pool.submit(self.create_group_expense, group, member)
+                for _ in range(35):
+                    blocked = self.sql(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE wait_event_type='Lock' AND query LIKE '%expense_groups%FOR UPDATE%'"
+                    )
+                    if blocked != "0":
+                        break
+                    time.sleep(0.05)
+                self.assertNotEqual(blocked, "0", "write should wait at the group lock")
+                revocation.stdin.write(f"DELETE FROM groups.group_members WHERE user_id='{member}'; COMMIT;\n")
+                revocation.stdin.close()
+                self.assertEqual(revocation.wait(timeout=5), 0)
+                self.assertEqual(mutation.result(timeout=10)[0], 403)
+                self.assertEqual(self.create_group_expense(group, admin)[0], 201)
+            finally:
+                if revocation.poll() is None:
+                    revocation.terminate()
+
+    @unittest.skipUnless(QUERY and QUERY_PG, "requires local Query with a deliberately stale read database")
+    def test_group_queries_use_primary_membership_after_removal(self):
+        group, users = self.group()
+        admin, peer = users
+        self.sql(
+            f"INSERT INTO groups.expense_groups (id,name,created_by,currency) OVERRIDING SYSTEM VALUE"
+            f" VALUES ({group},'Stale replica','{admin}','INR')",
+            container=QUERY_PG,
+        )
+        self.sql(
+            "INSERT INTO groups.group_members (group_id,user_id,name,status,role)"
+            f" VALUES ({group},'{peer}','Test member','ACCEPTED','MEMBER')",
+            container=QUERY_PG,
+        )
+        path = f"/groups/{group}/expenses"
+        self.assertEqual(self.request("GET", path, peer, base=QUERY)[0], 200)
+        self.assertEqual(self.request("DELETE", f"/groups/{group}/members/{peer}?settle=false", admin)[0], 200)
+        self.assertEqual(self.request("GET", path, peer, base=QUERY)[0], 403)
+        status, catalog = self.request("GET", "/groups", peer, base=QUERY)
+        self.assertEqual(status, 200)
+        self.assertNotIn(group, [entry["id"] for entry in catalog])
+
+    def test_group_expenses_use_the_group_currency(self):
+        group, users = self.group(currency="USD")
+        owner = users[0]
+        status, expense = self.create_group_expense(group, owner)
+        self.assertEqual(status, 201, expense)
+        self.assertEqual(expense["currency"], "USD")
+        self.assertEqual(self.create_group_expense(group, owner, currency="INR")[0], 400)
+        self.assertEqual(self.create_group_expense(group, owner, currency="JPY")[0], 400)
+        self.assertEqual(self.request(
+            "PUT", f"/groups/{group}", owner, {"name": "Synthetic test", "currency": "EUR"}
+        )[0], 409)
+        self.assertEqual(self.sql(f"SELECT DISTINCT currency FROM groups.shared_expenses WHERE group_id={group}"), "USD")
+
+    def test_parallel_settlement_and_key_replay_after_new_expense(self):
+        group, users = self.group()
+        owner, debtor = users
+        self.assertEqual(self.create_group_expense(group, owner)[0], 201)
+        path = f"/groups/{group}/settle?" + urlencode({"fromUserId": debtor, "toUserId": owner})
+        key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            calls = [pool.submit(self.request, "POST", path, debtor, headers=key) for _ in range(2)]
+            concurrent_call = pool.submit(
+                self.request, "POST", path, owner, headers={"X-Idempotency-Key": str(uuid.uuid4())}
+            )
+            first, second = (call.result() for call in calls)
+            self.assertEqual(concurrent_call.result()[0], 200)
+        self.assertEqual(first, second)
+        self.assertEqual(first[0], 200)
+        self.assertEqual(self.sql(
+            f"SELECT count(*), sum(amount) FROM groups.shared_expenses WHERE group_id={group} AND split_type='SETTLEMENT'"
+        ), "1|50.00")
+        self.assertEqual(self.sql(f"""
+            SELECT sum(change) FROM (
+                SELECT paid_by AS user_id, amount AS change
+                FROM groups.shared_expenses WHERE group_id={group}
+                UNION ALL
+                SELECT s.user_id, -s.amount FROM groups.expense_splits s
+                JOIN groups.shared_expenses e ON e.id=s.shared_expense_id WHERE e.group_id={group}
+            ) movement GROUP BY user_id ORDER BY user_id
+        """), "0.00\n0.00")
+        self.assertEqual(self.create_group_expense(group, owner)[0], 201)
+        self.assertEqual(self.request("POST", path, debtor, headers=key), first)
+        self.assertEqual(self.sql(
+            f"SELECT count(*), sum(amount) FROM groups.shared_expenses WHERE group_id={group} AND split_type='SETTLEMENT'"
+        ), "1|50.00")
+        self.assertEqual(self.request("POST", path, debtor)[0], 400)
+        reverse = f"/groups/{group}/settle?" + urlencode({"fromUserId": owner, "toUserId": debtor})
+        self.assertEqual(self.request("POST", reverse, debtor, headers=key)[0], 409)
+
+    def test_legacy_mixed_currency_is_reported_without_mutating_expenses(self):
+        group, users = self.group(currency="USD")
+        payer, debtor = users
+        status, expense = self.create_group_expense(group, payer)
+        self.assertEqual(status, 201, expense)
+        self.wait_for_fanout(expense["id"], 2)
+        self.sql(f"UPDATE groups.shared_expenses SET currency='INR' WHERE id={expense['id']}")
+        before = self.snapshot_projection(expense["id"], users)
+        self.assertEqual(self.create_group_expense(group, payer)[0], 409)
+        settle = f"/groups/{group}/settle?" + urlencode({"fromUserId": debtor, "toUserId": payer})
+        self.assertEqual(self.request(
+            "POST", settle, debtor, headers={"X-Idempotency-Key": str(uuid.uuid4())}
+        )[0], 409)
+        if QUERY:
+            status, details = self.request("GET", f"/groups/{group}", debtor, base=QUERY)
+            self.assertEqual(status, 200, details)
+            self.assertTrue(details["currencyConflict"])
+            self.assertIsNone(details["currentUserNetBalance"])
+            self.assertEqual(self.request("GET", f"/groups/{group}/balances", debtor, base=QUERY)[0], 409)
+        self.assertEqual(self.snapshot_projection(expense["id"], users), before)
+
+
+    def test_entry_idempotency_is_bound_to_operation_resource_and_payload(self):
+        owner, peer = (str(uuid.uuid4()) for _ in range(2))
+        body = {"userId": owner, "name": "Synthetic personal entry", "type": "EXPENSE",
+                "category": "OTHERS", "amount": "10.00", "currency": "INR"}
+        key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
+            calls = [pool.submit(self.request, "POST", "/create", owner, body, headers=key)
+                     for _ in range(50)]
+            replies = [call.result() for call in calls]
+        result = replies[0]
+        self.assertEqual(result[0], 201, result)
+        self.assertTrue(all(reply == result for reply in replies))
+        entry_id = result[1]["id"]
+        self.assertEqual(self.sql(f"SELECT count(*) FROM finance.transaction_entries WHERE user_id='{owner}'"), "1")
+        self.assertEqual(self.request("POST", "/create", owner, {**body, "amount": "20.00"}, headers=key)[0], 409)
+        self.assertEqual(self.request("PUT", "/update", owner, {**body, "id": entry_id}, headers=key)[0], 409)
+        self.assertEqual(self.request("DELETE", f"/delete/{entry_id}?userId={owner}", owner, headers=key)[0], 409)
+        peer_result = self.request("POST", "/create", peer, {**body, "userId": peer}, headers=key)
+        self.assertEqual(peer_result[0], 201, peer_result)
+        self.assertNotEqual(peer_result[1]["id"], entry_id)
+        self.assertEqual(self.patch(owner, entry_id)[0], 200)
+        self.assertEqual(self.request("POST", "/create", owner, body, headers=key), result)
+        self.assertEqual(self.request("DELETE", f"/delete/{entry_id}?userId={owner}", owner)[0], 200)
+        self.assertEqual(self.request("POST", "/create", owner, body, headers=key), result)
+
+    def test_bulk_mutations_and_offline_window_have_durable_outcomes(self):
+        owner = str(uuid.uuid4())
+        body = {"userId": owner, "name": "Synthetic entry", "type": "EXPENSE",
+                "category": "OTHERS", "amount": "10.00", "currency": "INR"}
+        create_key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        batch = [body, {**body, "name": "Synthetic second entry"}]
+        response = self.request("POST", "/create/bulk", owner, batch, headers=create_key)
+        self.assertEqual(response[0], 201, response)
+        self.assertEqual(self.request("POST", "/create/bulk", owner, batch, headers=create_key), response)
+        ids = [entry["id"] for entry in response[1]]
+        delete_key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        path = f"/delete/bulk?userId={owner}"
+        removed = self.request("POST", path, owner, ids, headers=delete_key)
+        self.assertEqual(removed[0], 200, removed)
+        self.assertEqual(self.request("POST", path, owner, ids, headers=delete_key), removed)
+        self.assertEqual(self.request("POST", path, owner, ids[:1], headers=delete_key)[0], 409)
+
+        offline_key = f"varavu-offline:create:{uuid.uuid4()}"
+        headers = {"X-Idempotency-Key": offline_key}
+        original = self.request("POST", "/create", owner, body, headers=headers)
+        self.assertEqual(original[0], 201, original)
+        self.sql(f"UPDATE finance.idempotency_records SET created_at=now() - interval '6 days', expires_at=now() + interval '24 days' "
+                 f"WHERE user_id='{owner}' AND idempotency_key='{offline_key}'")
+        self.assertEqual(self.request("POST", "/create", owner, body, headers=headers), original)
+        self.sql(f"UPDATE finance.idempotency_records SET expires_at=now() - interval '1 day' "
+                 f"WHERE user_id='{owner}' AND idempotency_key='{offline_key}'")
+        self.assertEqual(self.request("POST", "/create", owner, body, headers=headers)[0], 409)
+        self.assertEqual(self.sql(f"SELECT count(*) FROM finance.transaction_entries WHERE user_id='{owner}'"), "3")
+
+
+    def test_receipt_confirmation_key_is_bound_to_destination(self):
+        group, users = self.group()
+        owner = users[0]
+        key = {"X-Idempotency-Key": f"ocr-confirm:{uuid.uuid4()}"}
+        payload = {"description": "Synthetic OCR confirmation", "amount": "30.00", "paidBy": owner}
+        path = f"/groups/{group}/expenses"
+        result = self.request("POST", path, owner, payload, headers=key)
+        self.assertEqual(result[0], 201, result)
+        self.wait_for_fanout(result[1]["id"], 2)
+        self.assertEqual(self.request("POST", path, owner, payload, headers=key), result)
+        self.assertEqual(self.request("POST", path, owner, {**payload, "amount": "40.00"}, headers=key)[0], 409)
+        personal = {"name": "Synthetic OCR confirmation", "userId": owner, "amount": "30.00",
+                    "type": "EXPENSE", "category": "OTHERS", "currency": "INR"}
+        self.assertEqual(self.request("POST", "/create", owner, personal, headers=key)[0], 409)
+        delete = f"{path}/{result[1]['id']}"
+        delete_key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        removed = self.request("DELETE", delete, owner, headers=delete_key)
+        self.assertEqual(removed[0], 200, removed)
+        self.assertEqual(self.request("DELETE", delete, owner, headers=delete_key), removed)
+        self.assertEqual(self.request("POST", path, owner, payload, headers=key), result)
+
+
+    def test_splitwise_import_replays_the_initial_result(self):
+        group, users = self.group()
+        owner, peer = users
+        csv = ("Date,Description,Category,Cost,Currency,Alex,Sam\n"
+               "2026-06-01,Synthetic dinner,Dining out,30.50,INR,10.00,-10.00\n")
+        body = {"csv": csv, "memberIds": users}
+        key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        path = f"/groups/{group}/splitwise/import"
+        result = self.request("POST", path, owner, body, headers=key)
+        self.assertEqual(result, (200, {"alreadyImported": False, "imported": 1}))
+        self.assertEqual(self.request("POST", path, owner, body, headers=key), result)
+        self.assertEqual(self.request("POST", path, owner, {**body, "memberIds": [peer, owner]}, headers=key)[0], 409)
+        self.assertEqual(self.sql(f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"), "1")
+
+
+    def test_personal_amount_precision_and_currency_match_the_ledger_contract(self):
+        owner = str(uuid.uuid4())
+        data = {"userId": owner, "name": "Synthetic amount", "type": "EXPENSE",
+                "category": "OTHERS", "amount": "0.10", "currency": "INR"}
+        for amount in ("1e2", "NaN", "0.009", "10000000000.00", "+1.00", "1_0.00"):
+            with self.subTest(amount=amount):
+                self.assertEqual(self.request("POST", "/create", owner, {**data, "amount": amount})[0], 400)
+        for currency in ("JPY", "KWD", "ZZZ", "12!"):
+            with self.subTest(currency=currency):
+                self.assertEqual(self.request("POST", "/create", owner, {**data, "currency": currency})[0], 400)
+        for amount, expected in ((0.1, "0.10"), ("0.2", "0.20")):
+            status, entry = self.request("POST", "/create", owner, {**data, "amount": amount})
+            self.assertEqual(status, 201, entry)
+            self.assertEqual(entry["amountDecimal"], expected)
+        self.assertEqual(self.sql(f"SELECT count(*), sum(amount) FROM finance.transaction_entries WHERE user_id='{owner}'"),
+                         "2|0.30")
+
+
+    @unittest.skipUnless(QUERY and QUERY_PG, "requires local Query and its disposable read database")
+    def test_reports_and_export_keep_native_currency_and_accounting_treatment(self):
+        owner = str(uuid.uuid4())
+        self.sql(
+            "INSERT INTO auth.users (id,email,username,password,role,default_currency) "
+            f"VALUES ('{owner}','{owner}@example.test','fixture-{owner[:8]}','synthetic','USER','USD')",
+            container=QUERY_PG,
+        )
+        facts = [
+            ("100.00", "INCOME", "SALARY", "STANDARD", "USD"),
+            ("30.00", "EXPENSE", "GROCERIES", "STANDARD", "USD"),
+            ("4.25", "INCOME", "GROCERIES", "REFUND", "USD"),
+            ("0.75", "INCOME", "GROCERIES", "REIMBURSEMENT", "USD"),
+            ("5.00", "EXPENSE", "RESTAURANTS", "STANDARD", "USD"),
+            ("17.00", "EXPENSE", "SETTLEMENT", "STANDARD", "USD"),
+            ("80.00", "EXPENSE", "OWN_ACCOUNT_TRANSFER", "TRANSFER", "USD"),
+            ("20.00", "EXPENSE", "MUTUAL_FUNDS_SIP", "INVESTMENT", "USD"),
+            ("10.00", "EXPENSE", "GOAL", "STANDARD", "USD"),
+            ("0.10", "EXPENSE", "GROCERIES", "STANDARD", "INR"),
+            ("0.20", "EXPENSE", "GROCERIES", "STANDARD", "INR"),
+            ("2.00", "INCOME", "SALARY", "STANDARD", "INR"),
+        ]
+        for amount, kind, category, treatment, currency in facts:
+            self.sql(
+                "INSERT INTO finance.transaction_entries "
+                "(user_id,name,amount,type,category,transaction_kind,currency,created_at,recurring) "
+                f"VALUES ('{owner}','Synthetic report',{amount},'{kind}','{category}','{treatment}','{currency}',now(),false)",
+                container=QUERY_PG,
+            )
+        status, summary = self.request("GET", f"/summary?userId={owner}", owner, base=QUERY)
+        self.assertEqual(status, 200, summary)
+        self.assertEqual((summary["currency"], summary["totalIncome"], summary["totalExpense"], summary["netBalance"]),
+                         ("USD", 100, 30, 70))
+        self.assertEqual([row["currency"] for row in summary["byCurrency"]], ["USD", "INR"])
+        self.assertEqual(summary["byCurrency"][1]["totalExpense"], "0.30")
+        status, chosen = self.request("GET", f"/summary?currency=INR&userId={owner}", owner, base=QUERY)
+        self.assertEqual(status, 200, chosen)
+        self.assertEqual((chosen["currency"], chosen["netBalance"]), ("INR", 1.7))
+
+        for route in ("category-pie-chart", "timeline-chart", "comprehensive"):
+            url = f"{QUERY}/analytics/{route}?currency=USD&userId={owner}"
+            with urlopen(Request(url, headers={"X-User-Id": owner}), timeout=10) as response:
+                chart = json.load(response)
+            self.assertEqual(chart["currency"], "USD")
+            if route == "category-pie-chart":
+                self.assertEqual(dict(zip(chart["labels"], chart["datasets"][0]["data"])),
+                                 {"GROCERIES": 25, "RESTAURANTS": 5})
+            if route == "comprehensive":
+                self.assertEqual(chart["totalExpense"], 30)
+
+        with urlopen(Request(f"{QUERY}/upsert/entries/export?userId={owner}", headers={"X-User-Id": owner}), timeout=10) as response:
+            rows = list(csv.DictReader(response.read().decode().splitlines()))
+        expected = sorted((Decimal(amount), kind, category, treatment, currency)
+                          for amount, kind, category, treatment, currency in facts)
+        actual = sorted((Decimal(row["amount"]), row["type"], row["category"], row["transactionKind"], row["currency"])
+                        for row in rows)
+        self.assertEqual(actual, expected)
+
+    def test_goal_and_budget_do_not_combine_currencies(self):
+        owner = str(uuid.uuid4())
+        status, goal = self.request("POST", "/goals", owner, {
+            "userId": owner, "name": "Synthetic goal", "targetAmount": "200.00", "currency": "USD",
+        })
+        self.assertIn(status, (200, 201), goal)
+        path = f"/goals/{goal['id']}/contribute?userId={owner}"
+        self.assertEqual(self.request("PATCH", path, owner, {"amount": "10.00", "currency": "INR"})[0], 400)
+        status, result = self.request("PATCH", path, owner, {"amount": "0.10"})
+        self.assertEqual(status, 200, result)
+        status, result = self.request("PATCH", path, owner, {"amount": "0.20"})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.sql(f"SELECT saved_amount FROM finance.savings_goals WHERE id={goal['id']}"), "0.30")
+
+        data = {"userId": owner, "name": "Synthetic spending", "type": "EXPENSE",
+                "category": "GROCERIES", "amount": "10.00", "currency": "USD"}
+        self.assertEqual(self.request("POST", "/create", owner, data)[0], 201)
+        self.assertEqual(self.request("POST", "/create", owner, {**data, "currency": "INR"})[0], 201)
+        status, budget = self.request("POST", "/budgets", owner, {
+            "userId": owner, "expenseCategory": "GROCERIES", "budgetAmount": "100.00", "currency": "USD",
+        })
+        self.assertIn(status, (200, 201), budget)
+        self.assertEqual(budget["spentAmount"], 10)
+
+
+    def test_every_supported_currency_accepts_an_exact_maximum_personal_amount(self):
+        owner = str(uuid.uuid4())
+        for currency in ("INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "CHF", "CNY", "SGD",
+                         "HKD", "NZD", "SEK", "ZAR", "BRL", "MXN", "THB", "MYR", "PHP"):
+            with self.subTest(currency=currency):
+                status, entry = self.request("POST", "/create", owner, {
+                    "userId": owner, "name": "Synthetic maximum", "type": "EXPENSE",
+                    "category": "OTHERS", "amount": "9999999999.99", "currency": currency,
+                })
+                self.assertEqual(status, 201, entry)
+                self.assertEqual((entry["currency"], entry["amountDecimal"]), (currency, "9999999999.99"))
+
+
+    def test_concurrent_recoveries_keep_the_original_expense_cap(self):
+        owner = str(uuid.uuid4())
+        data = {"userId": owner, "name": "Synthetic original", "type": "EXPENSE",
+                "category": "GROCERIES", "amount": "10.00", "currency": "USD"}
+        status, expense = self.request("POST", "/create", owner, data)
+        self.assertEqual(status, 201, expense)
+        original = expense["id"]
+        payload = {**data, "type": "INCOME", "amount": "6.00", "originalTransactionId": original}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            expected = [pool.submit(self.request, "POST", "/create", owner, {
+                **payload, "transactionKind": treatment,
+            }) for treatment in ("REFUND", "REIMBURSEMENT")]
+            self.assertEqual(sorted(response.result()[0] for response in expected), [201, 400])
+        self.assertEqual(self.sql(
+            f"SELECT sum(amount) FROM finance.transaction_entries WHERE original_transaction_id={original}"
+        ), "6.00")
+        self.assertEqual(self.patch(owner, original, "7.00")[0], 400)
+
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,11 +1,16 @@
 use super::EXPENSE_COLS;
 use super::SPLIT_COLS;
-use super::helpers::{Notice, actor, expense_json, group, log_activity, members, send_notices};
-use super::models::{ExpenseRequest, ExpenseRow, SplitRow};
+use super::balance::require_group_currency;
+use super::helpers::{
+    Notice, actor, expense_json, lock_group, log_activity, members, require_accepted_member,
+    send_notices,
+};
+use super::models::{ExpenseRequest, ExpenseRow, MemberRow, SplitRow};
 use super::personal_entries::{create_personal_transactions, delete_personal_transactions};
-use super::splits::{insert_splits, parse_amount, receipt_owned};
+use super::splits::{insert_splits, receipt_owned};
+use crate::format::parse_amount;
 use crate::{App, JsonBody, Result};
-use crate::{bad, cache, forbidden, not_found};
+use crate::{bad, cache, forbidden, idempotency, not_found};
 use axum::{
     Json,
     extract::{Path, State},
@@ -21,6 +26,7 @@ use uuid::Uuid;
 
 struct NewExpense<'a> {
     group: i64,
+    created_by: Uuid,
     description: &'a str,
     amount: Decimal,
     currency: &'a str,
@@ -38,8 +44,8 @@ async fn insert_expense_row(
     Ok(sqlx::query_as::<_, ExpenseRow>(&format!(
         "INSERT INTO groups.shared_expenses \
          (group_id,description,amount,currency,paid_by,split_type,expense_category,\
-          expense_date,created_at,receipt_url) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamp,now()),now(),$9) \
+          expense_date,created_at,receipt_url,created_by) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamp,now()),now(),$9,$10) \
          RETURNING {EXPENSE_COLS}"
     ))
     .bind(expense.group)
@@ -51,6 +57,7 @@ async fn insert_expense_row(
     .bind(expense.category)
     .bind(expense.date)
     .bind(expense.receipt)
+    .bind(expense.created_by)
     .fetch_one(&mut **tx)
     .await?)
 }
@@ -68,21 +75,20 @@ pub(crate) async fn add_expense_core(
     body: &ExpenseRequest,
     user: Uuid,
 ) -> Result<ExpenseOutcome> {
-    let g = group(tx, group_id).await?;
+    let g = lock_group(tx, group_id).await?;
+    let actor_row = require_accepted_member(tx, group_id, user).await?;
     let all = members(tx, group_id).await?;
-    let actor_row = all
-        .iter()
-        .find(|m| m.user_id == user)
-        .cloned()
-        .ok_or_else(|| forbidden("User is not a member of this group"))?;
     if g.is_friend && (all.len() != 2 || all.iter().any(|m| m.status != "ACCEPTED")) {
         return Err(forbidden(
             "Accept the friend request before adding expenses",
         ));
     }
     let paid_by = body.paid_by.ok_or_else(|| bad("paidBy is required"))?;
-    if !all.iter().any(|m| m.user_id == paid_by) {
-        return Err(forbidden("Payer is not a member of this group"));
+    if !all
+        .iter()
+        .any(|m| m.user_id == paid_by && m.status == "ACCEPTED")
+    {
+        return Err(forbidden("Payer must be an accepted group member"));
     }
     let description = body
         .description
@@ -112,16 +118,11 @@ pub(crate) async fn add_expense_core(
     if !["EQUAL", "PERCENTAGE", "EXACT", "SETTLEMENT"].contains(&split_type.as_str()) {
         return Err(bad("Invalid split type"));
     }
-    let currency = body.currency.clone().unwrap_or_else(|| {
-        if g.is_friend {
-            g.currency.clone()
-        } else {
-            "INR".into()
-        }
-    });
-    if g.is_friend && currency != g.currency {
-        return Err(bad("Use the currency set for these direct expenses"));
+    let currency = body.currency.as_deref().unwrap_or(&g.currency);
+    if currency != g.currency {
+        return Err(bad("Use the currency set for this group"));
     }
+    require_group_currency(tx, &g).await?;
     receipt_owned(body.receipt_url.as_deref(), user)?;
     let category = body
         .expense_category
@@ -129,13 +130,18 @@ pub(crate) async fn add_expense_core(
         .map(|c| c.to_uppercase())
         .filter(|c| crate::entries::valid_category(c));
 
+    if split_type != "SETTLEMENT" && category.as_deref() == Some("SETTLEMENT") {
+        return Err(bad("Settlement category is reserved for payments"));
+    }
+
     let expense = insert_expense_row(
         tx,
         NewExpense {
             group: group_id,
+            created_by: user,
             description: &description,
             amount,
-            currency: &currency,
+            currency,
             paid_by,
             split_type: &split_type,
             category: category.as_deref(),
@@ -148,7 +154,22 @@ pub(crate) async fn add_expense_core(
         },
     )
     .await?;
+    if expense.amount != amount {
+        return Err(crate::server_error(
+            "Stored expense does not match the requested amount",
+        ));
+    }
     let splits = insert_splits(tx, &expense, &all, body).await?;
+    if split_type == "SETTLEMENT" {
+        let mut recipients = splits.iter().filter(|split| split.amount > Decimal::ZERO);
+        let recipient = recipients.next().filter(|split| split.user_id != paid_by);
+        if recipient.is_none() || recipients.next().is_some() {
+            return Err(bad("Settlement requires one distinct recipient"));
+        }
+        if user != paid_by && recipient.is_some_and(|split| split.user_id != user) {
+            return Err(forbidden("Only a settlement counterparty can record it"));
+        }
+    }
     // Per-member personal transactions are materialised asynchronously by the
     // outbox worker (fanout_expense) so the request only pays for the shared
     // expense + splits instead of the O(members) fan-out. The event is written
@@ -228,9 +249,32 @@ pub(crate) async fn add_expense(
     JsonBody(body): JsonBody<ExpenseRequest>,
 ) -> Result<Response> {
     let user = actor(&h)?;
+    if body
+        .split_type
+        .as_deref()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("SETTLEMENT"))
+    {
+        return Err(bad("Use the settlement endpoint to record a payment"));
+    }
+    let key = idempotency::online_key(&h)?;
     let mut tx = a.db.begin().await?;
+    if let Some(response) = idempotency::claim(
+        &mut tx,
+        user,
+        key,
+        "group.expense.create",
+        &(group_id, &body),
+    )
+    .await?
+    {
+        lock_group(&mut tx, group_id).await?;
+        require_accepted_member(&mut tx, group_id, user).await?;
+        tx.commit().await?;
+        return Ok((StatusCode::CREATED, Json(response)).into_response());
+    }
     let outcome = add_expense_core(&mut tx, group_id, &body, user).await?;
     let json = outcome.json.clone();
+    idempotency::finish(&mut tx, user, key, &json).await?;
     tx.commit().await?;
     apply_outcome(&a, group_id, outcome).await;
     Ok((StatusCode::CREATED, Json(json)).into_response())
@@ -243,27 +287,32 @@ pub(crate) async fn update_expense(
     JsonBody(body): JsonBody<ExpenseRequest>,
 ) -> Result<Response> {
     let user = actor(&h)?;
+    let key = idempotency::online_key(&h)?;
     let mut tx = a.db.begin().await?;
-    let g = group(&mut tx, group_id).await?;
-    let all = members(&mut tx, group_id).await?;
-    let actor_row = all
-        .iter()
-        .find(|m| m.user_id == user)
-        .cloned()
-        .ok_or_else(|| forbidden("User is not a member of this group"))?;
-    if actor_row.status != "ACCEPTED" {
-        return Err(forbidden("Accepted group membership required"));
+    let replay = idempotency::claim(
+        &mut tx,
+        user,
+        key,
+        "group.expense.update",
+        &(group_id, expense_id, &body),
+    )
+    .await?;
+    let g = lock_group(&mut tx, group_id).await?;
+    let actor_row = require_accepted_member(&mut tx, group_id, user).await?;
+    if let Some(response) = replay {
+        tx.commit().await?;
+        return Ok(Json(response).into_response());
     }
+    let all = members(&mut tx, group_id).await?;
     let old = sqlx::query_as::<_, ExpenseRow>(&format!(
-        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 FOR UPDATE"
+        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 AND group_id=$2 FOR UPDATE"
     ))
     .bind(expense_id)
+    .bind(group_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| not_found(&format!("Expense {expense_id} not found")))?;
-    if old.group_id != group_id {
-        return Err(bad("Expense does not belong to this group"));
-    }
+    require_expense_editor(&actor_row, &old)?;
     if old.split_type == "SETTLEMENT" {
         return Err(bad("Settlements cannot be edited"));
     }
@@ -283,7 +332,10 @@ pub(crate) async fn update_expense(
             return Err(bad("Invalid expense category"));
         }
         if old.expense_category.as_deref() == Some(category.as_str()) {
-            return Ok(Json(expense_json(&old)).into_response());
+            let response = expense_json(&old);
+            idempotency::finish(&mut tx, user, key, &response).await?;
+            tx.commit().await?;
+            return Ok(Json(response).into_response());
         }
         let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
             "UPDATE groups.shared_expenses SET expense_category=$2 WHERE id=$1 RETURNING {EXPENSE_COLS}"
@@ -316,14 +368,19 @@ pub(crate) async fn update_expense(
         )
         .await?;
         let affected = all.iter().map(|member| member.user_id).collect::<Vec<_>>();
+        let response = expense_json(&expense);
+        idempotency::finish(&mut tx, user, key, &response).await?;
         tx.commit().await?;
         cache::evict_users(&a, &users).await;
         cache::evict_group(&a, group_id, &affected).await;
-        return Ok(Json(expense_json(&expense)).into_response());
+        return Ok(Json(response).into_response());
     }
     let paid_by = body.paid_by.ok_or_else(|| bad("paidBy is required"))?;
-    if !all.iter().any(|m| m.user_id == paid_by) {
-        return Err(forbidden("Payer is not a member of this group"));
+    if !all
+        .iter()
+        .any(|m| m.user_id == paid_by && m.status == "ACCEPTED")
+    {
+        return Err(forbidden("Payer must be an accepted group member"));
     }
     let old_splits = sqlx::query_as::<_, SplitRow>(&format!(
         "SELECT {SPLIT_COLS} FROM groups.expense_splits WHERE shared_expense_id=$1"
@@ -371,16 +428,11 @@ pub(crate) async fn update_expense(
     if !["EQUAL", "PERCENTAGE", "EXACT"].contains(&split_type.as_str()) {
         return Err(bad("Invalid split type"));
     }
-    let currency = body.currency.clone().unwrap_or_else(|| {
-        if g.is_friend {
-            g.currency.clone()
-        } else {
-            "INR".into()
-        }
-    });
-    if g.is_friend && currency != g.currency {
-        return Err(bad("Use the currency set for these direct expenses"));
+    let currency = body.currency.as_deref().unwrap_or(&g.currency);
+    if currency != g.currency {
+        return Err(bad("Use the currency set for this group"));
     }
+    require_group_currency(&mut tx, &g).await?;
     if body.receipt_url != old.receipt_url {
         receipt_owned(body.receipt_url.as_deref(), user)?;
     }
@@ -391,6 +443,10 @@ pub(crate) async fn update_expense(
         .filter(|c| crate::entries::valid_category(c))
         .or(old.expense_category.clone());
 
+    if category.as_deref() == Some("SETTLEMENT") {
+        return Err(bad("Settlement category is reserved for payments"));
+    }
+
     let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
         "UPDATE groups.shared_expenses SET description=$2,amount=$3,currency=$4,paid_by=$5,\
          split_type=$6,expense_category=$7,expense_date=COALESCE($8::timestamp,expense_date),\
@@ -399,7 +455,7 @@ pub(crate) async fn update_expense(
     .bind(expense_id)
     .bind(&description)
     .bind(amount)
-    .bind(&currency)
+    .bind(currency)
     .bind(paid_by)
     .bind(&split_type)
     .bind(&category)
@@ -412,6 +468,11 @@ pub(crate) async fn update_expense(
     .bind(&body.receipt_url)
     .fetch_one(&mut *tx)
     .await?;
+    if expense.amount != amount {
+        return Err(crate::server_error(
+            "Stored expense does not match the requested amount",
+        ));
+    }
     let splits = insert_splits(&mut tx, &expense, &all, &body).await?;
     let payer_name = all
         .iter()
@@ -449,13 +510,15 @@ pub(crate) async fn update_expense(
             )
         })
         .collect();
+    let response = expense_json(&expense);
+    idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
     evict_users.extend(splits.iter().map(|s| s.user_id));
     evict_users.push(paid_by);
     cache::evict_users(&a, &evict_users).await;
     cache::evict_group(&a, group_id, &affected).await;
     send_notices(&a, notices).await;
-    Ok(Json(expense_json(&expense)).into_response())
+    Ok(Json(response).into_response())
 }
 
 pub(crate) async fn delete_expense(
@@ -464,24 +527,32 @@ pub(crate) async fn delete_expense(
     Path((group_id, expense_id)): Path<(i64, i64)>,
 ) -> Result<Response> {
     let user = actor(&h)?;
+    let key = idempotency::online_key(&h)?;
     let mut tx = a.db.begin().await?;
-    let _ = group(&mut tx, group_id).await?;
+    let replay = idempotency::claim(
+        &mut tx,
+        user,
+        key,
+        "group.expense.delete",
+        &(group_id, expense_id),
+    )
+    .await?;
+    lock_group(&mut tx, group_id).await?;
+    let actor_row = require_accepted_member(&mut tx, group_id, user).await?;
+    if let Some(response) = replay {
+        tx.commit().await?;
+        return Ok(Json(response).into_response());
+    }
     let all = members(&mut tx, group_id).await?;
-    let actor_row = all
-        .iter()
-        .find(|m| m.user_id == user)
-        .cloned()
-        .ok_or_else(|| forbidden("User is not a member of this group"))?;
     let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
-        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 FOR UPDATE"
+        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 AND group_id=$2 FOR UPDATE"
     ))
     .bind(expense_id)
+    .bind(group_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| not_found(&format!("Expense {expense_id} not found")))?;
-    if expense.group_id != group_id {
-        return Err(bad("Expense does not belong to this group"));
-    }
+    require_expense_editor(&actor_row, &expense)?;
     let splits = sqlx::query_as::<_, SplitRow>(&format!(
         "SELECT {SPLIT_COLS} FROM groups.expense_splits WHERE shared_expense_id=$1"
     ))
@@ -520,10 +591,24 @@ pub(crate) async fn delete_expense(
     )
     .await?;
     let affected: Vec<Uuid> = all.iter().map(|m| m.user_id).collect();
+    let response = json!({"message":"Expense deleted successfully"});
+    idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
     evict_users.extend(splits.iter().map(|s| s.user_id));
     evict_users.push(expense.paid_by);
     cache::evict_users(&a, &evict_users).await;
     cache::evict_group(&a, group_id, &affected).await;
-    Ok(Json(json!({"message":"Expense deleted successfully"})).into_response())
+    Ok(Json(response).into_response())
+}
+
+fn require_expense_editor(member: &MemberRow, expense: &ExpenseRow) -> Result<()> {
+    if member.role.as_deref() == Some("ADMIN")
+        || member.user_id == expense.paid_by
+        || expense.created_by == Some(member.user_id)
+    {
+        return Ok(());
+    }
+    Err(forbidden(
+        "Only the expense creator, payer or a group admin can edit or delete it",
+    ))
 }

@@ -3,7 +3,7 @@
 use crate::{
     App, JsonBody, Params, Result, entries, forbidden, groups,
     health::{health, health_service, live, metrics_handler},
-    notifications,
+    idempotency, notifications,
     observability::observe,
     planning,
     request::{header_user, query_user, same_user},
@@ -25,7 +25,12 @@ async fn create(
     JsonBody(body): JsonBody<entries::EntryRequest>,
 ) -> Result<Response> {
     let uid = same_user(&h, body.user_id)?;
-    let key = h.get("x-idempotency-key").and_then(|v| v.to_str().ok());
+    let key = idempotency::key(&h)?;
+    if key.is_some_and(|k| {
+        k.starts_with("varavu-offline:") && !k.starts_with("varavu-offline:create:")
+    }) {
+        return Err(crate::bad("Invalid offline transaction key"));
+    }
     let value = entries::create(&a, uid, body, key).await?;
     Ok((StatusCode::CREATED, Json(value)).into_response())
 }
@@ -44,7 +49,7 @@ async fn create_bulk(
             return Err(forbidden("Access denied: User ID mismatch"));
         }
     }
-    let value = entries::create_bulk(&a, uid, body).await?;
+    let value = entries::create_bulk(&a, uid, body, idempotency::online_key(&h)?).await?;
     Ok((StatusCode::CREATED, Json(value)).into_response())
 }
 
@@ -52,10 +57,11 @@ fn offline_headers<'a>(
     h: &'a HeaderMap,
     prefix: &str,
 ) -> Result<(Option<&'a str>, Option<&'a str>)> {
-    let key = h.get("x-idempotency-key").and_then(|v| v.to_str().ok());
+    let key = idempotency::key(h)?;
     let version = h.get("x-entry-version").and_then(|v| v.to_str().ok());
     match (key, version) {
         (None, None) => Ok((None, None)),
+        (Some(key), None) if !key.starts_with("varavu-offline:") => Ok((Some(key), None)),
         (Some(key), Some(version)) if key.starts_with(prefix) => Ok((Some(key), Some(version))),
         _ => Err(crate::bad("Invalid offline transaction headers")),
     }
@@ -84,7 +90,10 @@ async fn patch_amount(
     JsonBody(body): JsonBody<PatchAmount>,
 ) -> Result<Response> {
     let uid = query_user(&h, &q)?;
-    Ok(Json(entries::patch_amount(&a, id, uid, body.amount).await?).into_response())
+    Ok(
+        Json(entries::patch_amount(&a, id, uid, body.amount, idempotency::online_key(&h)?).await?)
+            .into_response(),
+    )
 }
 
 async fn delete_entry(
@@ -106,10 +115,8 @@ async fn bulk_delete(
     JsonBody(ids): JsonBody<Vec<i64>>,
 ) -> Result<Response> {
     let uid = query_user(&h, &q)?;
-    for id in &ids {
-        entries::delete(&a, *id, uid, None, None).await?;
-    }
-    Ok(Json(json!({"message":"Entries deleted successfully","count":ids.len()})).into_response())
+    let response = entries::delete_bulk(&a, uid, &ids, idempotency::online_key(&h)?).await?;
+    Ok(Json(response).into_response())
 }
 
 pub(crate) fn routers(app: App) -> (Router, Router) {

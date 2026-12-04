@@ -1258,11 +1258,12 @@ def stage_settle_or_archive(client, group, member, checks, args, rng):
         mine = [d for d in debts if str(d.get("fromUserId")) == str(member.user_id)]
         target = (mine or debts or [None])[0]
         if target:
+            counterparty = next(m for m in group.members if str(m.user_id) == str(target["fromUserId"]))
             s, _, _ = client.request(
                 "groups",
                 f"/upsert/groups/{group.group_id}/settle"
                 f"?fromUserId={target.get('fromUserId')}&toUserId={target.get('toUserId')}",
-                "POST", headers=member.headers())
+                "POST", headers={**counterparty.headers(), "X-Idempotency-Key": str(uuid.uuid4())})
             checks.status(200, s, "settle debt")
             if s == 200:
                 with group.lock:

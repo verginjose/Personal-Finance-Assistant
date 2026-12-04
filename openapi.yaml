@@ -137,6 +137,7 @@ paths:
     post:
       summary: Create a new financial entry
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: X-User-Id
           in: header
           required: true
@@ -161,10 +162,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateEntryResponse'
+  /upsert/create/bulk:
+    post:
+      summary: Create personal entries in one transaction
+      parameters:
+        - $ref: '#/components/parameters/OperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/CreateEntryRequest'
+      responses:
+        '201':
+          description: Entries created
+        '200':
+          description: No entries submitted
+        '409':
+          description: The operation key conflicts
   /upsert/update:
     put:
       summary: Full update of an existing entry
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: X-User-Id
           in: header
           required: true
@@ -184,10 +206,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateEntryResponse'
+        '400':
+          description: Validation failed, including entries managed by a shared expense
   /upsert/entries/{id}/amount:
     patch:
       summary: Patch only the amount of an entry
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: id
           in: path
           required: true
@@ -212,10 +237,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateEntryResponse'
+        '400':
+          description: Validation failed, including entries managed by a shared expense
   /upsert/delete/{id}:
     delete:
       summary: Soft‑delete an entry
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: id
           in: path
           required: true
@@ -237,10 +265,14 @@ paths:
                 properties:
                   message:
                     type: string
+        '400':
+          description: Validation failed, including entries managed by a shared expense
   /upsert/delete/bulk:
     post:
       summary: Bulk soft‑delete entries
+      description: All requested deletions commit together. A rejected entry rolls back the batch.
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: userId
           in: query
           required: true
@@ -267,6 +299,8 @@ paths:
                     type: string
                   count:
                     type: integer
+        '400':
+          description: Validation failed, including entries managed by a shared expense
   /upsert/entries/{id}:
     get:
       summary: Retrieve a single entry by ID
@@ -403,8 +437,15 @@ paths:
                 $ref: '#/components/schemas/TransactionEntryPage'
   /upsert/summary:
     get:
+      description: Summary numeric totals apply to the selected currency. The byCurrency breakdown includes exact decimal strings and lists the preferred currency first when it has activity.
       summary: Financial summary (totals)
       parameters:
+        - name: currency
+          in: query
+          description: Native report currency. Defaults to the account preference.
+          schema:
+            type: string
+            pattern: '^[A-Z]{3}$'
         - name: userId
           in: query
           required: true
@@ -712,7 +753,9 @@ paths:
   /upsert/groups/{groupId}/expenses:
     post:
       summary: Add a shared expense
+      description: An accepted group member may add an expense with an accepted member as payer.
       parameters:
+        - $ref: '#/components/parameters/OperationKey'
         - name: groupId
           in: path
           required: true
@@ -731,6 +774,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SharedExpense'
+        '403':
+          description: Accepted membership is required for the creator and payer
     get:
       summary: List group expenses
       parameters:
@@ -748,6 +793,35 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/SharedExpense'
+  /upsert/groups/{groupId}/expenses/{expenseId}:
+    parameters:
+      - $ref: '#/components/parameters/OperationKey'
+      - name: groupId
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: expenseId
+        in: path
+        required: true
+        schema:
+          type: integer
+    put:
+      summary: Edit a shared expense
+      description: Requires accepted group membership and the creator, payer or admin role.
+      responses:
+        '200':
+          description: Expense updated
+        '403':
+          description: Caller cannot edit the expense
+    delete:
+      summary: Delete a shared expense
+      description: Requires accepted group membership and the creator, payer or admin role.
+      responses:
+        '200':
+          description: Expense deleted
+        '403':
+          description: Caller cannot delete the expense
   /upsert/groups/{groupId}/balances:
     get:
       summary: Get balances & simplified debts for a group
@@ -764,10 +838,48 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GroupBalanceResponse'
+  /upsert/groups/{groupId}/splitwise/import:
+    post:
+      summary: Import an authorized Splitwise statement
+      parameters:
+        - $ref: '#/components/parameters/OperationKey'
+        - name: groupId
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [csv, memberIds]
+              properties:
+                csv:
+                  type: string
+                memberIds:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+      responses:
+        '200':
+          description: Import result
+        '409':
+          description: The operation key conflicts
   /upsert/groups/{groupId}/settle:
     post:
       summary: Record a settlement between two members
+      description: Records the full current suggested debt. One of the two accepted counterparties must submit an operation key. Retrying the same request with the same key returns its original result within 24 hours.
       parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 120
         - name: groupId
           in: path
           required: true
@@ -795,6 +907,12 @@ paths:
                 properties:
                   message:
                     type: string
+                  settlementId:
+                    type: integer
+                    nullable: true
+                    description: Null when there was no outstanding suggested debt.
+        '409':
+          description: The operation key conflicts or the historical group currency needs review
   /bill/process/{userId}:
     post:
       summary: OCR‑process a bill image / PDF
@@ -823,6 +941,12 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: currency
+          in: query
+          description: Native report currency. Defaults to the account preference.
+          schema:
+            type: string
+            pattern: '^[A-Z]{3}$'
         - name: userId
           in: query
           required: true
@@ -859,6 +983,12 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: currency
+          in: query
+          description: Native report currency. Defaults to the account preference.
+          schema:
+            type: string
+            pattern: '^[A-Z]{3}$'
         - name: userId
           in: query
           required: true
@@ -1112,6 +1242,15 @@ paths:
                   service:
                     type: string
 components:
+  parameters:
+    OperationKey:
+      name: X-Idempotency-Key
+      in: header
+      description: Replays the original outcome for the same user, operation, resource and request. A conflicting request or unavailable historical outcome returns 409. Online results are available for 24 hours. Offline ledger and OCR confirmation results are available for 30 days.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 120
   securitySchemes:
     bearerAuth:
       type: http
@@ -1253,6 +1392,9 @@ components:
           format: uuid
         name:
           type: string
+        amountDecimal:
+          type: string
+          description: Exact amount in the original currency, with two decimal places for supported new entries.
         amount:
           type: number
         type:
@@ -1345,6 +1487,9 @@ components:
           type: string
         description:
           type: string
+        currencyConflict:
+          type: boolean
+          description: The group contains mismatched historical currencies and its combined balance is unavailable.
         createdBy:
           type: string
           format: uuid
@@ -1360,11 +1505,56 @@ components:
           type: string
     CreateSharedExpenseRequest:
       type: object
+      required: [description, amount, paidBy]
+      properties:
+        description:
+          type: string
+          minLength: 1
+          maxLength: 100
+        amount:
+          description: Positive decimal amount with at most two decimal places and ten integer digits.
+          oneOf:
+            - type: number
+              minimum: 0.01
+              maximum: 9999999999.99
+              multipleOf: 0.01
+            - type: string
+              pattern: '^[0-9]+(\.[0-9]{1,2})?$'
+        currency:
+          type: string
+          description: Defaults to the group's currency. Other currencies are rejected.
+        paidBy:
+          type: string
+          format: uuid
+        splitType:
+          type: string
+          enum: [EQUAL, EXACT, PERCENTAGE]
+          default: EQUAL
+        splitDetails:
+          description: Required and nonempty for EXACT and PERCENTAGE. Each accepted member may appear once and may have a zero share. Omitted accepted members receive zero. Values total the amount for EXACT, or exactly 100 for PERCENTAGE. Omit details for EQUAL.
+          type: array
+          items:
+            type: object
+            required: [userId, value]
+            properties:
+              userId:
+                type: string
+                format: uuid
+              value:
+                oneOf:
+                  - type: number
+                    minimum: 0
+                    multipleOf: 0.01
+                  - type: string
+                    pattern: '^[0-9]+(\.[0-9]{1,2})?$'
     SharedExpense:
       type: object
       properties:
         id:
           type: integer
+        amountDecimal:
+          type: string
+          description: Exact expense amount in the group currency.
         amount:
           type: number
         description:
@@ -1372,6 +1562,11 @@ components:
         paidBy:
           type: string
           format: uuid
+        createdBy:
+          description: The member who recorded the expense, when known.
+          type: string
+          format: uuid
+          nullable: true
         groupId:
           type: integer
     GroupBalanceResponse:

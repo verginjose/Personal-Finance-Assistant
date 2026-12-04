@@ -1,6 +1,6 @@
 use chrono::NaiveDateTime;
 use rust_decimal::Decimal;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -37,6 +37,7 @@ pub(crate) struct ExpenseRow {
     pub(crate) amount: Decimal,
     pub(crate) currency: String,
     pub(crate) paid_by: Uuid,
+    pub(crate) created_by: Option<Uuid>,
     pub(crate) split_type: String,
     pub(crate) expense_category: Option<String>,
     pub(crate) expense_date: Option<NaiveDateTime>,
@@ -80,14 +81,14 @@ pub(crate) struct AddMember {
     pub(crate) name: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SplitDetail {
     pub(crate) user_id: Option<Uuid>,
     pub(crate) value: Option<Value>,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExpenseRequest {
     pub(crate) description: Option<String>,

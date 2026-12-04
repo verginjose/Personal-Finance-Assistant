@@ -3,8 +3,29 @@ use crate::error::{Error, Result};
 
 pub fn currency(value: &str) -> Result<String> {
     let c = value.trim().to_ascii_uppercase();
-    if c.len() != 3 || !c.bytes().all(|b| b.is_ascii_uppercase()) {
-        return Err(Error::bad("Default currency must be a 3-letter ISO code"));
+    if !matches!(
+        c.as_str(),
+        "INR"
+            | "USD"
+            | "EUR"
+            | "GBP"
+            | "AED"
+            | "AUD"
+            | "CAD"
+            | "CHF"
+            | "CNY"
+            | "SGD"
+            | "HKD"
+            | "NZD"
+            | "SEK"
+            | "ZAR"
+            | "BRL"
+            | "MXN"
+            | "THB"
+            | "MYR"
+            | "PHP"
+    ) {
+        return Err(Error::bad("Choose a supported two-decimal currency"));
     }
     Ok(c)
 }

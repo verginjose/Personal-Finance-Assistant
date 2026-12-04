@@ -1,7 +1,7 @@
 import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
-  esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatCategory, formatDate,
+  esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate,
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
   setupCategorySearch, setupGroupSearch, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
@@ -329,7 +329,9 @@ export async function renderTransactions(container) {
   if (pendingScanRaw) {
     try {
       const pendingScan = JSON.parse(pendingScanRaw);
-      if (pendingScan.groupId === 'PERSONAL') {
+      if (pendingScan.owner !== userId) {
+        localStorage.removeItem('pfa_pending_scan');
+      } else if (pendingScan.groupId === 'PERSONAL') {
         localStorage.removeItem('pfa_pending_scan');
         setTimeout(() => {
           let isoDate = null;
@@ -350,6 +352,7 @@ export async function renderTransactions(container) {
             transactionKind: pendingScan.transactionKind || 'STANDARD',
             originalTransactionId: pendingScan.originalTransactionId || null,
             subcategory: pendingScan.subcategory || null,
+            receiptId: pendingScan.receiptId,
             receiptUrl: pendingScan.receiptUrl
           }, load);
         }, 100);
@@ -393,7 +396,7 @@ export async function renderTransactions(container) {
         btn.disabled = false;
       }
       if (detail.status === 'SUCCESS' && Array.isArray(detail.data) && detail.data.length > 0) {
-        showBatchModal(userId, detail.data, load);
+        showBatchModal(userId, detail.data, load, detail.receiptId);
       } else {
         toast('No transactions were found in that statement.', 'warning');
       }
@@ -454,7 +457,8 @@ export async function renderTransactions(container) {
   load();
 }
 
-function showBatchModal(userId, transactions, onSuccess) {
+function showBatchModal(userId, transactions, onSuccess, receiptId) {
+  const key = receiptId ? `ocr-batch:${receiptId}` : crypto.randomUUID();
   const displayAmount = (t) => {
     return t.amount || 0;
   };
@@ -509,7 +513,7 @@ function showBatchModal(userId, transactions, onSuccess) {
           createdAt: isoDate
         };
       });
-      await api.post('/upsert/create/bulk', payload);
+      await api.post('/upsert/create/bulk', payload, { headers: { 'X-Idempotency-Key': key } });
       toast(`Imported ${payload.length} transactions`, 'success');
       onSuccess();
     }
@@ -562,13 +566,7 @@ async function loadTransactions(userId) {
       }
 
       tbody.innerHTML = [...groups.entries()].map(([key, rows]) => {
-        // A day total only adds rows in one currency; never mix currencies.
-        let mixed = false;
-        const dayTotal = rows.reduce((sum, t) => {
-          const shown = displayAmountFor(t, currency);
-          if (shown.currency !== currency) { mixed = true; return sum; }
-          return sum + (t.type === 'INCOME' ? Number(shown.amount) : -Number(shown.amount));
-        }, 0);
+        const dayTotal = formatNativeTotals(rows, currency);
         const dayRows = rows.map(t => {
           const isIncome = t.type === 'INCOME';
           const shown = displayAmountFor(t, currency);
@@ -615,7 +613,7 @@ async function loadTransactions(userId) {
           </tr>`;
         }).join('');
         return `
-          <tr class="ledger-day-row"><td colspan="3"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total" title="${mixed ? 'Excludes amounts in another currency' : ''}">${formatMoney(dayTotal, currency)}${mixed ? ' <span class="day-total-mark" aria-label="Excludes amounts in another currency">*</span>' : ''}</span></td></tr>
+          <tr class="ledger-day-row"><td colspan="3"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${esc(dayTotal)}</span></td></tr>
           ${dayRows}`;
       }).join('');
 
@@ -674,15 +672,8 @@ function renderMobileTransactions(items, currency, userId) {
     groups.get(key).push(t);
   }
 
-  let anyMixed = false;
   const html = [...groups.entries()].map(([key, rows]) => {
-    let mixed = false;
-    const dayTotal = rows.reduce((sum, t) => {
-      const shown = displayAmountFor(t, currency);
-      if (shown.currency !== currency) { mixed = true; return sum; }
-      return sum + (t.type === 'INCOME' ? Number(shown.amount) : -Number(shown.amount));
-    }, 0);
-    if (mixed) anyMixed = true;
+    const dayTotal = formatNativeTotals(rows, currency);
     const rowHtml = rows.map(t => {
       const isIncome = t.type === 'INCOME';
       const cat = txCategory(t);
@@ -707,11 +698,9 @@ function renderMobileTransactions(items, currency, userId) {
         </div>`;
     }).join('');
 
-    return `<div class="ledger-day"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total" title="${mixed ? 'Excludes amounts in another currency' : ''}">${formatMoney(dayTotal, currency)}${mixed ? ' <span class="day-total-mark" aria-label="Excludes amounts in another currency">*</span>' : ''}</span></div>${rowHtml}`;
+    return `<div class="ledger-day"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${esc(dayTotal)}</span></div>${rowHtml}`;
   }).join('');
-  el.innerHTML = html + (anyMixed
-    ? '<p class="day-total-footnote">* Excludes amounts in another currency.</p>'
-    : '');
+  el.innerHTML = html;
 
   el.querySelectorAll('[data-txn-id]').forEach(row => {
     const open = () => {
@@ -766,6 +755,8 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   let originalQuery = '';
   let originalLoaded = false;
   let originalRequest = 0;
+  const receiptId = existing?.receiptId || null;
+  const createKey = receiptId ? `ocr-confirm:${receiptId}` : crypto.randomUUID();
   const isEdit = !!(existing && existing.id);
   const hasReceipt = !!(existing?.receiptUrl);
 
@@ -871,7 +862,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
       if (dateVal) {
         const today = new Date();
         const todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
-        if (dateVal === todayStr) {
+        if (!receiptId && dateVal === todayStr) {
           timeStr = String(today.getHours()).padStart(2, '0') + ':' +
                     String(today.getMinutes()).padStart(2, '0') + ':' +
                     String(today.getSeconds()).padStart(2, '0');
@@ -903,7 +894,10 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
         const result = await api.put('/upsert/update', payload);
         toast(result?.pendingSync ? 'Saved on this device' : 'Saved', 'success');
       } else {
-        const result = await api.post('/upsert/create', payload);
+        const result = await api.post('/upsert/create', payload, {
+          headers: { 'X-Idempotency-Key': createKey },
+          receiptId,
+        });
         toast(result?.pendingSync ? 'Saved on this device' : 'Transaction added', 'success');
         if (!result?.pendingSync) await new Promise(r => setTimeout(r, 500));
       }

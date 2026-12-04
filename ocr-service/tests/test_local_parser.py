@@ -1,5 +1,6 @@
 import ast
 import asyncio
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import sys
 import unittest
@@ -8,7 +9,7 @@ APP = Path(__file__).resolve().parents[1] / 'app'
 sys.path.insert(0, str(APP))
 from document_parser import parse_file_text, analyze_history
 from category_search import CategorySearch
-from receipt_parser import CATEGORY_RULES
+from receipt_parser import CATEGORY_RULES, convert_amount
 
 
 class LocalParserTests(unittest.TestCase):
@@ -71,19 +72,21 @@ class LocalParserTests(unittest.TestCase):
     def test_production_adapter_calls_local_parser_and_preserves_callback(self):
         module = ast.parse((APP / 'main.py').read_text())
         functions = [n for n in module.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                     and n.name in ('_parse_bill', '_convert_currency')]
+                     and n.name in ('_parse_bill', '_convert_currency', '_amount_for_review')]
         async def inline_thread(function, *args, **kwargs):
             return function(*args, **kwargs)
         from types import SimpleNamespace
         import os
         scope = dict(asyncio=SimpleNamespace(to_thread=inline_thread), os=os, parse_file_text=parse_file_text,
+                     convert_amount=convert_amount, Decimal=Decimal, InvalidOperation=InvalidOperation,
                      category_search=CategorySearch(APP / 'category_examples.json', {n for n, _ in CATEGORY_RULES}),
                      rate_cache={'rates': {'USD': 1, 'INR': 80}})
         exec(compile(ast.Module(body=functions, type_ignores=[]), 'main.py', 'exec'), scope)
         result = asyncio.run(scope['_parse_bill']('user', b'name,amount,type,currency\nCafe,10,Expense,USD\n', 'test.csv', 'text/csv'))
         self.assertEqual(result['type'], 'EXPENSE')
-        self.assertEqual(result['amount'], '10.0')
+        self.assertEqual(result['amount'], '10.00')
         self.assertEqual(result['amountInr'], 800)
+        self.assertEqual(scope['_amount_for_review']({'amount': '1.001'}), (None, ['amount']))
         batch = asyncio.run(scope['_parse_bill']('user', b'name,amount,type,currency\nCafe,10,Expense,USD\n', 'test.csv', 'text/csv', True))
         self.assertEqual(batch[0], result)
         scope['_extract_text_from_image_bytes'] = lambda data, filename: 'Acme\n07/03/2024\nTOTAL 10.00'

@@ -18,6 +18,26 @@ Refunds and reimbursements require `originalTransactionId`, reference the same u
 
 Summary, category/timeline analytics, budgets, and advisor input apply the same rules. The ledger retains all movements and shows their direction and treatment. Its daily net is the cash movement of the displayed rows, which can differ from earned income minus consumption spending.
 
+## Precision and currencies
+
+New ledger writes accept positive decimal amounts with up to two fractional
+digits and a maximum of 9,999,999,999.99. The API accepts ordinary JSON numbers
+and decimal strings. Group shares may be zero. Supported currencies are INR,
+USD, EUR, GBP, AED, AUD, CAD, CHF, CNY, SGD, HKD, NZD, SEK, ZAR, BRL, MXN, THB,
+MYR and PHP.
+
+Personal reports keep original currency totals separate. The account’s preferred
+currency appears first. The summary’s existing numeric totals represent the
+selected currency. Its `byCurrency` rows provide exact decimal strings.
+Analytics category and timeline endpoints accept `currency`. New ledger and
+group expense responses expose `amountDecimal` alongside the numeric amount.
+The CSV export keeps each entry’s original currency and decimal amount.
+
+Groups, budgets and goals use their own currencies. A group’s currency can
+change before it has recorded expenses or settlements. Historical mixed groups
+need review before computing combined debt. Group expense projections count
+member shares, and settlement projections stay out of income and spending.
+
 ## OCR and imports
 
 OCR recognizes the added expense categories and common movement/refund/reimbursement language. It never guesses an internal transaction link. Scanned recoveries pass into the transaction form for selection of the original expense. A tax refund remains income. Review the detected treatment before saving.

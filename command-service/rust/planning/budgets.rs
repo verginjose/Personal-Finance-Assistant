@@ -73,6 +73,7 @@ async fn spent_for(
     a: &App,
     user: Uuid,
     category: &str,
+    currency: &str,
     start: NaiveDateTime,
     end: NaiveDateTime,
 ) -> Result<Decimal> {
@@ -82,13 +83,14 @@ async fn spent_for(
          ELSE 0 END),0) FROM finance.transaction_entries \
          WHERE user_id=$1 AND deleted_at IS NULL AND category=$2 \
            AND (type='EXPENSE' OR transaction_kind IN ('REFUND','REIMBURSEMENT')) \
-           AND created_at BETWEEN $3 AND $4"
+           AND created_at BETWEEN $3 AND $4 AND currency=$5"
     );
     Ok(sqlx::query_scalar(&sql)
         .bind(user)
         .bind(category)
         .bind(start)
         .bind(end)
+        .bind(currency)
         .fetch_one(&a.db)
         .await?)
 }
@@ -152,9 +154,7 @@ pub(super) async fn create_budget(
         return Err(bad("Invalid period"));
     }
     let currency = body.currency.clone().unwrap_or_default();
-    if currency.len() != 3 {
-        return Err(bad("Currency must be 3 characters"));
-    }
+    crate::currency::require_supported(&currency)?;
     let custom_start = body
         .custom_start_date
         .as_deref()
@@ -192,7 +192,7 @@ pub(super) async fn create_budget(
     .fetch_one(&a.db)
     .await?;
     let (start, end) = period_range(&row);
-    let spent = spent_for(&a, user, &row.expense_category, start, end).await?;
+    let spent = spent_for(&a, user, &row.expense_category, &row.currency, start, end).await?;
     tracing::info!(id = row.id, %user, "budget created");
     Ok((StatusCode::CREATED, Json(budget_json(&row, spent))).into_response())
 }

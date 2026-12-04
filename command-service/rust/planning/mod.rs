@@ -1,10 +1,8 @@
 //! Goal, budget and subscription write routes, with shared request validation.
 
+use crate::format::parse_amount;
 use crate::{App, Params, Result, bad, forbidden};
 use axum::{Router, http::HeaderMap, routing as rt};
-use rust_decimal::Decimal;
-use serde_json::Value;
-use std::str::FromStr;
 use uuid::Uuid;
 
 mod budgets;
@@ -59,8 +57,4 @@ fn query_user(h: &HeaderMap, q: &Params) -> Result<Uuid> {
         return Err(forbidden("User ID mismatch"));
     }
     Ok(uid)
-}
-
-fn parse_amount(v: &Value) -> Result<Decimal> {
-    Decimal::from_str(v.to_string().trim_matches('"')).map_err(|_| bad("Invalid amount"))
 }

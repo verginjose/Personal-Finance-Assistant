@@ -37,13 +37,33 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let db = PgPoolOptions::new()
         .max_connections(max_conns)
         .acquire_timeout(Duration::from_secs(10))
-        .connect_with(options)
+        .connect_with(options.clone())
         .await
         .map_err(|e| {
             tracing::error!(error = %e, host = %db_host, port = %db_port, "database connection failed");
             e
         })?;
     tracing::info!(host = %db_host, port = %db_port, "connected to read replica");
+    let primary_host = env("DB_PRIMARY_HOST", "postgres-primary");
+    let primary_port = env("DB_PRIMARY_PORT", &db_port).parse()?;
+    let primary = PgPoolOptions::new()
+        .max_connections(5)
+        .acquire_timeout(Duration::from_secs(3))
+        .after_connect(|connection, _| {
+            Box::pin(async move {
+                let is_primary = sqlx::query_scalar::<_, bool>("SELECT NOT pg_is_in_recovery()")
+                    .fetch_one(connection)
+                    .await?;
+                if !is_primary {
+                    return Err(sqlx::Error::Configuration(
+                        "Group authorization requires the database primary".into(),
+                    ));
+                }
+                Ok(())
+            })
+        })
+        .connect_with(options.host(&primary_host).port(primary_port))
+        .await?;
     let redis_host = env("REDIS_HOST", "redis");
     let redis_port = env("REDIS_SERVER_PORT", "6379");
     let mut redis_url = url::Url::parse(&format!("redis://{redis_host}:{redis_port}/"))?;
@@ -65,6 +85,7 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     tracing::info!(host = %redis_host, port = %redis_port, "connected to redis");
     let app = App {
         db,
+        primary,
         redis,
         advice: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         http: reqwest::Client::builder()

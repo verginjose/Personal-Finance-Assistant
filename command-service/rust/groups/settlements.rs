@@ -1,8 +1,8 @@
-use super::balance::{balances, currency_of, minimize_debts};
+use super::balance::{balances, minimize_debts};
 use super::expenses::{ExpenseOutcome, add_expense_core, apply_outcome};
-use super::helpers::{Notice, actor, q_uuid, require_member};
+use super::helpers::{Notice, actor, lock_group, q_uuid, require_accepted_member};
 use super::models::{ExpenseRequest, SplitDetail};
-use crate::{App, Params, Result};
+use crate::{App, Params, Result, bad, idempotency};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -21,9 +21,21 @@ pub(crate) async fn settle_debt_core(
     to: Uuid,
     actor: Uuid,
 ) -> Result<Option<ExpenseOutcome>> {
-    let bals = balances(tx, group_id).await?;
-    let currency = currency_of(tx, group_id).await?;
-    let total: Decimal = minimize_debts(&bals, &currency)
+    let group = lock_group(tx, group_id).await?;
+    if from == to {
+        return Err(crate::bad("Choose two distinct settlement counterparties"));
+    }
+    if actor != from && actor != to {
+        return Err(crate::forbidden(
+            "Only a settlement counterparty can record it",
+        ));
+    }
+    for user in [from, to] {
+        require_accepted_member(tx, group_id, user).await?;
+    }
+    let bals = balances(tx, &group).await?;
+    let currency = group.currency;
+    let total: Decimal = minimize_debts(&bals)
         .into_iter()
         .filter(|s| s.from == from && s.to == to)
         .map(|s| s.amount)
@@ -79,12 +91,34 @@ pub(crate) async fn settle_debt(
     let user = actor(&h)?;
     let from = q_uuid(&q, "fromUserId")?;
     let to = q_uuid(&q, "toUserId")?;
+    let key = idempotency::online_key(&h)?
+        .ok_or_else(|| bad("X-Idempotency-Key is required for a settlement"))?;
     let mut tx = a.db.begin().await?;
-    let _ = require_member(&mut tx, group_id, user).await?;
+    if let Some(response) = idempotency::claim(
+        &mut tx,
+        user,
+        Some(key),
+        "group.settlement",
+        &(group_id, from, to),
+    )
+    .await?
+    {
+        lock_group(&mut tx, group_id).await?;
+        for party in [from, to] {
+            require_accepted_member(&mut tx, group_id, party).await?;
+        }
+        tx.commit().await?;
+        return Ok(Json(response).into_response());
+    }
     let outcome = settle_debt_core(&mut tx, group_id, from, to, user).await?;
+    let response = json!({
+        "message": "Settlement recorded successfully",
+        "settlementId": outcome.as_ref().map(|outcome| &outcome.json["id"]),
+    });
+    idempotency::finish(&mut tx, user, Some(key), &response).await?;
     tx.commit().await?;
     if let Some(outcome) = outcome {
         apply_outcome(&a, group_id, outcome).await;
     }
-    Ok(Json(json!({"message":"Settlement recorded successfully"})).into_response())
+    Ok(Json(response).into_response())
 }

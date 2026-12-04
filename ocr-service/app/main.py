@@ -6,6 +6,7 @@ import logging
 import os
 import time
 from contextlib import asynccontextmanager
+from decimal import Decimal, InvalidOperation
 from typing import Optional
 
 import aio_pika
@@ -19,7 +20,7 @@ from ocr_runtime import OCRRuntime
 from readiness import consumer_ready
 from document_parser import parse_file_text, analyze_history
 from category_search import CategorySearch
-from receipt_parser import CATEGORY_RULES
+from receipt_parser import CATEGORY_RULES, convert_amount
 from pdf_layout import extract_pdf_text
 
 # OCR service entrypoint: FastAPI app that extracts text from uploaded
@@ -262,30 +263,29 @@ async def _refresh_rates():
         client = http_client if http_client else httpx.AsyncClient()
         r = await client.get(CURRENCY_URL, timeout=5.0)
         if r.status_code == 200:
-                body = r.json()
+                body = r.json(parse_float=Decimal)
                 rates = body.get("rates", {})
-                rates["USD"] = 1.0
+                rates["USD"] = Decimal(1)
                 rate_cache = {"rates": rates, "date": body.get("date", "")}
     except Exception as e:
         log.error("Exchange rate fetch error: %s", e)
 
 
-def _convert_currency(amount: float, currency: str, target_currency: str = "INR") -> dict:
-    rates = rate_cache.get("rates", {})
-    normalized = "INR" if currency == "₹" else (currency or "INR").upper()
-    target = (target_currency or "INR").upper()
-    # Fall back to INR when the target isn't in the ECB rate set.
-    if target != "USD" and target not in rates:
-        target = "INR"
-    in_usd = amount if normalized == "USD" else amount / rates.get(normalized, 1.0)
-    in_inr = in_usd * rates.get("INR", 83.0)
-    in_target = in_usd * rates.get(target, 1.0)
-    return {
-        "amountInr": round(in_inr, 2),
-        "amountUsd": round(in_usd, 2),
-        "amountDefault": round(in_target, 2),
-        "defaultCurrency": target,
-    }
+def _convert_currency(amount, currency: str, target_currency: str = "INR") -> dict:
+    return convert_amount(amount, currency, target_currency, rate_cache.get("rates", {}))
+
+
+def _amount_for_review(doc: dict) -> tuple[str | None, list]:
+    fields = list(doc.get("reviewFields") or [])
+    try:
+        amount = Decimal(str(doc.get("amount")))
+        if amount.is_finite() and 0 < amount <= Decimal("9999999999.99") and amount.as_tuple().exponent >= -2:
+            return format(amount, ".2f"), fields
+    except InvalidOperation:
+        pass
+    if "amount" not in fields:
+        fields.append("amount")
+    return None, fields
 
 
 async def _parse_bill(user_id: str, data: bytes, filename: str, content_type: str, is_batch: bool = False,
@@ -313,11 +313,12 @@ async def _parse_bill(user_id: str, data: bytes, filename: str, content_type: st
     if is_batch:
         results = []
         for item in doc:
-            conversion = _convert_currency(float(item.get("amount", 0)), item.get("currency", "INR"), target_currency)
+            original, review_fields = _amount_for_review(item)
+            conversion = _convert_currency(original, item.get("currency", "INR"), target_currency)
             results.append({
                 "userId": user_id,
                 "name": item.get("vendor"),
-                "amount": str(item.get("amount", 0)),
+                "amount": original,
                 "type": item.get("transactionType", "Expense").upper(),
                 "transactionKind": item.get("transactionKind", "STANDARD"),
                 "originalTransactionId": item.get("originalTransactionId"),
@@ -336,16 +337,17 @@ async def _parse_bill(user_id: str, data: bytes, filename: str, content_type: st
                 "defaultCurrency": conversion["defaultCurrency"],
                 "warnings": item.get("warnings", []),
                 "evidence": item.get("evidence", {}),
-                "reviewFields": item.get("reviewFields", []),
-                "needsReview": item.get("needsReview", False),
+                "reviewFields": review_fields,
+                "needsReview": bool(review_fields) or item.get("needsReview", False),
             })
         return results
 
-    conversion = _convert_currency(float(doc.get("amount", 0)), doc.get("currency", "INR"), target_currency)
+    original, review_fields = _amount_for_review(doc)
+    conversion = _convert_currency(original, doc.get("currency", "INR"), target_currency)
     return {
         "userId": user_id,
         "name": doc.get("vendor"),
-        "amount": str(doc.get("amount", 0)),
+        "amount": original,
         "type": doc.get("transactionType", "Expense").upper(),
         "transactionKind": doc.get("transactionKind", "STANDARD"),
         "originalTransactionId": doc.get("originalTransactionId"),
@@ -364,8 +366,8 @@ async def _parse_bill(user_id: str, data: bytes, filename: str, content_type: st
         "defaultCurrency": conversion["defaultCurrency"],
         "warnings": doc.get("warnings", []),
         "evidence": doc.get("evidence", {}),
-        "reviewFields": doc.get("reviewFields", []),
-        "needsReview": doc.get("needsReview", False),
+        "reviewFields": review_fields,
+        "needsReview": bool(review_fields) or doc.get("needsReview", False),
     }
 
 

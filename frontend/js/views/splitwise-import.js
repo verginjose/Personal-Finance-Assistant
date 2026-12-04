@@ -8,6 +8,7 @@ function comparableName(name = '') {
 }
 
 export function openSplitwiseImport(groupId, members, onImported) {
+  let operationKey = crypto.randomUUID();
   const path = `/upsert/groups/${groupId}/splitwise`;
   let csv = '';
   let request = 0;
@@ -32,7 +33,9 @@ export function openSplitwiseImport(groupId, members, onImported) {
       preview.querySelectorAll('select').forEach(select => { select.disabled = true; });
       status.textContent = 'Importing expenses and payments…';
       try {
-        const result = await api.post(`${path}/import`, { csv, memberIds });
+        const result = await api.post(`${path}/import`, { csv, memberIds }, {
+          headers: { 'X-Idempotency-Key': operationKey },
+        });
         toast(result.alreadyImported ? 'This file was already imported into the group.' : `Imported ${result.imported} entries.`, 'success');
         onImported();
       } catch (err) {
@@ -95,6 +98,7 @@ export function openSplitwiseImport(groupId, members, onImported) {
   preview.addEventListener('change', updateMapping);
   file.onchange = async () => {
     const selected = file.files[0];
+    operationKey = crypto.randomUUID();
     const requestId = ++request;
     const isCurrent = () => requestId === request && overlay.isConnected;
     submit.disabled = true;

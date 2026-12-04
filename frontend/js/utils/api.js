@@ -490,7 +490,7 @@ export const api = {
   post: (path, body, opts) => {
     const owner = activeOfflineOwner();
     if (owner && path === '/upsert/create' && body?.userId === owner && !opts?.raw) {
-      return offlineLedger.enqueue(owner, 'create', body);
+      return offlineLedger.enqueue(owner, 'create', body, opts?.receiptId);
     }
     return request('POST', path, { body, ...opts });
   },

@@ -96,9 +96,7 @@ pub(super) async fn create_goal(
         return Err(bad("Amount must be greater than zero"));
     }
     let currency = body.currency.clone().unwrap_or_default();
-    if currency.len() != 3 {
-        return Err(bad("Currency must be 3 characters"));
-    }
+    crate::currency::require_supported(&currency)?;
     let priority = body.priority.clone().unwrap_or_else(|| "MEDIUM".into());
     if !PRIORITIES.contains(&priority.as_str()) {
         return Err(bad("Invalid priority"));
@@ -159,6 +157,17 @@ pub(super) async fn contribute(
         .currency
         .clone()
         .unwrap_or_else(|| goal.currency.clone());
+    crate::currency::require_supported(&currency)?;
+    if currency != goal.currency {
+        return Err(bad("Use the currency set for the savings goal"));
+    }
+    if goal
+        .saved_amount
+        .checked_add(amount)
+        .is_none_or(|total| total > crate::format::max_amount())
+    {
+        return Err(bad("Contribution would exceed the supported goal balance"));
+    }
     let entry_name = format!("Contribution to {}", goal.name);
     let entry_id: i64 = sqlx::query_scalar(
         "INSERT INTO finance.transaction_entries \

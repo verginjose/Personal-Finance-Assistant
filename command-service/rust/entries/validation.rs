@@ -1,11 +1,9 @@
 use super::ENTRY_COLS;
 use super::categories::{CATEGORIES, INCOME_CATEGORIES, KINDS, MOVEMENT_CATEGORIES, PERIODS};
 use super::models::{EntryRequest, EntryRow, Validated};
-use crate::{Result, bad, forbidden};
+use crate::{Result, bad, forbidden, format::parse_amount};
 use rust_decimal::Decimal;
-use serde_json::Value;
 use sqlx::{Postgres, Transaction};
-use std::str::FromStr;
 use uuid::Uuid;
 
 pub fn valid_category(category: &str) -> bool {
@@ -20,10 +18,6 @@ pub fn reportable(kind: &str, category: Option<&str>) -> bool {
     kind != "TRANSFER"
         && kind != "INVESTMENT"
         && !MOVEMENT_CATEGORIES.contains(&category.unwrap_or("OTHERS"))
-}
-
-pub(crate) fn parse_amount(v: &Value) -> Result<Decimal> {
-    Decimal::from_str(v.to_string().trim_matches('"')).map_err(|_| bad("Invalid amount format"))
 }
 
 pub(crate) fn require_owned(url: Option<&str>, user: Uuid) -> Result<()> {
@@ -55,9 +49,6 @@ pub(crate) fn basic(req: &EntryRequest) -> Result<Validated> {
     if amount <= Decimal::ZERO {
         return Err(bad("Amount must be greater than zero"));
     }
-    if amount.scale() > 2 || amount.abs().trunc().to_string().len() > 10 {
-        return Err(bad("Invalid amount format"));
-    }
     let r#type = req.r#type.clone().unwrap_or_default();
     if !["INCOME", "EXPENSE"].contains(&r#type.as_str()) {
         return Err(bad("Transaction type is required"));
@@ -74,9 +65,7 @@ pub(crate) fn basic(req: &EntryRequest) -> Result<Validated> {
         other => other.clone(),
     };
     let currency = req.currency.clone().unwrap_or_default();
-    if currency.len() != 3 {
-        return Err(bad("Currency must be 3 characters"));
-    }
+    crate::currency::require_supported(&currency)?;
     let description = req.description.clone().filter(|d| !d.is_empty());
     if description
         .as_ref()
@@ -223,6 +212,7 @@ pub(crate) async fn validate_patched(
     row: &EntryRow,
     amount: Decimal,
 ) -> Result<()> {
+    crate::currency::require_supported(&row.currency)?;
     let mut v = Validated {
         name: row.name.clone(),
         amount,

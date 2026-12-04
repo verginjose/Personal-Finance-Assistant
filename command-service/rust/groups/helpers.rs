@@ -68,8 +68,10 @@ pub(crate) fn expense_json(e: &ExpenseRow) -> Value {
         "groupId": e.group_id,
         "description": e.description,
         "amount": money(e.amount),
+        "amountDecimal": format!("{:.2}", e.amount),
         "currency": e.currency,
         "paidBy": e.paid_by,
+        "createdBy": e.created_by,
         "splitType": e.split_type,
         "expenseCategory": e.expense_category,
         "expenseDate": e.expense_date.as_ref().map(ts),
@@ -78,9 +80,9 @@ pub(crate) fn expense_json(e: &ExpenseRow) -> Value {
     })
 }
 
-pub(crate) async fn group(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<GroupRow> {
+pub(crate) async fn lock_group(tx: &mut Transaction<'_, Postgres>, id: i64) -> Result<GroupRow> {
     sqlx::query_as::<_, GroupRow>(&format!(
-        "SELECT {GROUP_COLS} FROM groups.expense_groups WHERE id=$1 AND NOT is_deleted"
+        "SELECT {GROUP_COLS} FROM groups.expense_groups WHERE id=$1 AND NOT is_deleted FOR UPDATE"
     ))
     .bind(id)
     .fetch_optional(&mut **tx)
@@ -132,23 +134,22 @@ pub(crate) async fn require_admin(
     group: i64,
     user: Uuid,
 ) -> Result<MemberRow> {
-    let m = member(tx, group, user)
-        .await?
-        .ok_or_else(|| forbidden("User is not a member of this group"))?;
+    let m = require_accepted_member(tx, group, user).await?;
     if m.role.as_deref() != Some("ADMIN") {
         return Err(forbidden("Only group admins can do that"));
     }
     Ok(m)
 }
 
-pub(crate) async fn require_member(
+pub(crate) async fn require_accepted_member(
     tx: &mut Transaction<'_, Postgres>,
     group: i64,
     user: Uuid,
 ) -> Result<MemberRow> {
     member(tx, group, user)
         .await?
-        .ok_or_else(|| forbidden("User is not a member of this group"))
+        .filter(|member| member.status == "ACCEPTED")
+        .ok_or_else(|| forbidden("Accepted group membership required"))
 }
 
 pub(crate) async fn count_other_admins(

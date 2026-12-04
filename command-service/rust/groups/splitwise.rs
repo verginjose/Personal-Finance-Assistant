@@ -1,9 +1,9 @@
 use super::{
     expenses::add_expense_core,
-    helpers::{actor, group, members, require_admin},
+    helpers::{actor, lock_group, members, require_admin},
     models::{ExpenseRequest, SplitDetail},
 };
-use crate::{App, JsonBody, Result, bad, cache, forbidden};
+use crate::{App, JsonBody, Result, bad, cache, forbidden, idempotency};
 use axum::{
     Json,
     extract::{Path, State},
@@ -11,7 +11,7 @@ use axum::{
 };
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
@@ -28,7 +28,7 @@ pub(crate) struct PreviewRequest {
     csv: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ImportRequest {
     csv: String,
@@ -138,9 +138,14 @@ fn category_key(raw: &str) -> Option<&'static str> {
 }
 
 fn decimal(value: &str) -> std::result::Result<Decimal, &'static str> {
-    let value = value.parse::<Decimal>().map_err(|_| "invalid amount")?;
-    if value.normalize().scale() > 2 || value.abs() >= Decimal::from(10_000_000) {
-        return Err("amounts must have up to two decimal places and be below 10,000,000");
+    let (negative, magnitude) = match value.strip_prefix('-') {
+        Some(magnitude) => (true, magnitude),
+        None => (false, value),
+    };
+    let amount = crate::format::parse_amount_text(magnitude).map_err(|_| "invalid amount")?;
+    let value = if negative { -amount } else { amount };
+    if amount >= Decimal::from(10_000_000) {
+        return Err("amounts must be below 10,000,000");
     }
     Ok(value)
 }
@@ -159,9 +164,7 @@ fn parse_row(
         return Err("zero or negative costs need to be entered manually");
     }
     let currency = record[4].to_ascii_uppercase();
-    if currency.len() != 3 || !currency.bytes().all(|char| char.is_ascii_uppercase()) {
-        return Err("invalid three-letter currency");
-    }
+    crate::currency::require_supported(&currency).map_err(|_| "unsupported currency")?;
 
     let balances: Vec<Decimal> = record
         .iter()
@@ -279,9 +282,9 @@ fn parse_csv(data: &str) -> Result<SplitwiseCsv> {
 }
 
 async fn check_admin(tx: &mut Transaction<'_, Postgres>, group_id: i64, user: Uuid) -> Result<()> {
-    group(tx, group_id).await?;
+    lock_group(tx, group_id).await?;
     let admin = require_admin(tx, group_id, user).await?;
-    if admin.status != "ACCEPTED" || admin.is_archived {
+    if admin.is_archived {
         return Err(forbidden("Only an active group admin can import expenses"));
     }
     Ok(())
@@ -328,8 +331,21 @@ pub(crate) async fn import(
     JsonBody(input): JsonBody<ImportRequest>,
 ) -> Result<Json<Value>> {
     let user = actor(&headers)?;
+    let key = idempotency::online_key(&headers)?;
     let mut tx = app.db.begin().await?;
+    let replay = idempotency::claim(
+        &mut tx,
+        user,
+        key,
+        "group.splitwise.import",
+        &(group_id, &input),
+    )
+    .await?;
     check_admin(&mut tx, group_id, user).await?;
+    if let Some(response) = replay {
+        tx.commit().await?;
+        return Ok(Json(response));
+    }
     let csv = parse_csv(&input.csv)?;
     let current_members = members(&mut tx, group_id).await?;
     let mapped: HashSet<Uuid> = input.member_ids.iter().copied().collect();
@@ -360,7 +376,10 @@ pub(crate) async fn import(
     .execute(&mut *tx)
     .await?;
     if inserted.rows_affected() == 0 {
-        return Ok(Json(json!({"alreadyImported":true,"imported":0})));
+        let response = json!({"alreadyImported":true,"imported":0});
+        idempotency::finish(&mut tx, user, key, &response).await?;
+        tx.commit().await?;
+        return Ok(Json(response));
     }
 
     let mut evict = HashSet::new();
@@ -369,6 +388,8 @@ pub(crate) async fn import(
             add_expense_core(&mut tx, group_id, &row.expense(&input.member_ids), user).await?;
         evict.extend(outcome.evict_users);
     }
+    let response = json!({"alreadyImported":false,"imported":csv.rows.len()});
+    idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
     cache::evict_users(&app, &evict.into_iter().collect::<Vec<_>>()).await;
     cache::evict_group(
@@ -380,9 +401,7 @@ pub(crate) async fn import(
             .collect::<Vec<_>>(),
     )
     .await;
-    Ok(Json(
-        json!({"alreadyImported":false,"imported":csv.rows.len()}),
-    ))
+    Ok(Json(response))
 }
 
 #[cfg(test)]

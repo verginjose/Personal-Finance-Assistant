@@ -5,6 +5,7 @@ import {
   safeImageUrl,
   formatCurrency,
   formatMoney,
+  formatNativeTotals,
   formatCompact,
   formatCategory,
   formatDate,
@@ -177,5 +178,18 @@ describe('ui utilities', () => {
     const iso = new Date();
     iso.setDate(iso.getDate() + 1);
     expect(formatDue(iso.toISOString(), 1)).toMatch(/^Tomorrow · /);
+  });
+});
+
+
+describe('native currency totals', () => {
+  it('keeps currencies separate and sums decimal strings in minor units', () => {
+    const totals = formatNativeTotals([
+      { amountDecimal: '0.10', currency: 'INR', type: 'EXPENSE' },
+      { amountDecimal: '0.20', currency: 'INR', type: 'EXPENSE' },
+      { amountDecimal: '1.05', currency: 'USD', type: 'INCOME' },
+    ], 'USD');
+    expect(totals).toBe(`USD ${formatMoney('1.05', 'USD')} · INR ${formatMoney('-0.30', 'INR')}`);
+    expect(formatMoney('9999999999999999.01', 'INR')).toMatch(/\.01$/);
   });
 });

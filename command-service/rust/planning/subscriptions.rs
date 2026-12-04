@@ -111,6 +111,8 @@ pub(super) async fn update_subscription(
     if sub.user_id != user {
         return Err(forbidden("Not authorized to modify this subscription"));
     }
+    crate::currency::require_supported(&sub.currency)?;
+    crate::currency::require_supported(&sub.currency)?;
     let mut next = sub.next_charge_date;
     let mut days = sub.days_until_charge;
     let mut locked = sub.period_locked;

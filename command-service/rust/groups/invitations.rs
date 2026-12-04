@@ -1,10 +1,9 @@
-use super::GROUP_COLS;
 use super::MEMBER_COLS;
 use super::helpers::{
-    Notice, actor, display_name, group, log_activity, member, member_json, members, require_admin,
-    send_notices,
+    Notice, actor, display_name, lock_group, log_activity, member, member_json, members,
+    require_admin, send_notices,
 };
-use super::models::{AddMember, GroupRow, MemberRow};
+use super::models::{AddMember, MemberRow};
 use crate::{App, JsonBody, Result};
 use crate::{bad, cache, forbidden, not_found};
 use axum::{
@@ -25,7 +24,7 @@ pub(crate) async fn add_member(
     let user = actor(&h)?;
     let target = body.user_id.ok_or_else(|| bad("userId is required"))?;
     let mut tx = a.db.begin().await?;
-    let g = group(&mut tx, group_id).await?;
+    let g = lock_group(&mut tx, group_id).await?;
     let admin = require_admin(&mut tx, group_id, user).await?;
     let fallback = display_name(&mut tx, target).await?;
     if member(&mut tx, group_id, target).await?.is_some() {
@@ -87,7 +86,7 @@ pub(crate) async fn accept_invitation(
         return Err(forbidden("Cannot accept invitation for another user"));
     }
     let mut tx = a.db.begin().await?;
-    let g = lock_invitation_group(&mut tx, group_id).await?;
+    let g = lock_group(&mut tx, group_id).await?;
     let mut m = member(&mut tx, group_id, user)
         .await?
         .ok_or_else(|| not_found("Membership not found"))?;
@@ -142,7 +141,7 @@ pub(crate) async fn reject_invitation(
         return Err(forbidden("Cannot reject invitation for another user"));
     }
     let mut tx = a.db.begin().await?;
-    let g = lock_invitation_group(&mut tx, group_id).await?;
+    let g = lock_group(&mut tx, group_id).await?;
     let m = member(&mut tx, group_id, user)
         .await?
         .ok_or_else(|| not_found("Membership not found"))?;
@@ -169,17 +168,4 @@ pub(crate) async fn reject_invitation(
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
     Ok(Json(json!({"message":"Invitation rejected"})).into_response())
-}
-
-async fn lock_invitation_group(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    group_id: i64,
-) -> Result<GroupRow> {
-    sqlx::query_as::<_, GroupRow>(&format!(
-        "SELECT {GROUP_COLS} FROM groups.expense_groups WHERE id=$1 AND NOT is_deleted FOR UPDATE"
-    ))
-    .bind(group_id)
-    .fetch_optional(&mut **tx)
-    .await?
-    .ok_or_else(|| not_found("Invitation not found"))
 }

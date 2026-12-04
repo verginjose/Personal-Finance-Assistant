@@ -1,0 +1,43 @@
+name: Android preview
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+      - 'frontend/**'
+      - '.github/workflows/android-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  debug-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GRADLE_USER_HOME: ${{ runner.temp }}/gradle
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Install SDK and pinned Gradle version
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+          cd "$RUNNER_TEMP"
+          curl --fail --location --silent --show-error -o gradle-8.13-bin.zip https://services.gradle.org/distributions/gradle-8.13-bin.zip
+          curl --fail --location --silent --show-error -o gradle.sha256 https://services.gradle.org/distributions/gradle-8.13-bin.zip.sha256
+          printf '%s  %s\n' "$(cat gradle.sha256)" gradle-8.13-bin.zip | sha256sum -c -
+          unzip -q gradle-8.13-bin.zip
+          echo "$RUNNER_TEMP/gradle-8.13/bin" >> "$GITHUB_PATH"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      - name: Build and lint debug APK
+        working-directory: android
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: varavu-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7

@@ -227,6 +227,7 @@ try {
   await capture('group-mobile');
 
   await open('/bill-scanner', '#bs-upload-stage');
+  await page.waitForFunction(() => typeof document.querySelector('#bs-file')?.onchange === 'function');
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('ocr-completed', { detail: {
     status: 'SUCCESS', data: { name: 'Groceries', amount: 420.25, currency: 'INR', type: 'EXPENSE', date: '2026-12-04' },
   } })));

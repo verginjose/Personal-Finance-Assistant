@@ -13,6 +13,8 @@ const isMobileViewport = () => typeof window !== 'undefined'
 
 export async function renderBillScanner(container) {
   const lifetime = new AbortController();
+  let previewUrl = null;
+  let completionTimer = null;
   let edited = false;
   let askingToDiscard = false;
   window.addEventListener('before-view-change', event => {
@@ -87,6 +89,7 @@ export async function renderBillScanner(container) {
     groupsCache = await api.get('/upsert/groups', { userId });
   } catch { /* groups are optional */ }
 
+  if (lifetime.signal.aborted) return;
   const dropZone = document.getElementById('bs-drop');
   if (!dropZone) return;
 
@@ -94,12 +97,10 @@ export async function renderBillScanner(container) {
   const cameraInput = document.getElementById('bs-camera-file');
   const cameraButton = document.getElementById('bs-camera');
   let selectedFile = null;
-  let previewUrl = null;
   let uploadSequence = 0;
   let uploadInFlight = false;
   let pendingCompletions = [];
   let completedReceiptId = null;
-  let completionTimer = null;
   window._bsReceiptId = null;
   window._bsReceiptUrl = null;
 
@@ -506,7 +507,7 @@ export async function renderBillScanner(container) {
   }
   if (window._bsOcrListener) window.removeEventListener('ocr-completed', window._bsOcrListener);
   window._bsOcrListener = e => handleOcrCompletion(e.detail);
-  window.addEventListener('ocr-completed', window._bsOcrListener);
+  window.addEventListener('ocr-completed', window._bsOcrListener, { signal: lifetime.signal });
 
   function recoverCompletion(sequence, receiptId, started) {
     completionTimer = setTimeout(async () => {

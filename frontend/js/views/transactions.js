@@ -3,12 +3,13 @@ import { icon } from '../utils/icons.js';
 import {
   esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatCategory, formatDate,
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
-  setupCategorySearch, currencyOptionHtml, formatDayLabel, skeletonRows,
+  setupCategorySearch, setupGroupSearch, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
   categoryIconHtml, SPENDING_CATS, MOVEMENT_CATS, CATEGORY_HELP, transactionCategories, transactionKindLabel,
 } from '../utils/ui.js';
 
 let currentPage = 0, totalPages = 0;
+let loadSequence = 0;
 
 function isoDay(iso) {
   const d = new Date(iso);
@@ -211,6 +212,13 @@ export async function renderTransactions(container) {
           </select>
         </div>
         <div class="form-group">
+          <label for="t-group">Group</label>
+          <select class="form-select" id="t-group" aria-describedby="t-group-status">
+            <option value="">All transactions</option>
+          </select>
+          <p class="meta" id="t-group-status" role="status" hidden></p>
+        </div>
+        <div class="form-group">
           <label for="t-start">From</label>
           <input class="form-input" id="t-start" type="date" aria-label="Start date">
         </div>
@@ -231,7 +239,37 @@ export async function renderTransactions(container) {
 
   const panel = document.getElementById('t-filter-panel');
   const overlay = document.getElementById('t-filter-overlay');
-  const openPanel = () => { panel.classList.add('open'); overlay.classList.add('open'); };
+  const groupSelect = panel.querySelector('#t-group');
+  const groupStatus = panel.querySelector('#t-group-status');
+  const groupNames = new Map();
+  let groupsRequested = false;
+  const openPanel = async () => {
+    panel.classList.add('open');
+    overlay.classList.add('open');
+    if (groupsRequested) return;
+    groupsRequested = true;
+    groupStatus.hidden = false;
+    groupStatus.textContent = 'Loading groups…';
+    try {
+      const groups = await api.get('/upsert/groups', { userId });
+      if (!panel.isConnected) return;
+      for (const group of groups) {
+        if (group.currentUserStatus !== 'ACCEPTED') continue;
+        const id = String(group.id);
+        groupNames.set(id, group.name);
+        groupSelect.add(new Option(group.name, id));
+      }
+      if (groupNames.size) {
+        setupGroupSearch(groupSelect);
+        groupStatus.hidden = true;
+      } else {
+        groupStatus.textContent = 'No groups available.';
+      }
+    } catch {
+      groupStatus.textContent = 'Could not load groups.';
+      groupsRequested = false;
+    }
+  };
   const closePanel = () => { panel.classList.remove('open'); overlay.classList.remove('open'); };
 
   if (window.TomSelect) {
@@ -265,6 +303,7 @@ export async function renderTransactions(container) {
     };
     set('t-type-filter', '');
     set('t-category', '');
+    set('t-group', '');
     set('t-start', '');
     set('t-end', '');
     currentPage = 0;
@@ -376,6 +415,7 @@ export async function renderTransactions(container) {
     return {
       type: document.getElementById('t-type-filter')?.value || '',
       category: document.getElementById('t-category')?.value || '',
+      group: groupSelect.value,
       start: document.getElementById('t-start')?.value || '',
       end: document.getElementById('t-end')?.value || '',
     };
@@ -388,6 +428,7 @@ export async function renderTransactions(container) {
     const labelFor = {
       type: v => ({ INCOME: 'Income', EXPENSE: 'Expense' }[v] || v),
       category: v => formatCategory(v),
+      group: v => groupNames.get(v),
       start: v => `From ${formatDate(`${v}T00:00:00`)}`,
       end: v => `To ${formatDate(`${v}T00:00:00`)}`,
     };
@@ -400,7 +441,7 @@ export async function renderTransactions(container) {
     chips.querySelectorAll('[data-clear]').forEach(btn => {
       btn.onclick = () => {
         const key = btn.dataset.clear;
-        const id = { type: 't-type-filter', category: 't-category', start: 't-start', end: 't-end' }[key];
+        const id = { type: 't-type-filter', category: 't-category', group: 't-group', start: 't-start', end: 't-end' }[key];
         const el = document.getElementById(id);
         if (el?.tomselect) el.tomselect.setValue('', true);
         else if (el) { el.value = ''; if (el._flatpickr) el._flatpickr.clear(); }
@@ -478,26 +519,30 @@ function showBatchModal(userId, transactions, onSuccess) {
 }
 
 async function loadTransactions(userId) {
-  const search = document.getElementById('t-search')?.value;
+  const search = document.getElementById('t-search')?.value.trim();
   const type = document.getElementById('t-type-filter')?.value;
   const category = document.getElementById('t-category')?.value;
+  const group = document.getElementById('t-group')?.value;
   const start = document.getElementById('t-start')?.value;
   const end = document.getElementById('t-end')?.value;
   const tbody = document.getElementById('t-body');
   if (!tbody) return;
+  const request = ++loadSequence;
   setPageInUrl(currentPage);
 
   try {
     const params = { userId, page: currentPage, size: 8 };
     if (type) params.type = type;
     if (category) params.category = category;
+    if (group) params.groupId = group;
     if (start) params.startDate = start;
     if (end) params.endDate = end;
 
     const result = search
-      ? await api.get('/upsert/search', { userId, q: search, page: currentPage, size: 8 })
+      ? await api.get('/upsert/search', { ...params, q: search })
       : await api.get('/upsert/entries', params);
 
+    if (request !== loadSequence || !tbody.isConnected) return;
     const items = result.content || [];
     totalPages = result.totalPages || 1;
 
@@ -525,7 +570,8 @@ async function loadTransactions(userId) {
         const dayRows = rows.map(t => {
           const isIncome = t.type === 'INCOME';
           const shown = displayAmountFor(t, currency);
-          const amount = formatMoney(isIncome ? shown.amount : -shown.amount, shown.currency);
+          const signedAmount = isIncome ? shown.amount : -shown.amount;
+          const amount = formatMoney(signedAmount, shown.currency);
           const settlement = isSettlementRow(t);
 
           // A split row names the group and what the number means. The API
@@ -563,7 +609,7 @@ async function loadTransactions(userId) {
               </div>
             </td>
             <td>${categoryCell}</td>
-            <td class="amount-cell"><span class="amount ${isIncome ? 'amount--pos' : ''}" style="display:inline-flex">${amount}</span></td>
+            <td class="amount-cell"><span class="amount ${signedAmount < 0 ? 'amount--neg' : isIncome ? 'amount--pos' : ''}" style="display:inline-flex">${amount}</span></td>
           </tr>`;
         }).join('');
         return `
@@ -607,6 +653,7 @@ async function loadTransactions(userId) {
     }
     renderPagination();
   } catch (err) {
+    if (request !== loadSequence || !tbody.isConnected) return;
     tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:40px;color:var(--neg)">${esc(err.message)}</td></tr>`;
   }
 }
@@ -637,7 +684,8 @@ function renderMobileTransactions(items, currency, userId) {
       const cat = txCategory(t);
       const settlement = isSettlementRow(t);
       const shown = displayAmountFor(t, currency);
-      const amount = formatMoney(isIncome ? shown.amount : -shown.amount, shown.currency);
+      const signedAmount = isIncome ? shown.amount : -shown.amount;
+      const amount = formatMoney(signedAmount, shown.currency);
       const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Transaction');
       const sub = settlement
         ? esc(settlementGroup(t) || 'Settlement')
@@ -651,7 +699,7 @@ function renderMobileTransactions(items, currency, userId) {
             <span class="txn-title">${esc(title)}</span>
             <div class="txn-sub">${sub}</div>
           </div>
-          <span class="ledger-amount ${isIncome ? 'is-pos' : ''}">${amount}</span>
+          <span class="ledger-amount ${signedAmount < 0 ? 'is-neg' : isIncome ? 'is-pos' : ''}">${amount}</span>
         </div>`;
     }).join('');
 
@@ -1054,10 +1102,11 @@ async function openTransactionDetailsModal(t, userId) {
   const shown = displayAmountFor(t, Auth.getDefaultCurrency());
   const currency = shown.currency;
   const cat = t.expenseCategory || t.incomeCategory || t.category || '';
+  const signedAmount = isIncome ? shown.amount : -shown.amount;
 
   openModal('Transaction', `
     <div class="modal-amount-hero">
-      <div class="amount-value ${isIncome ? 'amount--pos' : ''}">${formatMoney(isIncome ? shown.amount : -shown.amount, currency)}</div>
+      <div class="amount-value ${signedAmount < 0 ? 'amount--neg' : isIncome ? 'amount--pos' : ''}">${formatMoney(signedAmount, currency)}</div>
       ${shown.secondary ? `<div class="amount-secondary">${esc(shown.secondary)}</div>` : ''}
       <div class="amount-name">${esc(humanizeNamesIn(t.name))}</div>
       <div class="amount-date">${esc(formatDate(t.createdAt))}</div>

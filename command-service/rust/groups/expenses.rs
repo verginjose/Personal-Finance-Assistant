@@ -238,7 +238,7 @@ pub(crate) async fn update_expense(
         .cloned()
         .ok_or_else(|| forbidden("User is not a member of this group"))?;
     let old = sqlx::query_as::<_, ExpenseRow>(&format!(
-        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1"
+        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 FOR UPDATE"
     ))
     .bind(expense_id)
     .fetch_optional(&mut *tx)
@@ -249,6 +249,63 @@ pub(crate) async fn update_expense(
     }
     if old.split_type == "SETTLEMENT" {
         return Err(bad("Settlements cannot be edited"));
+    }
+    // Category corrections keep the original splits, settlements, receipt and ledger IDs.
+    if let Some(category) = body.expense_category.as_deref()
+        && body.description.is_none()
+        && body.amount.is_none()
+        && body.currency.is_none()
+        && body.paid_by.is_none()
+        && body.split_type.is_none()
+        && body.expense_date.is_none()
+        && body.split_details.is_none()
+        && body.receipt_url.is_none()
+    {
+        if actor_row.status != "ACCEPTED" {
+            return Err(forbidden("Accepted group membership required"));
+        }
+        let category = category.to_uppercase();
+        if !crate::entries::valid_category(&category) || category == "SETTLEMENT" {
+            return Err(bad("Invalid expense category"));
+        }
+        if old.expense_category.as_deref() == Some(category.as_str()) {
+            return Ok(Json(expense_json(&old)).into_response());
+        }
+        let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
+            "UPDATE groups.shared_expenses SET expense_category=$2 WHERE id=$1 RETURNING {EXPENSE_COLS}"
+        ))
+        .bind(expense_id)
+        .bind(&category)
+        .fetch_one(&mut *tx)
+        .await?;
+        let users: Vec<Uuid> = sqlx::query_scalar(
+            "UPDATE finance.transaction_entries t SET category=$2,updated_at=now()
+             FROM groups.expense_transaction_links l
+             WHERE l.shared_expense_id=$1 AND l.transaction_entry_id=t.id AND t.deleted_at IS NULL
+             RETURNING t.user_id",
+        )
+        .bind(expense_id)
+        .bind(&category)
+        .fetch_all(&mut *tx)
+        .await?;
+        log_activity(
+            &mut tx,
+            group_id,
+            user,
+            &actor_row.name,
+            "EXPENSE_UPDATED",
+            &format!(
+                "@{} changed the category for \"{}\"",
+                actor_row.name, expense.description
+            ),
+            expense_id,
+        )
+        .await?;
+        let affected = all.iter().map(|member| member.user_id).collect::<Vec<_>>();
+        tx.commit().await?;
+        cache::evict_users(&a, &users).await;
+        cache::evict_group(&a, group_id, &affected).await;
+        return Ok(Json(expense_json(&expense)).into_response());
     }
     let paid_by = body.paid_by.ok_or_else(|| bad("paidBy is required"))?;
     if !all.iter().any(|m| m.user_id == paid_by) {
@@ -391,7 +448,7 @@ pub(crate) async fn delete_expense(
         .cloned()
         .ok_or_else(|| forbidden("User is not a member of this group"))?;
     let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
-        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1"
+        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 FOR UPDATE"
     ))
     .bind(expense_id)
     .fetch_optional(&mut *tx)

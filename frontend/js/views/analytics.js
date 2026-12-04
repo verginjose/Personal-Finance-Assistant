@@ -360,7 +360,9 @@ function renderKpis(income, expense, count, netValue = null) {
     setFigureValue(netEl, net, currency);
     netEl.style.color = net >= 0 ? 'var(--pos)' : 'var(--neg)';
   }
-  setFigureValue(document.getElementById('a-income'), income, currency);
+  const incomeEl = document.getElementById('a-income');
+  setFigureValue(incomeEl, income, currency);
+  incomeEl?.classList.toggle('is-neg', income < 0);
   const expEl = document.getElementById('a-expense');
   setFigureValue(expEl, expense, currency);
   const countEl = document.getElementById('a-count');

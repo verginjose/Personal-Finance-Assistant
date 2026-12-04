@@ -106,9 +106,9 @@ async function loadGroups(userId) {
     if (owed > 0 && owes === 0) {
       summary = `<p class="split-summary-line">You are owed <strong class="is-pos">${formatMoney(owed, currency)}</strong> across ${owedGroups} group${owedGroups === 1 ? '' : 's'}</p>`;
     } else if (owes > 0 && owed === 0) {
-      summary = `<p class="split-summary-line">You owe <strong>${formatMoney(owes, currency)}</strong> across ${oweGroups} group${oweGroups === 1 ? '' : 's'}</p>`;
+      summary = `<p class="split-summary-line">You owe <strong class="is-neg">${formatMoney(owes, currency)}</strong> across ${oweGroups} group${oweGroups === 1 ? '' : 's'}</p>`;
     } else if (owed > 0 && owes > 0) {
-      summary = `<p class="split-summary-line">Net <strong class="${owed - owes >= 0 ? 'is-pos' : ''}">${formatMoney(owed - owes, currency)}</strong> · ${formatMoney(owed, currency)} owed to you · ${formatMoney(owes, currency)} owed by you</p>`;
+      summary = `<p class="split-summary-line">Net <strong class="${owed - owes >= 0 ? 'is-pos' : 'is-neg'}">${formatMoney(owed - owes, currency)}</strong> · ${formatMoney(owed, currency)} owed to you · <strong class="is-neg">${formatMoney(owes, currency)}</strong> owed by you</p>`;
     } else {
       summary = `<p class="split-summary-line">${icon('check-circle', 'sm')} All settled up</p>`;
     }
@@ -452,7 +452,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     const sideHero = owedToMe > 0 && iOwe === 0
       ? `<div class="split-side-label">You are owed</div><div class="split-side-amount is-pos">${formatMoney(owedToMe, currency)}</div>`
       : iOwe > 0 && owedToMe === 0
-        ? `<div class="split-side-label">You owe</div><div class="split-side-amount is-owe">${formatMoney(iOwe, currency)}</div>`
+        ? `<div class="split-side-label is-owe">You owe</div><div class="split-side-amount is-owe">${formatMoney(iOwe, currency)}</div>`
         : owedToMe > 0 && iOwe > 0
           ? `<div class="split-side-label">Net balance</div><div class="split-side-amount ${owedToMe - iOwe >= 0 ? 'is-pos' : 'is-owe'}">${formatMoney(owedToMe - iOwe, currency)}</div>`
           : `<div class="split-side-amount is-settled">${icon('check-circle', 'sm')} All settled up</div>`;
@@ -540,7 +540,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
                   <div class="balance-person-row">
                     ${pictureAvatar(s.fromUserId, 28)}
                     <span class="balance-person-name">${esc(from)} ${s.fromUserId === userId ? 'owe' : 'owes'} ${esc(to)}</span>
-                    <span class="balance-person-amount ${s.toUserId === userId ? 'is-pos' : s.fromUserId === userId ? 'is-owe' : ''}">${formatMoney(s.amount, currency)}</span>
+                    <span class="balance-person-amount ${s.toUserId === userId ? 'is-pos' : 'is-owe'}">${formatMoney(s.amount, currency)}</span>
                     <button class="btn btn-secondary btn-sm settle-btn"
                       data-from="${s.fromUserId}" data-to="${s.toUserId}"
                       data-from-name="${esc(s.fromUserName || nameOf(s.fromUserId))}"
@@ -721,7 +721,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         return { text: `you lent ${formatMoney(lent, e.currency || currency)}`, cls: 'is-pos' };
       }
       if (share == null) return null;
-      return { text: `you borrowed ${formatMoney(share, e.currency || currency)}`, cls: 'is-muted' };
+      return { text: `you borrowed ${formatMoney(share, e.currency || currency)}`, cls: 'is-neg' };
     };
 
     function expenseRowHtml(e) {
@@ -1416,7 +1416,20 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
   const defaultSplitType = initialData && initialData.splitType ? initialData.splitType : 'EQUAL';
   const defaultCategory = initialData && initialData.expenseCategory ? initialData.expenseCategory : 'OTHERS';
 
-  openModal(isEdit ? 'Edit shared expense' : 'Add shared expense', `
+  const otherFieldValues = form => JSON.stringify(
+    [...form.querySelectorAll('input[id], select[id]')]
+      .filter(field => field.id !== 'ae-cat' && !field.closest('.ts-wrapper'))
+      .map(field => [field.id, field.value])
+  );
+  let initialFields;
+  const refreshAfterSave = () => {
+    if (currentGroupId === groupId && document.getElementById('sp-content')) {
+      loadGroupDetail(groupId, userId, { preserveView: true });
+    }
+    onSaved?.();
+  };
+
+  const { overlay } = openModal(isEdit ? 'Edit shared expense' : 'Add shared expense', `
     <form id="ae-form" class="expense-form">
       ${groupName ? `<p class="modal-lead">Group <strong>${esc(groupName)}</strong></p>` : ''}
       <div class="form-row expense-form-pair">
@@ -1470,6 +1483,15 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
     </form>`, {
     onSubmit: async (form) => {
       const fieldValue = (id) => form.querySelector(`#${id}`)?.value ?? '';
+      const category = fieldValue('ae-cat') || 'OTHERS';
+      if (isEdit && otherFieldValues(form) === initialFields) {
+        if (category !== defaultCategory) {
+          await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, { expenseCategory: category });
+          toast('Saved', 'success');
+          refreshAfterSave();
+        }
+        return;
+      }
       const splitType = fieldValue('ae-split-type');
       const amount = Number(fieldValue('ae-amt'));
       if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter an amount greater than zero.');
@@ -1483,7 +1505,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
         currency: fieldValue('ae-currency').trim().toUpperCase(),
         paidBy: fieldValue('ae-paid'),
         splitType,
-        expenseCategory: fieldValue('ae-cat') || 'OTHERS',
+        expenseCategory: category,
         receiptUrl: fieldValue('ae-receipt-url') || null,
       };
 
@@ -1536,8 +1558,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
         await api.post(`/upsert/groups/${groupId}/expenses`, payload);
         toast('Expense added', 'success');
       }
-      if (currentGroupId === groupId && document.getElementById('sp-content')) loadGroupDetail(groupId, userId);
-      onSaved?.();
+      refreshAfterSave();
     }
   });
 
@@ -1705,4 +1726,5 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
     updatePayerSummary();
     renderSplitDetails();
   };
+  initialFields = otherFieldValues(overlay.querySelector('form'));
 }

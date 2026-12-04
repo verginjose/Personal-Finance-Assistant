@@ -941,7 +941,7 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
   overlay.querySelectorAll('select.form-select').forEach(sel => {
     if (sel.tomselect) return;
     if (sel.hasAttribute('data-searchable-category')) setupCategorySearch(sel);
-    else if (window.TomSelect) new TomSelect(sel, { create: false, controlInput: null, maxOptions: 200 });
+    else if (window.TomSelect && !sel.hasAttribute('data-searchable-group')) new TomSelect(sel, { create: false, controlInput: null, maxOptions: 200 });
   });
 
   setTimeout(() => {
@@ -1139,14 +1139,36 @@ export function setupCategorySearch(select) {
     return;
   }
 
-  // Keep filtering available when the external select library fails to load.
+  setupSelectSearchFallback(select, 'Search categories', option =>
+    `${option.text} ${SPLITWISE_CATEGORY_SEARCH[option.value] || ''}`);
+}
+
+export function setupGroupSearch(select) {
+  if (window.TomSelect) {
+    new TomSelect(select, {
+      create: false,
+      allowEmptyOption: true,
+      plugins: { dropdown_input: {} },
+      maxOptions: null,
+      onInitialize() {
+        const input = this.dropdown.querySelector('input');
+        input?.setAttribute('aria-label', 'Search groups');
+        input?.setAttribute('placeholder', 'Search groups…');
+      },
+    });
+  } else {
+    setupSelectSearchFallback(select, 'Search groups', option => option.text);
+  }
+}
+
+function setupSelectSearchFallback(select, label, optionText) {
   let search = select.previousElementSibling;
   if (!search?.matches('.category-search-fallback')) {
     search = document.createElement('input');
     search.type = 'search';
     search.className = 'form-input category-search-fallback';
-    search.placeholder = 'Search categories…';
-    search.setAttribute('aria-label', 'Search categories');
+    search.placeholder = `${label}…`;
+    search.setAttribute('aria-label', label);
     select.before(search);
   }
   const options = [...select.options];
@@ -1156,7 +1178,7 @@ export function setupCategorySearch(select) {
     const query = search.value.trim().toLowerCase();
     const selected = select.value;
     select.replaceChildren(...options.filter(option =>
-      option.value === selected || `${option.text} ${SPLITWISE_CATEGORY_SEARCH[option.value] || ''}`.toLowerCase().includes(query)));
+      !option.value || option.value === selected || optionText(option).toLowerCase().includes(query)));
     select.value = selected;
   };
 }

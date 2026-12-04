@@ -4,7 +4,7 @@ import {
   transactionKindLabel, aiPanelHtml, renderAiData, categoryIconHtml,
   formatMoney, formatCategory, formatDayLabel, formatDue, dateTooltip, daysUntilDate, esc,
   segmentedControl, wireSegmented, skeletonRows,
-  displayAmountFor, displayName, humanizeNamesIn, openModal, modalActions,
+  displayAmountFor, displayName, humanizeNamesIn, openModal, modalActions, setupGroupSearch,
 } from '../utils/ui.js';
 import {
   PERIODS, periodRange, periodRangeDateTime, previousRange, periodHeading, periodScopeLabel,
@@ -20,7 +20,7 @@ export async function openDashboardTransaction(onSaved) {
     <form>
       <div class="form-group">
         <label for="transaction-destination">Add to</label>
-        <select id="transaction-destination" class="form-select">
+        <select id="transaction-destination" class="form-select" data-searchable-group>
           <option value="">Personal transactions</option>
         </select>
         <p class="meta" role="status">Loading groups…</p>
@@ -65,10 +65,9 @@ export async function openDashboardTransaction(onSaved) {
       if (group.isArchived || group.currentUserStatus !== 'ACCEPTED') continue;
       const value = String(group.id);
       groups.set(value, group);
-      if (destination.tomselect) destination.tomselect.addOption({ value, text: group.name });
-      else destination.add(new Option(group.name, value));
+      destination.add(new Option(group.name, value));
     }
-    destination.tomselect?.refreshOptions(false);
+    if (groups.size) setupGroupSearch(destination);
     status.textContent = groups.size ? '' : 'No active groups available.';
   } catch {
     status.textContent = 'Could not load groups. Personal transactions are still available.';
@@ -255,7 +254,10 @@ function renderFigures(totals, previous) {
     netValue.textContent = available ? formatMoney(net, currency) : '—';
     netValue.className = `hero-number ${available && net !== 0 ? (net > 0 ? 'is-pos' : 'is-neg') : ''}`;
   }
-  if (earnedEl) earnedEl.textContent = available ? formatMoney(income, currency) : '—';
+  if (earnedEl) {
+    earnedEl.textContent = available ? formatMoney(income, currency) : '—';
+    earnedEl.classList.toggle('is-neg', available && income < 0);
+  }
   if (spentEl) spentEl.textContent = available ? formatMoney(expense, currency) : '—';
 
   // Like-for-like comparison: the same days of the previous month, short of
@@ -386,7 +388,8 @@ function renderRecent(result) {
       const isIncome = t.type === 'INCOME';
       const cat = t.expenseCategory || t.incomeCategory || t.category || '';
       const shown = displayAmountFor(t, currency);
-      const amount = formatMoney(isIncome ? shown.amount : -shown.amount, shown.currency);
+      const signedAmount = isIncome ? shown.amount : -shown.amount;
+      const amount = formatMoney(signedAmount, shown.currency);
       const tags = [
         t.recurring ? `<span class="txn-tag">${icon('repeat', 'xs')} ${esc(titleCase(t.recurringPeriod || 'Recurring'))}</span>` : '',
       ].join('');
@@ -405,7 +408,7 @@ function renderRecent(result) {
             <div class="txn-sub">${esc(isSettlement ? (settlementGroup(t) || formatCategory(cat)) : formatCategory(cat))}${t.subcategory ? ` · ${esc(t.subcategory)}` : ''}${transactionKindLabel(t) ? ` · ${esc(transactionKindLabel(t))}` : ''}${shown.secondary ? ` · ${esc(shown.secondary)}` : ''}${tags}</div>
           </div>
           ${receipt}
-          <span class="ledger-amount ${isIncome ? 'is-pos' : ''}">${amount}</span>
+          <span class="ledger-amount ${signedAmount < 0 ? 'is-neg' : isIncome ? 'is-pos' : ''}">${amount}</span>
         </div>`;
     }).join('');
 

@@ -129,6 +129,7 @@ describe('dashboard transaction destination', () => {
       if (path.endsWith('/groups')) return jsonResponse([
         { id: 7, name: 'Trip', currency: 'USD', currentUserStatus: 'ACCEPTED' },
         { id: 8, name: 'Archived', isArchived: true, currentUserStatus: 'ACCEPTED' },
+        { id: 10, name: 'Household', currentUserStatus: 'ACCEPTED' },
         { id: 9, name: 'Pending', currentUserStatus: 'PENDING' },
       ]);
       if (path.endsWith('/members')) return jsonResponse([{ userId, name: 'Morgan', status: 'ACCEPTED' }]);
@@ -138,6 +139,10 @@ describe('dashboard transaction destination', () => {
 
     await openDashboardTransaction(saved);
     const destination = document.querySelector('#transaction-destination');
+    expect([...destination.options].map(option => option.textContent)).toEqual(['Personal transactions', 'Trip', 'Household']);
+    const search = destination.form.querySelector('[aria-label="Search groups"]');
+    search.value = 'tri';
+    search.dispatchEvent(new Event('input'));
     expect([...destination.options].map(option => option.textContent)).toEqual(['Personal transactions', 'Trip']);
     destination.value = '7';
     destination.form.requestSubmit();

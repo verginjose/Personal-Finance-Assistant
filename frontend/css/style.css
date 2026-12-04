@@ -2911,6 +2911,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
     font-size: var(--fs-base);
   }
   .more-menu-item:hover { background: var(--hover); }
+  button.more-menu-item { background: none; border: 0; width: 100%; text-align: left; cursor: pointer; }
 
   .page-header { margin-bottom: var(--s4); flex-wrap: wrap; align-items: flex-start; }
   .page-header-actions { flex-wrap: wrap; max-width: 100%; }

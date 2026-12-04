@@ -145,7 +145,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     });
   }
 
-  async function readThrough(owner, key, fetchValue) {
+  async function readThrough(owner, key, fetchValue, { cacheFallback = true } = {}) {
     try {
       assertOwner(owner);
       const value = await fetchValue();
@@ -155,7 +155,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         sql('INSERT OR REPLACE INTO cached_reads (owner, request, body, saved_at) VALUES (?, ?, ?, ?)',
           owner, key, JSON.stringify(value), Date.now()),
         sql(`DELETE FROM cached_reads WHERE owner = ? AND request IN (
-          SELECT request FROM cached_reads WHERE owner = ? ORDER BY saved_at DESC, request LIMIT -1 OFFSET 400
+          SELECT request FROM cached_reads WHERE owner = ? ORDER BY saved_at DESC, request LIMIT -1 OFFSET 1000
         )`, owner, owner),
       ])).catch(() => {});
       assertOwner(owner);
@@ -170,6 +170,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         }
         throw error;
       }
+      if (!cacheFallback) throw error;
       const [saved] = await local((db) => db.query(
         'SELECT body FROM cached_reads WHERE owner = ? AND request = ?', [owner, key],
       ));

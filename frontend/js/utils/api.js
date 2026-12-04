@@ -454,12 +454,12 @@ if (offlineLedger) {
 }
 
 export const api = {
-  get: (path, params) => {
+  get: (path, params, { cacheFallback = true } = {}) => {
     const owner = activeOfflineOwner();
     const isLedger = path === '/upsert/entries' || path === '/upsert/search' || /^\/upsert\/entries\/-?\d+$/.test(path);
     const sameAccount = owner && (!params?.userId || params.userId === owner);
     if (sameAccount && isLedger) return offlineLedger.read(owner, path, params);
-    const canCache = /^(?:\/upsert\/(?:groups|goals|budgets|subscriptions|summary)(?:\/|$)|\/analytics\/|\/auth\/me$)/.test(path);
+    const canCache = /^(?:\/upsert\/(?:groups|goals|budgets|subscriptions|summary|notifications)(?:\/|$)|\/analytics\/|\/auth\/me$)/.test(path);
     if (sameAccount && canCache && !params?.refresh) {
       const query = new URLSearchParams();
       for (const [key, value] of Object.entries(params || {})) {
@@ -471,7 +471,7 @@ export const api = {
           throw Object.assign(new Error('No internet connection.'), { transient: true });
         }
         return request('GET', path, { params, cachedRead: true });
-      });
+      }, { cacheFallback });
     }
     return request('GET', path, { params });
   },

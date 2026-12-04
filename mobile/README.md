@@ -59,10 +59,14 @@ them. Sync retries while Varavu is open and when it returns to the foreground.
 Changes made on another device surface for review if they conflict with a
 queued edit or delete. Keep the app installed until local changes sync.
 
-Group and friend lists are downloaded on sign-in. Friends lists accepted members of your shared groups. Group details, goals,
-subscriptions and reports previously opened on the device are available from
-encrypted SQLite during an outage. Group changes, first-time sign-in, receipt
-upload and OCR, and statement imports need the backend. The deployed frontend proxy
+Android downloads summaries for the built-in dashboard periods, default
+analytics, subscriptions, goals, budgets, the inbox, and shared group data in
+the background after sign-in. Friends lists accepted members of your shared
+groups. Browsing online also saves the results for custom reports and other
+pages. Offline screens show the last saved data.
+
+Group changes, first-time sign-in, receipt files and OCR, statement imports,
+and generating new advisory reports need the backend. The deployed frontend proxy
 must allow credentialed requests from the bundled WebView origin
 `https://mobile.verginjose.cloud`. The API origin is `https://verginjose.cloud`.
 

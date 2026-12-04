@@ -6,6 +6,7 @@ import {
   isNativeMobile, isFriendRequestNotification, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
 } from './utils/api.js';
 import { icon } from './utils/icons.js';
+import { downloadOfflineData } from './utils/offline-download.js';
 import { renderAuth }          from './views/auth.js';
 import {
   esc, avatar, applyTheme, getThemePreference, setThemePreference,
@@ -340,7 +341,7 @@ function renderShell() {
   wireShell();
   updateMobileLedgerStatus();
   startMobileLedgerSync();
-  warmMobileGroups();
+  downloadOfflineData();
   updateNavActive(currentView);
   renderView();
   refreshNotifications();
@@ -356,14 +357,8 @@ function renderShell() {
   }).catch(() => {});
 }
 
-function warmMobileGroups() {
-  const userId = Auth.getUserId();
-  if (!isNativeMobile() || !userId || navigator.onLine === false) return;
-  for (const path of ['/upsert/groups', '/upsert/groups/shared-people']) {
-    api.get(path, { userId }).catch(() => {});
-  }
-}
-window.addEventListener('online', warmMobileGroups);
+window.addEventListener('online', () => downloadOfflineData({ force: true }));
+window.addEventListener('mobile-ledger-change', () => downloadOfflineData());
 
 async function updateMobileLedgerStatus() {
   const banner = document.getElementById('mobile-ledger-status');

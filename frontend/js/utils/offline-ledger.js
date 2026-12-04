@@ -1,4 +1,3 @@
-const DATABASE = 'varavu_ledger';
 const KEY_PREFIX = 'varavu-offline:';
 const REFRESH_INTERVAL = 60_000;
 
@@ -19,18 +18,15 @@ const schema = `
 `;
 
 async function openDatabase() {
-  const plugin = window.Capacitor?.Plugins?.CapacitorSQLite;
-  if (!plugin) throw new Error('SQLite is unavailable in this Android build.');
-  const connection = { database: DATABASE, readonly: false };
-  // A WebView reload can leave a connection in the native plugin.
-  await plugin.checkConnectionsConsistency({ dbNames: [], openModes: [] });
-  await plugin.createConnection({ ...connection, encrypted: false, mode: 'no-encryption', version: 1 });
-  await plugin.open(connection);
-  await plugin.execute({ ...connection, statements: schema, transaction: true });
+  const plugin = window.Capacitor?.Plugins?.VaravuLedger;
+  if (!plugin) throw new Error('Encrypted SQLite is unavailable in this Android build.');
+  await plugin.open();
+  const write = (statements) => plugin.write({ statements });
+  await write(schema.split(';').map((statement) => statement.trim()).filter(Boolean)
+    .map((statement) => ({ statement })));
   return {
-    query: async (statement, values = []) =>
-      (await plugin.query({ ...connection, statement, values })).values || [],
-    write: async (set) => plugin.executeSet({ ...connection, set, transaction: true }),
+    query: async (statement, values = []) => (await plugin.query({ statement, values })).values || [],
+    write,
   };
 }
 

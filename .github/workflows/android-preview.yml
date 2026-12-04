@@ -1,4 +1,4 @@
-name: Android Capacitor preview
+name: Android build
 on:
   pull_request:
     paths:
@@ -21,23 +21,19 @@ jobs:
         run: |
           npm ci
           npm test
-      - name: Generate Capacitor Android project
-        working-directory: mobile
-        run: |
-          node -e 'if (+process.versions.node.split(".")[0] < 22) process.exit(1)'
-          npm ci --no-audit --no-fund
-          npm run android:init
-          node prepare-android.mjs
-          npx --no-install cap sync android
-      - name: Build and lint debug APK
-        working-directory: mobile/android
+      - name: Prepare Android SDK
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          if [ ! -d "${ANDROID_HOME}/platforms/android-36" ]; then
-            "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36'
+          if [ ! -d "${ANDROID_HOME}/platforms/android-36" ] || [ ! -x "${ANDROID_HOME}/build-tools/36.0.0/aapt" ]; then
+            "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
           fi
-          bash gradlew --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Build and verify the Android packages
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash mobile/build-android.sh unsigned
+          (cd mobile/android && bash gradlew --no-daemon :app:assembleDebug :app:lintDebug)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: varavu-android-debug

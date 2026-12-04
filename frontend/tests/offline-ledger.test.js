@@ -19,16 +19,12 @@ function setup() {
   let db;
   let owner = user;
   const sqlite = {
-    checkConnectionsConsistency: async () => {},
-    createConnection: async () => {},
     open: async () => { db = new DatabaseSync(path); },
-    execute: async ({ statements }) => db.exec(statements),
     query: async ({ statement, values }) => ({ values: db.prepare(statement).all(...values) }),
-    executeSet: async ({ set, transaction }) => {
-      expect(transaction).toBe(true);
+    write: async ({ statements }) => {
       db.exec('BEGIN');
       try {
-        for (const { statement, values } of set) db.prepare(statement).run(...values);
+        for (const { statement, values = [] } of statements) db.prepare(statement).run(...values);
         db.exec('COMMIT');
       } catch (error) {
         db.exec('ROLLBACK');
@@ -36,7 +32,7 @@ function setup() {
       }
     },
   };
-  vi.stubGlobal('window', { Capacitor: { Plugins: { CapacitorSQLite: sqlite } } });
+  vi.stubGlobal('window', { Capacitor: { Plugins: { VaravuLedger: sqlite } } });
   const transport = vi.fn();
   const makeLedger = () => createOfflineLedger({ transport, currentOwner: () => owner, onChange: () => {} });
   const ledger = makeLedger();

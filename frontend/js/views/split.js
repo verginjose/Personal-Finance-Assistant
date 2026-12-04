@@ -1236,7 +1236,7 @@ function openExpenseDetailsModal(e, groupId, userId, members, isAdmin) {
   document.getElementById('m-del-exp-btn')?.addEventListener('click', async () => {
     if (!(await confirmModal('Delete expense', 'This shared expense will be removed for everyone in the group.', 'Delete'))) return;
     try {
-      const result = await api.delete(`/upsert/groups/${groupId}/expenses/${e.id}`, { userId });
+      const result = await api.delete(`/upsert/groups/${groupId}/expenses/${e.id}`, { userId }, e);
       toast(result?.pendingSync ? 'Deletion pending sync' : 'Expense deleted', 'success');
       close();
       loadGroupDetail(groupId, userId, { preserveView: true });

@@ -224,9 +224,12 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       const current = project(rows, related).get(target);
       if (kind !== 'create' && !current) throw new Error('This transaction is unavailable on this device.');
       if (current?.groupId || current?.groupName) throw new Error('Edit this transaction from its group.');
-      const body = kind === 'delete' ? null : {
-        ...input, userId: owner, createdAt: input.createdAt || current?.createdAt || new Date().toISOString(),
-      };
+      // A delete keeps only a label so the sync-review dialog can name the
+      // transaction that failed; the body is ignored by projection and push.
+      const label = current?.name || input.name || input.description;
+      const body = kind === 'delete'
+        ? (label ? { name: label } : null)
+        : { ...input, userId: owner, createdAt: input.createdAt || current?.createdAt || new Date().toISOString() };
       if (body?.originalTransactionId < 0) {
         const original = await alias(db, owner, Number(body.originalTransactionId));
         if (!original) throw new Error('Wait for the original transaction to sync before linking a refund or reimbursement.');
@@ -304,8 +307,11 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         return { ...body, id: target, pendingSync: true };
       }
 
-      const body = kind === 'delete' ? null : { ...input };
-      if (body) delete body.id;
+      const label = input.description || input.name;
+      const body = kind === 'delete'
+        ? (label ? { description: label } : null)
+        : { ...input };
+      if (body && kind !== 'delete') delete body.id;
       assertOwner(owner);
       await db.write([sql(
         'INSERT INTO group_pending (owner, group_id, key, kind, target, body) VALUES (?, ?, ?, ?, ?, ?)',

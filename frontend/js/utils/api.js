@@ -578,7 +578,9 @@ export const api = {
       const expenseId = Number(group[2]);
       return request('DELETE', path, { params }).catch((error) => {
         if (!error.transient) throw error;
-        return offlineLedger.enqueueGroup(owner, 'delete', Number(group[1]), { id: expenseId });
+        return offlineLedger.enqueueGroup(owner, 'delete', Number(group[1]), {
+          id: expenseId, description: entry?.description,
+        });
       });
     }
     return request('DELETE', path, { params });

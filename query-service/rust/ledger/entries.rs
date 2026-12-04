@@ -24,7 +24,7 @@ pub async fn entries(
     } else {
         paging(p, 20)?
     };
-    let (start, end) = dates(p, false)?;
+    let (start, end) = dates(p, true)?;
     let typ = p.get("type").or(p.get("transactionType"));
     let cat = p.get("category").or(p.get("categoryName"));
     let search = p.get("q").map(|q| format!("%{q}%"));
@@ -165,7 +165,7 @@ pub async fn entries(
 // deletion metadata. The public ledger endpoints above exclude deleted rows.
 pub async fn analytics_entries(a: &App, id: Uuid, p: &Params, recent: bool) -> Result<Value> {
     let (n, size) = if recent { (0, 10) } else { paging(p, 20)? };
-    let (start, end) = dates(p, false)?;
+    let (start, end) = dates(p, true)?;
     let typ = p.get("type").or(p.get("transactionType"));
     let cat = p.get("categoryName");
     let filter = "user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<=$3) AND ($4::text IS NULL OR type::text=$4) AND ($5::text IS NULL OR category::text=$5)";

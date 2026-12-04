@@ -82,8 +82,17 @@ function pageOf(entries, params) {
   const start = params.startDate?.slice(0, 19);
   const end = params.endDate?.length === 10 ? `${params.endDate}T23:59:59` : params.endDate?.slice(0, 19);
   const search = String(params.q || '').toLowerCase();
+  // Date filters are the user's local wall-clock dates; stored timestamps are
+  // UTC. Shift each entry into local time before comparing so a 00:00 IST
+  // entry does not fall into the previous day/month.
+  const offset = Number(params.tzOffsetMinutes || 0);
+  const localTime = (entry) => {
+    const raw = timestampOf(entry);
+    const ms = Date.parse(`${raw}Z`);
+    return Number.isNaN(ms) ? raw : new Date(ms + offset * 60_000).toISOString().slice(0, 19);
+  };
   const matching = [...entries.values()].filter((entry) => {
-    const date = timestampOf(entry);
+    const date = localTime(entry);
     return (!type || entry.type === type) && (!category || entry.category === category)
       && (!params.groupId || String(entry.groupId) === String(params.groupId))
       && (!start || date.slice(0, start.length) >= start) && (!end || date <= end)

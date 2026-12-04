@@ -599,7 +599,10 @@ async function loadTransactions(userId) {
   const request = ++loadSequence;
 
   try {
-    const params = { userId, page: currentPage, size: 8 };
+    const params = {
+      userId, page: currentPage, size: 8,
+      tzOffsetMinutes: -new Date().getTimezoneOffset(),
+    };
     if (type) params.type = type;
     if (category) params.category = category;
     if (group) params.groupId = group;

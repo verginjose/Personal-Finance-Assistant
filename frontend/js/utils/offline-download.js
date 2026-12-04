@@ -41,7 +41,7 @@ async function sync(userId) {
     if (page + 1 < result?.totalPages) paged(path, page + 1);
   });
 
-  enqueue('/upsert/summary', periodRange('month'));
+  enqueue('/upsert/summary', { ...periodRange('month'), tzOffsetMinutes });
   enqueue('/upsert/groups', {}, groups => {
     const active = groups.filter(group => group.currentUserStatus === 'ACCEPTED');
     const visible = active.filter(group => !group.isArchived);
@@ -74,9 +74,9 @@ async function sync(userId) {
   }
 
   for (const { id } of PERIODS) {
-    if (id !== 'month') enqueue('/upsert/summary', periodRange(id));
+    if (id !== 'month') enqueue('/upsert/summary', { ...periodRange(id), tzOffsetMinutes });
     const comparison = previousRange(id);
-    if (comparison) enqueue('/upsert/summary', comparison);
+    if (comparison) enqueue('/upsert/summary', { ...comparison, tzOffsetMinutes });
     enqueue('/analytics/category-pie-chart', {
       ...periodRangeDateTime(id), timelineType: 'MONTHLY', tzOffsetMinutes, transactionFilter: 'EXPENSE',
     });

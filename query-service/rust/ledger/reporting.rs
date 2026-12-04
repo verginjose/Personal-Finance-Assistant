@@ -29,7 +29,7 @@ pub(crate) async fn report_currency(a: &App, id: Uuid, p: &Params) -> Result<Str
 }
 
 pub async fn summary(a: &App, id: Uuid, p: &Params) -> Result<Value> {
-    let (start, end) = dates(p, false)?;
+    let (start, end) = dates(p, true)?;
     let preferred = report_currency(a, id, &Params::new()).await?;
     let currency = if p.contains_key("currency") {
         report_currency(a, id, p).await?

@@ -10,32 +10,35 @@ import unittest
 import uuid
 from decimal import Decimal
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 BASE = os.environ.get("VARAVU_TEST_COMMAND", "")
 PG = os.environ.get("VARAVU_TEST_PG_CONTAINER", "")
+QUERY = os.environ.get("VARAVU_TEST_QUERY", "")
+QUERY_PG = os.environ.get("VARAVU_TEST_QUERY_PG_CONTAINER", "")
 
 
 @unittest.skipUnless(BASE and PG, "requires disposable Command and PostgreSQL")
 class LedgerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        url = urlsplit(BASE)
-        if url.scheme != "http" or url.hostname != "127.0.0.1":
-            raise ValueError("VARAVU_TEST_COMMAND must point to local HTTP")
+        for endpoint in filter(None, (BASE, QUERY)):
+            url = urlsplit(endpoint)
+            if url.scheme != "http" or url.hostname != "127.0.0.1":
+                raise ValueError("Test endpoints must use local HTTP")
 
-    def sql(self, statement):
+    def sql(self, statement, container=PG):
         return subprocess.check_output(
-            ["docker", "exec", PG, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
+            ["docker", "exec", container, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
              "-U", "postgres", "-d", "varavu_test", "-c", statement],
             text=True,
             timeout=15,
         ).strip()
 
-    def request(self, method, path, actor, data=None):
+    def request(self, method, path, actor, data=None, base=BASE):
         request = Request(
-            BASE + "/upsert" + path,
+            base + "/upsert" + path,
             method=method,
             headers={"X-User-Id": actor, "Content-Type": "application/json"},
             data=json.dumps(data).encode() if data is not None else None,
@@ -45,7 +48,8 @@ class LedgerTests(unittest.TestCase):
         except HTTPError as error:
             response = error
         with response:
-            return response.status, json.load(response)
+            body = response.read()
+            return response.status, json.loads(body) if body else None
 
     def group(self, size=2):
         users = [str(uuid.uuid4()) for _ in range(size)]
@@ -235,6 +239,107 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.sql(
             f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"
         ), "0")
+
+    def test_accepted_expense_creator_payer_and_admin_permissions(self):
+        group, users = self.group(4)
+        admin, creator, payer, viewer = users
+        status, expense = self.create_group_expense(
+            group, creator, paidBy=payer,
+            splitType="EXACT",
+            splitDetails=[{"userId": payer, "value": "100.00"}],
+        )
+        self.assertEqual(status, 201, expense)
+        self.assertEqual(expense["createdBy"], creator)
+        self.wait_for_fanout(expense["id"], 1)
+        path = f"/groups/{group}/expenses/{expense['id']}"
+        for member in (viewer, str(uuid.uuid4())):
+            self.assertEqual(self.request("PUT", path, member, {"expenseCategory": "GROCERIES"})[0], 403)
+            self.assertEqual(self.request("DELETE", path, member)[0], 403)
+        for member, category in zip((creator, payer, admin), ("GROCERIES", "RENT", "WATER")):
+            with self.subTest(member=member):
+                self.assertEqual(self.request("PUT", path, member, {"expenseCategory": category})[0], 200)
+        self.assertEqual(self.request("DELETE", path, creator)[0], 200)
+
+    def test_private_receipt_and_writes_require_accepted_membership(self):
+        group, users = self.group(3)
+        admin, invited, peer = users
+        receipt = f"/api/storage/receipts/{admin}/synthetic-receipt.png"
+        status, expense = self.create_group_expense(
+            group, admin, receiptUrl=receipt, splitType="EXACT",
+            splitDetails=[{"userId": admin, "value": "100.00"}],
+        )
+        self.assertEqual(status, 201, expense)
+        self.wait_for_fanout(expense["id"], 1)
+        path = f"/groups/{group}/expenses/{expense['id']}"
+        storage = "/storage-access?" + urlencode({"url": receipt})
+        settle = f"/groups/{group}/settle?" + urlencode({"fromUserId": invited, "toUserId": admin})
+        self.assertEqual(self.request("GET", storage, peer)[0], 204)
+        for membership in ("PENDING", "REJECTED"):
+            self.sql(f"UPDATE groups.group_members SET status='{membership}', role='ADMIN' WHERE user_id='{invited}'")
+            self.assertEqual(self.create_group_expense(group, invited)[0], 403)
+            self.assertEqual(self.create_group_expense(group, admin, paidBy=invited)[0], 403)
+            self.assertEqual(self.request("PUT", path, invited, {"expenseCategory": "GROCERIES"})[0], 403)
+            self.assertEqual(self.request("DELETE", path, invited)[0], 403)
+            self.assertEqual(self.request("POST", settle, invited)[0], 403)
+            self.assertEqual(self.request("GET", storage, invited)[0], 404)
+        self.assertEqual(self.request("DELETE", f"/groups/{group}/members/{peer}?settle=false", admin)[0], 200)
+        self.assertEqual(self.request("GET", storage, peer)[0], 404)
+        self.assertEqual(self.create_group_expense(group, peer)[0], 403)
+
+    def test_waiting_mutation_observes_membership_change_after_group_lock(self):
+        group, users = self.group()
+        admin, member = users
+        with subprocess.Popen(
+            ["docker", "exec", "-i", PG, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
+             "-U", "postgres", "-d", "varavu_test"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        ) as revocation, concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                revocation.stdin.write(
+                    f"BEGIN; SELECT id FROM groups.expense_groups WHERE id={group} FOR UPDATE;\n"
+                )
+                revocation.stdin.flush()
+                self.assertEqual(revocation.stdout.readline().strip(), str(group))
+                mutation = pool.submit(self.create_group_expense, group, member)
+                for _ in range(35):
+                    blocked = self.sql(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE wait_event_type='Lock' AND query LIKE '%expense_groups%FOR UPDATE%'"
+                    )
+                    if blocked != "0":
+                        break
+                    time.sleep(0.05)
+                self.assertNotEqual(blocked, "0", "write should wait at the group lock")
+                revocation.stdin.write(f"DELETE FROM groups.group_members WHERE user_id='{member}'; COMMIT;\n")
+                revocation.stdin.close()
+                self.assertEqual(revocation.wait(timeout=5), 0)
+                self.assertEqual(mutation.result(timeout=10)[0], 403)
+                self.assertEqual(self.create_group_expense(group, admin)[0], 201)
+            finally:
+                if revocation.poll() is None:
+                    revocation.terminate()
+
+    @unittest.skipUnless(QUERY and QUERY_PG, "requires local Query with a deliberately stale read database")
+    def test_group_queries_use_primary_membership_after_removal(self):
+        group, users = self.group()
+        admin, peer = users
+        self.sql(
+            f"INSERT INTO groups.expense_groups (id,name,created_by,currency) OVERRIDING SYSTEM VALUE"
+            f" VALUES ({group},'Stale replica','{admin}','INR')",
+            container=QUERY_PG,
+        )
+        self.sql(
+            "INSERT INTO groups.group_members (group_id,user_id,name,status,role)"
+            f" VALUES ({group},'{peer}','Test member','ACCEPTED','MEMBER')",
+            container=QUERY_PG,
+        )
+        path = f"/groups/{group}/expenses"
+        self.assertEqual(self.request("GET", path, peer, base=QUERY)[0], 200)
+        self.assertEqual(self.request("DELETE", f"/groups/{group}/members/{peer}?settle=false", admin)[0], 200)
+        self.assertEqual(self.request("GET", path, peer, base=QUERY)[0], 403)
+        status, catalog = self.request("GET", "/groups", peer, base=QUERY)
+        self.assertEqual(status, 200)
+        self.assertNotIn(group, [entry["id"] for entry in catalog])
 
 
 if __name__ == "__main__":

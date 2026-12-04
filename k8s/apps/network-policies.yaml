@@ -270,6 +270,9 @@ spec:
     - podSelector:
         matchLabels:
           app: postgres-replica
+    - podSelector:
+        matchLabels:
+          app: postgres-primary
     ports:
     - protocol: TCP
       port: 5432
@@ -533,6 +536,9 @@ spec:
     - podSelector:
         matchLabels:
           app: command-service
+    - podSelector:
+        matchLabels:
+          app: query-service
     - podSelector:
         matchLabels:
           app: grafana

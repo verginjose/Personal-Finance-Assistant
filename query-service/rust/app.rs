@@ -7,6 +7,7 @@ use std::{collections::HashMap, sync::Arc};
 #[derive(Clone)]
 pub(crate) struct App {
     pub(crate) db: PgPool,
+    pub(crate) primary: PgPool,
     pub(crate) http: reqwest::Client,
     pub(crate) fx: Arc<tokio::sync::Mutex<HashMap<String, (std::time::Instant, Value)>>>,
     pub(crate) fx_locks: Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,

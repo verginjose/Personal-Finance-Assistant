@@ -1,6 +1,6 @@
 use super::balance::{balances, currency_of, minimize_debts};
 use super::expenses::{ExpenseOutcome, add_expense_core, apply_outcome};
-use super::helpers::{Notice, actor, q_uuid, require_member};
+use super::helpers::{Notice, actor, lock_group, q_uuid, require_accepted_member};
 use super::models::{ExpenseRequest, SplitDetail};
 use crate::{App, Params, Result};
 use axum::{
@@ -21,6 +21,18 @@ pub(crate) async fn settle_debt_core(
     to: Uuid,
     actor: Uuid,
 ) -> Result<Option<ExpenseOutcome>> {
+    lock_group(tx, group_id).await?;
+    if from == to {
+        return Err(crate::bad("Choose two distinct settlement counterparties"));
+    }
+    if actor != from && actor != to {
+        return Err(crate::forbidden(
+            "Only a settlement counterparty can record it",
+        ));
+    }
+    for user in [from, to] {
+        require_accepted_member(tx, group_id, user).await?;
+    }
     let bals = balances(tx, group_id).await?;
     let currency = currency_of(tx, group_id).await?;
     let total: Decimal = minimize_debts(&bals, &currency)
@@ -80,7 +92,6 @@ pub(crate) async fn settle_debt(
     let from = q_uuid(&q, "fromUserId")?;
     let to = q_uuid(&q, "toUserId")?;
     let mut tx = a.db.begin().await?;
-    let _ = require_member(&mut tx, group_id, user).await?;
     let outcome = settle_debt_core(&mut tx, group_id, from, to, user).await?;
     tx.commit().await?;
     if let Some(outcome) = outcome {

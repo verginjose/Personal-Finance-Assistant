@@ -760,7 +760,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       `).join('');
 
       list.querySelectorAll('.expense-row').forEach(row => {
-        const open = () => openExpenseDetailsModal(JSON.parse(row.dataset.exp), groupId, userId, eligibleMembers);
+        const open = () => openExpenseDetailsModal(JSON.parse(row.dataset.exp), groupId, userId, eligibleMembers, group.currentUserRole === 'ADMIN');
         row.onclick = (e) => {
           if (e.target.closest('[data-receipt]') || e.target.closest('[data-open-receipt]')
               || e.target.closest('[data-picture-src]')) return;
@@ -1095,7 +1095,8 @@ function wireGroupMenu(group, groupId, userId) {
 }
 
 /* ── Expense details ────────────────────────────────────────────────────── */
-function openExpenseDetailsModal(e, groupId, userId, members) {
+function openExpenseDetailsModal(e, groupId, userId, members, isAdmin) {
+  const canChangeExpense = isAdmin || e.createdBy === userId || e.paidBy === userId;
   openModal(e.description || 'Expense', `
     <div class="modal-amount-hero">
       <div class="amount-value">${formatMoney(e.amount, e.currency || Auth.getDefaultCurrency())}</div>
@@ -1118,10 +1119,10 @@ function openExpenseDetailsModal(e, groupId, userId, members) {
         </div>` : ''}
     </div>
 
-    <div style="display:flex;gap:10px;margin-top:var(--s4)">
+    ${canChangeExpense ? `<div style="display:flex;gap:10px;margin-top:var(--s4)">
       ${e.splitType === 'SETTLEMENT' ? '' : `<button class="btn btn-secondary" id="m-edit-exp-btn" style="flex:1">${icon('edit', 'sm')} Edit</button>`}
       <button class="btn btn-danger" id="m-del-exp-btn" style="flex:1">${icon('trash', 'sm')} Delete</button>
-    </div>
+    </div>` : ''}
   `);
 
   document.getElementById('m-edit-exp-btn')?.addEventListener('click', async () => {
@@ -1139,7 +1140,7 @@ function openExpenseDetailsModal(e, groupId, userId, members) {
     setTimeout(() => addExpenseModal(groupId, eligible, userId, e, e.currency), 50);
   });
 
-  document.getElementById('m-del-exp-btn').onclick = async () => {
+  document.getElementById('m-del-exp-btn')?.addEventListener('click', async () => {
     if (!(await confirmModal('Delete expense', 'This shared expense will be removed for everyone in the group.', 'Delete'))) return;
     try {
       await api.delete(`/upsert/groups/${groupId}/expenses/${e.id}`, { userId });
@@ -1147,7 +1148,7 @@ function openExpenseDetailsModal(e, groupId, userId, members) {
       document.querySelector('.modal-overlay').click();
       loadGroupDetail(groupId, userId, { preserveView: true });
     } catch (err) { toast(err.message, 'error'); }
-  };
+  });
 }
 
 /* ── Members ────────────────────────────────────────────────────────────── */
@@ -1241,7 +1242,7 @@ function viewMembersModal(members, groupId, userId, group) {
               `Withdraw the invitation to ${name}? They will not be able to join this group.`,
               'Cancel invitation')
           : await confirmModal('Remove member',
-              `Remove ${name} from the group? Any remaining balance will be settled first; removal only happens if their balance is zero.`,
+              `Remove ${name} from the group? Any balance involving other members must be settled by a counterparty before removal.`,
               'Remove member');
         if (!ok) return;
         try {

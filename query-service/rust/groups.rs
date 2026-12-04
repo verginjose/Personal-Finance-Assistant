@@ -56,10 +56,19 @@ struct MemberBalance {
 }
 
 async fn balance_rows(a: &App, viewer: Uuid, group: Option<i64>) -> Result<Vec<MemberBalance>> {
-    let group_filter = if group.is_some() {
-        "g.id = $2"
-    } else {
-        "g.friend_pair IS NULL"
+    let groups = match group {
+        Some(group) => vec![group],
+        None => {
+            sqlx::query_scalar(
+                "SELECT g.id FROM groups.expense_groups g
+             JOIN groups.group_members m ON m.group_id=g.id
+             WHERE m.user_id=$1 AND m.status='ACCEPTED'
+               AND NOT g.is_deleted AND g.friend_pair IS NULL",
+            )
+            .bind(viewer)
+            .fetch_all(&a.primary)
+            .await?
+        }
     };
     let sql = format!(
         "WITH selected_groups AS (
@@ -67,15 +76,14 @@ async fn balance_rows(a: &App, viewer: Uuid, group: Option<i64>) -> Result<Vec<M
             FROM groups.expense_groups g
             JOIN groups.group_members mine ON mine.group_id = g.id
             WHERE mine.user_id = $1 AND mine.status = 'ACCEPTED' AND NOT g.is_deleted
-              AND {group_filter}
+              AND g.id = ANY($2)
         ) {BALANCE_ROWS_SQL}"
     );
-    let query = sqlx::query_as::<_, MemberBalance>(&sql).bind(viewer);
-    let query = match group {
-        Some(group) => query.bind(group),
-        None => query,
-    };
-    Ok(query.fetch_all(&a.db).await?)
+    Ok(sqlx::query_as::<_, MemberBalance>(&sql)
+        .bind(viewer)
+        .bind(groups)
+        .fetch_all(&a.db)
+        .await?)
 }
 
 const SPENDING_CACHE_TTL: u64 = 60;
@@ -172,7 +180,19 @@ async fn spending(a: &App, viewer: Uuid, group: i64) -> Result<Value> {
     Ok(value)
 }
 pub async fn membership(a: &App, id: Uuid, g: i64, accepted: bool) -> Result<()> {
-    let ok=sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM groups.group_members m JOIN groups.expense_groups g ON g.id=m.group_id WHERE m.user_id=$1 AND m.group_id=$2 AND NOT g.is_deleted AND (NOT $3 OR m.status='ACCEPTED'))").bind(id).bind(g).bind(accepted).fetch_one(&a.db).await?;
+    let ok = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(
+            SELECT 1 FROM groups.group_members m
+            JOIN groups.expense_groups g ON g.id=m.group_id
+            WHERE m.user_id=$1 AND m.group_id=$2 AND NOT g.is_deleted
+              AND (m.status='ACCEPTED' OR (NOT $3 AND m.status='PENDING'))
+        )",
+    )
+    .bind(id)
+    .bind(g)
+    .bind(accepted)
+    .fetch_one(&a.primary)
+    .await?;
     if !ok {
         return Err(Error(
             StatusCode::FORBIDDEN,
@@ -371,14 +391,29 @@ fn shared_people(members: &[MemberBalance], viewer: Uuid) -> Vec<Value> {
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> {
     if matches!(path, "/upsert/groups" | "/upsert/groups/friends") {
         let friends = path == "/upsert/groups/friends";
+        let scopes: Vec<(i64, String)> = sqlx::query_as(
+            "SELECT g.id, m.status::text FROM groups.expense_groups g
+             JOIN groups.group_members m ON m.group_id=g.id
+             WHERE m.user_id=$1 AND m.status IN ('ACCEPTED','PENDING')
+               AND NOT g.is_deleted AND (g.friend_pair IS NOT NULL) = $2",
+        )
+        .bind(id)
+        .bind(friends)
+        .fetch_all(&a.primary)
+        .await?;
+        let (groups, statuses): (Vec<_>, Vec<_>) = scopes.into_iter().unzip();
         let rows = sqlx::query_scalar::<_, Value>(&format!(
-            "SELECT {GROUP_FIELDS} || jsonb_build_object('current_user_net_balance', {GROUP_NET_BALANCE})
+            "SELECT {GROUP_FIELDS} || jsonb_build_object('current_user_net_balance',
+                CASE WHEN m.status='ACCEPTED' THEN {GROUP_NET_BALANCE} END)
              {GROUP_MEMBERS}
-             WHERE NOT g.is_deleted AND (g.friend_pair IS NOT NULL) = $2
+             JOIN unnest($2::bigint[],$3::text[]) scope(group_id,status)
+                ON scope.group_id=g.id AND scope.status=m.status::text
+             WHERE NOT g.is_deleted
              ORDER BY g.created_at DESC"
         ))
         .bind(id)
-        .bind(friends)
+        .bind(groups)
+        .bind(statuses)
         .fetch_all(&a.db)
         .await?;
         return Ok(Value::Array(
@@ -423,11 +458,11 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
     if parts.len() == 1 {
         let row = sqlx::query_scalar::<_, Value>(&format!(
             "SELECT {GROUP_FIELDS} || jsonb_build_object('current_user_net_balance', null)
-             {GROUP_MEMBERS} WHERE g.id=$2 AND NOT g.is_deleted"
+             {GROUP_MEMBERS} WHERE g.id=$2 AND NOT g.is_deleted AND m.status IN ('ACCEPTED','PENDING')"
         ))
         .bind(id)
         .bind(g)
-        .fetch_one(&a.db)
+        .fetch_one(&a.primary)
         .await?;
         return Ok(group_shape(camel(row)));
     }

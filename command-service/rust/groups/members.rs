@@ -1,7 +1,7 @@
 use super::balance::{Suggestion, balances, currency_of, group_name, minimize_debts};
 use super::helpers::{
-    Notice, actor, count_other_admins, group, log_activity, member, members, q_bool, require_admin,
-    send_notices,
+    Notice, actor, count_other_admins, lock_group, log_activity, member, members, q_bool,
+    require_admin, send_notices,
 };
 use super::settlements::settle_debt_core;
 use crate::{App, Params, Result};
@@ -24,7 +24,7 @@ pub(crate) async fn remove_or_leave(
 ) -> Result<Response> {
     let user = actor(&h)?;
     let mut tx = a.db.begin().await?;
-    if group(&mut tx, group_id).await?.is_friend {
+    if lock_group(&mut tx, group_id).await?.is_friend {
         return Err(bad("Direct expenses cannot use group membership changes"));
     }
 
@@ -140,7 +140,10 @@ pub(crate) async fn remove_or_leave(
             let currency = currency_of(&mut tx, group_id).await?;
             let involving: Vec<Suggestion> = minimize_debts(&bals, &currency)
                 .into_iter()
-                .filter(|s| s.from == member_user_id || s.to == member_user_id)
+                .filter(|s| {
+                    (s.from == member_user_id || s.to == member_user_id)
+                        && (s.from == user || s.to == user)
+                })
                 .collect();
             if involving.is_empty() {
                 break;
@@ -214,6 +217,7 @@ pub(crate) async fn set_admin(
     let user = actor(&h)?;
     let promote = q_bool(&q, "admin", false)?;
     let mut tx = a.db.begin().await?;
+    lock_group(&mut tx, group_id).await?;
     let actor_row = require_admin(&mut tx, group_id, user).await?;
     let m = member(&mut tx, group_id, member_user_id)
         .await?

@@ -70,9 +70,31 @@ review remains the backlog. Production launch remains gated.
   - The HTTP assertions cover the canonical allocation and write rollback.
     A production scan, reporting parity with historical data, migration
     scheduling and the fanout timing gates remain open.
-- [ ] **P0-03** Accepted group membership, serialized membership changes.
-  Owner decision on 2026-12-04 allows the creator, payer or group admin to edit
-  and delete expenses. Only the counterparties may record a settlement.
+- [x] **P0-03**. Accepted members may add expenses using accepted payers and
+  participants. Accepted creators, payers and admins can edit and delete.
+  Settlements require a counterparty, including when removing a member or
+  importing a historical payment. Private receipt authorization reads accepted
+  membership on the primary. Query checks authorization against the primary
+  before serving group data from the read side and filters catalog scopes
+  using primary membership.
+  - Changes are in `command-service/rust/groups/`, Query startup, health and
+    group handlers, the Query-to-PostgreSQL network policy, the shared expense
+    UI, OpenAPI and the synthetic ledger integration suite.
+  - Apply `db-init/016_shared_expense_creator.sql` before the new Command
+    binary. It adds a nullable creator field and ran twice in the fixture.
+    Existing rows with no creator allow the payer or admin to edit or delete.
+    A backfill would require an independent provenance review. Keep the
+    additive column for application rollback. Query uses the existing
+    read-only DB identity, with a primary pool capped at five per replica and
+    a three-second acquisition timeout. The Kubernetes source grants the
+    corresponding primary TCP flow on 5432.
+  - The ten-case ledger suite verifies creator, payer and admin edits,
+    accepted/pending/rejected/removed actors and payers, receipt access
+    after removal, and a waiting write observing removal after the group
+    lock. Query also denied access to an expense feed when a separate
+    test read database still listed the removed member. This exercises the
+    real authorization decision against deliberately stale data. WAL replay
+    and staging network flow tests remain release evidence.
 - [ ] **P0-04** Group currencies and serialized settlements.
   Owner decision on 2026-12-04 allows one currency per group and a two-decimal
   currency allowlist, with legacy mismatches reported for review.
@@ -111,6 +133,13 @@ docker exec -i "$VARAVU_TEST_PG_CONTAINER" psql -Xq -v ON_ERROR_STOP=1 -U postgr
 Start Command with the database and loopback-published test instances of Redis,
 RabbitMQ and MinIO, using the variables in
 `command-service/rust/startup.rs` and `command-service/rust/storage`.
+Load migrations 015 and 016 after the fixture for the current branch. For the
+Query authorization test, also load migration 007 in each test database to
+create the auth schema. Start Query with a second disposable PostgreSQL
+container as its read database, and use `DB_PRIMARY_HOST` and
+`DB_PRIMARY_PORT` to point to the Command database. Set
+`VARAVU_TEST_QUERY` and `VARAVU_TEST_QUERY_PG_CONTAINER` to enable that case.
+
 The test talks directly to the local Command API with synthetic identities and
 exercises the trusted service-side interface. Point it only at this disposable stack.
 

@@ -37,6 +37,7 @@ pub(crate) struct ExpenseRow {
     pub(crate) amount: Decimal,
     pub(crate) currency: String,
     pub(crate) paid_by: Uuid,
+    pub(crate) created_by: Option<Uuid>,
     pub(crate) split_type: String,
     pub(crate) expense_category: Option<String>,
     pub(crate) expense_date: Option<NaiveDateTime>,

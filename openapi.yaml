@@ -721,6 +721,7 @@ paths:
   /upsert/groups/{groupId}/expenses:
     post:
       summary: Add a shared expense
+      description: An accepted group member may add an expense with an accepted member as payer.
       parameters:
         - name: groupId
           in: path
@@ -740,6 +741,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SharedExpense'
+        '403':
+          description: Accepted membership is required for the creator and payer
     get:
       summary: List group expenses
       parameters:
@@ -757,6 +760,34 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/SharedExpense'
+  /upsert/groups/{groupId}/expenses/{expenseId}:
+    parameters:
+      - name: groupId
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: expenseId
+        in: path
+        required: true
+        schema:
+          type: integer
+    put:
+      summary: Edit a shared expense
+      description: Requires accepted group membership and the creator, payer or admin role.
+      responses:
+        '200':
+          description: Expense updated
+        '403':
+          description: Caller cannot edit the expense
+    delete:
+      summary: Delete a shared expense
+      description: Requires accepted group membership and the creator, payer or admin role.
+      responses:
+        '200':
+          description: Expense deleted
+        '403':
+          description: Caller cannot delete the expense
   /upsert/groups/{groupId}/balances:
     get:
       summary: Get balances & simplified debts for a group
@@ -776,6 +807,7 @@ paths:
   /upsert/groups/{groupId}/settle:
     post:
       summary: Record a settlement between two members
+      description: Only one of the two accepted counterparties can record a settlement.
       parameters:
         - name: groupId
           in: path
@@ -1389,10 +1421,10 @@ components:
           format: uuid
         splitType:
           type: string
-          enum: [EQUAL, EXACT, PERCENTAGE, SETTLEMENT]
+          enum: [EQUAL, EXACT, PERCENTAGE]
           default: EQUAL
         splitDetails:
-          description: Required and nonempty for EXACT, PERCENTAGE and SETTLEMENT. Each accepted member may appear once and may have a zero share. Omitted accepted members receive zero. Values total the amount for EXACT and SETTLEMENT, or exactly 100 for PERCENTAGE. Omit details for EQUAL.
+          description: Required and nonempty for EXACT and PERCENTAGE. Each accepted member may appear once and may have a zero share. Omitted accepted members receive zero. Values total the amount for EXACT, or exactly 100 for PERCENTAGE. Omit details for EQUAL.
           type: array
           items:
             type: object
@@ -1420,6 +1452,11 @@ components:
         paidBy:
           type: string
           format: uuid
+        createdBy:
+          description: The member who recorded the expense, when known.
+          type: string
+          format: uuid
+          nullable: true
         groupId:
           type: integer
     GroupBalanceResponse:

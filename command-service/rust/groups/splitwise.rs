@@ -1,6 +1,6 @@
 use super::{
     expenses::add_expense_core,
-    helpers::{actor, group, members, require_admin},
+    helpers::{actor, lock_group, members, require_admin},
     models::{ExpenseRequest, SplitDetail},
 };
 use crate::{App, JsonBody, Result, bad, cache, forbidden};
@@ -279,9 +279,9 @@ fn parse_csv(data: &str) -> Result<SplitwiseCsv> {
 }
 
 async fn check_admin(tx: &mut Transaction<'_, Postgres>, group_id: i64, user: Uuid) -> Result<()> {
-    group(tx, group_id).await?;
+    lock_group(tx, group_id).await?;
     let admin = require_admin(tx, group_id, user).await?;
-    if admin.status != "ACCEPTED" || admin.is_archived {
+    if admin.is_archived {
         return Err(forbidden("Only an active group admin can import expenses"));
     }
     Ok(())

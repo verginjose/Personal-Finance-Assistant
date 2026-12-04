@@ -1,7 +1,10 @@
 use super::EXPENSE_COLS;
 use super::SPLIT_COLS;
-use super::helpers::{Notice, actor, expense_json, group, log_activity, members, send_notices};
-use super::models::{ExpenseRequest, ExpenseRow, SplitRow};
+use super::helpers::{
+    Notice, actor, expense_json, lock_group, log_activity, members, require_accepted_member,
+    send_notices,
+};
+use super::models::{ExpenseRequest, ExpenseRow, MemberRow, SplitRow};
 use super::personal_entries::{create_personal_transactions, delete_personal_transactions};
 use super::splits::{insert_splits, parse_amount, receipt_owned};
 use crate::{App, JsonBody, Result};
@@ -21,6 +24,7 @@ use uuid::Uuid;
 
 struct NewExpense<'a> {
     group: i64,
+    created_by: Uuid,
     description: &'a str,
     amount: Decimal,
     currency: &'a str,
@@ -38,8 +42,8 @@ async fn insert_expense_row(
     Ok(sqlx::query_as::<_, ExpenseRow>(&format!(
         "INSERT INTO groups.shared_expenses \
          (group_id,description,amount,currency,paid_by,split_type,expense_category,\
-          expense_date,created_at,receipt_url) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamp,now()),now(),$9) \
+          expense_date,created_at,receipt_url,created_by) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamp,now()),now(),$9,$10) \
          RETURNING {EXPENSE_COLS}"
     ))
     .bind(expense.group)
@@ -51,6 +55,7 @@ async fn insert_expense_row(
     .bind(expense.category)
     .bind(expense.date)
     .bind(expense.receipt)
+    .bind(expense.created_by)
     .fetch_one(&mut **tx)
     .await?)
 }
@@ -68,21 +73,20 @@ pub(crate) async fn add_expense_core(
     body: &ExpenseRequest,
     user: Uuid,
 ) -> Result<ExpenseOutcome> {
-    let g = group(tx, group_id).await?;
+    let g = lock_group(tx, group_id).await?;
+    let actor_row = require_accepted_member(tx, group_id, user).await?;
     let all = members(tx, group_id).await?;
-    let actor_row = all
-        .iter()
-        .find(|m| m.user_id == user)
-        .cloned()
-        .ok_or_else(|| forbidden("User is not a member of this group"))?;
     if g.is_friend && (all.len() != 2 || all.iter().any(|m| m.status != "ACCEPTED")) {
         return Err(forbidden(
             "Accept the friend request before adding expenses",
         ));
     }
     let paid_by = body.paid_by.ok_or_else(|| bad("paidBy is required"))?;
-    if !all.iter().any(|m| m.user_id == paid_by) {
-        return Err(forbidden("Payer is not a member of this group"));
+    if !all
+        .iter()
+        .any(|m| m.user_id == paid_by && m.status == "ACCEPTED")
+    {
+        return Err(forbidden("Payer must be an accepted group member"));
     }
     let description = body
         .description
@@ -133,6 +137,7 @@ pub(crate) async fn add_expense_core(
         tx,
         NewExpense {
             group: group_id,
+            created_by: user,
             description: &description,
             amount,
             currency: &currency,
@@ -154,6 +159,16 @@ pub(crate) async fn add_expense_core(
         ));
     }
     let splits = insert_splits(tx, &expense, &all, body).await?;
+    if split_type == "SETTLEMENT" {
+        let mut recipients = splits.iter().filter(|split| split.amount > Decimal::ZERO);
+        let recipient = recipients.next().filter(|split| split.user_id != paid_by);
+        if recipient.is_none() || recipients.next().is_some() {
+            return Err(bad("Settlement requires one distinct recipient"));
+        }
+        if user != paid_by && recipient.is_some_and(|split| split.user_id != user) {
+            return Err(forbidden("Only a settlement counterparty can record it"));
+        }
+    }
     // Per-member personal transactions are materialised asynchronously by the
     // outbox worker (fanout_expense) so the request only pays for the shared
     // expense + splits instead of the O(members) fan-out. The event is written
@@ -233,6 +248,13 @@ pub(crate) async fn add_expense(
     JsonBody(body): JsonBody<ExpenseRequest>,
 ) -> Result<Response> {
     let user = actor(&h)?;
+    if body
+        .split_type
+        .as_deref()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("SETTLEMENT"))
+    {
+        return Err(bad("Use the settlement endpoint to record a payment"));
+    }
     let mut tx = a.db.begin().await?;
     let outcome = add_expense_core(&mut tx, group_id, &body, user).await?;
     let json = outcome.json.clone();
@@ -249,26 +271,18 @@ pub(crate) async fn update_expense(
 ) -> Result<Response> {
     let user = actor(&h)?;
     let mut tx = a.db.begin().await?;
-    let g = group(&mut tx, group_id).await?;
+    let g = lock_group(&mut tx, group_id).await?;
     let all = members(&mut tx, group_id).await?;
-    let actor_row = all
-        .iter()
-        .find(|m| m.user_id == user)
-        .cloned()
-        .ok_or_else(|| forbidden("User is not a member of this group"))?;
-    if actor_row.status != "ACCEPTED" {
-        return Err(forbidden("Accepted group membership required"));
-    }
+    let actor_row = require_accepted_member(&mut tx, group_id, user).await?;
     let old = sqlx::query_as::<_, ExpenseRow>(&format!(
-        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 FOR UPDATE"
+        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 AND group_id=$2 FOR UPDATE"
     ))
     .bind(expense_id)
+    .bind(group_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| not_found(&format!("Expense {expense_id} not found")))?;
-    if old.group_id != group_id {
-        return Err(bad("Expense does not belong to this group"));
-    }
+    require_expense_editor(&actor_row, &old)?;
     if old.split_type == "SETTLEMENT" {
         return Err(bad("Settlements cannot be edited"));
     }
@@ -327,8 +341,11 @@ pub(crate) async fn update_expense(
         return Ok(Json(expense_json(&expense)).into_response());
     }
     let paid_by = body.paid_by.ok_or_else(|| bad("paidBy is required"))?;
-    if !all.iter().any(|m| m.user_id == paid_by) {
-        return Err(forbidden("Payer is not a member of this group"));
+    if !all
+        .iter()
+        .any(|m| m.user_id == paid_by && m.status == "ACCEPTED")
+    {
+        return Err(forbidden("Payer must be an accepted group member"));
     }
     let old_splits = sqlx::query_as::<_, SplitRow>(&format!(
         "SELECT {SPLIT_COLS} FROM groups.expense_splits WHERE shared_expense_id=$1"
@@ -475,23 +492,18 @@ pub(crate) async fn delete_expense(
 ) -> Result<Response> {
     let user = actor(&h)?;
     let mut tx = a.db.begin().await?;
-    let _ = group(&mut tx, group_id).await?;
+    let _ = lock_group(&mut tx, group_id).await?;
     let all = members(&mut tx, group_id).await?;
-    let actor_row = all
-        .iter()
-        .find(|m| m.user_id == user)
-        .cloned()
-        .ok_or_else(|| forbidden("User is not a member of this group"))?;
+    let actor_row = require_accepted_member(&mut tx, group_id, user).await?;
     let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
-        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 FOR UPDATE"
+        "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 AND group_id=$2 FOR UPDATE"
     ))
     .bind(expense_id)
+    .bind(group_id)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| not_found(&format!("Expense {expense_id} not found")))?;
-    if expense.group_id != group_id {
-        return Err(bad("Expense does not belong to this group"));
-    }
+    require_expense_editor(&actor_row, &expense)?;
     let splits = sqlx::query_as::<_, SplitRow>(&format!(
         "SELECT {SPLIT_COLS} FROM groups.expense_splits WHERE shared_expense_id=$1"
     ))
@@ -536,4 +548,16 @@ pub(crate) async fn delete_expense(
     cache::evict_users(&a, &evict_users).await;
     cache::evict_group(&a, group_id, &affected).await;
     Ok(Json(json!({"message":"Expense deleted successfully"})).into_response())
+}
+
+fn require_expense_editor(member: &MemberRow, expense: &ExpenseRow) -> Result<()> {
+    if member.role.as_deref() == Some("ADMIN")
+        || member.user_id == expense.paid_by
+        || expense.created_by == Some(member.user_id)
+    {
+        return Ok(());
+    }
+    Err(forbidden(
+        "Only the expense creator, payer or a group admin can edit or delete it",
+    ))
 }

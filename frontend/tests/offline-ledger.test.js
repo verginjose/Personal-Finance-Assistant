@@ -156,3 +156,83 @@ it('retains group reads across process restarts and uses them only for transient
   setOwner(null);
   reopened.kick();
 });
+
+it('projects queued shared-expense changes over a cached group page', async () => {
+  const { ledger, transport } = setup();
+  transport.mockRejectedValue(new Error('offline'));
+  const cached = {
+    content: [
+      { id: 41, description: 'Taxi', amount: 120, paidBy: user, splitType: 'EQUAL' },
+      { id: 42, description: 'Lunch', amount: 80, paidBy: user, splitType: 'EQUAL' },
+    ],
+    totalElements: 2, totalPages: 1,
+  };
+
+  const draft = await ledger.enqueueGroup(user, 'create', 5, {
+    description: 'Dinner', amount: 300, paidBy: user, splitType: 'EQUAL', groupId: 5,
+  });
+  expect(draft.pendingSync).toBe(true);
+  expect(draft.id).toBeLessThan(0);
+  await ledger.enqueueGroup(user, 'delete', 5, { id: 42 });
+
+  const projected = await ledger.projectGroup(user, 5, cached, { page: 0, size: 8 });
+  expect(projected.content.map((row) => row.description)).toEqual(['Dinner', 'Taxi']);
+  expect(projected.content[0]).toMatchObject({ pendingSync: true, amount: 300 });
+  expect(projected.content[1].pendingSync).toBeUndefined();
+
+  // Another group and another page never receive the pending create.
+  const otherGroup = await ledger.projectGroup(user, 6, cached, { page: 0, size: 8 });
+  expect(otherGroup.content.map((row) => row.id)).toEqual([41, 42]);
+  const laterPage = await ledger.projectGroup(user, 5, { ...cached, content: [] }, { page: 1, size: 8 });
+  expect(laterPage.content).toEqual([]);
+});
+
+it('syncs a queued shared expense and remaps its temporary ID', async () => {
+  const { ledger, transport } = setup();
+  transport.mockRejectedValue(new Error('offline'));
+  const draft = await ledger.enqueueGroup(user, 'create', 5, {
+    description: 'Dinner', amount: 300, paidBy: user, splitType: 'EQUAL', groupId: 5,
+  });
+  expect((await ledger.status(user)).pending).toBe(1);
+  await ledger.enqueueGroup(user, 'update', 5, { id: draft.id, description: 'Dinner for two' });
+
+  const posts = [];
+  transport.mockImplementation(async (_owner, method, path, opts) => {
+    if (method === 'POST' && path === '/upsert/groups/5/expenses') {
+      posts.push(opts);
+      return { id: 77, description: opts.body.description, amount: 300, paidBy: user, splitType: 'EQUAL' };
+    }
+    if (method === 'PUT' && path === '/upsert/groups/5/expenses/77') {
+      expect(opts.headers['X-Idempotency-Key']).toBeTruthy();
+      expect(opts.body.id).toBe(77);
+      return { id: 77, description: opts.body.description, amount: 300, paidBy: user, splitType: 'EQUAL' };
+    }
+    if (method === 'GET' && path === '/upsert/entries') {
+      return { content: [], totalElements: 0, totalPages: 0 };
+    }
+    throw new Error(`Unexpected ${method} ${path}`);
+  });
+  ledger.kick();
+
+  await vi.waitFor(async () => expect((await ledger.status(user)).pending).toBe(0));
+  expect(posts).toHaveLength(1);
+  // The queued update followed the create's temporary ID to the server ID.
+  expect(posts[0].body.id).toBeUndefined();
+  expect(posts[0].headers['X-Idempotency-Key']).toMatch(/^varavu-.*create/);
+});
+
+it('coalesces edit and delete of an unsynced shared expense', async () => {
+  const { ledger, transport } = setup();
+  transport.mockRejectedValue(new Error('offline'));
+  const draft = await ledger.enqueueGroup(user, 'create', 5, {
+    description: 'Dinner', amount: 300, paidBy: user, splitType: 'EQUAL', groupId: 5,
+  });
+  const edited = await ledger.enqueueGroup(user, 'update', 5, { id: draft.id, description: 'Lunch' });
+  expect(edited).toMatchObject({ id: draft.id, description: 'Lunch', pendingSync: true });
+
+  const deleted = await ledger.enqueueGroup(user, 'delete', 5, { id: draft.id });
+  expect(deleted.discarded).toBe(true);
+  expect((await ledger.status(user)).pending).toBe(0);
+  const projected = await ledger.projectGroup(user, 5, { content: [], totalElements: 0 }, { page: 0 });
+  expect(projected.content).toEqual([]);
+});

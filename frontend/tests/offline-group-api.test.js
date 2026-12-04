@@ -1,0 +1,127 @@
+// @vitest-environment node
+import { DatabaseSync } from 'node:sqlite';
+import { beforeAll, expect, it } from 'vitest';
+
+const owner = 'user-42';
+const groupPath = '/upsert/groups/5/expenses';
+let api;
+let Auth;
+const network = { onLine: true };
+
+const storage = new Map();
+global.localStorage = {
+  getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+  setItem: (key, value) => storage.set(key, String(value)),
+  removeItem: (key) => storage.delete(key),
+  clear: () => storage.clear(),
+};
+global.location = { origin: 'https://mobile.verginjose.cloud' };
+global.document = {
+  visibilityState: 'visible', body: {}, head: {},
+  addEventListener() {}, dispatchEvent() {},
+};
+Object.defineProperty(global, 'navigator', { configurable: true, value: network });
+global.atob = (text) => Buffer.from(text, 'base64').toString('binary');
+
+function ledgerPlugin() {
+  const db = new DatabaseSync(':memory:');
+  return {
+    open: async () => {},
+    query: async ({ statement, values = [] }) => ({ values: db.prepare(statement).all(...values) }),
+    write: async ({ statements }) => {
+      for (const { statement, values = [] } of statements) db.prepare(statement).run(...values);
+    },
+  };
+}
+
+const page = {
+  content: [
+    { id: 41, description: 'Taxi', amount: 120, paidBy: owner, splitType: 'EQUAL' },
+    { id: 42, description: 'Lunch', amount: 80, paidBy: owner, splitType: 'EQUAL' },
+  ],
+  totalElements: 2, totalPages: 1,
+};
+
+function onlineFetch() {
+  return async (url, opts = {}) => {
+    const path = new URL(String(url)).pathname.replace(/^\/api/, '');
+    if ((opts.method || 'GET') === 'GET' && path === groupPath) {
+      return { status: 200, ok: true, text: async () => JSON.stringify(page) };
+    }
+    throw new Error(`Unexpected request ${opts.method || 'GET'} ${path}`);
+  };
+}
+
+beforeAll(async () => {
+  global.window = {
+    Capacitor: {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { VaravuLedger: ledgerPlugin() },
+    },
+    addEventListener() {}, dispatchEvent() {}, focus() {},
+  };
+  const mod = await import('../js/utils/api.js');
+  api = mod.api;
+  Auth = mod.Auth;
+});
+
+function signIn() {
+  storage.clear();
+  Auth.save({ token: 'tok', userId: owner, email: 'a@b.test', name: 'Test' });
+}
+
+it('queues group create, edit and delete instead of throwing Failed to fetch', async () => {
+  signIn();
+  network.onLine = true;
+  global.fetch = onlineFetch();
+  // Cache the page so the offline read has something to project onto.
+  const cached = await api.get(groupPath, { userId: owner, page: 0, size: 8 });
+  expect(cached.totalElements).toBe(2);
+
+  // From here the device is offline.
+  network.onLine = false;
+  global.fetch = async () => { throw new TypeError('Failed to fetch'); };
+
+  const created = await api.post(groupPath,
+    { description: 'Dinner', amount: 300, paidBy: owner, splitType: 'EQUAL', currency: 'INR' },
+    { headers: { 'X-Idempotency-Key': 'group-key-1' } });
+  expect(created.pendingSync).toBe(true);
+  expect(created.id).toBeLessThan(0);
+
+  // A create that has not synced can still be edited by its temporary ID.
+  const editedDraft = await api.put(`${groupPath}/${created.id}`, { description: 'Dinner edited', amount: 300 });
+  expect(editedDraft).toMatchObject({ id: created.id, description: 'Dinner edited', pendingSync: true });
+
+  const edited = await api.put(`${groupPath}/41`, { description: 'Taxi ride', amount: 120 });
+  expect(edited.pendingSync).toBe(true);
+
+  const deleted = await api.delete(`${groupPath}/42`, { userId: owner });
+  expect(deleted.pendingSync).toBe(true);
+
+  const projected = await api.get(groupPath, { userId: owner, page: 0, size: 8 });
+  const descriptions = projected.content.map((row) => row.description);
+  expect(descriptions).toContain('Dinner edited');
+  expect(descriptions).toContain('Taxi ride');
+  expect(descriptions).not.toContain('Lunch');
+  expect(projected.content.find((row) => row.description === 'Dinner edited').pendingSync).toBe(true);
+
+  // Cancelling the unsynced create removes it without a server round trip.
+  const cancelled = await api.delete(`${groupPath}/${created.id}`, { userId: owner });
+  expect(cancelled.discarded).toBe(true);
+  const afterCancel = await api.get(groupPath, { userId: owner, page: 0, size: 8 });
+  expect(afterCancel.content.map((row) => row.description)).not.toContain('Dinner edited');
+});
+
+it('keeps a non-transient server rejection as an error', async () => {
+  signIn();
+  network.onLine = true;
+  global.fetch = async () => ({
+    status: 403,
+    ok: false,
+    text: async () => JSON.stringify({ error: 'Forbidden', message: 'Not a member' }),
+  });
+  await expect(api.post(groupPath,
+    { description: 'Nope', amount: 10, paidBy: owner, splitType: 'EQUAL' }))
+    .rejects.toThrow('Not a member');
+});

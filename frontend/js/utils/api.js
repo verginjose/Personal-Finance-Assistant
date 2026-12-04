@@ -398,7 +398,9 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
   const send = () => {
     const options = getOpts();
     return fetch(url.toString(), options).catch((error) => {
-      if (cachedRead) error.transient = true;
+      // A rejected fetch (offline, DNS, TLS) carries no status. Mark it
+      // transient so reads fall back to the cache and writes can queue.
+      error.transient = true;
       throw error;
     });
   };
@@ -485,8 +487,20 @@ const offlineLedger = isNativeMobile() ? createOfflineLedger({
 }) : null;
 
 export const mobileLedgerStatus = () => offlineLedger?.status(activeOfflineOwner());
-export const discardMobileLedgerChanges = (target) => offlineLedger?.discard(activeOfflineOwner(), target);
+export const discardMobileLedgerChanges = (target, groupId = null) =>
+  offlineLedger?.discard(activeOfflineOwner(), target, groupId);
 export const startMobileLedgerSync = () => offlineLedger?.kick();
+
+const GROUP_EXPENSE_PAGE = /^\/upsert\/groups\/(\d+)\/expenses$/;
+const GROUP_EXPENSE_ONE = /^\/upsert\/groups\/(\d+)\/expenses\/(-?\d+)$/;
+
+/** Attach a stable idempotency key so a queued retry cannot duplicate a write. */
+function groupWriteKey(kind, opts) {
+  const headers = { ...(opts?.headers || {}) };
+  const key = headers['X-Idempotency-Key'] || `varavu-group:${kind}:${crypto.randomUUID()}`;
+  headers['X-Idempotency-Key'] = key;
+  return { headers, key };
+}
 
 if (offlineLedger) {
   window.addEventListener('online', startMobileLedgerSync);
@@ -508,12 +522,16 @@ export const api = {
         if (key !== 'userId' && value != null) query.set(key, value);
       }
       query.sort();
-      return offlineLedger.readThrough(owner, path + '?' + query, async () => {
+      const read = offlineLedger.readThrough(owner, path + '?' + query, async () => {
         if (navigator.onLine === false) {
           throw Object.assign(new Error('No internet connection.'), { transient: true });
         }
         return request('GET', path, { params, cachedRead: true });
       }, { cacheFallback });
+      const groupPage = path.match(GROUP_EXPENSE_PAGE);
+      return groupPage
+        ? read.then((value) => offlineLedger.projectGroup(owner, Number(groupPage[1]), value, params))
+        : read;
     }
     return request('GET', path, { params });
   },
@@ -522,12 +540,29 @@ export const api = {
     if (owner && path === '/upsert/create' && body?.userId === owner && !opts?.raw) {
       return offlineLedger.enqueue(owner, 'create', body, opts?.receiptId);
     }
+    const group = path.match(GROUP_EXPENSE_PAGE);
+    if (owner && group && body && !opts?.raw) {
+      const { headers, key } = groupWriteKey('create', opts);
+      return request('POST', path, { body, ...opts, headers }).catch((error) => {
+        if (!error.transient) throw error;
+        return offlineLedger.enqueueGroup(owner, 'create', Number(group[1]), body, key);
+      });
+    }
     return request('POST', path, { body, ...opts });
   },
   put: (path, body, opts) => {
     const owner = activeOfflineOwner();
     if (owner && path === '/upsert/update' && body?.userId === owner && !opts?.raw) {
       return offlineLedger.enqueue(owner, 'update', body);
+    }
+    const group = path.match(GROUP_EXPENSE_ONE);
+    if (owner && group && body && !opts?.raw) {
+      const { headers, key } = groupWriteKey('update', opts);
+      const id = Number(group[2]);
+      return request('PUT', path, { body, ...opts, headers }).catch((error) => {
+        if (!error.transient) throw error;
+        return offlineLedger.enqueueGroup(owner, 'update', Number(group[1]), { ...body, id }, key);
+      });
     }
     return request('PUT', path, { body, ...opts });
   },
@@ -537,6 +572,16 @@ export const api = {
     const id = path.match(/^\/upsert\/delete\/(-?\d+)$/)?.[1];
     if (owner && id && (!params?.userId || params.userId === owner)) {
       return deleteOfflineEntry(offlineLedger, owner, id, entry);
+    }
+    const group = path.match(GROUP_EXPENSE_ONE);
+    if (owner && group) {
+      const expenseId = Number(group[2]);
+      return request('DELETE', path, { params }).catch((error) => {
+        if (!error.transient) throw error;
+        return offlineLedger.enqueueGroup(owner, 'delete', Number(group[1]), {
+          id: expenseId, description: entry?.description,
+        });
+      });
     }
     return request('DELETE', path, { params });
   },

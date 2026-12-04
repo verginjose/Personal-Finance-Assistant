@@ -55,12 +55,59 @@ public class VaravuNotificationsPlugin extends Plugin {
         Intent open = new Intent(context, MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent target = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE);
-        String id = call.getString("id", "activity");
-        Notification notification = new NotificationCompat.Builder(context, CHANNEL_ID)
+        String id = call.getString("id", "");
+        if (id == null || !id.matches("[1-9][0-9]{0,18}")) {
+            call.reject("Invalid notification ID");
+            return;
+        }
+        String category = call.getString("category", "activity");
+        String title = "Varavu activity";
+        String body = "Open Varavu to review your inbox.";
+        switch (category == null ? "activity" : category) {
+            case "expense":
+                title = "Group expense updated";
+                body = "Review recent expense activity in Varavu.";
+                break;
+            case "settlement":
+                title = "Settlement recorded";
+                body = "Review group payment activity in Varavu.";
+                break;
+            case "invitation":
+                title = "Invitation update";
+                body = "Open Varavu to review invitations.";
+                break;
+            case "receipt-ready":
+                title = "Receipt ready";
+                body = "Review your scanned receipt in Varavu.";
+                break;
+            case "receipt-error":
+                title = "Receipt processing failed";
+                body = "Open Varavu to review or retry.";
+                break;
+            case "receipt":
+                title = "Receipt update";
+                body = "Open Varavu to review receipt processing.";
+                break;
+            case "sync":
+                title = "Sync needs attention";
+                body = "Review pending changes in Varavu.";
+                break;
+            default:
+                break;
+        }
+        Notification publicVersion = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle("Varavu")
-            .setContentText("You have a new update.")
+            .setContentText("Open the app to review activity.")
+            .build();
+        Notification notification = new NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .setOnlyAlertOnce(true)
             .setContentIntent(target)
             .setAutoCancel(true)
             .build();
@@ -69,6 +116,13 @@ public class VaravuNotificationsPlugin extends Plugin {
         } catch (SecurityException ignored) {
             // Permission can be revoked between the check and delivery.
         }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void clear(PluginCall call) {
+        NotificationManager manager = getContext().getSystemService(NotificationManager.class);
+        manager.cancelAll();
         call.resolve();
     }
 

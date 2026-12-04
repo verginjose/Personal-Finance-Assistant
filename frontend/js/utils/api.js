@@ -3,6 +3,7 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 import { createOfflineLedger } from './offline-ledger.js';
+import { nativeNotificationPayload } from './native-notifications.js';
 
 // Only the bundled Android origin uses cross-origin requests. Keep the
 // browser deployment same-origin and never accept a caller-provided API host.
@@ -40,6 +41,7 @@ export const Auth = {
   isLoggedIn()     { return !!accessToken || this.hasSession(); },
 
   save(data) {
+    if (this.getUserId() !== String(data.userId)) clearNativeNotifications();
     sessionRevision++;
     accessToken = data.token || null;
     localStorage.setItem('pfa_userId',  data.userId);
@@ -52,6 +54,7 @@ export const Auth = {
   },
 
   clear() {
+    clearNativeNotifications();
     sessionRevision++;
     accessToken = null;
     ['pfa_token','pfa_refresh','pfa_userId','pfa_email','pfa_name','pfa_defaultCurrency', SESSION_FLAG]
@@ -84,15 +87,17 @@ export const SseManager = {
     request('POST', '/auth/stream-ticket')
       .then((data) => {
         if (!data || !data.ticket) throw new Error('No stream ticket');
+        if (Auth.getUserId() !== userId || !Auth.isLoggedIn()) return;
         this.eventSource = new EventSource(
           `${apiOrigin()}${API_BASE}/upsert/notifications/stream?ticket=${encodeURIComponent(data.ticket)}`);
-        this._wireSource();
+        this._wireSource(userId);
       })
       .catch(() => { this._scheduleReconnect(); })
       .finally(() => { this._connecting = false; });
   },
 
-  _wireSource() {
+  _wireSource(owner = Auth.getUserId()) {
+    const source = this.eventSource;
     this.eventSource.onopen = () => {
       console.log('SSE connected');
       this._retryDelay = 3000;             // reset backoff on successful connect
@@ -102,9 +107,14 @@ export const SseManager = {
     this.eventSource.addEventListener('ping', () => { /* heartbeat — keep alive */ });
 
     this.eventSource.addEventListener('notification', (e) => {
+      if (source !== this.eventSource || !owner || owner !== Auth.getUserId() || !Auth.isLoggedIn()) return;
       try {
         const data = JSON.parse(e.data);
-        if (isFriendRequestNotification(data)) return;
+        if (isFriendRequestNotification(data)) {
+          // Invitations remain in their dedicated in-app view.
+          if (isNativeMobile()) showSystemNotification(data);
+          return;
+        }
         if (data.status === 'SUCCESS' || data.status === 'ERROR' || data.status === 'INFO') {
           const type = data.status === 'SUCCESS' ? 'success' : (data.status === 'ERROR' ? 'error' : 'info');
           // When the tab is in the background, an OS notification is the only
@@ -205,11 +215,16 @@ export async function requestNotificationPermission() {
   try { return await Notification.requestPermission(); } catch { return 'default'; }
 }
 
+function clearNativeNotifications() {
+  if (isNativeMobile()) {
+    window.Capacitor?.Plugins?.VaravuNotifications?.clear?.()?.catch(() => {});
+  }
+}
+
 function showSystemNotification(data) {
   if (isNativeMobile()) {
-    window.Capacitor?.Plugins?.VaravuNotifications?.show({
-      id: String(data.notificationId || data.event || 'activity'),
-    }).catch(() => {});
+    const payload = nativeNotificationPayload(data);
+    if (payload) window.Capacitor?.Plugins?.VaravuNotifications?.show?.(payload)?.catch(() => {});
     return;
   }
   if (!('Notification' in window) || Notification.permission !== 'granted') return;

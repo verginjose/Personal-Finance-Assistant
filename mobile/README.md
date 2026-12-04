@@ -86,7 +86,11 @@ must allow credentialed requests from the bundled WebView origin
   that the app header and notification button stay below the Android status
   bar. Check the same views in a narrow browser and at desktop width.
 
-Enable Android notifications from the bell menu. Varavu sends a generic Android
-alert for new events received over its live connection. The inbox also saves
+Enable Android notifications from the bell menu. Varavu sends a privacy-safe Android
+category-specific alert for supported events received over its live connection.
+The lock-screen public version omits the event category; previews never include
+names, amounts, receipt contents or arbitrary message text. Notifications without
+a stable server ID remain in the in-app flow. Tapping opens the app, not a
+specific inbox item yet. The inbox also saves
 events on the server. Remote delivery after Android closes the app requires a
 configured push provider.

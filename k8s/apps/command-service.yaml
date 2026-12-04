@@ -65,7 +65,7 @@ spec:
         fsGroup: 65534
       containers:
         - name: command-service
-          image: 127.0.0.1:30500/finance/command-service:c8b1f1399eeb@sha256:6bbc4291d3b766b6120942cda07063bcfd35f762ffd5108eb75839282fd351f1
+          image: 127.0.0.1:30500/finance/command-service:9d80926fc8c9@sha256:f208280f5fc964938d90e28e31b269746379cb4854180688b98066ff45538778
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true

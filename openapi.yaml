@@ -1530,6 +1530,12 @@ components:
           type: string
           enum: [EQUAL, EXACT, PERCENTAGE]
           default: EQUAL
+        participants:
+          description: Optional for EQUAL splits. The accepted members to split between; omitted accepted members receive a zero share. Omit to split between every accepted member.
+          type: array
+          items:
+            type: string
+            format: uuid
         splitDetails:
           description: Required and nonempty for EXACT and PERCENTAGE. Each accepted member may appear once and may have a zero share. Omitted accepted members receive zero. Values total the amount for EXACT, or exactly 100 for PERCENTAGE. Omit details for EQUAL.
           type: array

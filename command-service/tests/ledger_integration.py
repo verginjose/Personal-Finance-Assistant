@@ -231,6 +231,33 @@ class LedgerTests(unittest.TestCase):
                 if expected is not None:
                     self.assertEqual(values, list(map(Decimal, expected)))
 
+    def test_equal_split_can_choose_participants(self):
+        group, users = self.group(3)
+        actor = users[0]
+        status, expense = self.create_group_expense(
+            group, actor, splitType="EQUAL", participants=[users[0], users[2]]
+        )
+        self.assertEqual(status, 201, expense)
+        rows = self.sql(
+            "SELECT user_id, amount FROM groups.expense_splits "
+            f"WHERE shared_expense_id={expense['id']} ORDER BY id"
+        )
+        shares = [(user, Decimal(value)) for user, value in
+                  (row.split("|") for row in rows.splitlines())]
+        self.assertEqual([user for user, _ in shares], users)
+        self.assertEqual([value for _, value in shares],
+                         [Decimal("50.00"), Decimal("0"), Decimal("50.00")])
+
+        status, result = self.create_group_expense(
+            group, actor, splitType="EQUAL", participants=[str(uuid.uuid4())]
+        )
+        self.assertEqual(status, 400, result)
+        status, result = self.create_group_expense(
+            group, actor, splitType="PERCENTAGE", participants=[actor],
+            splitDetails=[{"userId": actor, "value": "100"}],
+        )
+        self.assertEqual(status, 400, result)
+
     def test_group_amount_rejects_precision_and_overflow_before_storage(self):
         group, users = self.group()
         for amount in ("0.009", "10000000000.00", "1e2"):

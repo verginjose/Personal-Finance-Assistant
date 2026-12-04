@@ -1540,11 +1540,17 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
   const defaultSplitType = initialData && initialData.splitType ? initialData.splitType : 'EQUAL';
   const defaultCategory = initialData && initialData.expenseCategory ? initialData.expenseCategory : 'OTHERS';
   const savedShares = new Map((initialData?.splits || []).map(split => [String(split.userId), Number(split.amount)]));
+  // Splitwise-style participation: the cost is shared only between the checked
+  // members. Saved zero-share rows mean that member sat this expense out.
+  const included = new Set(initialData?.splits?.length
+    ? initialData.splits.filter(split => Number(split.amount) > 0).map(split => String(split.userId))
+    : members.map(member => String(member.userId)));
+  if (!included.size) members.forEach(member => included.add(String(member.userId)));
 
   const otherFieldValues = form => JSON.stringify(
     [...form.querySelectorAll('input[id], select[id]')]
       .filter(field => field.id !== 'ae-cat' && !field.closest('.ts-wrapper'))
-      .map(field => [field.id, field.value])
+      .map(field => [field.id, field.type === 'checkbox' ? String(field.checked) : field.value])
   );
   let initialFields;
   const refreshAfterSave = () => {
@@ -1648,8 +1654,10 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
       }
       if (isoDate) payload.expenseDate = isoDate;
 
+      const participants = members.filter(m => included.has(String(m.userId)));
+      if (!participants.length) throw new Error('Select at least one member to split with.');
       if (splitType === 'PERCENTAGE' || splitType === 'EXACT') {
-        const splitDetails = members.map(m => ({
+        const splitDetails = participants.map(m => ({
           userId: m.userId,
           userName: m.name,
           value: Number(fieldValue(`ae-split-${m.userId}`)),
@@ -1665,6 +1673,8 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
           throw new Error(`Exact amounts must add up to ${formatMoney(amount, payload.currency)}`);
         }
         payload.splitDetails = splitDetails;
+      } else if (participants.length < members.length) {
+        payload.participants = participants.map(m => m.userId);
       }
 
       const fileInput = form.querySelector('#ae-receipt-file');
@@ -1700,7 +1710,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
     const member = payerOptions.find(payer => String(payer.userId) === payerSelect.value);
     const payer = payerSelect.value === String(userId) ? 'You paid' : `${member?.displayName || displayName(member?.name)} paid`;
     const split = splitTypeSelect.value === 'EQUAL'
-      ? `Split equally among ${members.length} member${members.length === 1 ? '' : 's'}`
+      ? `Split equally among ${included.size} member${included.size === 1 ? '' : 's'}`
       : splitTypeSelect.selectedOptions[0].textContent;
     payerSummary.textContent = `${payer} · ${split}`;
   };
@@ -1760,10 +1770,13 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
     const summary = field('ae-split-summary');
     if (!summary) return;
     const type = splitTypeSelect.value;
-    const total = members.reduce((sum, m) => {
-      const el = field(`ae-split-${m.userId}`);
-      return sum + (parseFloat(el?.value) || 0);
-    }, 0);
+    if (type === 'EQUAL') {
+      summary.textContent = `${included.size} of ${members.length} member${members.length === 1 ? '' : 's'} share this expense`;
+      summary.style.color = '';
+      return;
+    }
+    const total = members.reduce((sum, m) =>
+      (included.has(String(m.userId)) ? sum + (parseFloat(field(`ae-split-${m.userId}`)?.value) || 0) : sum), 0);
     const amount = parseFloat(amountInput.value) || 0;
     if (type === 'PERCENTAGE') {
       const ok = Math.abs(total - 100) <= 0.0001;
@@ -1778,58 +1791,81 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
 
   function renderSplitDetails() {
     const type = splitTypeSelect.value;
-    if (type === 'EQUAL') {
-      splitDetailsEl.hidden = true;
-      splitDetailsEl.innerHTML = '';
-      return;
-    }
-
     const isPct = type === 'PERCENTAGE';
-    const precision = isPct ? 10_000 : 100;
+    // Percentages are hundredths of a percent: the backend only accepts two
+    // decimal places, so 100% is distributed exactly across the participants
+    // (e.g. 33.33 + 33.33 + 33.34 rather than 33.3333 each).
+    const precision = 100;
     const useSaved = type === defaultSplitType && savedShares.size > 0;
-    const weights = members.map(member => useSaved ? (savedShares.get(String(member.userId)) || 0) : 1);
+    const weights = new Map(members.map(member => [String(member.userId),
+      useSaved ? (savedShares.get(String(member.userId)) || 0) : 1]));
+    const dirtyFlags = {};
 
     splitDetailsEl.hidden = false;
     splitDetailsEl.innerHTML = `
       <div class="form-group split-details-panel">
-        <label>${isPct ? 'Percentage per member' : 'Amount per member'}</label>
-        ${members.map(m => `
+        <label>Split between</label>
+        ${members.map(m => {
+          const id = String(m.userId);
+          const checked = included.has(id);
+          return `
           <div class="split-detail-row">
-            <span>${esc(m.displayName || displayName(m.name))}</span>
+            <label class="split-member-toggle" for="ae-include-${id}">
+              <input type="checkbox" class="split-member-check" id="ae-include-${id}"
+                data-member="${escAttr(id)}" ${checked ? 'checked' : ''}>
+              <span>${esc(m.displayName || displayName(m.name))}</span>
+            </label>
+            ${type === 'EQUAL' ? '' : `
             <div class="split-detail-input-wrap">
-              <input class="form-input split-detail-input" id="ae-split-${m.userId}"
-                type="text" inputmode="decimal" required>
+              <input class="form-input split-detail-input" id="ae-split-${id}"
+                type="text" inputmode="decimal" ${checked ? '' : 'disabled'}>
               ${isPct ? '<span class="split-detail-suffix">%</span>' : ''}
-            </div>
-          </div>`).join('')}
+            </div>`}
+          </div>`;
+        }).join('')}
         <p id="ae-split-summary" class="split-summary"></p>
       </div>`;
 
-    const dirtyFlags = {};
+    const weightOf = (member) => {
+      const saved = weights.get(String(member.userId));
+      return Number.isFinite(saved) && saved > 0 ? saved : 1;
+    };
 
     function runAdjustment() {
+      if (type === 'EQUAL') { updateSplitSummary(); return; }
+      const selected = members.filter(m => included.has(String(m.userId)));
       const target = isPct ? 100 : (parseFloat(amountInput.value) || 0);
-      const clean = members.map((member, index) => ({ member, weight: weights[index] }))
-        .filter(({ member }) => !dirtyFlags[member.userId]);
-      const dirtySum = members.reduce((sum, member) =>
-        sum + (dirtyFlags[member.userId] ? (parseFloat(field(`ae-split-${member.userId}`).value) || 0) : 0), 0);
-      const totalWeight = clean.reduce((sum, item) => sum + item.weight, 0);
+      const clean = selected.filter(member => !dirtyFlags[member.userId]);
+      const dirtySum = selected.reduce((sum, member) =>
+        sum + (dirtyFlags[member.userId] ? (parseFloat(field(`ae-split-${member.userId}`)?.value) || 0) : 0), 0);
+      const totalWeight = clean.reduce((sum, member) => sum + weightOf(member), 0);
       let remainder = Math.max(0, Math.round((target - dirtySum) * precision));
       let accumulated = 0;
       const available = remainder;
-      for (const [index, item] of clean.entries()) {
-        accumulated += totalWeight ? item.weight / totalWeight : 1 / clean.length;
+      for (const [index, member] of clean.entries()) {
+        accumulated += totalWeight ? weightOf(member) / totalWeight : 1 / clean.length;
         const units = index === clean.length - 1 ? remainder
           : Math.min(remainder, Math.round(available * accumulated) - (available - remainder));
-        field(`ae-split-${item.member.userId}`).value = units / precision;
+        const input = field(`ae-split-${member.userId}`);
+        if (input) input.value = units / precision;
         remainder -= units;
       }
       updateSplitSummary();
     }
 
     members.forEach(m => {
-      const inputEl = field(`ae-split-${m.userId}`);
-      inputEl.addEventListener('input', () => { dirtyFlags[m.userId] = true; runAdjustment(); });
+      const id = String(m.userId);
+      const check = field(`ae-include-${id}`);
+      const inputEl = field(`ae-split-${id}`);
+      check.addEventListener('change', () => {
+        if (check.checked) included.add(id);
+        else included.delete(id);
+        if (inputEl) inputEl.disabled = !check.checked;
+        delete dirtyFlags[m.userId];
+        updatePayerSummary();
+        runAdjustment();
+      });
+      inputEl?.addEventListener('input', () => { dirtyFlags[m.userId] = true; runAdjustment(); });
     });
 
     runAdjustment();

@@ -2117,6 +2117,10 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .split-day { font-size: 0.75rem; color: var(--text-2); padding: 16px 0 4px; border-bottom: 1px solid var(--line-strong); }
 .split-day:first-child { padding-top: 4px; }
 .split-detail-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: 6px 0; font-size: 0.875rem; }
+.split-member-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; min-width: 0; }
+.split-member-toggle span { overflow-wrap: anywhere; }
+.split-member-check { width: 16px; height: 16px; accent-color: var(--brand); flex: none; }
+.split-detail-input:disabled { opacity: 0.45; }
 .split-detail-input-wrap { display: flex; align-items: center; gap: 6px; }
 .split-detail-input { max-width: 140px; text-align: right; }
 .split-detail-suffix { font-size: var(--fs-sm); color: var(--text-2); }

@@ -96,6 +96,7 @@ pub(crate) struct ExpenseRequest {
     pub(crate) currency: Option<String>,
     pub(crate) paid_by: Option<Uuid>,
     pub(crate) split_type: Option<String>,
+    pub(crate) participants: Option<Vec<Uuid>>,
     pub(crate) expense_category: Option<String>,
     pub(crate) expense_date: Option<String>,
     pub(crate) split_details: Option<Vec<SplitDetail>>,

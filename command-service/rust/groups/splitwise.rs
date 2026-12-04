@@ -70,6 +70,7 @@ impl ImportRow {
                 }
                 .into(),
             ),
+            participants: None,
             expense_category: Some(self.category.into()),
             expense_date: Some(format!("{}T12:00:00", self.date)),
             split_details: Some(

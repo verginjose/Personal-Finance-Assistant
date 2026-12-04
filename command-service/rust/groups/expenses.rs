@@ -323,6 +323,7 @@ pub(crate) async fn update_expense(
         && body.currency.is_none()
         && body.paid_by.is_none()
         && body.split_type.is_none()
+        && body.participants.is_none()
         && body.expense_date.is_none()
         && body.split_details.is_none()
         && body.receipt_url.is_none()

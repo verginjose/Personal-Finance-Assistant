@@ -217,11 +217,14 @@ export function currencyLabel(code) {
   return `${currencySymbol(c)} ${c} · ${CURRENCY_NAMES[c] || c}`;
 }
 
-export function currencyOptionHtml(selected = 'INR', options) {
+export function currencyOptionHtml(selected = 'INR', options, { placeholder = null } = {}) {
   const selectedCode = currencyCode(selected);
   const list = options || (CURRENCY_OPTIONS.includes(selectedCode) ? CURRENCY_OPTIONS : [selectedCode, ...CURRENCY_OPTIONS]);
   const current = list.includes(selectedCode) ? selectedCode : list[0];
-  return list.map(c => `<option value="${escAttr(c)}" ${c === current ? 'selected' : ''}>${esc(currencyLabel(c))}</option>`).join('');
+  const head = placeholder
+    ? `<option value="" selected disabled>${esc(placeholder)}</option>`
+    : '';
+  return head + list.map(c => `<option value="${escAttr(c)}" ${!placeholder && c === current ? 'selected' : ''}>${esc(currencyLabel(c))}</option>`).join('');
 }
 
 /* ── Money ──────────────────────────────────────────────────────────────── */

@@ -647,7 +647,43 @@ button.notif-content:hover { background: var(--hover); border-radius: var(--r-co
   outline-offset: 1px;
   border-color: var(--brand);
 }
-.form-select { appearance: none; background-image: none; cursor: pointer; }
+.form-select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%23879AA9' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 8px;
+  padding-right: 36px;
+  cursor: pointer;
+}
+/* Native option lists follow the app palette instead of the OS white. */
+.form-select option {
+  background: var(--raised);
+  color: var(--text);
+}
+/* Fully themed dropdown in browsers with customizable selects (Chromium). */
+@supports (appearance: base-select) {
+  .form-select { appearance: base-select; }
+  .form-select::picker-icon { display: none; }
+  .form-select::picker(select) {
+    max-height: 18rem;
+    margin-block: 5px;
+    padding: 4px;
+    background: var(--raised);
+    color: var(--text);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-control);
+    box-shadow: var(--shadow-float);
+  }
+  .form-select option {
+    padding: 8px 12px;
+    border-radius: calc(var(--r-control) - 4px);
+  }
+  .form-select option:is(:checked, :hover, :focus-visible) {
+    background: var(--brand-soft);
+    color: var(--text);
+  }
+}
 .form-textarea { resize: vertical; min-height: 72px; }
 :is(.form-input, .form-select, .form-textarea)[aria-invalid="true"], .form-input.is-invalid { border-color: var(--neg); }
 .form-help, .form-group > p { font-size: var(--fs-sm); color: var(--text-2); margin-top: 6px; }
@@ -1951,34 +1987,11 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 }
 .group-spending h2 { font-size: clamp(1.15rem, 3.5vw, 1.5rem); }
 .group-spending .form-select {
-  appearance: auto;
   width: auto;
-  background: var(--hover);
+  background-color: var(--hover);
   border-color: var(--line-strong);
 }
-.group-spending .form-select option {
-  background: var(--raised);
-  color: var(--text);
-}
 .group-spending .form-select:focus { border-color: var(--brand); }
-
-@supports (appearance: base-select) {
-  .group-spending .form-select,
-  .group-spending .form-select::picker(select) { appearance: base-select; }
-  .group-spending .form-select::picker(select) {
-    max-height: 18rem;
-    margin-block: 5px;
-    background: var(--raised);
-    color: var(--text);
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-control);
-    box-shadow: var(--shadow-float);
-  }
-  .group-spending .form-select option { padding: 8px 12px; }
-  .group-spending .form-select option:is(:checked, :focus-visible, :hover) {
-    background: var(--brand-soft);
-  }
-}
 .group-spending-controls {
   display: flex;
   flex-wrap: wrap;

@@ -148,6 +148,11 @@ pub(crate) async fn add_expense_core(
         },
     )
     .await?;
+    if expense.amount != amount {
+        return Err(crate::server_error(
+            "Stored expense does not match the requested amount",
+        ));
+    }
     let splits = insert_splits(tx, &expense, &all, body).await?;
     // Per-member personal transactions are materialised asynchronously by the
     // outbox worker (fanout_expense) so the request only pays for the shared
@@ -412,6 +417,11 @@ pub(crate) async fn update_expense(
     .bind(&body.receipt_url)
     .fetch_one(&mut *tx)
     .await?;
+    if expense.amount != amount {
+        return Err(crate::server_error(
+            "Stored expense does not match the requested amount",
+        ));
+    }
     let splits = insert_splits(&mut tx, &expense, &all, &body).await?;
     let payer_name = all
         .iter()

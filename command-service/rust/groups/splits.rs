@@ -1,15 +1,50 @@
 use super::models::{ExpenseRequest, ExpenseRow, MemberRow, SplitRow};
 use crate::Result;
-use crate::{bad, forbidden};
+use crate::{bad, forbidden, server_error};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
 use serde_json::Value;
 use sqlx::{Postgres, Transaction};
-use std::collections::HashSet;
-use std::str::FromStr;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-pub(crate) fn parse_amount(v: &Value) -> Result<Decimal> {
-    Decimal::from_str(v.to_string().trim_matches('"')).map_err(|_| bad("Invalid amount"))
+const MAX_MINOR_UNITS: i64 = 999_999_999_999;
+const PERCENTAGE_DENOMINATOR: i64 = 10_000;
+
+fn minor_units(amount: Decimal) -> Result<i64> {
+    if amount < Decimal::ZERO || amount.scale() > 2 || amount > Decimal::new(MAX_MINOR_UNITS, 2) {
+        return Err(bad(
+            "Use a nonnegative amount with at most two decimal places and ten integer digits",
+        ));
+    }
+    (amount * Decimal::from(100))
+        .to_i64()
+        .ok_or_else(|| bad("Amount is outside the supported range"))
+}
+
+pub(crate) fn parse_amount(value: &Value) -> Result<Decimal> {
+    let number;
+    let raw = match value {
+        Value::String(raw) => raw.as_str(),
+        Value::Number(value) => {
+            number = value.to_string();
+            &number
+        }
+        _ => return Err(bad("Invalid amount")),
+    };
+    let (integer, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+    if integer.is_empty()
+        || !integer.bytes().all(|byte| byte.is_ascii_digit())
+        || fraction.len() > 2
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+        || raw.ends_with('.')
+    {
+        return Err(bad(
+            "Use a nonnegative amount with at most two decimal places",
+        ));
+    }
+    let amount = Decimal::from_str_exact(raw).map_err(|_| bad("Invalid amount"))?;
+    minor_units(amount)?;
+    Ok(amount)
 }
 
 pub(crate) fn receipt_owned(url: Option<&str>, user: Uuid) -> Result<()> {
@@ -25,44 +60,98 @@ pub(crate) fn receipt_owned(url: Option<&str>, user: Uuid) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn split_equally(amount: Decimal, count: usize) -> Vec<Decimal> {
-    if count == 0 {
-        return Vec::new();
+fn percentage_shares(total: i64, percentages: &[i64]) -> Vec<i64> {
+    // total <= 10^12 - 1 and each weight <= 10^4, so products fit in i64.
+    let weights = percentages
+        .iter()
+        .map(|weight| total * weight)
+        .collect::<Vec<_>>();
+    let mut shares = weights
+        .iter()
+        .map(|weight| weight / PERCENTAGE_DENOMINATOR)
+        .collect::<Vec<_>>();
+    let remainder = total - shares.iter().sum::<i64>();
+    let mut order = (0..shares.len()).collect::<Vec<_>>();
+    // Stable order breaks ties by membership ID, the order used to load members.
+    order.sort_by_key(|&index| std::cmp::Reverse(weights[index] % PERCENTAGE_DENOMINATOR));
+    for index in order.into_iter().take(remainder as usize) {
+        shares[index] += 1;
     }
-    let total = (amount.round_dp(2) * Decimal::from(100))
-        .to_i64()
-        .unwrap_or(0);
-    let base = total / count as i64;
-    let rem = total % count as i64;
-    (0..count)
-        .map(|i| Decimal::new(base + if (i as i64) < rem { 1 } else { 0 }, 2))
-        .collect()
+    shares
 }
 
-pub(crate) fn split_by_percentage(amount: Decimal, percentages: &[Decimal]) -> Vec<Decimal> {
-    let count = percentages.len();
-    if count == 0 {
-        return Vec::new();
+fn allocations(
+    expense: &ExpenseRow,
+    accepted: &[&MemberRow],
+    request: &ExpenseRequest,
+) -> Result<Vec<Decimal>> {
+    if accepted.is_empty() {
+        return Err(bad("At least one accepted group member is required"));
     }
-    let rounded = amount.round_dp(2);
-    let total = (rounded * Decimal::from(100)).to_i64().unwrap_or(0);
-    let mut cents = vec![0i64; count];
-    let mut fracs = vec![Decimal::ZERO; count];
-    let mut allocated = 0i64;
-    for (i, pct) in percentages.iter().enumerate() {
-        let raw = rounded * *pct;
-        let floored = raw.trunc();
-        cents[i] = floored.to_i64().unwrap_or(0);
-        fracs[i] = raw - floored;
-        allocated += cents[i];
+    let total = minor_units(expense.amount)?;
+    let details = request.split_details.as_deref().unwrap_or_default();
+    if expense.split_type == "EQUAL" {
+        if !details.is_empty() {
+            return Err(bad("Equal splits cannot include split details"));
+        }
+        let count = i64::try_from(accepted.len()).map_err(|_| bad("Too many group members"))?;
+        return Ok((0..count)
+            .map(|index| Decimal::new(total / count + i64::from(index < total % count), 2))
+            .collect());
     }
-    let mut order: Vec<usize> = (0..count).collect();
-    order.sort_by(|a, b| fracs[*b].cmp(&fracs[*a]).then(a.cmp(b)));
-    let leftover = (total - allocated).max(0) as usize;
-    for i in 0..leftover.min(count) {
-        cents[order[i]] += 1;
+    if details.is_empty() {
+        return Err(bad("Split details are required for this split type"));
     }
-    cents.iter().map(|c| Decimal::new(*c, 2)).collect()
+
+    let accepted_ids: HashSet<_> = accepted.iter().map(|member| member.user_id).collect();
+    let mut values = HashMap::new();
+    let limit = if expense.split_type == "PERCENTAGE" {
+        PERCENTAGE_DENOMINATOR
+    } else {
+        total
+    };
+    let mut sum = 0;
+    for detail in details {
+        let user = detail
+            .user_id
+            .filter(|user| accepted_ids.contains(user))
+            .ok_or_else(|| bad("Each split must identify an accepted group member"))?;
+        let value = detail
+            .value
+            .as_ref()
+            .ok_or_else(|| bad("Split value is required"))?;
+        let value = minor_units(parse_amount(value)?)?;
+        if values.insert(user, value).is_some() {
+            return Err(bad("A group member may only appear once in split details"));
+        }
+        if value > limit - sum {
+            return Err(bad("Split values exceed the required total"));
+        }
+        sum += value;
+    }
+    if sum != limit {
+        return Err(bad(if expense.split_type == "PERCENTAGE" {
+            "Percentage splits must add up to 100"
+        } else {
+            "Exact splits must add up to the expense amount"
+        }));
+    }
+
+    // Omitted accepted members have zero share. Keep zero split rows for
+    // compatibility with group read and settlement paths.
+    let values: Vec<_> = accepted
+        .iter()
+        .map(|member| values.get(&member.user_id).copied().unwrap_or(0))
+        .collect();
+    let shares = if expense.split_type == "PERCENTAGE" {
+        percentage_shares(total, &values)
+    } else {
+        values
+    };
+    Ok(shares
+        .into_iter()
+        .map(|share| Decimal::new(share, 2))
+        .collect())
 }
 
 pub(crate) async fn insert_splits(
@@ -71,90 +160,44 @@ pub(crate) async fn insert_splits(
     members: &[MemberRow],
     request: &ExpenseRequest,
 ) -> Result<Vec<SplitRow>> {
-    let accepted: Vec<&MemberRow> = members.iter().filter(|m| m.status == "ACCEPTED").collect();
-    if accepted.is_empty() {
-        return Ok(Vec::new());
-    }
-    let details = request.split_details.clone().unwrap_or_default();
-    let member_ids: HashSet<Uuid> = accepted.iter().map(|m| m.user_id).collect();
-    let detail_value = |user: Uuid| -> Option<Decimal> {
-        details
-            .iter()
-            .find(|d| d.user_id == Some(user))
-            .and_then(|d| d.value.as_ref())
-            .and_then(|v| parse_amount(v).ok())
-    };
-    let amounts: Vec<Decimal> = match expense.split_type.as_str() {
-        "PERCENTAGE" if !details.is_empty() => {
-            let total: Decimal = details
-                .iter()
-                .filter(|d| d.user_id.is_some_and(|u| member_ids.contains(&u)))
-                .filter_map(|d| d.value.as_ref())
-                .filter_map(|v| parse_amount(v).ok())
-                .sum();
-            if (total - Decimal::from(100)).abs() >= Decimal::new(1, 2) {
-                return Err(bad(&format!(
-                    "Percentage splits must add up to 100 (got {total})"
-                )));
-            }
-            let pcts: Vec<Decimal> = accepted
-                .iter()
-                .map(|m| detail_value(m.user_id).unwrap_or(Decimal::ZERO))
-                .collect();
-            split_by_percentage(expense.amount, &pcts)
-        }
-        "EXACT" | "SETTLEMENT" if !details.is_empty() => {
-            let total: Decimal = details
-                .iter()
-                .filter(|d| d.user_id.is_some_and(|u| member_ids.contains(&u)))
-                .filter_map(|d| d.value.as_ref())
-                .filter_map(|v| parse_amount(v).ok())
-                .sum();
-            if total.round_dp(2) != expense.amount.round_dp(2) {
-                return Err(bad(&format!(
-                    "Exact splits must add up to the expense amount {} (got {total})",
-                    expense.amount.normalize()
-                )));
-            }
-            accepted
-                .iter()
-                .map(|m| detail_value(m.user_id).unwrap_or(Decimal::ZERO))
-                .collect()
-        }
-        _ => split_equally(expense.amount, accepted.len()),
-    };
-    // One multi-row INSERT instead of one statement per member.
-    let user_ids: Vec<Uuid> = accepted.iter().map(|m| m.user_id).collect();
-    let names: Vec<String> = accepted.iter().map(|m| m.name.clone()).collect();
-    let amts: Vec<Decimal> = (0..accepted.len())
-        .map(|i| amounts.get(i).copied().unwrap_or(Decimal::ZERO))
-        .collect();
-    let settled: Vec<bool> = accepted
+    let accepted: Vec<_> = members
         .iter()
-        .map(|m| m.user_id == expense.paid_by)
+        .filter(|member| member.status == "ACCEPTED")
         .collect();
-    sqlx::query(
-        "INSERT INTO groups.expense_splits (shared_expense_id,user_id,user_name,amount,is_settled) \
-         SELECT $1, u, n, a, s \
-         FROM unnest($2::uuid[],$3::text[],$4::numeric[],$5::bool[]) AS t(u,n,a,s)",
-    )
+    let amounts = allocations(expense, &accepted, request)?;
+    let user_ids: Vec<_> = accepted.iter().map(|member| member.user_id).collect();
+    let names: Vec<_> = accepted.iter().map(|member| member.name.as_str()).collect();
+    let settled: Vec<_> = accepted
+        .iter()
+        .map(|member| member.user_id == expense.paid_by)
+        .collect();
+    let rows = sqlx::query_as::<_, SplitRow>(&format!(
+        "INSERT INTO groups.expense_splits (shared_expense_id,user_id,user_name,amount,is_settled)
+         SELECT $1, u, n, a, s
+         FROM unnest($2::uuid[],$3::text[],$4::numeric[],$5::bool[]) AS t(u,n,a,s)
+         RETURNING {}",
+        super::SPLIT_COLS,
+    ))
     .bind(expense.id)
-    .bind(&user_ids)
-    .bind(&names)
-    .bind(&amts)
-    .bind(&settled)
-    .execute(&mut **tx)
+    .bind(user_ids)
+    .bind(names)
+    .bind(amounts)
+    .bind(settled)
+    .fetch_all(&mut **tx)
     .await?;
-    let rows: Vec<SplitRow> = (0..accepted.len())
-        .map(|i| SplitRow {
-            id: 0,
-            shared_expense_id: expense.id,
-            user_id: accepted[i].user_id,
-            user_name: Some(accepted[i].name.clone()),
-            amount: amounts.get(i).copied().unwrap_or(Decimal::ZERO),
-            is_settled: accepted[i].user_id == expense.paid_by,
-            settled_at: None,
-        })
-        .collect();
+
+    let stored_users: HashSet<_> = rows.iter().map(|row| row.user_id).collect();
+    let stored_total = rows
+        .iter()
+        .try_fold(Decimal::ZERO, |sum, row| sum.checked_add(row.amount));
+    if rows.len() != accepted.len()
+        || stored_users.len() != rows.len()
+        || stored_total != Some(expense.amount)
+        || rows.iter().any(|row| row.amount < Decimal::ZERO)
+    {
+        return Err(server_error(
+            "Stored group splits failed the allocation invariant",
+        ));
+    }
     Ok(rows)
 }

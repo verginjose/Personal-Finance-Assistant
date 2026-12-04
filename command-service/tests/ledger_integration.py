@@ -3,10 +3,12 @@
 import concurrent.futures
 import json
 import os
+import random
 import subprocess
 import time
 import unittest
 import uuid
+from decimal import Decimal
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -147,6 +149,92 @@ class LedgerTests(unittest.TestCase):
             "SELECT amount,category FROM finance.transaction_entries "
             f"WHERE id IN ({','.join(links.values())}) ORDER BY id"
         ), "50.00|GROCERIES\n50.00|GROCERIES")
+
+    def test_invalid_split_details_roll_back_expense(self):
+        group, users = self.group(3)
+        actor = users[0]
+        def entry(user, value):
+            return {"userId": user, "value": value}
+
+        outsider = str(uuid.uuid4())
+        invalid = [
+            ("EXACT", [entry(actor, "40"), entry(actor, "60")]),
+            ("EXACT", [entry(actor, "100"), entry(outsider, "0")]),
+            ("EXACT", [entry(actor, "101"), entry(users[1], "-1")]),
+            ("EXACT", [entry(actor, "100"), entry(users[1], "no amount")]),
+            ("EXACT", [entry(actor, "100"), {"userId": users[1]}]),
+            ("EXACT", [entry(actor, "100"), {"value": 0}]),
+            ("EXACT", [entry(actor, "100.001")]),
+            ("EXACT", [entry(actor, "1e2")]),
+            ("EXACT", [entry(actor, "999999999999999999999999999999999")]),
+            ("EXACT", []),
+            ("PERCENTAGE", None),
+            ("PERCENTAGE", [entry(actor, "100.001")]),
+            ("SETTLEMENT", []),
+            ("EQUAL", [entry(actor, "100")]),
+        ]
+        for split_type, details in invalid:
+            with self.subTest(split_type=split_type, details=details):
+                status, result = self.create_group_expense(
+                    group, actor, splitType=split_type, splitDetails=details
+                )
+                self.assertEqual(status, 400, result)
+        self.assertEqual(self.sql(
+            f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"
+        ), "0")
+        self.assertEqual(self.sql(
+            f"SELECT count(*) FROM finance.outbox_events WHERE user_id='{actor}'"
+        ), "0")
+
+    def test_split_conservation_and_rounding(self):
+        group, users = self.group(3)
+        actor = users[0]
+        test_cases = [
+            ("100.00", "EQUAL", None, ["33.34", "33.33", "33.33"]),
+            ("0.01", "EQUAL", None, ["0.01", "0", "0"]),
+            ("100.00", "PERCENTAGE", ["33.33", "33.33", "33.34"], ["33.33", "33.33", "33.34"]),
+            ("0.01", "PERCENTAGE", ["0", "50", "50"], ["0", "0.01", "0"]),
+            ("100.00", "EXACT", ["100.00"], ["100.00", "0", "0"]),
+            ("9999999999.99", "PERCENTAGE", ["1.00", "33.33", "65.67"], None),
+        ]
+        rng = random.Random(231)
+        for _ in range(12):
+            amount = str(Decimal(rng.randint(1, 999999999999)).scaleb(-2))
+            first, second = sorted(rng.choices(range(10001), k=2))
+            parts = [str(Decimal(n).scaleb(-2)) for n in (first, second - first, 10000 - second)]
+            test_cases.append((amount, "PERCENTAGE", parts, None))
+
+        for amount, split_type, details, expected in test_cases:
+            with self.subTest(amount=amount, split_type=split_type):
+                status, result = self.create_group_expense(
+                    group, actor, amount=amount, splitType=split_type, splitDetails=(
+                        [{"userId": user, "value": value} for user, value in zip(users, details)]
+                        if details is not None else None
+                    )
+                )
+                self.assertEqual(status, 201, result)
+                rows = self.sql(
+                    "SELECT user_id, amount FROM groups.expense_splits "
+                    f"WHERE shared_expense_id={result['id']} ORDER BY id"
+                )
+                shares = [(user, Decimal(value)) for user, value in
+                          (row.split("|") for row in rows.splitlines())]
+                self.assertEqual([user for user, _ in shares], users)
+                values = [value for _, value in shares]
+                self.assertTrue(all(value >= 0 for value in values))
+                self.assertEqual(sum(values), Decimal(amount))
+                if expected is not None:
+                    self.assertEqual(values, list(map(Decimal, expected)))
+
+    def test_group_amount_rejects_precision_and_overflow_before_storage(self):
+        group, users = self.group()
+        for amount in ("0.009", "10000000000.00", "1e2"):
+            with self.subTest(amount=amount):
+                status, result = self.create_group_expense(group, users[0], amount=amount)
+                self.assertEqual(status, 400, result)
+        self.assertEqual(self.sql(
+            f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"
+        ), "0")
 
 
 if __name__ == "__main__":

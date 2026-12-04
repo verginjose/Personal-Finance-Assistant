@@ -49,7 +49,27 @@ review remains the backlog. Production launch remains gated.
     The successful delete metric counts committed rows. Reverting the application
     commit restores the prior behavior and reopens the release blocker. This fix
     does not assess historical projection divergence or fanout worker races.
-- [ ] **P0-02** Strict splits and exact conservation.
+- [x] **P0-02**. The original Command accepted 13 invalid split requests.
+  PostgreSQL also rounded an expense of `0.009` to `0.01`, and an oversized
+  value resulted in a 503. The HTTP regression now passes with all invalid
+  requests rejected before commit and 18 conserved split cases, including
+  twelve seeded cases, equal and percentage remainder ties, zero-share
+  members and the maximum amount.
+  - Files include `command-service/rust/groups/{splits,expenses}.rs`,
+    `db-init/015_group_split_integrity.sql`, `openapi.yaml` and the ledger
+    integration test. Positive group amounts and nonnegative shares use a
+    two-decimal boundary and a maximum of 9,999,999,999.99. The allocator
+    checks the rows returned by PostgreSQL before the transaction commits.
+  - Run the read-only preflight below before applying migration 015. The new
+    check applies to new and changed rows with validation of old rows deferred.
+    The unique index rejects existing duplicates. The migration passed twice
+    against the disposable fixture. Existing data was not changed. Keep the
+    constraint during app rollback only if the previous version's writes
+    comply with it. A separately reviewed schema rollback can drop the two
+    additions if necessary.
+  - The HTTP assertions cover the canonical allocation and write rollback.
+    A production scan, reporting parity with historical data, migration
+    scheduling and the fanout timing gates remain open.
 - [ ] **P0-03** Accepted group membership, serialized membership changes.
   Owner decision on 2026-12-04 allows the creator, payer or group admin to edit
   and delete expenses. Only the counterparties may record a settlement.
@@ -58,6 +78,25 @@ review remains the backlog. Production launch remains gated.
   currency allowlist, with legacy mismatches reported for review.
 - [ ] **P0-05** Operation-scoped idempotency.
 - [ ] **P0-06** Consistent money, currency and reporting across clients and services.
+
+## Split integrity preflight
+
+Run on a read-only copy with the restored application schema. Review returned
+IDs and counts before applying constraints or considering remediation.
+
+```sql
+SELECT e.id, count(s.id) AS split_count, count(DISTINCT s.user_id) AS member_count
+FROM groups.shared_expenses e
+LEFT JOIN groups.expense_splits s ON s.shared_expense_id = e.id
+GROUP BY e.id, e.amount
+HAVING e.amount IS NULL OR e.amount NOT BETWEEN 0.01 AND 9999999999.99
+    OR scale(e.amount) > 2
+    OR count(s.id) = 0
+    OR count(s.id) <> count(DISTINCT s.user_id)
+    OR sum(s.amount) IS DISTINCT FROM e.amount
+    OR bool_or(s.amount IS NULL OR s.amount NOT BETWEEN 0 AND 9999999999.99
+               OR scale(s.amount) > 2);
+```
 
 ## Running the ledger regression
 

@@ -2,6 +2,7 @@ import { destroyOverlayPickers, showOverlay } from '../utils/overlays.js';
 import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { renderScrollFooter } from '../utils/scroll.js';
+import { saveFile } from '../utils/download.js';
 import {
   esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate,
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
@@ -1191,13 +1192,11 @@ async function deleteTransaction(userId, id, rowElement) {
 async function exportCsv(userId) {
   try {
     const res = await api.raw('GET', '/upsert/entries/export', { params: { userId } });
+    if (!res.ok) throw new Error(`Request failed (${res.status})`);
     const blob = await res.blob();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'transactions.csv';
-    a.click();
-    toast('CSV downloaded', 'success');
-  } catch (err) { toast(err.message, 'error'); }
+    const message = await saveFile(blob, 'transactions.csv');
+    toast(message, 'success');
+  } catch (err) { toast('Export failed: ' + err.message, 'error'); }
 }
 
 export async function openTransactionDetailsModal(t, userId, { trigger, onChanged = () => loadTransactions(userId) } = {}) {

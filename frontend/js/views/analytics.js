@@ -3,6 +3,7 @@ import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { createBarChart, destroyChart } from '../utils/charts.js';
 import { getTotals } from '../utils/totals.js';
+import { saveFile } from '../utils/download.js';
 import {
   pageHeader, skeletonChart, formatMoney, formatCompact, formatCategory, formatMonth,
   formatDate, esc,
@@ -205,14 +206,8 @@ export async function renderAnalytics(container) {
       const res = await api.raw('GET', '/upsert/entries/export', { params: { userId } });
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
       const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'transactions.csv';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
+      const message = await saveFile(blob, 'transactions.csv');
+      toast(message, 'success');
     } catch (err) {
       toast('Export failed: ' + err.message, 'error');
     }

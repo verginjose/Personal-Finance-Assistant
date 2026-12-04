@@ -84,6 +84,23 @@ export function renderAuth(container) {
     container.querySelector('#tab-login').onclick = () => { mode = 'login'; draw(); };
     container.querySelector('#tab-register').onclick = () => { mode = 'register'; draw(); };
     container.querySelector('#auth-form').onsubmit = handleSubmit;
+
+    // Registration asks for a currency; make the list searchable instead of
+    // a long native picker.
+    const currencySelect = container.querySelector('#auth-currency');
+    if (currencySelect && window.TomSelect && !currencySelect.tomselect) {
+      new window.TomSelect(currencySelect, {
+        create: false,
+        plugins: { dropdown_input: {} },
+        maxOptions: null,
+        placeholder: 'Search currencies…',
+        onInitialize() {
+          const input = this.dropdown.querySelector('input');
+          input?.setAttribute('aria-label', 'Search currencies');
+          input?.setAttribute('placeholder', 'Search currencies…');
+        },
+      });
+    }
   }
 
   async function handleSubmit(e) {
@@ -99,11 +116,10 @@ export function renderAuth(container) {
         const username = document.getElementById('auth-username').value.trim();
         const defaultCurrency = document.getElementById('auth-currency')?.value || 'INR';
         await api.post('/auth/register', { email, username, password, role: 'USER', defaultCurrency });
-        toast('Account created! Signing in…', 'success');
       }
       const data = await api.post('/auth/login', { email, password });
       Auth.save({ ...data, email });
-      toast('Welcome back!', 'success');
+      toast(mode === 'register' ? 'Account created' : 'Welcome back!', 'success');
       window.dispatchEvent(new Event('auth-change'));
     } catch (err) {
       toast(err.message, 'error');

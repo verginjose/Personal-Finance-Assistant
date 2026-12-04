@@ -2,7 +2,7 @@ import { destroyOverlayPickers } from '../utils/overlays.js';
 import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon, categoryIcon } from '../utils/icons.js';
 import {
-  esc, escAttr, pageHeader, categoryOptions,
+  esc, escAttr, pageHeader, categoryOptions, currencyOptionHtml,
   formatMoney, formatCategory, openReceiptLightbox, transactionCategories, confirmModal,
 } from '../utils/ui.js';
 
@@ -339,7 +339,7 @@ export async function renderBillScanner(container) {
         </div>
         <div class="ocr-field has-fill">
           <label for="bs-currency">Currency</label>
-          <input class="form-input" id="bs-currency" value="${result.reviewFields?.includes('currency') ? '' : escapeAttr(currency)}" placeholder="e.g. USD" pattern="[A-Za-z]{3}" maxlength="3" required>
+          <select class="form-select" id="bs-currency" required>${currencyOptionHtml(currency, undefined, { placeholder: result.reviewFields?.includes('currency') ? 'Choose a currency…' : null })}</select>
           ${confidenceHtml('currency', result)}
         </div>
         <div class="ocr-field has-fill" style="animation-delay:120ms">
@@ -352,6 +352,13 @@ export async function renderBillScanner(container) {
           <select class="form-select" id="bs-type">
             <option value="EXPENSE" ${type === 'EXPENSE' ? 'selected' : ''}>Expense</option>
             <option value="INCOME" ${type === 'INCOME' ? 'selected' : ''}>Income</option>
+          </select>
+        </div>
+        <div class="ocr-field">
+          <label for="bs-dest">Save to</label>
+          <select class="form-select" id="bs-dest">
+            <option value="PERSONAL">Personal transactions</option>
+            ${groupsCache.map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}
           </select>
         </div>
         <div class="ocr-field ocr-field--full">
@@ -369,13 +376,6 @@ export async function renderBillScanner(container) {
         <div class="ocr-field">
           <span class="ocr-field-label">Recurring</span>
           <label class="ocr-switch"><input type="checkbox" id="bs-recurring" ${result.recurring ? 'checked' : ''}><span>Repeats every month</span></label>
-        </div>
-        <div class="ocr-field">
-          <label for="bs-dest">Save to</label>
-          <select class="form-select" id="bs-dest">
-            <option value="PERSONAL">Personal transactions</option>
-            ${groupsCache.map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}
-          </select>
         </div>
       </div>
 
@@ -438,7 +438,9 @@ export async function renderBillScanner(container) {
       if (amountPreview) amountPreview.textContent = formatMoney(value, displayCurrency).replace(/^[^\d−-]*/, '');
       if (namePreview) namePreview.textContent = nameInput.value.trim() || 'Receipt';
     };
-    [amountInput, nameInput, document.getElementById('bs-currency')].forEach(el => el.addEventListener('input', syncSummary));
+    [amountInput, nameInput].forEach(el => el.addEventListener('input', syncSummary));
+    document.getElementById('bs-currency').addEventListener('change', syncSummary);
+    document.getElementById('bs-currency').addEventListener('input', syncSummary);
 
     edited = false;
     form.addEventListener('input', () => { edited = true; });

@@ -337,6 +337,7 @@ function renderShell() {
         <div class="more-menu-list">
           ${NAV_ITEMS.filter(n => MORE_VIEWS.includes(n.id)).map(n => `
             <a href="${n.path}" data-view="${n.id}" class="more-menu-item">${icon(n.icon)} ${esc(n.label)}</a>`).join('')}
+          <button type="button" class="more-menu-item" id="more-import-csv">${icon('upload')} Import CSV</button>
         </div>
       </div>
     </div>`;
@@ -463,6 +464,14 @@ function wireShell() {
   };
   moreBtn.onclick = () => { if (moreLayer) moreLayer.dismiss(); else openMore(); };
   moreOverlay.onclick = () => moreLayer?.dismiss();
+
+  document.getElementById('more-import-csv')?.addEventListener('click', () => {
+    moreLayer?.close();
+    navigateTo('transactions');
+    // renderTransactions paints its header synchronously; the hidden file
+    // input is ready on the next tick.
+    setTimeout(() => document.getElementById('t-batch-file')?.click(), 120);
+  });
 }
 
 function wireUserMenu() {

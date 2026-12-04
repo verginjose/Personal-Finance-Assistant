@@ -155,12 +155,15 @@ export async function getTotals({ period = null, startDate = null, endDate = nul
   let start = startDate;
   let end = endDate;
   if (period) ({ startDate: start, endDate: end } = periodRange(period));
-  const key = `${userId}:${currency || Auth.getDefaultCurrency()}:${rangeKey({ startDate: start, endDate: end })}`;
+  const tzOffsetMinutes = -new Date().getTimezoneOffset();
+  const key = `${userId}:${currency || Auth.getDefaultCurrency()}:${tzOffsetMinutes}:${rangeKey({ startDate: start, endDate: end })}`;
   const now = Date.now();
   const hit = cache.get(key);
   if (!force && hit && now - hit.at < CACHE_TTL_MS) return hit.promise;
 
-  const params = { userId };
+  // Date ranges are the user's local wall-clock dates; the server shifts them
+  // to UTC itself so a 1 Dec 00:00 IST entry still counts as December.
+  const params = { userId, tzOffsetMinutes };
   if (currency) params.currency = currency;
   if (start) params.startDate = start;
   if (end) params.endDate = end;

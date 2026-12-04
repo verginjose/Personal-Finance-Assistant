@@ -236,3 +236,31 @@ it('coalesces edit and delete of an unsynced shared expense', async () => {
   const projected = await ledger.projectGroup(user, 5, { content: [], totalElements: 0 }, { page: 0 });
   expect(projected.content).toEqual([]);
 });
+
+it('filters cached dates in the user local timezone', async () => {
+  const { ledger, transport } = setup();
+  const salary = {
+    id: 10, userId: user, name: 'Salary', type: 'INCOME', amount: 143000, currency: 'INR',
+    // 1 Dec 2026 00:00 IST, stored as UTC.
+    createdAt: '2026-11-30T18:30:00Z',
+  };
+  transport.mockImplementation(async (_owner, method, path) => {
+    if (method === 'GET' && path === '/upsert/entries') {
+      return { content: [salary], totalElements: 1, totalPages: 1 };
+    }
+    throw new Error(`Unexpected ${method} ${path}`);
+  });
+  ledger.kick();
+  await vi.waitFor(async () => expect((await ledger.status(user)).phase).toBe('ready'));
+
+  const local = await ledger.read(user, '/upsert/entries', {
+    startDate: '2026-12-01', endDate: '2026-12-31', tzOffsetMinutes: 330,
+  });
+  expect(local.content.map((row) => row.name)).toEqual(['Salary']);
+
+  // Without the offset the same filter is UTC and the entry is November.
+  const utc = await ledger.read(user, '/upsert/entries', {
+    startDate: '2026-12-01', endDate: '2026-12-31',
+  });
+  expect(utc.content).toEqual([]);
+});

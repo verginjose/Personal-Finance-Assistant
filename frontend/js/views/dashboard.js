@@ -79,14 +79,21 @@ function loadRecentTransactions(userId) {
   const request = ++recentRequest;
   const current = () => container?.isConnected && request === recentRequest;
   const range = periodRange(currentPeriod);
-  api.get('/upsert/entries', { userId, page: 0, size: RECENT_LIMIT, ...range })
+  api.get('/upsert/entries', {
+    userId, page: 0, size: RECENT_LIMIT, ...range,
+    tzOffsetMinutes: -new Date().getTimezoneOffset(),
+  })
     .then(result => { if (current()) renderRecent(result); })
     .catch(() => { if (current()) renderRecent(null); });
 }
 
 window.addEventListener('mobile-ledger-change', ({ detail }) => {
-  if (detail.entriesChanged && document.getElementById('d-recent')) loadRecentTransactions(Auth.getUserId());
+  if (!detail.entriesChanged || !document.getElementById('d-recent')) return;
+  loadRecentTransactions(Auth.getUserId());
+  summaryReload?.();
 });
+
+let summaryReload = null;
 
 let currentPeriod = 'month';
 let periodRevision = 0;
@@ -228,6 +235,7 @@ export async function renderDashboard(container) {
   };
 
   loadSummary();
+  summaryReload = loadSummary;
   loadComposition();
 
   // Notes can take seconds; never block the rest of the page on them.

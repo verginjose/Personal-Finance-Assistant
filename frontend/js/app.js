@@ -354,14 +354,16 @@ function renderShell() {
 }
 
 async function updateMobileLedgerStatus() {
+  const banner = document.getElementById('mobile-ledger-status');
   const label = document.getElementById('mobile-ledger-message');
   const review = document.getElementById('mobile-ledger-review');
-  if (!label || !review) return;
+  if (!banner || !label || !review) return;
   const owner = Auth.getUserId();
   const state = await mobileLedgerStatus().catch(() => null);
   if (!label.isConnected || owner !== Auth.getUserId()) return;
   if (!state) {
     label.textContent = 'Could not open the local transaction database.';
+    banner.hidden = false;
     review.hidden = true;
     return;
   }
@@ -372,6 +374,8 @@ async function updateMobileLedgerStatus() {
     : state.lastSync ? 'Showing saved transactions · Waiting for connection'
     : 'Waiting to download transactions';
   if (label.textContent !== pending + message) label.textContent = pending + message;
+  banner.hidden = !state.pending && !state.failure
+    && (state.phase === 'ready' || (state.phase === 'syncing' && !!state.lastSync));
   review.hidden = !state.failure;
   review.onclick = () => {
     const failure = state.failure;

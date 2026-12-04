@@ -97,7 +97,7 @@ async function loadGroups(userId) {
     if (friends) {
       el.innerHTML = groups.length
         ? `<div class="card-grid card-grid-3">${groups.map(friendCard).join('')}</div>`
-        : emptyState('users', 'No friends yet', 'Invite someone on Varavu to split expenses together.');
+        : emptyState('users', 'No one-to-one splits yet', 'Your shared expenses are under Groups. Add a friend to start a one-to-one split.');
       const addFriend = document.getElementById('sp-add-friend');
       if (addFriend) addFriend.onclick = () => addMemberModal(null, userId, groups.map(group => group.friend));
       wireGroupCardActions(el, userId);

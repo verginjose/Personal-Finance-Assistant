@@ -76,3 +76,6 @@ must allow credentialed requests from the bundled WebView origin
   once. Repeat for deletion and a second-device edit conflict.
 - Verify the local database file has no plaintext SQLite header or readable
   transaction content and still opens after process restart.
+- Scroll through each Android tab and the group detail page in portrait. Check
+  that the app header and notification button stay below the Android status
+  bar. Check the same views in a narrow browser and at desktop width.

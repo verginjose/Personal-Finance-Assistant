@@ -268,13 +268,7 @@ export async function renderProfile(container) {
           // The canvas is encoded as PNG (lossless); name it to match so the
           // stored Content-Type is image/png rather than a mismatched image/jpeg.
           formData.append('file', blob, 'profile.png');
-          const uploadRes = await fetch('/api/profile/upload', {
-            method: 'POST',
-            body: formData,
-            headers: { Authorization: 'Bearer ' + Auth.getToken() },
-          });
-          if (!uploadRes.ok) throw new Error('Upload failed: ' + uploadRes.status);
-          const { url: imageUrl } = await uploadRes.json();
+          const { url: imageUrl } = await api.upload('/profile/upload', formData);
 
           await api.put('/auth/profile', { profilePicture: imageUrl });
           profilePicture = imageUrl;

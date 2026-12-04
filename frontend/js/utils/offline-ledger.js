@@ -48,7 +48,10 @@ const queueRows = (db, owner) => db.query('SELECT * FROM ledger_pending WHERE ow
 function project(rows, pending) {
   const entries = new Map(rows.map(({ id, body }) => [id, storedEntry(body)]));
   for (const op of pending) {
-    if (op.kind === 'delete' && !op.error) {
+    // A rejected mutation stays queued for review, but the displayed ledger
+    // remains the last server-confirmed copy.
+    if (op.error) continue;
+    if (op.kind === 'delete') {
       entries.delete(op.target);
     } else if (op.kind !== 'delete') {
       const entry = { ...entries.get(op.target), ...storedEntry(op.body), id: op.target, pendingSync: true };
@@ -243,7 +246,6 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
   async function push(owner, op) {
     const headers = { 'X-Idempotency-Key': op.key };
-    if (op.kind !== 'create') headers['X-Entry-Version'] = op.version;
     let response;
     try {
       if (op.kind === 'create') {

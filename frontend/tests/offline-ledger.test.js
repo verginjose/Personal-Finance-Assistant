@@ -80,7 +80,7 @@ it('persists a draft, replays the same create key after response loss, and resol
     if (method === 'PUT') {
       expect(opts.body.id).toBe(10);
       expect(opts.body.amount).toBe(45);
-      expect(opts.headers['X-Entry-Version']).toBe(version);
+      expect(opts.headers['X-Entry-Version']).toBeUndefined();
       return server;
     }
     return page(server);
@@ -104,10 +104,13 @@ it('keeps rejected changes for review, syncs unrelated deletes and protects the 
 
   transport.mockImplementation(async (_owner, method, _path, opts) => {
     if (method === 'PUT') {
-      expect(opts.headers['X-Entry-Version']).toBe(version);
+      expect(opts.headers['X-Entry-Version']).toBeUndefined();
       throw Object.assign(new Error('Changed on the server'), { rejected: true });
     }
-    if (method === 'DELETE') return null;
+    if (method === 'DELETE') {
+      expect(opts.headers['X-Entry-Version']).toBeUndefined();
+      return null;
+    }
     return page(newer);
   });
   await ledger.enqueue(user, 'update', { ...first, name: 'Offline edit' });
@@ -117,7 +120,9 @@ it('keeps rejected changes for review, syncs unrelated deletes and protects the 
   await vi.waitFor(async () => expect(await ledger.status(user)).toMatchObject({
     pending: 1, phase: 'ready', failure: { target: 10, message: 'Changed on the server' },
   }));
-  expect((await ledger.read(user, entriesPath, {})).content.map(({ name }) => name)).toEqual(['Offline edit']);
+  // The rejected draft remains queued for review, while the visible ledger
+  // stays on the last backend-confirmed copy.
+  expect((await ledger.read(user, entriesPath, {})).content.map(({ name }) => name)).toEqual(['Online edit']);
   setOwner('another-account');
   await expect(ledger.read(user, entriesPath, {})).rejects.toThrow('The active account changed');
   expect((await ledger.read('another-account', entriesPath, {})).content).toEqual([]);

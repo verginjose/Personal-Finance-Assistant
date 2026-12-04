@@ -70,8 +70,10 @@ drafts and the old sign-in are removed when you uninstall.
 Sign in online once and let the ledger download. Android keeps personal
 transaction creates, edits, and deletes locally until the server acknowledges
 them. Sync retries while Varavu is open and when it returns to the foreground.
-Changes made on another device surface for review if they conflict with a
-queued edit or delete. Keep the app installed until local changes sync.
+Queued writes are sent in order when connectivity returns. The backend response
+is authoritative and replaces the local copy after each accepted write. A
+server rejection, such as an entry that no longer exists, remains queued for
+review. Keep the app installed until local changes sync.
 
 Android downloads summaries for the built-in dashboard periods, default
 analytics, subscriptions, goals, budgets, the inbox, and shared group data in

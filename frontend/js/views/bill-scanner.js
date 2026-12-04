@@ -31,7 +31,38 @@ export async function renderBillScanner(container) {
       })
       .finally(() => { askingToDiscard = false; });
   }, { signal: lifetime.signal });
+  const viewport = window.visualViewport;
+  let restingHeight = viewport?.height ?? window.innerHeight;
+  const chrome = document.documentElement;
+  const updateKeyboardLayout = () => {
+    const active = document.activeElement;
+    const height = viewport?.height ?? window.innerHeight;
+    const editing = active?.matches('input:not([type=checkbox], [type=file]), textarea') && container.contains(active);
+    if (!editing) restingHeight = height;
+    const keyboard = editing && restingHeight - height > 100 && window.innerWidth <= 880;
+    chrome.classList.toggle('scanner-keyboard', keyboard);
+    if (!keyboard) {
+      chrome.style.removeProperty('--scanner-keyboard-inset');
+      return;
+    }
+    const inset = Math.max(0, window.innerHeight - height - (viewport?.offsetTop ?? 0));
+    chrome.style.setProperty('--scanner-keyboard-inset', inset + 'px');
+    requestAnimationFrame(() => {
+      const save = container.querySelector('.ocr-save-bar');
+      if (!save || document.activeElement !== active || !chrome.classList.contains('scanner-keyboard')) return;
+      const overlap = active.getBoundingClientRect().bottom - save.getBoundingClientRect().top + 12;
+      if (overlap > 0) window.scrollBy({ top: overlap, behavior: 'instant' });
+    });
+  };
+  viewport?.addEventListener('resize', updateKeyboardLayout, { signal: lifetime.signal });
+  window.addEventListener('resize', updateKeyboardLayout, { signal: lifetime.signal });
+  container.addEventListener('focusin', updateKeyboardLayout, { signal: lifetime.signal });
+  container.addEventListener('focusout', () => requestAnimationFrame(() => {
+    if (!lifetime.signal.aborted) updateKeyboardLayout();
+  }), { signal: lifetime.signal });
   window.addEventListener('view-unmount', () => {
+    chrome.classList.remove('scanner-keyboard');
+    chrome.style.removeProperty('--scanner-keyboard-inset');
     destroyOverlayPickers(container);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     clearTimeout(completionTimer);

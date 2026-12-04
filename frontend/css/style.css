@@ -3192,6 +3192,10 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   .ocr-switch input { width: 20px; height: 20px; }
   .ocr-field-grid { grid-template-columns: minmax(0, 1fr); }
   .ocr-save-bar { position: sticky; bottom: calc(var(--bottom-obstruction) + var(--s2)); z-index: 5; padding: 8px 0; background: var(--bg); }
+  html.scanner-keyboard { --bottom-obstruction: 0px; scroll-padding-bottom: 64px; }
+  .scanner-keyboard .bottom-nav, .scanner-keyboard .ocr-save-hint, .scanner-keyboard #bs-scan-another { display: none; }
+  .scanner-keyboard .ocr-save-bar { bottom: var(--scanner-keyboard-inset, 0px); }
+
   .receipt-sample { display: none; }
   .drop-zone { padding: var(--s5) var(--s4) var(--s6); }
   .month-strip-days { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--s1); }

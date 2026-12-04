@@ -125,3 +125,27 @@ it('keeps rejected changes for review, syncs unrelated deletes and protects the 
   setOwner(null);
   ledger.kick();
 });
+
+
+it('retains group reads across process restarts and uses them only for transient errors', async () => {
+  const { ledger, restart, setOwner } = setup();
+  const key = '/upsert/groups?';
+  const saved = [{ id: 41, name: 'Shared account' }];
+  await expect(ledger.readThrough(user, key, async () => saved)).resolves.toEqual(saved);
+
+  setOwner(null);
+  const reopened = restart();
+  setOwner(user);
+  const outage = async () => { throw Object.assign(new Error('Offline'), { transient: true }); };
+  await expect(reopened.readThrough(user, key, outage)).resolves.toEqual(saved);
+
+  setOwner('another-account');
+  await expect(reopened.readThrough('another-account', key, outage)).rejects.toThrow('not been saved');
+  setOwner(user);
+
+  const denied = async () => { throw Object.assign(new Error('Access denied'), { status: 403 }); };
+  await expect(reopened.readThrough(user, key, denied)).rejects.toThrow('Access denied');
+  await expect(reopened.readThrough(user, key, outage)).rejects.toThrow('not been saved');
+  setOwner(null);
+  reopened.kick();
+});

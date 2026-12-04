@@ -1797,6 +1797,8 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .split-summary-line strong.is-neg { color: var(--neg); }
 .split-list-switch { margin-bottom: var(--s4); }
 .friend-card-person { display: flex; align-items: center; gap: var(--s3); }
+.group-friend-card { cursor: default; }
+.group-friend-card .group-meta { overflow-wrap: anywhere; }
 
 .group-header {
   padding: clamp(16px, 3vw, 26px);
@@ -3053,6 +3055,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   .dashboard-heading .btn, .split-header-actions .btn { min-height: 44px; }
   .split-header-actions .btn { flex: 1 1 auto; }
   html:has(.group-header-top) { scroll-padding-top: calc(var(--mobile-header-h) + 53px); }
+  #view-root:has(.group-header-top) { padding-top: 0; }
   .group-header { display: contents; }
   .group-header-top {
     position: sticky;

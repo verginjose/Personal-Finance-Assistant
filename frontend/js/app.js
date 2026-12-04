@@ -305,7 +305,7 @@ function renderShell() {
             ${icon('bell')}<span class="notif-badge" data-notif-badge hidden></span>
           </button>
         </header>
-        ${isNativeMobile() ? `<div class="offline-ledger-status" id="mobile-ledger-status">
+        ${isNativeMobile() ? `<div class="offline-ledger-status" id="mobile-ledger-status" hidden>
           <span role="status" id="mobile-ledger-message"></span>
           <button class="btn btn-ghost btn-sm" type="button" id="mobile-ledger-review" hidden>Review</button>
         </div>` : ''}
@@ -338,6 +338,7 @@ function renderShell() {
   wireShell();
   updateMobileLedgerStatus();
   startMobileLedgerSync();
+  warmMobileGroups();
   updateNavActive(currentView);
   renderView();
   refreshNotifications();
@@ -353,6 +354,15 @@ function renderShell() {
   }).catch(() => {});
 }
 
+function warmMobileGroups() {
+  const userId = Auth.getUserId();
+  if (!isNativeMobile() || !userId || navigator.onLine === false) return;
+  for (const path of ['/upsert/groups', '/upsert/groups/friends', '/upsert/groups/shared-people']) {
+    api.get(path, { userId }).catch(() => {});
+  }
+}
+window.addEventListener('online', warmMobileGroups);
+
 async function updateMobileLedgerStatus() {
   const banner = document.getElementById('mobile-ledger-status');
   const label = document.getElementById('mobile-ledger-message');
@@ -367,15 +377,10 @@ async function updateMobileLedgerStatus() {
     review.hidden = true;
     return;
   }
-  const pending = state.pending ? `${state.pending} pending · ` : '';
-  const message = state.failure ? 'Sync needs attention'
-    : state.phase === 'syncing' ? 'Syncing transactions…'
-    : state.phase === 'ready' ? 'Transactions synced'
-    : state.lastSync ? 'Showing saved transactions · Waiting for connection'
-    : 'Waiting to download transactions';
-  if (label.textContent !== pending + message) label.textContent = pending + message;
-  banner.hidden = !state.pending && !state.failure
-    && (state.phase === 'ready' || (state.phase === 'syncing' && !!state.lastSync));
+  const message = state.failure ? 'Transaction sync needs attention'
+    : state.pending ? `${state.pending} pending ${state.pending === 1 ? 'transaction' : 'transactions'}` : '';
+  if (label.textContent !== message) label.textContent = message;
+  banner.hidden = !message;
   review.hidden = !state.failure;
   review.onclick = () => {
     const failure = state.failure;

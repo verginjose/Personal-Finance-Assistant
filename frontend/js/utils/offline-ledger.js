@@ -15,6 +15,11 @@ const schema = `
     PRIMARY KEY (owner, temporary)
   );
   CREATE TABLE IF NOT EXISTS ledger_state (owner TEXT PRIMARY KEY, synced_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS cached_reads (
+    owner TEXT NOT NULL, request TEXT NOT NULL, body TEXT NOT NULL, saved_at INTEGER NOT NULL,
+    PRIMARY KEY (owner, request)
+  );
+  CREATE INDEX IF NOT EXISTS cached_reads_owner_time ON cached_reads (owner, saved_at);
 `;
 
 async function openDatabase() {
@@ -138,6 +143,40 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       if (!entry) throw new Error('This transaction is unavailable on this device.');
       return entry;
     });
+  }
+
+  async function readThrough(owner, key, fetchValue) {
+    try {
+      assertOwner(owner);
+      const value = await fetchValue();
+      assertOwner(owner);
+      // Online reads remain available even if Android cannot save the snapshot.
+      await local((db) => db.write([
+        sql('INSERT OR REPLACE INTO cached_reads (owner, request, body, saved_at) VALUES (?, ?, ?, ?)',
+          owner, key, JSON.stringify(value), Date.now()),
+        sql(`DELETE FROM cached_reads WHERE owner = ? AND request IN (
+          SELECT request FROM cached_reads WHERE owner = ? ORDER BY saved_at DESC, request LIMIT -1 OFFSET 400
+        )`, owner, owner),
+      ])).catch(() => {});
+      assertOwner(owner);
+      return value;
+    } catch (error) {
+      assertOwner(owner);
+      if (!error.transient) {
+        if ([401, 403, 404, 410].includes(error.status)) {
+          await local((db) => db.write([sql(
+            'DELETE FROM cached_reads WHERE owner = ? AND request = ?', owner, key,
+          )])).catch(() => {});
+        }
+        throw error;
+      }
+      const [saved] = await local((db) => db.query(
+        'SELECT body FROM cached_reads WHERE owner = ? AND request = ?', [owner, key],
+      ));
+      assertOwner(owner);
+      if (saved) return JSON.parse(saved.body);
+      throw new Error('This page has not been saved for offline use yet.');
+    }
   }
 
   async function enqueue(owner, kind, input) {
@@ -331,5 +370,5 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
   }
   function kick() { schedule(0); }
 
-  return { read, enqueue, status, discard, kick };
+  return { read, readThrough, enqueue, status, discard, kick };
 }

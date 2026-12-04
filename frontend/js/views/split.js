@@ -90,19 +90,31 @@ async function loadGroups(userId) {
   el.innerHTML = '<div class="spinner-center"><span class="spinner"></span></div>';
 
   try {
-    const friends = splitMode === 'friends';
-    const path = friends ? '/upsert/groups/friends' : '/upsert/groups';
-    const groups = await api.get(path, { userId });
-    if (!el.isConnected || requestId !== groupListRequest || currentGroupId) return;
-    if (friends) {
-      el.innerHTML = groups.length
-        ? `<div class="card-grid card-grid-3">${groups.map(friendCard).join('')}</div>`
-        : emptyState('users', 'No one-to-one splits yet', 'Your shared expenses are under Groups. Add a friend to start a one-to-one split.');
+    if (splitMode === 'friends') {
+      const [direct, shared] = await Promise.allSettled([
+        api.get('/upsert/groups/friends', { userId }),
+        api.get('/upsert/groups/shared-people', { userId }),
+      ]);
+      if (!el.isConnected || requestId !== groupListRequest || currentGroupId) return;
+      if (direct.status === 'rejected' && shared.status === 'rejected') throw direct.reason;
+
+      const connections = direct.value || [];
+      const directIds = new Set(connections.map(group => String(group.friend?.userId)));
+      const groupFriends = (shared.value || []).filter(person => !directIds.has(String(person.userId)));
+      const cards = [...connections.map(friendCard), ...groupFriends.map(groupFriendCard)];
+      el.innerHTML = cards.length
+        ? `<div class="card-grid card-grid-3">${cards.join('')}</div>`
+        : direct.status === 'rejected' || shared.status === 'rejected'
+          ? emptyState('users', 'Friends unavailable', 'Connect to load your full friends list.')
+          : emptyState('users', 'No friends yet', 'People in your groups and one-to-one connections appear here.');
       const addFriend = document.getElementById('sp-add-friend');
-      if (addFriend) addFriend.onclick = () => addMemberModal(null, userId, groups.map(group => group.friend));
+      if (addFriend) addFriend.onclick = () => addMemberModal(null, userId, connections.map(group => group.friend));
       wireGroupCardActions(el, userId);
       return;
     }
+
+    const groups = await api.get('/upsert/groups', { userId });
+    if (!el.isConnected || requestId !== groupListRequest || currentGroupId) return;
     if (!groups.length) {
       el.innerHTML = emptyState('users', 'No groups yet',
         'Create a group to split bills with the people you share costs with.',
@@ -257,6 +269,18 @@ function friendCard(group) {
           <button class="btn btn-primary btn-sm sp-outside-accept" data-id="${group.id}">Accept</button>
           <button class="btn btn-secondary btn-sm sp-outside-decline" data-id="${group.id}">Decline</button>
         </div>` : ''}
+    </article>`;
+}
+
+function groupFriendCard(person) {
+  const name = displayName(person.name, 'Group member');
+  return `
+    <article class="group-card group-friend-card">
+      <div class="friend-card-person">
+        ${avatar(name, 36)}
+        <div class="group-name">${esc(name)}</div>
+      </div>
+      <p class="group-meta">${esc((person.sharedGroups || []).join(' · '))}</p>
     </article>`;
 }
 

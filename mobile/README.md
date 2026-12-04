@@ -59,8 +59,10 @@ them. Sync retries while Varavu is open and when it returns to the foreground.
 Changes made on another device surface for review if they conflict with a
 queued edit or delete. Keep the app installed until local changes sync.
 
-First-time sign-in, receipt upload and OCR, statement imports, group changes
-and server-generated reports need the backend. The deployed frontend proxy
+Group and friend lists are downloaded on sign-in. Friends includes accepted members of shared groups and one-to-one connections. Group details, goals,
+subscriptions and reports previously opened on the device are available from
+encrypted SQLite during an outage. Group changes, first-time sign-in, receipt
+upload and OCR, and statement imports need the backend. The deployed frontend proxy
 must allow credentialed requests from the bundled WebView origin
 `https://mobile.verginjose.cloud`. The API origin is `https://verginjose.cloud`.
 

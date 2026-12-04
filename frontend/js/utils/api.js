@@ -323,7 +323,7 @@ document.addEventListener('visibilitychange', () => {
 
 scheduleProactiveRefresh();
 
-async function request(method, path, { body, params, headers = {}, raw = false, syncOwner } = {}) {
+async function request(method, path, { body, params, headers = {}, raw = false, syncOwner, cachedRead = false } = {}) {
   const url = new URL(API_BASE + path, apiOrigin() || location.origin);
   if (params) Object.entries(params).forEach(([k, v]) => { if (v != null) url.searchParams.set(k, v); });
 
@@ -345,11 +345,18 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
 
     const userId = Auth.getUserId();
     if (userId && !native) opts.headers['X-User-Id'] = userId;
-    return timedOptions(opts, native && (syncOwner || !(body instanceof FormData)) ? 15_000 : 0);
+    return timedOptions(opts, cachedRead ? 5_000 : native && (syncOwner || !(body instanceof FormData)) ? 15_000 : 0);
   };
 
   const revision = sessionRevision;
-  let res = await fetch(url.toString(), getOpts());
+  const send = () => {
+    const options = getOpts();
+    return fetch(url.toString(), options).catch((error) => {
+      if (cachedRead) error.transient = true;
+      throw error;
+    });
+  };
+  let res = await send();
 
   // These endpoints report "wrong password" as a 401 too. Never treat that as an
   // expired session: pass the response through so the form shows the real error.
@@ -365,17 +372,17 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
       await refreshTokens(); // Wait for the refresh to finish
       if (revision !== sessionRevision) throw new Error('The active session changed.');
       try {
-        res = await fetch(url.toString(), getOpts()); // Retry the original request
+        res = await send(); // Retry the original request
       } catch (networkErr) {
         // Give the network 1 second to stabilize on wake-up and try one last time
         await new Promise(r => setTimeout(r, 1000));
-        res = await fetch(url.toString(), getOpts());
+        res = await send();
       }
     } catch (e) {
       // A network error or a 5xx from /auth/refresh is not a logout; the
       // cookie may still be valid once the service is reachable again.
       if (e.fatal) throw new Error('Session expired. Please log in again.');
-      throw new Error('Could not reach the server. Please try again.');
+      throw Object.assign(new Error('Could not reach the server. Please try again.'), { transient: true });
     }
   }
 
@@ -406,8 +413,13 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
       msg += ': ' + data.details.join('; ');
     }
     const error = new Error(msg);
+    error.status = res.status;
+    error.transient = res.status >= 500 || [408, 429].includes(res.status);
     error.rejected = [400, 403, 404, 409, 422].includes(res.status) && !!data?.error;
     throw error;
+  }
+  if (cachedRead && (!data || typeof data !== 'object')) {
+    throw Object.assign(new Error('The server returned an invalid response.'), { transient: true });
   }
   return data;
 }
@@ -441,7 +453,22 @@ export const api = {
   get: (path, params) => {
     const owner = activeOfflineOwner();
     const isLedger = path === '/upsert/entries' || path === '/upsert/search' || /^\/upsert\/entries\/-?\d+$/.test(path);
-    if (owner && isLedger && (!params?.userId || params.userId === owner)) return offlineLedger.read(owner, path, params);
+    const sameAccount = owner && (!params?.userId || params.userId === owner);
+    if (sameAccount && isLedger) return offlineLedger.read(owner, path, params);
+    const canCache = /^(?:\/upsert\/(?:groups|goals|budgets|subscriptions|summary)(?:\/|$)|\/analytics\/|\/auth\/me$)/.test(path);
+    if (sameAccount && canCache && !params?.refresh) {
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries(params || {})) {
+        if (key !== 'userId' && value != null) query.set(key, value);
+      }
+      query.sort();
+      return offlineLedger.readThrough(owner, path + '?' + query, async () => {
+        if (navigator.onLine === false) {
+          throw Object.assign(new Error('No internet connection.'), { transient: true });
+        }
+        return request('GET', path, { params, cachedRead: true });
+      });
+    }
     return request('GET', path, { params });
   },
   post: (path, body, opts) => {

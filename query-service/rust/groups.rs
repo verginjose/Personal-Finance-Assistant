@@ -1,7 +1,6 @@
 use crate::app::App;
-use crate::data::list;
 use crate::error::{Error, Result, bad};
-use crate::ledger::{decimal, money};
+use crate::ledger::money;
 use crate::replica::replica_reached;
 use crate::request::{Params, paging};
 use crate::serialization::{camel, page};
@@ -9,36 +8,76 @@ use axum::http::StatusCode;
 use redis::{AsyncCommands, aio::ConnectionManager};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-// Aggregate each group's expenses once, rather than repeating the scans for
-// every member. Both totals keep PostgreSQL numeric arithmetic and the same
-// settlement treatment as the previous lateral aggregates.
-const BALANCES_SQL: &str = r#"
-WITH paid AS (
-    SELECT paid_by AS user_id, sum(amount) AS paid,
-           sum(amount) FILTER (WHERE split_type <> 'SETTLEMENT') AS spent
-    FROM groups.shared_expenses WHERE group_id = $1 GROUP BY paid_by
+// Both views use the same paid and owed totals, including settlements.
+const BALANCE_ROWS_SQL: &str = r#"
+, paid AS (
+    SELECT e.group_id, e.paid_by AS user_id, sum(e.amount) AS paid,
+           sum(e.amount) FILTER (WHERE e.split_type <> 'SETTLEMENT') AS spent
+    FROM selected_groups g
+    JOIN groups.shared_expenses e ON e.group_id = g.id
+    GROUP BY e.group_id, e.paid_by
 ), owed AS (
-    SELECT s.user_id, sum(s.amount) AS owed
-    FROM groups.expense_splits s
-    JOIN groups.shared_expenses e ON e.id = s.shared_expense_id
-    WHERE e.group_id = $1 GROUP BY s.user_id
+    SELECT e.group_id, s.user_id, sum(s.amount) AS owed
+    FROM selected_groups g
+    JOIN groups.shared_expenses e ON e.group_id = g.id
+    JOIN groups.expense_splits s ON s.shared_expense_id = e.id
+    GROUP BY e.group_id, s.user_id
 )
-SELECT jsonb_build_object(
-    'userId', m.user_id, 'userName', m.name,
-    'totalPaid', round(coalesce(p.paid, 0), 2),
-    'totalSpent', round(coalesce(p.spent, 0), 2),
-    'totalOwed', round(coalesce(o.owed, 0), 2),
-    'netBalance', round(coalesce(p.paid, 0) - coalesce(o.owed, 0), 2)
-)
-FROM groups.group_members m
-LEFT JOIN paid p ON p.user_id = m.user_id
-LEFT JOIN owed o ON o.user_id = m.user_id
-WHERE m.group_id = $1
+SELECT g.id AS group_id, g.name AS group_name, g.currency,
+       m.user_id, m.name AS user_name, m.status = 'ACCEPTED' AS accepted,
+       round(coalesce(p.paid, 0), 2) AS total_paid,
+       round(coalesce(p.spent, 0), 2) AS total_spent,
+       round(coalesce(o.owed, 0), 2) AS total_owed,
+       round(coalesce(p.paid, 0) - coalesce(o.owed, 0), 2) AS net_balance
+FROM selected_groups g
+JOIN groups.group_members m ON m.group_id = g.id
+LEFT JOIN paid p ON p.group_id = g.id AND p.user_id = m.user_id
+LEFT JOIN owed o ON o.group_id = g.id AND o.user_id = m.user_id
+ORDER BY g.name, g.id
 "#;
+
+#[derive(sqlx::FromRow)]
+struct MemberBalance {
+    group_id: i64,
+    group_name: String,
+    currency: String,
+    user_id: Uuid,
+    user_name: String,
+    accepted: bool,
+    total_paid: Decimal,
+    total_spent: Decimal,
+    total_owed: Decimal,
+    net_balance: Decimal,
+}
+
+async fn balance_rows(a: &App, viewer: Uuid, group: Option<i64>) -> Result<Vec<MemberBalance>> {
+    let group_filter = if group.is_some() {
+        "g.id = $2"
+    } else {
+        "g.friend_pair IS NULL"
+    };
+    let sql = format!(
+        "WITH selected_groups AS (
+            SELECT g.id, g.name, g.currency
+            FROM groups.expense_groups g
+            JOIN groups.group_members mine ON mine.group_id = g.id
+            WHERE mine.user_id = $1 AND mine.status = 'ACCEPTED' AND NOT g.is_deleted
+              AND {group_filter}
+        ) {BALANCE_ROWS_SQL}"
+    );
+    let query = sqlx::query_as::<_, MemberBalance>(&sql).bind(viewer);
+    let query = match group {
+        Some(group) => query.bind(group),
+        None => query,
+    };
+    Ok(query.fetch_all(&a.db).await?)
+}
+
 const SPENDING_CACHE_TTL: u64 = 60;
 const SPENDING_CACHE_TIMEOUT: Duration = Duration::from_millis(100);
 
@@ -161,55 +200,79 @@ async fn members(a: &App, viewer: Uuid, g: i64) -> Result<Vec<Value>> {
     .await?;
     Ok(rows.into_iter().map(camel).collect())
 }
-pub async fn balances(a: &App, id: Uuid, g: i64) -> Result<Value> {
-    membership(a, id, g, true).await?;
-    let group = sqlx::query_scalar::<_, Value>(
-        "SELECT to_jsonb(g) FROM groups.expense_groups g WHERE id=$1",
-    )
-    .bind(g)
-    .fetch_one(&a.db)
-    .await?;
-    let members: Vec<Value> = sqlx::query_scalar(BALANCES_SQL)
-        .bind(g)
-        .fetch_all(&a.db)
-        .await?;
-    let mut debts: Vec<(String, String, Decimal)> = Vec::new();
+struct Debt<'a> {
+    from: &'a MemberBalance,
+    to: &'a MemberBalance,
+    amount: Decimal,
+}
+
+fn simplified_debts(members: &[MemberBalance]) -> Vec<Debt<'_>> {
+    let mut debts = Vec::new();
     let mut credits = Vec::new();
-    let mut spent = Decimal::ZERO;
-    for m in &members {
-        let net = decimal(&m["netBalance"]).unwrap_or_default();
-        spent += decimal(&m["totalSpent"]).unwrap_or_default();
-        let v = (
-            m["userId"].as_str().unwrap_or("").to_string(),
-            m["userName"].as_str().unwrap_or("").to_string(),
-            net.abs(),
-        );
+    for member in members {
+        let net = member.net_balance;
         if net < Decimal::ZERO {
-            debts.push(v)
+            debts.push((member, -net));
         } else if net > Decimal::ZERO {
-            credits.push(v)
+            credits.push((member, net));
         }
     }
-    debts.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
-    credits.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+    debts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.user_id.cmp(&b.0.user_id)));
+    credits.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.user_id.cmp(&b.0.user_id)));
+
     let mut suggestions = Vec::new();
     let (mut di, mut ci) = (0, 0);
     while di < debts.len() && ci < credits.len() {
-        let amount = debts[di].2.min(credits[ci].2);
-        suggestions.push(json!({"fromUserId":debts[di].0,"fromUserName":debts[di].1,"toUserId":credits[ci].0,"toUserName":credits[ci].1,"amount":money(amount),"currency":group["currency"]}));
-        debts[di].2 -= amount;
-        credits[ci].2 -= amount;
-        if debts[di].2.is_zero() {
-            di += 1
+        let amount = debts[di].1.min(credits[ci].1);
+        suggestions.push(Debt {
+            from: debts[di].0,
+            to: credits[ci].0,
+            amount,
+        });
+        debts[di].1 -= amount;
+        credits[ci].1 -= amount;
+        if debts[di].1.is_zero() {
+            di += 1;
         }
-        if credits[ci].2.is_zero() {
-            ci += 1
+        if credits[ci].1.is_zero() {
+            ci += 1;
         }
     }
-    Ok(
-        json!({"groupId":g,"groupName":group["name"],"memberBalances":members,"simplifiedDebts":suggestions,"totalSpend":money(spent)}),
-    )
+    suggestions
 }
+
+async fn balances(a: &App, id: Uuid, g: i64) -> Result<Value> {
+    let members = balance_rows(a, id, Some(g)).await?;
+    let group = members
+        .first()
+        .ok_or_else(|| Error(StatusCode::FORBIDDEN, "Group membership required".into()))?;
+    let suggestions: Vec<Value> = simplified_debts(&members)
+        .into_iter()
+        .map(|debt| {
+            json!({
+                "fromUserId": debt.from.user_id, "fromUserName": debt.from.user_name,
+                "toUserId": debt.to.user_id, "toUserName": debt.to.user_name,
+                "amount": money(debt.amount), "currency": group.currency,
+            })
+        })
+        .collect();
+    let member_balances: Vec<Value> = members
+        .iter()
+        .map(|m| {
+            json!({
+                "userId": m.user_id, "userName": m.user_name,
+                "totalPaid": money(m.total_paid), "totalSpent": money(m.total_spent),
+                "totalOwed": money(m.total_owed), "netBalance": money(m.net_balance),
+            })
+        })
+        .collect();
+    let spent = members.iter().map(|m| m.total_spent).sum();
+    Ok(json!({
+        "groupId": g, "groupName": group.group_name, "memberBalances": member_balances,
+        "simplifiedDebts": suggestions, "totalSpend": money(spent),
+    }))
+}
+
 fn group_shape(mut value: Value) -> Value {
     if let Some(o) = value.as_object_mut()
         && let Some(deleted) = o.remove("isDeleted")
@@ -247,39 +310,63 @@ coalesce((SELECT sum(amount) FROM groups.shared_expenses
     WHERE e.group_id=g.id AND s.user_id=$1), 0)
 "#;
 
-// A settlement is a payment from the debtor with a split assigned to the
-// recipient, so it reduces the pair's balance using the same signed arithmetic.
-const SHARED_PEOPLE_SQL: &str = r#"
-WITH shared AS (
-    SELECT g.id, g.name, g.currency
-    FROM groups.expense_groups g
-    JOIN groups.group_members mine ON mine.group_id = g.id
-    WHERE mine.user_id = $1 AND mine.status = 'ACCEPTED'
-      AND NOT g.is_deleted AND g.friend_pair IS NULL
-), people AS (
-    SELECT peer.user_id, min(peer.name) AS name, count(*) AS group_count,
-           jsonb_agg(g.name ORDER BY g.name, g.id) AS group_names
-    FROM shared g
-    JOIN groups.group_members peer ON peer.group_id = g.id
-    WHERE peer.status = 'ACCEPTED' AND peer.user_id <> $1
-    GROUP BY peer.user_id
-), balances AS (
-    SELECT CASE WHEN e.paid_by = $1 THEN s.user_id ELSE e.paid_by END AS peer_id,
-           upper(trim(coalesce(nullif(e.currency, ''), g.currency))) AS currency,
-           round(sum(CASE WHEN e.paid_by = $1 THEN s.amount ELSE -s.amount END), 2) AS amount
-    FROM shared g
-    JOIN groups.shared_expenses e ON e.group_id = g.id
-    JOIN groups.expense_splits s ON s.shared_expense_id = e.id
-    WHERE e.paid_by <> s.user_id AND (e.paid_by = $1 OR s.user_id = $1)
-    GROUP BY 1, 2
-)
-SELECT jsonb_build_object(
-    'userId', p.user_id, 'name', p.name, 'sharedGroupCount', p.group_count, 'sharedGroups', p.group_names,
-    'balances', coalesce((SELECT jsonb_agg(jsonb_build_object('currency', b.currency, 'amount', b.amount)
-        ORDER BY b.currency) FROM balances b WHERE b.peer_id = p.user_id AND b.amount <> 0), '[]'::jsonb)
-)
-FROM people p ORDER BY lower(p.name), p.user_id
-"#;
+struct SharedPerson<'a> {
+    name: &'a str,
+    group_names: Vec<&'a str>,
+    balances: BTreeMap<String, Decimal>,
+}
+
+fn shared_people(members: &[MemberBalance], viewer: Uuid) -> Vec<Value> {
+    let mut people = HashMap::new();
+    for group in members.chunk_by(|a, b| a.group_id == b.group_id) {
+        for member in group.iter().filter(|m| m.accepted && m.user_id != viewer) {
+            let person = people
+                .entry(member.user_id)
+                .or_insert_with(|| SharedPerson {
+                    name: &member.user_name,
+                    group_names: Vec::new(),
+                    balances: BTreeMap::new(),
+                });
+            person.name = person.name.min(&member.user_name);
+            person.group_names.push(&member.group_name);
+        }
+
+        let currency = group[0].currency.trim().to_ascii_uppercase();
+        for debt in simplified_debts(group) {
+            let (peer, amount) = if debt.to.user_id == viewer && debt.from.accepted {
+                (debt.from, debt.amount)
+            } else if debt.from.user_id == viewer && debt.to.accepted {
+                (debt.to, -debt.amount)
+            } else {
+                continue;
+            };
+            *people
+                .get_mut(&peer.user_id)
+                .expect("accepted group member")
+                .balances
+                .entry(currency.clone())
+                .or_default() += amount;
+        }
+    }
+
+    let mut people: Vec<_> = people.into_iter().collect();
+    people.sort_by_cached_key(|(id, person)| (person.name.to_lowercase(), *id));
+    people
+        .into_iter()
+        .map(|(id, person)| {
+            let balances: Vec<Value> = person
+                .balances
+                .into_iter()
+                .filter(|(_, amount)| !amount.is_zero())
+                .map(|(currency, amount)| json!({"currency": currency, "amount": money(amount)}))
+                .collect();
+            json!({
+                "userId": id, "name": person.name, "sharedGroupCount": person.group_names.len(),
+                "sharedGroups": person.group_names, "balances": balances,
+            })
+        })
+        .collect()
+}
 
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> {
     if matches!(path, "/upsert/groups" | "/upsert/groups/friends") {
@@ -301,7 +388,8 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         ));
     }
     if path == "/upsert/groups/shared-people" {
-        return Ok(Value::Array(list(&a.db, SHARED_PEOPLE_SQL, id).await?));
+        let members = balance_rows(a, id, None).await?;
+        return Ok(Value::Array(shared_people(&members, id)));
     }
     if path == "/upsert/groups/members" {
         let raw = p
@@ -380,5 +468,61 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
             Ok(page(rows.into_iter().map(camel).collect(), count, n, size))
         }
         _ => Err(Error(StatusCode::NOT_FOUND, "Not found".into())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn friends_add_the_simplified_payments_from_each_group() {
+        let [viewer, bob, carol] = [1, 2, 3].map(Uuid::from_u128);
+        // In the first group, Bob owes the viewer 100 and Carol owes Bob 100.
+        // The group summary simplifies that to one payment from Carol.
+        let groups = [
+            (1, "Dinner", "INR", [100, 0, -100]),
+            (2, "Tickets", "INR", [-30, 0, 30]),
+            (3, "Trip", "USD", [25, -25, 0]),
+            (4, "Weekend", "INR", [50, 0, -50]),
+        ];
+        let mut members = Vec::new();
+        for (group_id, group_name, currency, net_balances) in groups {
+            for ((user_id, name), net) in [(viewer, "Viewer"), (bob, "Bob"), (carol, "Carol")]
+                .into_iter()
+                .zip(net_balances)
+            {
+                members.push(MemberBalance {
+                    group_id,
+                    group_name: group_name.into(),
+                    currency: currency.into(),
+                    user_id,
+                    user_name: name.into(),
+                    accepted: true,
+                    total_paid: Decimal::ZERO,
+                    total_spent: Decimal::ZERO,
+                    total_owed: Decimal::ZERO,
+                    net_balance: Decimal::from(net),
+                });
+            }
+        }
+
+        let people = shared_people(&members, viewer);
+        assert_eq!(people[0]["userId"], json!(bob));
+        assert_eq!(
+            people[0]["balances"],
+            json!([{"currency": "USD", "amount": 25}])
+        );
+        assert_eq!(people[1]["userId"], json!(carol));
+        assert_eq!(
+            people[1]["balances"],
+            json!([{"currency": "INR", "amount": 120}])
+        );
+        assert_eq!(
+            people[1]["sharedGroups"],
+            json!(["Dinner", "Tickets", "Trip", "Weekend"])
+        );
+        let people = shared_people(&members[..3], bob);
+        assert!(people.iter().all(|p| p["balances"] == json!([])));
     }
 }

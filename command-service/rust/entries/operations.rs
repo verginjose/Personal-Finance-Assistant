@@ -5,6 +5,7 @@ use super::validation::{
 };
 use crate::{App, Result, bad, forbidden, illegal_state, money, not_found, server_error, ts};
 use crate::{cache, subscriptions};
+use axum::http::StatusCode;
 use chrono::{NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 use serde_json::Value;
@@ -74,44 +75,15 @@ pub async fn create(
     req: EntryRequest,
     idempotency_key: Option<&str>,
 ) -> Result<Value> {
-    let key = idempotency_key
-        .map(str::trim)
-        .filter(|k| !k.is_empty())
-        .map(str::to_string);
-    if let Some(key) = &key
-        && key.chars().count() > 120
-    {
-        return Err(bad("X-Idempotency-Key must be at most 120 characters"));
-    }
-
+    let key = idempotency_key.map(str::trim).filter(|k| !k.is_empty());
     let mut tx = a.db.begin().await?;
-    if let Some(key) = &key {
-        let inserted = sqlx::query(
-            "INSERT INTO finance.idempotency_records (user_id,idempotency_key,created_at) \
-             VALUES ($1,$2,now()) ON CONFLICT (user_id,idempotency_key) DO NOTHING",
-        )
-        .bind(user)
-        .bind(key)
-        .execute(&mut *tx)
-        .await?;
-        if inserted.rows_affected() == 0 {
-            tx.commit().await?;
-            return replay(a, user, key).await;
-        }
+    if !claim(&mut tx, user, key).await? {
+        tx.commit().await?;
+        return replay(a, user, key.expect("claimed keys are present")).await;
     }
     let v = validate(&mut tx, user, &req, None).await?;
     let row = insert(&mut tx, user, &v).await?;
-    if let Some(key) = &key {
-        sqlx::query(
-            "UPDATE finance.idempotency_records SET transaction_id=$1 \
-             WHERE user_id=$2 AND idempotency_key=$3",
-        )
-        .bind(row.id)
-        .bind(user)
-        .bind(key)
-        .execute(&mut *tx)
-        .await?;
-    }
+    record(&mut tx, user, key, row.id).await?;
     outbox(&mut tx, user, "CREATE", row.id).await?;
     tx.commit().await?;
 
@@ -124,9 +96,64 @@ pub async fn create(
     Ok(entry_response(&row))
 }
 
+// The key and its ledger mutation are committed in the same transaction.
+async fn claim(tx: &mut Transaction<'_, Postgres>, user: Uuid, key: Option<&str>) -> Result<bool> {
+    let Some(key) = key else { return Ok(true) };
+    if key.chars().count() > 120 {
+        return Err(bad("X-Idempotency-Key must be at most 120 characters"));
+    }
+    let inserted = sqlx::query(
+        "INSERT INTO finance.idempotency_records (user_id,idempotency_key,created_at)
+         VALUES ($1,$2,now()) ON CONFLICT (user_id,idempotency_key) DO NOTHING",
+    )
+    .bind(user)
+    .bind(key)
+    .execute(&mut **tx)
+    .await?;
+    Ok(inserted.rows_affected() != 0)
+}
+
+async fn record(
+    tx: &mut Transaction<'_, Postgres>,
+    user: Uuid,
+    key: Option<&str>,
+    id: i64,
+) -> Result<()> {
+    if let Some(key) = key {
+        sqlx::query(
+            "UPDATE finance.idempotency_records SET transaction_id=$1
+             WHERE user_id=$2 AND idempotency_key=$3",
+        )
+        .bind(id)
+        .bind(user)
+        .bind(key)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+fn check_version(row: &EntryRow, version: Option<&str>) -> Result<()> {
+    if let Some(version) = version {
+        let expected = if version == "none" {
+            None
+        } else {
+            Some(crate::format::datetime(version)?)
+        };
+        if row.updated_at != expected {
+            return Err(crate::error::Error(
+                StatusCode::CONFLICT,
+                "This transaction changed on the server. Refresh it before applying your changes."
+                    .into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn replay(a: &App, user: Uuid, key: &str) -> Result<Value> {
-    let transaction_id: Option<i64> = sqlx::query_scalar(
-        "SELECT transaction_id FROM finance.idempotency_records \
+    let (transaction_id, applied_at): (Option<i64>, NaiveDateTime) = sqlx::query_as(
+        "SELECT transaction_id, created_at FROM finance.idempotency_records \
          WHERE user_id=$1 AND idempotency_key=$2",
     )
     .bind(user)
@@ -139,14 +166,22 @@ pub(crate) async fn replay(a: &App, user: Uuid, key: &str) -> Result<Value> {
         ))
     })?;
     let row = sqlx::query_as::<_, EntryRow>(&format!(
-        "SELECT {ENTRY_COLS} FROM finance.transaction_entries WHERE id=$1 AND deleted_at IS NULL"
+        "SELECT {ENTRY_COLS} FROM finance.transaction_entries WHERE id=$1 AND user_id=$2 AND (deleted_at IS NULL OR $3)"
     ))
     .bind(id)
+    .bind(user)
+    .bind(key.starts_with("varavu-offline:"))
     .fetch_optional(&a.db)
     .await?
     .ok_or_else(|| server_error("Idempotency key points to a missing transaction"))?;
     tracing::info!(key = key, id, "replayed idempotent create");
-    Ok(entry_response(&row))
+    let mut response = entry_response(&row);
+    if key.starts_with("varavu-offline:") {
+        response["offlineAppliedVersion"] = json!(ts(&applied_at));
+        // A process can fail after committing and before publishing its WAL position.
+        cache::evict_users(a, &[user]).await;
+    }
+    Ok(response)
 }
 
 pub async fn create_bulk(a: &App, user: Uuid, reqs: Vec<EntryRequest>) -> Result<Vec<Value>> {
@@ -202,9 +237,19 @@ pub(crate) fn reportable_text(row: &EntryRow) -> bool {
     )
 }
 
-pub async fn update(a: &App, user: Uuid, req: EntryRequest) -> Result<Value> {
+pub async fn update(
+    a: &App,
+    user: Uuid,
+    req: EntryRequest,
+    key: Option<&str>,
+    version: Option<&str>,
+) -> Result<Value> {
     let id = req.id.ok_or_else(|| bad("Transaction ID is required"))?;
     let mut tx = a.db.begin().await?;
+    if !claim(&mut tx, user, key).await? {
+        tx.commit().await?;
+        return replay(a, user, key.expect("claimed keys are present")).await;
+    }
     let existing = sqlx::query_as::<_, EntryRow>(&format!(
         "SELECT {ENTRY_COLS} FROM finance.transaction_entries \
          WHERE id=$1 AND deleted_at IS NULL FOR UPDATE"
@@ -218,6 +263,7 @@ pub async fn update(a: &App, user: Uuid, req: EntryRequest) -> Result<Value> {
             "User is not authorized to update this transaction",
         ));
     }
+    check_version(&existing, version)?;
     if group_link_exists(&mut tx, id).await? {
         return Err(illegal_state(
             "This transaction is managed by a group expense. Please modify the shared expense instead.",
@@ -255,6 +301,7 @@ pub async fn update(a: &App, user: Uuid, req: EntryRequest) -> Result<Value> {
     if diff != Decimal::ZERO {
         adjust_allocation(&mut tx, user, id, diff, true).await?;
     }
+    record(&mut tx, user, key, id).await?;
     outbox(&mut tx, user, "UPDATE", id).await?;
     tx.commit().await?;
     cache::evict_users(a, &[user]).await;
@@ -303,7 +350,19 @@ pub async fn patch_amount(a: &App, id: i64, user: Uuid, amount: Value) -> Result
     Ok(entry_response(&row))
 }
 
-pub async fn delete(a: &App, id: i64, user: Uuid) -> Result<()> {
+pub async fn delete(
+    a: &App,
+    id: i64,
+    user: Uuid,
+    key: Option<&str>,
+    version: Option<&str>,
+) -> Result<()> {
+    let mut tx = a.db.begin().await?;
+    if !claim(&mut tx, user, key).await? {
+        tx.commit().await?;
+        cache::evict_users(a, &[user]).await;
+        return Ok(());
+    }
     if sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM groups.expense_transaction_links WHERE transaction_entry_id=$1)",
     )
@@ -315,7 +374,6 @@ pub async fn delete(a: &App, id: i64, user: Uuid) -> Result<()> {
             "This transaction is managed by a group expense. Please modify the shared expense instead.",
         ));
     }
-    let mut tx = a.db.begin().await?;
     let existing = sqlx::query_as::<_, EntryRow>(&format!(
         "SELECT {ENTRY_COLS} FROM finance.transaction_entries \
          WHERE id=$1 AND deleted_at IS NULL FOR UPDATE"
@@ -329,6 +387,7 @@ pub async fn delete(a: &App, id: i64, user: Uuid) -> Result<()> {
             "User is not authorized to delete this transaction",
         ));
     }
+    check_version(&existing, version)?;
     require_no_recoveries(&mut tx, user, &existing).await?;
     adjust_allocation(&mut tx, user, id, Decimal::ZERO, false).await?;
     sqlx::query(
@@ -337,6 +396,7 @@ pub async fn delete(a: &App, id: i64, user: Uuid) -> Result<()> {
     .bind(id)
     .execute(&mut *tx)
     .await?;
+    record(&mut tx, user, key, id).await?;
     outbox(&mut tx, user, "DELETE", id).await?;
     tx.commit().await?;
     cache::evict_users(a, &[user]).await;

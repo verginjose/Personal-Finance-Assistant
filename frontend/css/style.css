@@ -3130,3 +3130,17 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
     scroll-behavior: auto !important;
   }
 }
+
+.offline-ledger-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  padding: 4px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 0.8125rem;
+}
+
+.offline-ledger-status button[hidden] { display: none; }

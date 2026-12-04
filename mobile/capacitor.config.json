@@ -1,0 +1,22 @@
+{
+  "appId": "cloud.verginjose.varavu",
+  "appName": "Varavu",
+  "webDir": "www",
+  "server": {
+    "hostname": "mobile.verginjose.cloud",
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": false
+    },
+    "CapacitorCookies": {
+      "enabled": false
+    }
+  }
+}

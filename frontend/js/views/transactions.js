@@ -1,4 +1,4 @@
-import { api, Auth, toast } from '../utils/api.js';
+import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
   esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatCategory, formatDate,
@@ -122,11 +122,11 @@ function startCategoryEdit(btn, t, userId, onDone) {
     select.disabled = true;
     if (picker) picker.disable();
     try {
-      await api.put('/upsert/update', { ...t, category: value, userId });
+      const result = await api.put('/upsert/update', { ...t, category: value, userId });
       t.category = value;
       if (isIncome) t.incomeCategory = value;
       else t.expenseCategory = value;
-      toast('Category updated', 'success', {
+      toast(result?.pendingSync ? 'Category saved on this device' : 'Category updated', 'success', result?.pendingSync ? {} : {
         undo: async () => {
           await api.put('/upsert/update', { ...t, category: current, userId });
           toast('Change undone', 'info');
@@ -516,6 +516,10 @@ function showBatchModal(userId, transactions, onSuccess) {
   });
 }
 
+window.addEventListener('mobile-ledger-change', ({ detail }) => {
+  if (detail.entriesChanged && document.getElementById('t-body')) loadTransactions(Auth.getUserId());
+});
+
 async function loadTransactions(userId) {
   const search = document.getElementById('t-search')?.value.trim();
   const type = document.getElementById('t-type-filter')?.value;
@@ -653,6 +657,8 @@ async function loadTransactions(userId) {
   } catch (err) {
     if (request !== loadSequence || !tbody.isConnected) return;
     tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:40px;color:var(--neg)">${esc(err.message)}</td></tr>`;
+    const mobile = document.getElementById('t-mobile');
+    if (mobile) mobile.textContent = err.message;
   }
 }
 
@@ -695,7 +701,7 @@ function renderMobileTransactions(items, currency, userId) {
             : categoryIconHtml(cat)}
           <div class="ledger-name">
             <span class="txn-title">${esc(title)}</span>
-            <div class="txn-sub">${sub}</div>
+            <div class="txn-sub">${sub}${t.pendingSync ? ' · Pending sync' : ''}</div>
           </div>
           <span class="ledger-amount ${signedAmount < 0 ? 'is-neg' : isIncome ? 'is-pos' : ''}">${amount}</span>
         </div>`;
@@ -893,13 +899,13 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
 
       if (isEdit) {
         payload.id = existing.id;
-        await api.put('/upsert/update', payload);
-        toast('Saved', 'success');
+        if (isNativeMobile() && !existing.pendingSync) payload.updatedAt = existing.updatedAt ?? null;
+        const result = await api.put('/upsert/update', payload);
+        toast(result?.pendingSync ? 'Saved on this device' : 'Saved', 'success');
       } else {
-        await api.post('/upsert/create', payload);
-        toast('Transaction added', 'success');
-        // Give the read replica a moment before reloading the list.
-        await new Promise(r => setTimeout(r, 500));
+        const result = await api.post('/upsert/create', payload);
+        toast(result?.pendingSync ? 'Saved on this device' : 'Transaction added', 'success');
+        if (!result?.pendingSync) await new Promise(r => setTimeout(r, 500));
       }
       onDone();
     }
@@ -1066,8 +1072,8 @@ async function deleteTransaction(userId, id, rowElement) {
   if (!(await confirmModal('Delete transaction', 'This transaction will be removed permanently. This cannot be undone.', 'Delete'))) return;
   if (rowElement) { rowElement.style.opacity = '0.3'; }
   try {
-    await api.delete(`/upsert/delete/${id}`, { userId });
-    toast('Deleted', 'success');
+    const result = await api.delete(`/upsert/delete/${id}`, { userId }, { id });
+    toast(result?.pendingSync ? 'Deletion pending sync' : 'Deleted', 'success');
     if (rowElement) rowElement.remove();
     loadTransactions(userId);
   } catch (err) {
@@ -1168,7 +1174,13 @@ async function openTransactionDetailsModal(t, userId) {
   document.getElementById('m-del-btn').onclick = async () => {
     if (!(await confirmModal('Delete transaction', 'This transaction will be removed permanently.', 'Delete'))) return;
     try {
-      await api.delete(`/upsert/delete/${t.id}`, { userId });
+      const result = await api.delete(`/upsert/delete/${t.id}`, { userId }, t);
+      if (result?.pendingSync) {
+        toast('Deletion pending sync', 'success');
+        document.querySelector('.modal-overlay').click();
+        loadTransactions(userId);
+        return;
+      }
       const restore = { ...t };
       delete restore.id;
       toast('Deleted', 'success', {

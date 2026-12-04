@@ -237,7 +237,8 @@ async fn outbox(a: App) {
 async fn maintenance(a: App) {
     loop {
         if let Err(e) = sqlx::query(
-            "DELETE FROM finance.idempotency_records WHERE created_at < now() - interval '24 hours'",
+            "DELETE FROM finance.idempotency_records WHERE created_at < now() - interval '24 hours'
+             AND idempotency_key NOT LIKE 'varavu-offline:%'",
         )
         .execute(&a.db)
         .await

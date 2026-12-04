@@ -2,6 +2,15 @@
    api.js — Fetch wrapper with JWT injection + toast notifications
    ═══════════════════════════════════════════════════════════════════════════ */
 
+import { createOfflineLedger } from './offline-ledger.js';
+
+// Only the bundled Android origin uses cross-origin requests. Keep the
+// browser deployment same-origin and never accept a caller-provided API host.
+export const MOBILE_ORIGIN = 'https://mobile.verginjose.cloud';
+export const MOBILE_API_ORIGIN = 'https://verginjose.cloud';
+export const isNativeMobile = () => location.origin === MOBILE_ORIGIN
+  && window.Capacitor?.isNativePlatform?.() === true;
+export const apiOrigin = () => isNativeMobile() ? MOBILE_API_ORIGIN : '';
 const API_BASE = '/api';
 
 /**
@@ -15,6 +24,7 @@ const API_BASE = '/api';
  */
 const SESSION_FLAG = 'pfa_session';
 let accessToken = null;
+let sessionRevision = 0;
 
 export const Auth = {
   getToken()       { return accessToken; },
@@ -30,6 +40,7 @@ export const Auth = {
   isLoggedIn()     { return !!accessToken || this.hasSession(); },
 
   save(data) {
+    sessionRevision++;
     accessToken = data.token || null;
     localStorage.setItem('pfa_userId',  data.userId);
     localStorage.setItem('pfa_email',   data.email);
@@ -37,9 +48,11 @@ export const Auth = {
     if (data.defaultCurrency) this.setDefaultCurrency(data.defaultCurrency);
     try { localStorage.setItem(SESSION_FLAG, '1'); } catch { /* storage unavailable */ }
     scheduleProactiveRefresh();
+    offlineLedger?.kick();
   },
 
   clear() {
+    sessionRevision++;
     accessToken = null;
     ['pfa_token','pfa_refresh','pfa_userId','pfa_email','pfa_name','pfa_defaultCurrency', SESSION_FLAG]
       .forEach(k => localStorage.removeItem(k));
@@ -69,7 +82,7 @@ export const SseManager = {
       .then((data) => {
         if (!data || !data.ticket) throw new Error('No stream ticket');
         this.eventSource = new EventSource(
-          `${API_BASE}/upsert/notifications/stream?ticket=${encodeURIComponent(data.ticket)}`);
+          `${apiOrigin()}${API_BASE}/upsert/notifications/stream?ticket=${encodeURIComponent(data.ticket)}`);
         this._wireSource();
       })
       .catch(() => { this._scheduleReconnect(); })
@@ -156,15 +169,23 @@ let isRefreshing = false;
 let refreshPromise = null;
 let proactiveRefreshTimer = null;
 
-/** Access-token expiry from the JWT payload, or null when it cannot be read. */
-function tokenExpiryMs(token) {
+function tokenClaims(token) {
   try {
     const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const payload = JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, '=')));
-    return payload.exp ? payload.exp * 1000 : null;
+    return JSON.parse(atob(part.padEnd(Math.ceil(part.length / 4) * 4, '=')));
   } catch {
     return null;
   }
+}
+
+function tokenExpiryMs(token) {
+  const exp = tokenClaims(token)?.exp;
+  return exp ? exp * 1000 : null;
+}
+
+function timedOptions(options, timeout) {
+  return timeout && typeof AbortSignal.timeout === 'function'
+    ? { ...options, signal: AbortSignal.timeout(timeout) } : options;
 }
 
 /** Ask the browser for notification permission (must be a user gesture). */
@@ -196,19 +217,31 @@ function showBrowserNotification(data) {
 async function refreshTokens() {
   if (!isRefreshing) {
     isRefreshing = true;
-    refreshPromise = fetch(API_BASE + '/auth/refresh', {
+    const revision = sessionRevision;
+    const owner = Auth.getUserId();
+    const native = isNativeMobile();
+    refreshPromise = fetch(apiOrigin() + API_BASE + '/auth/refresh', timedOptions({
       method: 'POST',
-      credentials: 'same-origin',
+      credentials: isNativeMobile() ? 'include' : 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
-    }).then(async (refreshRes) => {
+    }, native ? 10_000 : 0)).then(async (refreshRes) => {
+      if (revision !== sessionRevision) throw new Error('The active session changed.');
       if (!refreshRes.ok) {
         const err = new Error('Refresh failed');
-        err.fatal = refreshRes.status === 401 || refreshRes.status === 403;
+        const denied = refreshRes.status === 401 || refreshRes.status === 403;
+        // An HTML denial from a proxy or captive portal does not identify a revoked session.
+        err.fatal = denied && (!native || refreshRes.headers.get('Content-Type')?.includes('application/json'));
         throw err;
       }
       const data = await refreshRes.json();
       if (!data || !data.token) throw new Error('Refresh returned no token');
+      if (revision !== sessionRevision) throw new Error('The active session changed.');
+      if (native && (!owner || tokenClaims(data.token)?.userId !== owner)) {
+        const err = new Error('The session belongs to a different account.');
+        err.fatal = true;
+        throw err;
+      }
       // Only the access token changes. Keep the stored identity fields: a
       // refresh response does not repeat the display name.
       accessToken = data.token;
@@ -221,7 +254,7 @@ async function refreshTokens() {
     }).catch((err) => {
       // A network error or a 5xx must not end the session; the reactive path
       // can retry. Only an explicit 401/403 does.
-      if (err.fatal) {
+      if (err.fatal && revision === sessionRevision) {
         Auth.clear();
         window.dispatchEvent(new Event('auth-expired'));
       }
@@ -290,13 +323,17 @@ document.addEventListener('visibilitychange', () => {
 
 scheduleProactiveRefresh();
 
-async function request(method, path, { body, params, headers = {}, raw = false } = {}) {
-  const url = new URL(API_BASE + path, location.origin);
+async function request(method, path, { body, params, headers = {}, raw = false, syncOwner } = {}) {
+  const url = new URL(API_BASE + path, apiOrigin() || location.origin);
   if (params) Object.entries(params).forEach(([k, v]) => { if (v != null) url.searchParams.set(k, v); });
 
+  const native = isNativeMobile();
   const getOpts = () => {
-    const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+    const opts = { method, headers: { ...headers }, credentials: native ? 'include' : 'same-origin' };
     const token = Auth.getToken();
+    if (syncOwner && (Auth.getUserId() !== syncOwner || tokenClaims(token)?.userId !== syncOwner)) {
+      throw new Error('Sign in to sync this account.');
+    }
     if (token) opts.headers['Authorization'] = `Bearer ${token}`;
 
     if (body instanceof FormData) {
@@ -307,10 +344,11 @@ async function request(method, path, { body, params, headers = {}, raw = false }
     }
 
     const userId = Auth.getUserId();
-    if (userId) opts.headers['X-User-Id'] = userId;
-    return opts;
+    if (userId && !native) opts.headers['X-User-Id'] = userId;
+    return timedOptions(opts, native && (syncOwner || !(body instanceof FormData)) ? 15_000 : 0);
   };
 
+  const revision = sessionRevision;
   let res = await fetch(url.toString(), getOpts());
 
   // These endpoints report "wrong password" as a 401 too. Never treat that as an
@@ -325,6 +363,7 @@ async function request(method, path, { body, params, headers = {}, raw = false }
   if (res.status === 401 && !isAuthRequest) {
     try {
       await refreshTokens(); // Wait for the refresh to finish
+      if (revision !== sessionRevision) throw new Error('The active session changed.');
       try {
         res = await fetch(url.toString(), getOpts()); // Retry the original request
       } catch (networkErr) {
@@ -341,6 +380,7 @@ async function request(method, path, { body, params, headers = {}, raw = false }
   }
 
   if (res.status === 401 && !isAuthRequest) {
+    if (revision !== sessionRevision) throw new Error('The active session changed.');
     Auth.clear();
     window.dispatchEvent(new Event('auth-expired'));
     throw new Error('Session expired');
@@ -365,19 +405,70 @@ async function request(method, path, { body, params, headers = {}, raw = false }
     if (Array.isArray(data?.details) && data.details.length) {
       msg += ': ' + data.details.join('; ');
     }
-    throw new Error(msg);
+    const error = new Error(msg);
+    error.rejected = [400, 403, 404, 409, 422].includes(res.status) && !!data?.error;
+    throw error;
   }
   return data;
 }
 
+const activeOfflineOwner = () => isNativeMobile() && Auth.hasSession() ? Auth.getUserId() : null;
+const offlineLedger = isNativeMobile() ? createOfflineLedger({
+  currentOwner: activeOfflineOwner,
+  transport: async (owner, method, path, opts) => {
+    await ensureSession();
+    return request(method, path, { ...opts, syncOwner: owner });
+  },
+  onChange: (owner, entriesChanged) => {
+    if (owner === activeOfflineOwner()) {
+      window.dispatchEvent(new CustomEvent('mobile-ledger-change', { detail: { entriesChanged } }));
+    }
+  },
+}) : null;
+
+export const mobileLedgerStatus = () => offlineLedger?.status(activeOfflineOwner());
+export const discardMobileLedgerChanges = (target) => offlineLedger?.discard(activeOfflineOwner(), target);
+export const startMobileLedgerSync = () => offlineLedger?.kick();
+
+if (offlineLedger) {
+  window.addEventListener('online', startMobileLedgerSync);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') startMobileLedgerSync();
+  });
+}
+
 export const api = {
-  get:    (path, params)       => request('GET', path, { params }),
-  post:   (path, body, opts)   => request('POST', path, { body, ...opts }),
-  put:    (path, body, opts)   => request('PUT', path, { body, ...opts }),
-  patch:  (path, body, params) => request('PATCH', path, { body, params }),
-  delete: (path, params)       => request('DELETE', path, { params }),
-  upload: (path, formData)     => request('POST', path, { body: formData }),
-  raw:    (method, path, opts) => request(method, path, { ...opts, raw: true }),
+  get: (path, params) => {
+    const owner = activeOfflineOwner();
+    const isLedger = path === '/upsert/entries' || path === '/upsert/search' || /^\/upsert\/entries\/-?\d+$/.test(path);
+    if (owner && isLedger && (!params?.userId || params.userId === owner)) return offlineLedger.read(owner, path, params);
+    return request('GET', path, { params });
+  },
+  post: (path, body, opts) => {
+    const owner = activeOfflineOwner();
+    if (owner && path === '/upsert/create' && body?.userId === owner && !opts?.raw) {
+      return offlineLedger.enqueue(owner, 'create', body);
+    }
+    return request('POST', path, { body, ...opts });
+  },
+  put: (path, body, opts) => {
+    const owner = activeOfflineOwner();
+    if (owner && path === '/upsert/update' && body?.userId === owner && !opts?.raw) {
+      return offlineLedger.enqueue(owner, 'update', body);
+    }
+    return request('PUT', path, { body, ...opts });
+  },
+  patch: (path, body, params) => request('PATCH', path, { body, params }),
+  delete: (path, params, entry) => {
+    const owner = activeOfflineOwner();
+    const id = path.match(/^\/upsert\/delete\/(-?\d+)$/)?.[1];
+    if (owner && id && entry && (!params?.userId || params.userId === owner)) {
+      return offlineLedger.enqueue(owner, 'delete', { ...entry, id });
+    }
+    return request('DELETE', path, { params });
+  },
+  upload: (path, formData) => request('POST', path, { body: formData }),
+  raw: (method, path, opts) => request(method, path, { ...opts, raw: true }),
 };
 
 /* ── Toast helper ──────────────────────────────────────────────────────── */

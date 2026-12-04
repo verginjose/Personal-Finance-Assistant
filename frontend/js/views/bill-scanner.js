@@ -1,4 +1,4 @@
-import { api, Auth, toast } from '../utils/api.js';
+import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon, categoryIcon } from '../utils/icons.js';
 import {
   esc, escAttr, pageHeader, categoryOptions,
@@ -32,6 +32,8 @@ export async function renderBillScanner(container) {
           <div class="file-name" id="bs-fname"></div>
         </div>
         <input type="file" id="bs-file" accept="image/*,application/pdf" hidden>
+        <input type="file" id="bs-camera-file" accept="image/*" capture="environment" hidden>
+        <button type="button" class="btn btn-secondary" id="bs-camera" ${isMobileViewport() ? '' : 'hidden'}>Take a photo</button>
         <p class="read-reason" id="bs-reason"></p>
 
         <ol class="scan-steps">
@@ -64,6 +66,8 @@ export async function renderBillScanner(container) {
   if (!dropZone) return;
 
   const fileInput = document.getElementById('bs-file');
+  const cameraInput = document.getElementById('bs-camera-file');
+  const cameraButton = document.getElementById('bs-camera');
   let selectedFile = null;
   let previewUrl = null;
   let uploadSequence = 0;
@@ -80,6 +84,30 @@ export async function renderBillScanner(container) {
   dropZone.ondragleave = () => dropZone.classList.remove('drag-over');
   dropZone.ondrop = (e) => { e.preventDefault(); dropZone.classList.remove('drag-over'); pickFile(e.dataTransfer.files[0]); };
   fileInput.onchange = () => pickFile(fileInput.files[0]);
+  cameraButton.onclick = async () => {
+    if (!isNativeMobile() || !window.Capacitor?.isPluginAvailable?.('Camera')) {
+      cameraInput.click();
+      return;
+    }
+    cameraButton.disabled = true;
+    try {
+      const photo = await window.Capacitor.Plugins.Camera.takePhoto({
+        quality: 85, targetWidth: 2400, targetHeight: 2400, saveToGallery: false,
+      });
+      if (!photo.webPath || !fileInput.isConnected) return;
+      const url = new URL(photo.webPath, location.origin);
+      if (url.origin !== location.origin) throw new Error('Unexpected photo URL');
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Could not read photo');
+      const blob = await response.blob();
+      if (fileInput.isConnected) pickFile(new File([blob], 'receipt.jpg', { type: blob.type || 'image/jpeg' }));
+    } catch (error) {
+      if (!/cancel/i.test(String(error?.message || ''))) toast('Could not take photo. Choose a file or try again.', 'error');
+    } finally {
+      cameraButton.disabled = false;
+    }
+  };
+  cameraInput.onchange = () => pickFile(cameraInput.files[0]);
 
   function pickFile(f) {
     if (!f) return;
@@ -419,6 +447,7 @@ export async function renderBillScanner(container) {
     if (reason) reason.textContent = '';
     document.getElementById('bs-drop')?.classList.remove('drag-over');
     fileInput.value = '';
+    cameraInput.value = '';
     window._bsReceiptUrl = null;
     window._bsReceiptId = null;
   }

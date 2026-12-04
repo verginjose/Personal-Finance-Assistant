@@ -7,6 +7,7 @@ global.Chart = vi.fn().mockImplementation(() => ({
 Chart.defaults = { color: '', borderColor: '', font: { family: '' } };
 
 beforeEach(() => {
+  if (typeof document === 'undefined') return;
   localStorage.clear();
   document.body.innerHTML = '';
   document.head.innerHTML = '';

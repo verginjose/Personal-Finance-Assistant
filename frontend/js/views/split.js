@@ -6,6 +6,7 @@ import {
   pictureLightbox,
 } from '../utils/ui.js';
 import { icon } from '../utils/icons.js';
+import { renderScrollFooter } from '../utils/scroll.js';
 import { groupSpending } from './group-spending.js';
 import { openSplitwiseImport } from './splitwise-import.js';
 
@@ -14,6 +15,8 @@ let splitMode = 'groups';
 let groupListRequest = 0;
 let groupDetailRequest = 0;
 let expensesPage = 0, expensesTotal = 1;
+let expensesObserver = null;
+let activityObserver = null;
 let activityPage = 0, activityTotal = 1;
 let activePanel = 'expenses';
 let feedFilter = 'all';
@@ -44,6 +47,10 @@ window.addEventListener('debt-settled', (e) => {
 
 export async function renderSplit(container) {
   currentGroupId = null;
+  expensesObserver?.disconnect();
+  expensesObserver = null;
+  activityObserver?.disconnect();
+  activityObserver = null;
   const route = new URLSearchParams(location.search);
   splitMode = route.get('list') === 'friends' ? 'friends' : 'groups';
   activePanel = 'expenses';
@@ -614,7 +621,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
               </div>
             </div>
             <div id="expenses-list" aria-live="polite"></div>
-            <div id="expenses-pagination" class="pagination"></div>
+            <div id="expenses-sentinel" class="scroll-sentinel" role="status" aria-live="polite"></div>
           </div>
 
           <div class="panel ${activePanel === 'balances' ? 'is-active' : ''}" id="panel-balances" aria-labelledby="sp-tab-balances" role="tabpanel">
@@ -639,7 +646,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
 
           <div class="panel ${activePanel === 'activity' ? 'is-active' : ''}" id="panel-activity" aria-labelledby="sp-tab-activity" role="tabpanel">
             <div id="activity-list"></div>
-            <div id="activity-pagination" class="pagination"></div>
+            <div id="activity-sentinel" class="scroll-sentinel" role="status" aria-live="polite"></div>
           </div>
 
           <div class="panel ${activePanel === 'spending' ? 'is-active' : ''}" id="panel-spending" aria-labelledby="sp-tab-spending" role="tabpanel">
@@ -767,6 +774,42 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     const amInSplit = (e) => e.myShare != null || eligibleMembers.some(m => m.userId === userId);
 
     let lastExpenses = [];
+    const mergeExpenses = (existing, incoming) => {
+      const seen = new Set(existing.map(item => String(item.id)));
+      return existing.concat(incoming.filter(item => !seen.has(String(item.id))));
+    };
+    const updateExpensesFooter = (loading = false) => renderScrollFooter(
+      document.getElementById('expenses-sentinel'),
+      {
+        page: expensesPage,
+        totalPages: expensesTotal,
+        loading,
+        loadNext: () => {
+          const sentinel = document.getElementById('expenses-sentinel');
+          if (!sentinel || sentinel.dataset.loading === '1' || expensesPage >= expensesTotal - 1) return;
+          expensesPage++;
+          loadGroupExpenses();
+        },
+      },
+    );
+    const startExpensesScroll = () => {
+      expensesObserver?.disconnect();
+      expensesObserver = null;
+      updateExpensesFooter();
+      const sentinel = document.getElementById('expenses-sentinel');
+      if (!sentinel || typeof IntersectionObserver !== 'function') return;
+      expensesObserver = new IntersectionObserver((entries) => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        if (expensesPage >= expensesTotal - 1) return;
+        if (sentinel.dataset.loading === '1') return;
+        sentinel.dataset.loading = '1';
+        updateExpensesFooter(true);
+        expensesPage++;
+        loadGroupExpenses().finally(() => { sentinel.dataset.loading = '0'; });
+      }, { rootMargin: '400px 0px' });
+      expensesObserver.observe(sentinel);
+    };
+
     const renderExpenses = (exps) => {
       lastExpenses = exps || [];
       const list = document.getElementById('expenses-list');
@@ -788,7 +831,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           !feedSearch && feedFilter === 'all' && expensesTotal === 1 && !lastExpenses.length && iAmAdmin && !group.isArchived
             ? '<button type="button" class="btn btn-secondary" id="sp-empty-import">Import Splitwise CSV</button>' : '');
         list.querySelector('#sp-empty-import')?.addEventListener('click', openGroupImport);
-        renderExpensesPagination();
+        startExpensesScroll();
         return;
       }
 
@@ -823,7 +866,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         btn.onclick = (e) => { e.stopPropagation(); window.openReceiptLightbox(btn.dataset.receipt); };
       });
 
-      renderExpensesPagination();
+      startExpensesScroll();
     };
 
     /** The personal outcome of an expense, or nothing when it cannot be known. */
@@ -903,30 +946,46 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       try {
         const res = await api.get(`/upsert/groups/${groupId}/expenses`, { page: expensesPage, size: 8 });
         expensesTotal = res.totalPages || 1;
-        renderExpenses(res.content || []);
-      } catch (err) { toast(err.message, 'error'); }
+        const incoming = res.content || [];
+        renderExpenses(expensesPage === 0 ? incoming : mergeExpenses(lastExpenses, incoming));
+      } catch (err) { toast(err.message, 'error'); updateExpensesFooter(); }
     };
 
-    const renderExpensesPagination = () => {
-      const pager = document.getElementById('expenses-pagination');
-      if (!pager || expensesTotal <= 1) { if (pager) pager.innerHTML = ''; return; }
-      let html = `<button class="btn-icon" id="ep-prev" ${expensesPage === 0 ? 'disabled' : ''} aria-label="Previous page">${icon('chevron-left', 'sm')}</button>`;
-      let startPage = Math.max(0, expensesPage - 2);
-      let endPage = Math.min(expensesTotal - 1, startPage + 4);
-      if (endPage - startPage < 4) startPage = Math.max(0, endPage - 4);
-      for (let i = startPage; i <= endPage; i++) {
-        html += `<button class="${i === expensesPage ? 'active' : ''}" data-p="${i}" aria-label="Page ${i + 1}">${i + 1}</button>`;
-      }
-      html += `<button class="btn-icon" id="ep-next" ${expensesPage === expensesTotal - 1 ? 'disabled' : ''} aria-label="Next page">${icon('chevron-right', 'sm')}</button>`;
-      pager.innerHTML = html;
-      if (expensesPage > 0) document.getElementById('ep-prev').onclick = () => { expensesPage--; loadGroupExpenses(); };
-      if (expensesPage < expensesTotal - 1) document.getElementById('ep-next').onclick = () => { expensesPage++; loadGroupExpenses(); };
-      pager.querySelectorAll('button[data-p]').forEach(b => {
-        b.onclick = () => { expensesPage = +b.dataset.p; loadGroupExpenses(); };
-      });
+    let lastActivity = [];
+    const updateActivityFooter = (loading = false) => renderScrollFooter(
+      document.getElementById('activity-sentinel'),
+      {
+        page: activityPage,
+        totalPages: activityTotal,
+        loading,
+        loadNext: () => {
+          const sentinel = document.getElementById('activity-sentinel');
+          if (!sentinel || sentinel.dataset.loading === '1' || activityPage >= activityTotal - 1) return;
+          activityPage++;
+          loadGroupActivity();
+        },
+      },
+    );
+    const startActivityScroll = () => {
+      activityObserver?.disconnect();
+      activityObserver = null;
+      updateActivityFooter();
+      const sentinel = document.getElementById('activity-sentinel');
+      if (!sentinel || typeof IntersectionObserver !== 'function') return;
+      activityObserver = new IntersectionObserver((entries) => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        if (activityPage >= activityTotal - 1) return;
+        if (sentinel.dataset.loading === '1') return;
+        sentinel.dataset.loading = '1';
+        updateActivityFooter(true);
+        activityPage++;
+        loadGroupActivity().finally(() => { sentinel.dataset.loading = '0'; });
+      }, { rootMargin: '400px 0px' });
+      activityObserver.observe(sentinel);
     };
 
     const renderActivity = (actList) => {
+      lastActivity = actList || [];
       const container = document.getElementById('activity-list');
       if (!container) return;
       container.innerHTML = actList?.length ? actList.map(a => `
@@ -950,34 +1009,16 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           }
         });
       });
-      renderActivityPagination();
+      startActivityScroll();
     };
 
     const loadGroupActivity = async () => {
       try {
         const res = await api.get(`/upsert/groups/${groupId}/activity`, { page: activityPage, size: 8 });
         activityTotal = res.totalPages || 1;
-        renderActivity(res.content || []);
-      } catch (err) { toast(err.message, 'error'); }
-    };
-
-    const renderActivityPagination = () => {
-      const pager = document.getElementById('activity-pagination');
-      if (!pager || activityTotal <= 1) { if (pager) pager.innerHTML = ''; return; }
-      let html = `<button class="btn-icon" id="ap-prev" ${activityPage === 0 ? 'disabled' : ''} aria-label="Previous page">${icon('chevron-left', 'sm')}</button>`;
-      let startPage = Math.max(0, activityPage - 2);
-      let endPage = Math.min(activityTotal - 1, startPage + 4);
-      if (endPage - startPage < 4) startPage = Math.max(0, endPage - 4);
-      for (let i = startPage; i <= endPage; i++) {
-        html += `<button class="${i === activityPage ? 'active' : ''}" data-p="${i}" aria-label="Page ${i + 1}">${i + 1}</button>`;
-      }
-      html += `<button class="btn-icon" id="ap-next" ${activityPage === activityTotal - 1 ? 'disabled' : ''} aria-label="Next page">${icon('chevron-right', 'sm')}</button>`;
-      pager.innerHTML = html;
-      if (activityPage > 0) document.getElementById('ap-prev').onclick = () => { activityPage--; loadGroupActivity(); };
-      if (activityPage < activityTotal - 1) document.getElementById('ap-next').onclick = () => { activityPage++; loadGroupActivity(); };
-      pager.querySelectorAll('button[data-p]').forEach(b => {
-        b.onclick = () => { activityPage = +b.dataset.p; loadGroupActivity(); };
-      });
+        const incoming = res.content || [];
+        renderActivity(activityPage === 0 ? incoming : mergeExpenses(lastActivity, incoming));
+      } catch (err) { toast(err.message, 'error'); updateActivityFooter(); }
     };
 
     renderExpenses(expenses);

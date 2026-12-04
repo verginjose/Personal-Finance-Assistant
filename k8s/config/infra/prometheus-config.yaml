@@ -48,6 +48,8 @@ data:
           - targets: ['query-service:8084']
 
       - job_name: vector
+        # Vector counters retain the timestamp of the last matching log.
+        honor_timestamps: false
         fallback_scrape_protocol: PrometheusText0.0.4
         static_configs:
           - targets: ['vector.pfa-system.svc.cluster.local:9090']

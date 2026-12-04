@@ -41,7 +41,10 @@ export const Auth = {
   isLoggedIn()     { return !!accessToken || this.hasSession(); },
 
   save(data) {
-    if (this.getUserId() !== String(data.userId)) clearNativeNotifications();
+    if (this.getUserId() !== String(data.userId)) {
+      SseManager.disconnect();
+      clearNativeNotifications();
+    }
     sessionRevision++;
     accessToken = data.token || null;
     localStorage.setItem('pfa_userId',  data.userId);
@@ -54,6 +57,7 @@ export const Auth = {
   },
 
   clear() {
+    SseManager.disconnect();
     clearNativeNotifications();
     sessionRevision++;
     accessToken = null;
@@ -68,7 +72,7 @@ export const isFriendRequestNotification = (item) =>
 export const SseManager = {
   eventSource: null,
   _reconnectTimer: null,
-  _connecting: false,
+  _connecting: null,
   _retryDelay: 3000,
   _maxRetryDelay: 30000,
 
@@ -78,35 +82,41 @@ export const SseManager = {
     if (this._connecting) return;          // ticket request in flight
 
     const userId = Auth.getUserId();
-    if (!userId) return;
+    if (!userId || !Auth.isLoggedIn()) return;
 
     // EventSource cannot set an Authorization header. Rather than put the
     // long-lived access token in the URL (history, Referer, nginx logs), ask
     // auth-service for a short-lived single-purpose stream ticket.
-    this._connecting = true;
+    const pending = {};
+    this._connecting = pending;
     request('POST', '/auth/stream-ticket')
       .then((data) => {
+        if (this._connecting !== pending || Auth.getUserId() !== userId || !Auth.isLoggedIn()) return;
         if (!data || !data.ticket) throw new Error('No stream ticket');
-        if (Auth.getUserId() !== userId || !Auth.isLoggedIn()) return;
         this.eventSource = new EventSource(
           `${apiOrigin()}${API_BASE}/upsert/notifications/stream?ticket=${encodeURIComponent(data.ticket)}`);
         this._wireSource(userId);
       })
-      .catch(() => { this._scheduleReconnect(); })
-      .finally(() => { this._connecting = false; });
+      .catch(() => {
+        if (this._connecting === pending) this._scheduleReconnect();
+      })
+      .finally(() => {
+        if (this._connecting === pending) this._connecting = null;
+      });
   },
 
   _wireSource(owner = Auth.getUserId()) {
     const source = this.eventSource;
-    this.eventSource.onopen = () => {
+    source.onopen = () => {
+      if (source !== this.eventSource) return;
       console.log('SSE connected');
       this._retryDelay = 3000;             // reset backoff on successful connect
     };
 
     // Listen to heartbeat pings so the browser doesn't treat them as unknown events
-    this.eventSource.addEventListener('ping', () => { /* heartbeat — keep alive */ });
+    source.addEventListener('ping', () => { /* heartbeat — keep alive */ });
 
-    this.eventSource.addEventListener('notification', (e) => {
+    source.addEventListener('notification', (e) => {
       if (source !== this.eventSource || !owner || owner !== Auth.getUserId() || !Auth.isLoggedIn()) return;
       try {
         const data = JSON.parse(e.data);
@@ -137,11 +147,12 @@ export const SseManager = {
       }
     });
 
-    this.eventSource.onerror = (err) => {
+    source.onerror = () => {
+      if (source !== this.eventSource) return;
       // EventSource fires onerror for both transient network hiccups AND
       // permanent failures. If readyState is CONNECTING, the browser is
       // already retrying automatically — don't pile on a manual retry.
-      if (this.eventSource && this.eventSource.readyState === EventSource.CONNECTING) {
+      if (source.readyState === EventSource.CONNECTING) {
         console.debug('SSE reconnecting (browser auto-retry)...');
         return;
       }
@@ -170,6 +181,7 @@ export const SseManager = {
   },
 
   disconnect() {
+    this._connecting = null;
     if (this._reconnectTimer) {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;

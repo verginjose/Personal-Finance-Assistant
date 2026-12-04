@@ -7,9 +7,13 @@ describe('native notification payload', () => {
       .toEqual({ id: '42', category: 'receipt-ready' });
     expect(nativeNotificationPayload({ notificationId: '43', status: 'ERROR', event: 'ocr-completed' }))
       .toEqual({ id: '43', category: 'receipt-error' });
+    expect(nativeNotificationPayload({ notificationId: 44, status: 'SUCCESS', receiptId: 'private-id' }))
+      .toEqual({ id: '44', category: 'receipt-ready' });
+    expect(nativeNotificationPayload({ notificationId: 45, status: 'ERROR', receiptId: null }))
+      .toEqual({ id: '45', category: 'receipt-error' });
   });
   it('maps supported group, invitation and sync events', () => {
-    for (const [event, category] of [['group-expense-added', 'expense'], ['settlement-recorded', 'settlement'], ['friend-invite', 'invitation'], ['sync-conflict', 'sync']]) {
+    for (const [event, category] of [['expense-added', 'expense'], ['debt-settled', 'settlement'], ['friend-invite', 'invitation'], ['sync-conflict', 'sync']]) {
       expect(nativeNotificationPayload({ notificationId: 1, status: 'INFO', event })).toEqual({ id: '1', category });
     }
   });

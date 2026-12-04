@@ -3,11 +3,14 @@ const events = new Map([
   ['group-expense-added', 'expense'], ['expense-added', 'expense'],
   ['group-expense-updated', 'expense'], ['expense-updated', 'expense'],
   ['group-expense-deleted', 'expense'], ['expense-deleted', 'expense'],
-  ['settlement-recorded', 'settlement'], ['group-settlement', 'settlement'],
+  ['debt-settled', 'settlement'], ['settlement-recorded', 'settlement'],
+  ['group-settlement', 'settlement'],
   ['friend-invite', 'invitation'], ['friend-invite-accepted', 'invitation'],
   ['group-invite', 'invitation'], ['group-invitation', 'invitation'],
+  ['group-invite-cancelled', 'invitation'],
   ['sync-conflict', 'sync'], ['sync-failed', 'sync'],
 ]);
+const receiptEvents = ['ocr-completed', 'batch-ocr-completed', 'ocr-failed'];
 
 export function nativeNotificationPayload(data) {
   if (!data || !['SUCCESS', 'ERROR', 'INFO'].includes(data.status)) return null;
@@ -18,8 +21,9 @@ export function nativeNotificationPayload(data) {
   if (!/^[1-9][0-9]{0,18}$/.test(String(id))) return null;
   const event = typeof data.event === 'string' ? data.event : '';
   const type = typeof data.type === 'string' ? data.type : '';
-  const ocr = ['ocr-completed', 'batch-ocr-completed', 'ocr-failed'].includes(event)
-    || ['ocr-completed', 'batch-ocr-completed', 'ocr-failed'].includes(type);
+  // Single-receipt callbacks have a receiptId field but no event or type.
+  const ocr = receiptEvents.includes(event) || receiptEvents.includes(type)
+    || (!event && !type && Object.hasOwn(data, 'receiptId'));
   const category = ocr ? (data.status === 'ERROR' || event === 'ocr-failed' || type === 'ocr-failed'
     ? 'receipt-error' : data.status === 'SUCCESS' ? 'receipt-ready' : 'receipt')
     : events.get(event) || 'activity';

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { Auth, api, toast } from '../js/utils/api.js';
+import { Auth, SseManager, api, toast } from '../js/utils/api.js';
 
 function mockFetchJson(data, status = 200) {
   global.fetch.mockResolvedValueOnce({
@@ -44,6 +44,36 @@ describe('Auth', () => {
     Auth.clear();
     expect(Auth.isLoggedIn()).toBe(false);
     expect(Auth.getToken()).toBeNull();
+  });
+});
+
+describe('notification stream ownership', () => {
+  it('starts the new account stream while ignoring the former account ticket', async () => {
+    const eventSource = vi.fn(function (url) {
+      this.url = url;
+      this.addEventListener = vi.fn();
+      this.close = vi.fn();
+    });
+    vi.stubGlobal('EventSource', eventSource);
+    try {
+      Auth.save({ token: 'first-token', userId: 'first-account' });
+      let resolveFirstTicket;
+      fetch.mockReturnValueOnce(new Promise(resolve => { resolveFirstTicket = resolve; }));
+      SseManager.connect();
+
+      Auth.save({ token: 'second-token', userId: 'second-account' });
+      mockFetchJson({ ticket: 'second-ticket' });
+      SseManager.connect();
+      await vi.waitFor(() => expect(eventSource).toHaveBeenCalledTimes(1));
+      expect(SseManager.eventSource.url).toContain('ticket=second-ticket');
+
+      resolveFirstTicket({ ok: true, text: async () => '{"ticket":"first-ticket"}' });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(eventSource).toHaveBeenCalledTimes(1);
+    } finally {
+      Auth.clear();
+      vi.unstubAllGlobals();
+    }
   });
 });
 

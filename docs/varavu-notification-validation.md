@@ -1,10 +1,10 @@
 # PR #230 implementation slice: contextual Android notifications
 
-Stacked on #229 at c79959e2283ea333466b242cd3e2d1ae40aedc24; #230 is the tracking roadmap.
+This change follows #229. PR #230 is the implementation roadmap.
 This slice implements the privacy-safe bridge and rendering portion of section 6.
 It is not the full readiness implementation.
 
-## Validation (not run by the author)
+## Automated validation
 From the repository root, with Node 22+:
 ```sh
 cd frontend
@@ -22,11 +22,11 @@ denial, duplicate and distinct server IDs, account switching and logout.
 Do not clear storage or uninstall a device with pending operations.
 
 ## Remaining work
-Actual event producers and device behavior must be verified; unmatched events
+Tests cover the current expense, settlement, invitation and OCR producer
+payloads. Physical-device behavior still needs verification. Unmatched events
 use a generic activity category. Repeated IDs replace active alerts; this is
 not durable deduplication after dismissal. Tap opens the app only; authenticated
 inbox/resource routing, explicit preview settings, channel categories and
 background push remain open. No changes to browser notification behavior.
-Database baseline, restore, reconciliation, offline personal reproduction,
-extended offline operations, OCR lifecycle, operational and release gates
-remain open in #230. No production changes or deployment authorized.
+The broader restore, reconciliation, offline, OCR lifecycle, operational and
+release gates remain tracked in #230.

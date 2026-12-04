@@ -1,3 +1,4 @@
+import { destroyOverlayPickers, showOverlay } from './overlays.js';
 /* ═══════════════════════════════════════════════════════════════════════════
    ui.js — Shared formatting, theme, and component builders
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -520,41 +521,40 @@ export function relativeTime(iso) {
 
 /* ── Theme ──────────────────────────────────────────────────────────────── */
 const THEME_KEY = 'pfa_theme';
-const DARK_QUERY = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+const theme = window.VaravuTheme;
 
 export function getThemePreference() {
-  try { return localStorage.getItem(THEME_KEY) || 'system'; } catch { return 'system'; }
+  return theme?.preference() ?? 'system';
 }
 
 export function resolvedTheme(pref = getThemePreference()) {
-  if (pref === 'dark' || pref === 'light') return pref;
-  return DARK_QUERY && DARK_QUERY.matches ? 'dark' : 'light';
+  return theme?.resolve(pref) ?? (pref === 'dark' ? 'dark' : 'light');
 }
 
 export function applyTheme(pref = getThemePreference()) {
-  const resolved = resolvedTheme(pref);
-  document.documentElement.setAttribute('data-theme', resolved);
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'dark' ? '#141A22' : '#F2F3EE');
+  const resolved = theme?.apply(pref) ?? resolvedTheme(pref);
+  if (!theme) document.documentElement.dataset.theme = resolved;
   if (isNativeMobile()) {
-    window.Capacitor?.Plugins?.SystemBars?.setStyle({ style: resolved.toUpperCase() }).catch(() => {});
+    window.Capacitor?.Plugins?.SystemBars?.setStyle?.({ style: resolved.toUpperCase() })?.catch(() => {});
   }
   return resolved;
 }
 
+function announceTheme(preference) {
+  const resolved = applyTheme(preference);
+  window.dispatchEvent(new CustomEvent('theme-change', { detail: { preference, resolved } }));
+}
+
 export function setThemePreference(pref) {
-  const value = ['system', 'dark', 'light'].includes(pref) ? pref : 'system';
+  const value = theme?.normalize(pref) ?? (['light', 'dark'].includes(pref) ? pref : 'system');
   try { localStorage.setItem(THEME_KEY, value); } catch { /* storage unavailable */ }
-  applyTheme(value);
-  window.dispatchEvent(new CustomEvent('theme-change', { detail: { preference: value } }));
+  announceTheme(value);
   return value;
 }
 
-if (DARK_QUERY && DARK_QUERY.addEventListener) {
-  DARK_QUERY.addEventListener('change', () => {
-    if (getThemePreference() === 'system') applyTheme('system');
-  });
-}
+theme?.media?.addEventListener?.('change', () => {
+  if (getThemePreference() === 'system') announceTheme('system');
+});
 
 /* ── Layout helpers ─────────────────────────────────────────────────────── */
 export function pageHeader(title, subtitle, actionsHtml = '') {
@@ -871,21 +871,21 @@ export function renderAiData(prefix, ai, onRefresh, { scopeLabel = '' } = {}) {
 }
 
 /* ── Modals ─────────────────────────────────────────────────────────────── */
-export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', size = '', variant = '' } = {}) {
-  const lastFocused = document.activeElement;
+let modalId = 0;
+
+export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', size = '', variant = '', trigger } = {}) {
+  const titleId = `modal-title-${++modalId}`;
   const isLightbox = variant === 'lightbox';
   const overlay = document.createElement('div');
   overlay.className = isLightbox ? 'modal-overlay modal-overlay--lightbox' : 'modal-overlay';
   overlay.innerHTML = `
     <div class="modal ${size}${isLightbox ? ' modal--lightbox' : ''}" role="dialog" aria-modal="true"
          ${isLightbox ? 'tabindex="-1"' : ''}
-         ${isLightbox ? `aria-label="${escAttr(title)}"` : 'aria-labelledby="modal-title"'}>
-      ${isLightbox
-        ? ''
-        : `<div class="modal-header">
-             <h2 id="modal-title">${esc(title)}</h2>
-             <button type="button" class="btn btn-icon btn-ghost modal-close" aria-label="Close">${icon('close', 'sm')}</button>
-           </div>`}
+         aria-labelledby="${titleId}">
+      <div class="modal-header">
+        <h2 id="${titleId}">${esc(title)}</h2>
+        <button type="button" class="btn btn-icon btn-ghost modal-close" aria-label="Close">${icon('close', 'sm')}</button>
+      </div>
       <div class="modal-body">${bodyHtml}</div>
     </div>`;
   document.body.appendChild(overlay);
@@ -901,50 +901,34 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
     });
   });
 
-  const close = () => {
-    overlay.remove();
-    document.removeEventListener('keydown', onKeydown);
-    if (lastFocused?.isConnected && typeof lastFocused.focus === 'function') lastFocused.focus({ preventScroll: true });
+  let submitting = false;
+  let changed = false;
+  let discardPrompt = false;
+  const dismiss = () => managed.dismiss();
+  overlay.querySelector('.modal-close').onclick = dismiss;
+  overlay.onclick = event => {
+    if (event.target === overlay) dismiss();
   };
-  const focusables = () => [...overlay.querySelectorAll(
-    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-  )].filter(el => el.offsetParent !== null || el === document.activeElement);
-
-  const onKeydown = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
-    if (e.key !== 'Tab') return;
-    const list = focusables();
-    if (!list.length) return;
-    const first = list[0], last = list[list.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  };
-  document.addEventListener('keydown', onKeydown);
-
-  overlay.querySelector('.modal-close')?.addEventListener('click', close);
-  overlay.onclick = (e) => {
-    if (isLightbox) {
-      // A picture viewer has no close button: a click anywhere but the picture
-      // itself (or its action buttons) dismisses it.
-      if (e.target.closest('.picture-lightbox-stage') || e.target.closest('.picture-lightbox-actions')) return;
-      close();
-      return;
-    }
-    if (e.target === overlay) close();
-  };
-
   const cancelBtn = overlay.querySelector('[data-modal-cancel]');
-  if (cancelBtn) cancelBtn.onclick = close;
+  if (cancelBtn) cancelBtn.onclick = dismiss;
 
   const form = overlay.querySelector('form');
+  if (form) {
+    const markChanged = event => { if (event.isTrusted) changed = true; };
+    form.addEventListener('input', markChanged);
+    form.addEventListener('change', markChanged);
+  }
   if (form && onSubmit) {
     form.onsubmit = async (e) => {
       e.preventDefault();
+      if (submitting) return;
+      submitting = true;
+      form.querySelector('[data-modal-error]')?.remove();
       const submitBtn = form.querySelector('[type="submit"]');
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.dataset.originalText = submitBtn.textContent;
-        submitBtn.innerHTML = '<span class="spinner"></span>';
+        submitBtn.textContent = 'Saving…';
       }
       try {
         await onSubmit(form, overlay);
@@ -954,8 +938,19 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
           submitBtn.disabled = false;
           submitBtn.textContent = submitBtn.dataset.originalText || submitLabel;
         }
-        const { toast } = await import('./api.js');
-        toast(err.message || 'Something went wrong', 'error');
+        if (!overlay.isConnected) return;
+        let error = form.querySelector('[data-modal-error]');
+        if (!error) {
+          error = document.createElement('p');
+          error.className = 'form-error';
+          error.dataset.modalError = '';
+          error.setAttribute('role', 'alert');
+          form.querySelector('.modal-actions')?.before(error);
+          if (!error.isConnected) form.append(error);
+        }
+        error.textContent = err.message || 'Something went wrong';
+      } finally {
+        submitting = false;
       }
     };
   }
@@ -966,7 +961,7 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
       allowInput: true,
       altInput: true,
       altFormat: 'j M Y',
-      disableMobile: true,
+      static: true,
     });
   }
 
@@ -976,12 +971,27 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
     else if (window.TomSelect && !sel.hasAttribute('data-searchable-group')) new TomSelect(sel, { create: false, controlInput: null, maxOptions: 200 });
   });
 
-  setTimeout(() => {
-    const firstField = overlay.querySelector('input:not([type="hidden"]), textarea, select');
-    const target = firstField || overlay.querySelector('.modal-close') || overlay.querySelector('.modal--lightbox');
-    if (target?.isConnected && typeof target.focus === 'function') target.focus({ preventScroll: true });
-  }, 20);
-
+  const managed = showOverlay({
+    root: overlay,
+    dialog: overlay.querySelector('.modal'),
+    trigger,
+    initialFocus: () => overlay.querySelector('input:not([type=hidden], [type=file], [disabled]), textarea:not([disabled])'),
+    onClose: () => {
+      overlay.dispatchEvent(new Event('overlay-close'));
+      destroyOverlayPickers(overlay);
+      overlay.remove();
+    },
+    canDismiss: () => {
+      if (submitting || discardPrompt) return false;
+      if (!changed) return true;
+      discardPrompt = true;
+      confirmModal('Discard changes?', 'Your unsaved edits will be lost.', 'Discard changes')
+        .then(discard => { if (discard) managed.close(); })
+        .finally(() => { discardPrompt = false; });
+      return false;
+    },
+  });
+  const close = managed.close;
   return { overlay, close };
 }
 
@@ -1006,14 +1016,16 @@ export function pictureLightbox(src, label, { actionsHtml = '' } = {}) {
 export function confirmModal(title, message, confirmText = 'Confirm', cancelText = 'Cancel') {
   return new Promise((resolve) => {
     const { overlay, close } = openModal(title, `
-      <p class="modal-lead">${esc(message)}</p>
+      <p class="modal-lead confirm-message">${esc(message)}</p>
       <div class="modal-actions">
-        <button type="button" class="btn btn-secondary" id="confirm-cancel-btn">${esc(cancelText)}</button>
-        <button type="button" class="btn btn-primary" id="confirm-ok-btn">${esc(confirmText)}</button>
+        <button type="button" class="btn btn-secondary" id="confirm-cancel-btn" data-confirm-cancel>${esc(cancelText)}</button>
+        <button type="button" class="btn btn-primary" id="confirm-ok-btn" data-confirm-ok>${esc(confirmText)}</button>
       </div>
     `);
 
-    const done = (value) => { close(); resolve(value); };
+    let confirmed = false;
+    overlay.addEventListener('overlay-close', () => resolve(confirmed), { once: true });
+    const done = value => { confirmed = value; close(); };
     overlay.querySelector('#confirm-cancel-btn').onclick = () => done(false);
     overlay.querySelector('#confirm-ok-btn').onclick = () => done(true);
     overlay.querySelector('.modal-close').onclick = () => done(false);
@@ -1242,8 +1254,8 @@ export async function openReceiptLightbox(url) {
     }
     setTimeout(() => URL.revokeObjectURL(displayUrl), 60000);
   } else {
-    openModal('Receipt', `<div class="receipt-lightbox"><img src="${escAttr(displayUrl)}" alt="Receipt"></div>`, { size: 'lg' });
-    setTimeout(() => URL.revokeObjectURL(displayUrl), 60000);
+    const { overlay } = openModal('Receipt', `<div class="receipt-lightbox"><img src="${escAttr(displayUrl)}" alt="Receipt"></div>`, { size: 'lg' });
+    overlay.addEventListener('overlay-close', () => URL.revokeObjectURL(displayUrl), { once: true });
   }
 }
 window.openReceiptLightbox = openReceiptLightbox;
@@ -1301,6 +1313,7 @@ function tooltipTarget(node) {
 }
 
 function showAppTooltip(el) {
+  if (el.closest('[inert], [role=dialog]')) return;
   const text = el.getAttribute('data-tooltip') || el.getAttribute('title');
   if (!text) return;
   if (el.hasAttribute('title')) {
@@ -1329,6 +1342,8 @@ function showAppTooltip(el) {
 function hideAppTooltip() {
   if (appTooltip) appTooltip.classList.remove('is-visible');
 }
+
+window.addEventListener('overlay-change', hideAppTooltip);
 
 document.addEventListener('mouseover', (e) => {
   const el = tooltipTarget(e.target);

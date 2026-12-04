@@ -13,6 +13,9 @@ function build(change = false) {
 }
 
 describe('asset publication', () => {
+  it('checks that generated theme assets match the canonical tokens', () => {
+    expect(() => execFileSync(process.execPath, [resolve('generate-theme.mjs'), '--check'])).not.toThrow();
+  });
   it('versions the full module graph and app images while keeping API URLs intact', () => {
     const dir = build();
     try {

@@ -17,7 +17,7 @@ function palette() {
     net: token('--chart-net', '#6939B0'),
     axis: token('--line-strong', '#C8D1E1'),
     text: token('--text', '#1D2B32'),
-    text2: token('--text-2', '#5C6C6D'),
+    text2: token('--text-2', '#52627A'),
     line: token('--line', '#DEE2D8'),
     raised: token('--raised', '#FFFFFF'),
     brand: token('--brand', '#2B4CC9'),
@@ -108,7 +108,7 @@ export function createBarChart(ctx, { labels, income, expense, net, currency = '
       responsive: true,
       maintainAspectRatio: false,
       interaction: { mode: 'index', intersect: false },
-      animation: { duration: 300 },
+      animation: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? false : { duration: 300 },
       plugins: {
         legend: { display: false },
         tooltip: {

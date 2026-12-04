@@ -49,7 +49,9 @@ async function loadGoals(uid) {
       if (forecasts[i]?.status === 'fulfilled') forecastById.set(g.id, forecasts[i].value);
     });
 
+    if (!el?.isConnected) return;
     renderPlan(active);
+    document.getElementById('add-goal-btn').hidden = !goals.length;
     if (!goals.length) {
       el.className = 'goal-list';
       el.innerHTML = emptyState('target', 'No savings goals',
@@ -68,7 +70,9 @@ async function loadGoals(uid) {
       document.getElementById(`view-goal-${g.id}`)?.addEventListener('click', () => viewGoalDetails(g, uid));
       document.getElementById(`add-money-${g.id}`)?.addEventListener('click', () => addContribution(g, uid));
     });
-  } catch (e) { toast(e.message, 'error'); }
+  } catch (e) {
+    if (el?.isConnected) el.innerHTML = `<p class="form-error" role="alert">${esc(e.message || 'Could not load savings goals.')}</p>`;
+  }
 }
 
 function bindOverflow(menuId, actionsId) {
@@ -86,11 +90,13 @@ async function loadBudgets(uid) {
   const el = document.getElementById('budgets-list');
   try {
     const budgets = await api.get('/upsert/budgets', { userId: uid });
+    if (!el?.isConnected) return;
+    document.getElementById('add-budget-btn').hidden = !budgets.length;
     if (!budgets.length) {
       el.className = 'goal-list';
       el.innerHTML = emptyState('bar-chart', 'No budgets set',
         'A category budget tells you before a month gets away from you.',
-        '<button class="btn btn-primary" id="empty-new-budget">New budget</button>');
+        '<button class="btn btn-secondary" id="empty-new-budget">New budget</button>');
       document.getElementById('empty-new-budget').onclick = () => document.getElementById('add-budget-btn').click();
       return;
     }
@@ -100,7 +106,9 @@ async function loadBudgets(uid) {
       bindOverflow(`budget-menu-${b.budgetId}`, `budget-actions-${b.budgetId}`);
       document.getElementById(`del-budget-${b.budgetId}`)?.addEventListener('click', (e) => deleteBudget(b.budgetId, uid, document.getElementById(`budget-card-${b.budgetId}`)));
     });
-  } catch (e) { toast(e.message, 'error'); }
+  } catch (e) {
+    if (el?.isConnected) el.innerHTML = `<p class="form-error" role="alert">${esc(e.message || 'Could not load budgets.')}</p>`;
+  }
 }
 
 function monthsUntil(deadline) {
@@ -308,28 +316,6 @@ async function deleteBudget(id, uid, cardElement) {
   }
 }
 
-/* Delegated so the generated row markup carries no inline handler. */
-document.addEventListener('click', (e) => {
-  const btn = e.target instanceof Element ? e.target.closest('[data-delete-contribution]') : null;
-  if (!btn) return;
-  e.preventDefault();
-  window.deleteContribution(
-    Number(btn.dataset.deleteContribution),
-    Number(btn.dataset.goalId),
-    btn.dataset.userId,
-  );
-});
-
-window.deleteContribution = async function (txnId, goalId, uid) {
-  if (!(await confirmModal('Delete contribution', 'The goal progress will go down by this amount.', 'Delete'))) return;
-  try {
-    await api.delete(`/upsert/delete/${txnId}`, { userId: uid });
-    toast('Contribution deleted', 'success');
-    viewGoalDetails({ id: goalId }, uid, true);
-    loadGoals(uid);
-  } catch (e) { toast(e.message, 'error'); }
-};
-
 function addContribution(goal, uid, onDone) {
   openModal('Add money', `
     <form id="contrib-form">
@@ -385,7 +371,7 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
     } catch { /* keep the stale goal rather than empty the modal */ }
   }
 
-  openModal(goal.name, `
+  const { close, overlay } = openModal(goal.name, `
     <div style="margin-bottom:var(--s4)">
       ${progressBar(Math.min(goal.progressPercentage, 100), goal.completed ? 'var(--pos)' : 'var(--pos)')}
       <div class="goal-figures">
@@ -421,7 +407,7 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
               <div style="font-weight:600">${formatMoney(t.amount, t.currency || goal.currency)}</div>
               <div class="meta">${esc(formatDate(t.createdAt))} · ${esc(t.description || 'Contribution')}</div>
             </div>
-            <button class="btn btn-ghost btn-icon btn-sm" data-delete-contribution="${t.id}" data-goal-id="${goal.id}" data-user-id="${escAttr(uid)}" aria-label="Delete contribution">${icon('trash', 'sm')}</button>
+            <button class="btn btn-ghost btn-icon btn-sm" data-delete-contribution="${t.id}" data-amount="${escAttr(formatMoney(t.amount, t.currency || goal.currency))}" aria-label="Delete contribution">${icon('trash', 'sm')}</button>
           </div>`).join('');
       }
       renderTxnsPagination();
@@ -452,10 +438,31 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
     el.querySelectorAll('button[data-p]').forEach(b => { b.onclick = () => { txnsPage = +b.dataset.p; loadTxns(); }; });
   };
 
+  txnsContainer.onclick = async event => {
+    const button = event.target.closest('[data-delete-contribution]');
+    if (!button || button.disabled) return;
+    const accepted = await confirmModal('Delete contribution',
+      `Remove the ${button.dataset.amount} contribution? The saved total will decrease by this amount.`, 'Delete');
+    if (!accepted || !overlay.isConnected) return;
+    button.disabled = true;
+    try {
+      await api.delete(`/upsert/delete/${button.dataset.deleteContribution}`, { userId: uid });
+      toast('Contribution deleted', 'success');
+      if (overlay.isConnected) {
+        close();
+        viewGoalDetails(goal, uid, true);
+      }
+      loadGoals(uid);
+    } catch (error) {
+      button.disabled = false;
+      toast(error.message, 'error');
+    }
+  };
+
   loadTxns();
 
   document.getElementById('btn-add-contrib')?.addEventListener('click', () => {
-    document.querySelector('.modal-overlay')?.remove();
+    close();
     addContribution(goal, uid, () => { loadGoals(uid); });
   });
 }

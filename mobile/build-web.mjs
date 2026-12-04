@@ -2,10 +2,12 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const source = path.join(root, '../frontend');
 const output = path.join(root, 'www');
+execFileSync(process.execPath, [path.join(source, 'generate-theme.mjs'), '--check']);
 await rm(output, { recursive: true, force: true });
 await mkdir(output, { recursive: true });
 for (const name of ['index.html', 'js', 'css', 'assets']) {

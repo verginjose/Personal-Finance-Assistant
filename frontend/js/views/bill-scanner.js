@@ -1,16 +1,41 @@
+import { destroyOverlayPickers } from '../utils/overlays.js';
 import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon, categoryIcon } from '../utils/icons.js';
 import {
   esc, escAttr, pageHeader, categoryOptions,
-  formatMoney, formatCategory, openReceiptLightbox, transactionCategories,
+  formatMoney, formatCategory, openReceiptLightbox, transactionCategories, confirmModal,
 } from '../utils/ui.js';
 
 /** Same breakpoint as the mobile shell in style.css. */
 const isMobileViewport = () => typeof window !== 'undefined'
   && typeof window.matchMedia === 'function'
-  && window.matchMedia('(max-width: 767px)').matches;
+  && window.matchMedia('(max-width: 880px)').matches;
 
 export async function renderBillScanner(container) {
+  const lifetime = new AbortController();
+  let edited = false;
+  let askingToDiscard = false;
+  window.addEventListener('before-view-change', event => {
+    if (!edited || !container.querySelector('#bs-save')) return;
+    event.preventDefault();
+    if (askingToDiscard) return;
+    askingToDiscard = true;
+    const { next, replace, query } = event.detail;
+    confirmModal('Discard receipt edits?', 'Your edits to this receipt have not been saved.', 'Discard edits')
+      .then(discard => {
+        if (!discard || lifetime.signal.aborted) return;
+        edited = false;
+        window.navigateTo(next, { replace, query });
+      })
+      .finally(() => { askingToDiscard = false; });
+  }, { signal: lifetime.signal });
+  window.addEventListener('view-unmount', () => {
+    destroyOverlayPickers(container);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    clearTimeout(completionTimer);
+    lifetime.abort();
+  }, { once: true, signal: lifetime.signal });
+
   const userId = Auth.getUserId();
   let scannedAccounting = {};
 
@@ -322,9 +347,10 @@ export async function renderBillScanner(container) {
         </div>
       </div>
 
+      <p id="bs-save-error" class="form-error" role="alert" hidden></p>
       <div class="ocr-save-bar">
         <div class="ocr-save-hint">${icon('shield', 'xs')} Nothing is saved until you confirm.</div>
-        <div style="display:flex;gap:8px">
+        <div class="ocr-save-actions">
           <button type="button" class="btn btn-secondary" id="bs-scan-another">Scan another</button>
           <button type="submit" class="btn btn-primary" id="bs-save">Save transaction</button>
         </div>
@@ -382,7 +408,11 @@ export async function renderBillScanner(container) {
     };
     [amountInput, nameInput, document.getElementById('bs-currency')].forEach(el => el.addEventListener('input', syncSummary));
 
-    document.getElementById('bs-scan-another').onclick = () => {
+    edited = false;
+    form.addEventListener('input', () => { edited = true; });
+    form.addEventListener('change', () => { edited = true; });
+    document.getElementById('bs-scan-another').onclick = async () => {
+      if (edited && !(await confirmModal('Discard edits?', 'Scanning another receipt will discard the edits on this receipt.', 'Discard edits'))) return;
       resetScanner();
       fileInput.click();
     };
@@ -426,6 +456,7 @@ export async function renderBillScanner(container) {
   }
 
   function resetScanner() {
+    edited = false;
     clearTimeout(completionTimer);
     uploadSequence++;
     uploadInFlight = false;
@@ -437,6 +468,7 @@ export async function renderBillScanner(container) {
     const result = document.getElementById('bs-result');
     if (upload) upload.hidden = false;
     if (result) {
+      destroyOverlayPickers(result);
       result.hidden = true;
       result.className = 'scanner-grid';
       result.innerHTML = '<section class="scanner-pane"><div class="scanner-preview" id="bs-preview"></div></section><section class="scanner-pane"><div class="ocr-result-head"><h2>Check the details</h2><p class="pane-sub">Anything the scan got wrong is editable before you save.</p></div><form id="bs-preview-form" class="ocr-form"></form></section>';
@@ -502,6 +534,9 @@ export async function renderBillScanner(container) {
 
   async function saveTransaction(uid) {
     const saveBtn = document.getElementById('bs-save');
+    if (saveBtn.disabled) return;
+    const errorMessage = document.getElementById('bs-save-error');
+    errorMessage.hidden = true;
     saveBtn.disabled = true;
     saveBtn.innerHTML = '<span class="spinner"></span> Saving…';
     try {
@@ -533,6 +568,7 @@ export async function renderBillScanner(container) {
           recurringPeriod: isRecurring ? (scannedAccounting.recurringPeriod || 'MONTHLY') : null,
           receiptUrl: window._bsReceiptUrl || null,
         }));
+        edited = false;
         window.navigateTo('transactions');
         toast('Receipt sent to transactions', 'info');
       } else {
@@ -546,11 +582,13 @@ export async function renderBillScanner(container) {
           date: dateVal,
           receiptUrl: window._bsReceiptUrl || null,
         }));
+        edited = false;
         window.navigateTo('split');
         toast('Receipt sent to the group', 'info');
       }
     } catch (err) {
-      toast('Could not save: ' + err.message, 'error');
+      errorMessage.textContent = err.message || 'Could not save this receipt. Your edits are still here.';
+      errorMessage.hidden = false;
       saveBtn.disabled = false;
       saveBtn.innerHTML = `${icon('check', 'sm')} Save transaction`;
     }

@@ -59,6 +59,9 @@ export const Auth = {
   }
 };
 
+export const isFriendRequestNotification = (item) =>
+  item.event === 'friend-invite' || item.event === 'friend-invite-accepted';
+
 export const SseManager = {
   eventSource: null,
   _reconnectTimer: null,
@@ -101,6 +104,7 @@ export const SseManager = {
     this.eventSource.addEventListener('notification', (e) => {
       try {
         const data = JSON.parse(e.data);
+        if (isFriendRequestNotification(data)) return;
         if (data.status === 'SUCCESS' || data.status === 'ERROR' || data.status === 'INFO') {
           const type = data.status === 'SUCCESS' ? 'success' : (data.status === 'ERROR' ? 'error' : 'info');
           // When the tab is in the background, an OS notification is the only

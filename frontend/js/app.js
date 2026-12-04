@@ -3,7 +3,7 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 import {
   Auth, SseManager, api, toast, requestBrowserNotificationPermission, ensureSession,
-  isNativeMobile, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
+  isNativeMobile, isFriendRequestNotification, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
 } from './utils/api.js';
 import { icon } from './utils/icons.js';
 import { renderAuth }          from './views/auth.js';
@@ -54,8 +54,10 @@ async function refreshNotifications() {
   if (!Auth.isLoggedIn()) return;
   try {
     const page = await api.get('/upsert/notifications', { page: 0, size: 25 });
-    NOTIF.items = page.items || [];
-    NOTIF.unread = page.unread ?? 0;
+    const items = page.items || [];
+    NOTIF.items = items.filter(item => !isFriendRequestNotification(item));
+    const hiddenUnread = items.filter(item => !item.readAt && isFriendRequestNotification(item)).length;
+    NOTIF.unread = Math.max(0, (page.unread ?? 0) - hiddenUnread);
     updateNotifBadges();
     if (!NOTIF.announced && NOTIF.unread > 0) {
       NOTIF.announced = true;
@@ -357,7 +359,7 @@ function renderShell() {
 function warmMobileGroups() {
   const userId = Auth.getUserId();
   if (!isNativeMobile() || !userId || navigator.onLine === false) return;
-  for (const path of ['/upsert/groups', '/upsert/groups/friends', '/upsert/groups/shared-people']) {
+  for (const path of ['/upsert/groups', '/upsert/groups/shared-people']) {
     api.get(path, { userId }).catch(() => {});
   }
 }

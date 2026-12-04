@@ -36,11 +36,11 @@ class LedgerTests(unittest.TestCase):
             timeout=15,
         ).strip()
 
-    def request(self, method, path, actor, data=None, base=BASE):
+    def request(self, method, path, actor, data=None, base=BASE, headers=None):
         request = Request(
             base + "/upsert" + path,
             method=method,
-            headers={"X-User-Id": actor, "Content-Type": "application/json"},
+            headers={"X-User-Id": actor, "Content-Type": "application/json", **(headers or {})},
             data=json.dumps(data).encode() if data is not None else None,
         )
         try:
@@ -51,11 +51,11 @@ class LedgerTests(unittest.TestCase):
             body = response.read()
             return response.status, json.loads(body) if body else None
 
-    def group(self, size=2):
+    def group(self, size=2, currency="INR"):
         users = [str(uuid.uuid4()) for _ in range(size)]
         group = int(self.sql(
             "INSERT INTO groups.expense_groups (name,created_by,currency)"
-            f" VALUES ('Synthetic test','{users[0]}','INR') RETURNING id"
+            f" VALUES ('Synthetic test','{users[0]}','{currency}') RETURNING id"
         ))
         for index, user in enumerate(users):
             role = "ADMIN" if index == 0 else "MEMBER"
@@ -280,7 +280,7 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(self.create_group_expense(group, admin, paidBy=invited)[0], 403)
             self.assertEqual(self.request("PUT", path, invited, {"expenseCategory": "GROCERIES"})[0], 403)
             self.assertEqual(self.request("DELETE", path, invited)[0], 403)
-            self.assertEqual(self.request("POST", settle, invited)[0], 403)
+            self.assertEqual(self.request("POST", settle, invited, headers={"X-Idempotency-Key": str(uuid.uuid4())})[0], 403)
             self.assertEqual(self.request("GET", storage, invited)[0], 404)
         self.assertEqual(self.request("DELETE", f"/groups/{group}/members/{peer}?settle=false", admin)[0], 200)
         self.assertEqual(self.request("GET", storage, peer)[0], 404)
@@ -340,6 +340,77 @@ class LedgerTests(unittest.TestCase):
         status, catalog = self.request("GET", "/groups", peer, base=QUERY)
         self.assertEqual(status, 200)
         self.assertNotIn(group, [entry["id"] for entry in catalog])
+
+    def test_group_expenses_use_the_group_currency(self):
+        group, users = self.group(currency="USD")
+        owner = users[0]
+        status, expense = self.create_group_expense(group, owner)
+        self.assertEqual(status, 201, expense)
+        self.assertEqual(expense["currency"], "USD")
+        self.assertEqual(self.create_group_expense(group, owner, currency="INR")[0], 400)
+        self.assertEqual(self.create_group_expense(group, owner, currency="JPY")[0], 400)
+        self.assertEqual(self.request(
+            "PUT", f"/groups/{group}", owner, {"name": "Synthetic test", "currency": "EUR"}
+        )[0], 409)
+        self.assertEqual(self.sql(f"SELECT DISTINCT currency FROM groups.shared_expenses WHERE group_id={group}"), "USD")
+
+    def test_parallel_settlement_and_key_replay_after_new_expense(self):
+        group, users = self.group()
+        owner, debtor = users
+        self.assertEqual(self.create_group_expense(group, owner)[0], 201)
+        path = f"/groups/{group}/settle?" + urlencode({"fromUserId": debtor, "toUserId": owner})
+        key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            calls = [pool.submit(self.request, "POST", path, debtor, headers=key) for _ in range(2)]
+            concurrent_call = pool.submit(
+                self.request, "POST", path, owner, headers={"X-Idempotency-Key": str(uuid.uuid4())}
+            )
+            first, second = (call.result() for call in calls)
+            self.assertEqual(concurrent_call.result()[0], 200)
+        self.assertEqual(first, second)
+        self.assertEqual(first[0], 200)
+        self.assertEqual(self.sql(
+            f"SELECT count(*), sum(amount) FROM groups.shared_expenses WHERE group_id={group} AND split_type='SETTLEMENT'"
+        ), "1|50.00")
+        self.assertEqual(self.sql(f"""
+            SELECT sum(change) FROM (
+                SELECT paid_by AS user_id, amount AS change
+                FROM groups.shared_expenses WHERE group_id={group}
+                UNION ALL
+                SELECT s.user_id, -s.amount FROM groups.expense_splits s
+                JOIN groups.shared_expenses e ON e.id=s.shared_expense_id WHERE e.group_id={group}
+            ) movement GROUP BY user_id ORDER BY user_id
+        """), "0.00\n0.00")
+        self.assertEqual(self.create_group_expense(group, owner)[0], 201)
+        self.assertEqual(self.request("POST", path, debtor, headers=key), first)
+        self.assertEqual(self.sql(
+            f"SELECT count(*), sum(amount) FROM groups.shared_expenses WHERE group_id={group} AND split_type='SETTLEMENT'"
+        ), "1|50.00")
+        self.assertEqual(self.request("POST", path, debtor)[0], 400)
+        reverse = f"/groups/{group}/settle?" + urlencode({"fromUserId": owner, "toUserId": debtor})
+        self.assertEqual(self.request("POST", reverse, debtor, headers=key)[0], 409)
+
+    def test_legacy_mixed_currency_is_reported_without_mutating_expenses(self):
+        group, users = self.group(currency="USD")
+        payer, debtor = users
+        status, expense = self.create_group_expense(group, payer)
+        self.assertEqual(status, 201, expense)
+        self.wait_for_fanout(expense["id"], 2)
+        self.sql(f"UPDATE groups.shared_expenses SET currency='INR' WHERE id={expense['id']}")
+        before = self.snapshot_projection(expense["id"], users)
+        self.assertEqual(self.create_group_expense(group, payer)[0], 409)
+        settle = f"/groups/{group}/settle?" + urlencode({"fromUserId": debtor, "toUserId": payer})
+        self.assertEqual(self.request(
+            "POST", settle, debtor, headers={"X-Idempotency-Key": str(uuid.uuid4())}
+        )[0], 409)
+        if QUERY:
+            status, details = self.request("GET", f"/groups/{group}", debtor, base=QUERY)
+            self.assertEqual(status, 200, details)
+            self.assertTrue(details["currencyConflict"])
+            self.assertIsNone(details["currentUserNetBalance"])
+            self.assertEqual(self.request("GET", f"/groups/{group}/balances", debtor, base=QUERY)[0], 409)
+        self.assertEqual(self.snapshot_projection(expense["id"], users), before)
+
 
 
 if __name__ == "__main__":

@@ -55,6 +55,30 @@ struct MemberBalance {
     net_balance: Decimal,
 }
 
+// Use the canonical rows to distinguish a mixed-currency legacy group from debt.
+const GROUP_CURRENCY_CONFLICT: &str = r#"
+EXISTS (SELECT 1 FROM groups.shared_expenses e
+        WHERE e.group_id=g.id AND e.currency IS DISTINCT FROM g.currency)
+"#;
+
+async fn require_group_currencies(a: &App, groups: &[i64]) -> Result<()> {
+    let sql = format!(
+        "SELECT EXISTS(SELECT 1 FROM groups.expense_groups g WHERE g.id = ANY($1)
+                        AND {GROUP_CURRENCY_CONFLICT})"
+    );
+    if sqlx::query_scalar::<_, bool>(&sql)
+        .bind(groups)
+        .fetch_one(&a.primary)
+        .await?
+    {
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "This group's historical expenses use different currencies and need review".into(),
+        ));
+    }
+    Ok(())
+}
+
 async fn balance_rows(a: &App, viewer: Uuid, group: Option<i64>) -> Result<Vec<MemberBalance>> {
     let groups = match group {
         Some(group) => vec![group],
@@ -70,6 +94,7 @@ async fn balance_rows(a: &App, viewer: Uuid, group: Option<i64>) -> Result<Vec<M
             .await?
         }
     };
+    require_group_currencies(a, &groups).await?;
     let sql = format!(
         "WITH selected_groups AS (
             SELECT g.id, g.name, g.currency
@@ -391,22 +416,30 @@ fn shared_people(members: &[MemberBalance], viewer: Uuid) -> Vec<Value> {
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> {
     if matches!(path, "/upsert/groups" | "/upsert/groups/friends") {
         let friends = path == "/upsert/groups/friends";
-        let scopes: Vec<(i64, String)> = sqlx::query_as(
-            "SELECT g.id, m.status::text FROM groups.expense_groups g
+        let scopes: Vec<(i64, String, bool)> = sqlx::query_as(&format!(
+            "SELECT g.id, m.status::text, {GROUP_CURRENCY_CONFLICT} FROM groups.expense_groups g
              JOIN groups.group_members m ON m.group_id=g.id
              WHERE m.user_id=$1 AND m.status IN ('ACCEPTED','PENDING')
                AND NOT g.is_deleted AND (g.friend_pair IS NOT NULL) = $2",
-        )
+        ))
         .bind(id)
         .bind(friends)
         .fetch_all(&a.primary)
         .await?;
-        let (groups, statuses): (Vec<_>, Vec<_>) = scopes.into_iter().unzip();
+        let mut groups = Vec::with_capacity(scopes.len());
+        let mut statuses = Vec::with_capacity(scopes.len());
+        let mut conflicts = Vec::with_capacity(scopes.len());
+        for (group, status, conflict) in scopes {
+            groups.push(group);
+            statuses.push(status);
+            conflicts.push(conflict);
+        }
         let rows = sqlx::query_scalar::<_, Value>(&format!(
             "SELECT {GROUP_FIELDS} || jsonb_build_object('current_user_net_balance',
-                CASE WHEN m.status='ACCEPTED' THEN {GROUP_NET_BALANCE} END)
+                CASE WHEN m.status='ACCEPTED' AND NOT scope.currency_conflict THEN {GROUP_NET_BALANCE} END,
+                'currency_conflict', scope.currency_conflict)
              {GROUP_MEMBERS}
-             JOIN unnest($2::bigint[],$3::text[]) scope(group_id,status)
+             JOIN unnest($2::bigint[],$3::text[],$4::bool[]) scope(group_id,status,currency_conflict)
                 ON scope.group_id=g.id AND scope.status=m.status::text
              WHERE NOT g.is_deleted
              ORDER BY g.created_at DESC"
@@ -414,6 +447,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         .bind(id)
         .bind(groups)
         .bind(statuses)
+        .bind(conflicts)
         .fetch_all(&a.db)
         .await?;
         return Ok(Value::Array(
@@ -457,7 +491,8 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
     membership(a, id, g, parts.len() > 1).await?;
     if parts.len() == 1 {
         let row = sqlx::query_scalar::<_, Value>(&format!(
-            "SELECT {GROUP_FIELDS} || jsonb_build_object('current_user_net_balance', null)
+            "SELECT {GROUP_FIELDS} || jsonb_build_object('current_user_net_balance', null,
+                                                  'currency_conflict', {GROUP_CURRENCY_CONFLICT})
              {GROUP_MEMBERS} WHERE g.id=$2 AND NOT g.is_deleted AND m.status IN ('ACCEPTED','PENDING')"
         ))
         .bind(id)

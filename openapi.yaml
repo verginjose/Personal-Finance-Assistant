@@ -807,8 +807,15 @@ paths:
   /upsert/groups/{groupId}/settle:
     post:
       summary: Record a settlement between two members
-      description: Only one of the two accepted counterparties can record a settlement.
+      description: Records the full current suggested debt. One of the two accepted counterparties must submit an operation key. Retrying the same request with the same key returns its original result within 24 hours.
       parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 120
         - name: groupId
           in: path
           required: true
@@ -836,6 +843,12 @@ paths:
                 properties:
                   message:
                     type: string
+                  settlementId:
+                    type: integer
+                    nullable: true
+                    description: Null when there was no outstanding suggested debt.
+        '409':
+          description: The operation key conflicts or the historical group currency needs review
   /bill/process/{userId}:
     post:
       summary: OCR‑process a bill image / PDF
@@ -1386,6 +1399,9 @@ components:
           type: string
         description:
           type: string
+        currencyConflict:
+          type: boolean
+          description: The group contains mismatched historical currencies and its combined balance is unavailable.
         createdBy:
           type: string
           format: uuid
@@ -1416,6 +1432,9 @@ components:
               multipleOf: 0.01
             - type: string
               pattern: '^[0-9]+(\.[0-9]{1,2})?$'
+        currency:
+          type: string
+          description: Defaults to the group's currency. Other currencies are rejected.
         paidBy:
           type: string
           format: uuid

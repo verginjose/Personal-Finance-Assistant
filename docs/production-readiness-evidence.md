@@ -95,9 +95,35 @@ review remains the backlog. Production launch remains gated.
     test read database still listed the removed member. This exercises the
     real authorization decision against deliberately stale data. WAL replay
     and staging network flow tests remain release evidence.
-- [ ] **P0-04** Group currencies and serialized settlements.
-  Owner decision on 2026-12-04 allows one currency per group and a two-decimal
-  currency allowlist, with legacy mismatches reported for review.
+- [x] **P0-04**. The baseline created an INR expense in a USD group and
+  repeating a settlement after a new expense recorded a second payment.
+  The thirteen-case ledger suite passed after the fix. It covers a USD group
+  default and mismatch, two concurrent keys and a duplicate key, stored
+  settlement replay after new debt, and a deliberately mixed legacy group.
+  - New group expense writes use the group currency. The group currency freezes
+    once an expense or settlement exists. Groups with mismatches show a review
+    status and debt computations return 409. Group summaries display separate
+    totals per currency. Supported group currencies are INR, USD, EUR, GBP,
+    AED, AUD, CAD, CHF, CNY, SGD, HKD, NZD, SEK, ZAR, BRL, MXN, THB, MYR and
+    PHP. Legacy rows remain unchanged.
+  - The two counterparties can record the full current suggested debt under
+    the group write lock. Partial settlement is outside this endpoint. An
+    authorized expense delete reverses a settlement and records activity;
+    edits to a settlement are rejected. Settlement projections use the
+    existing reporting exclusion for the SETTLEMENT category. A successful
+    replay returns the original settlement ID or null when the original was
+    a no-op. It does not calculate the debt again. The standard expense
+    endpoint and its non-payment category rules enforce the distinction.
+  - This commit covers the Command group handlers, the operation claim helper,
+    migration 017, the Query group views, OpenAPI, frontend forms and the
+    golden client contract. Deploy the additive migration before Command and
+    coordinate clients because the settlement header is now required.
+    Older installed clients must be updated or the previous API kept until
+    a staged rollout. The golden client was syntax checked only.
+  - No production migration or data correction ran. Regression and currency
+    preflight query are below. Roll back to the prior compatible application
+    version with the additive operation columns retained. Continuing settlement
+    writes on the old service reopens the duplicate-payment risk.
 - [ ] **P0-05** Operation-scoped idempotency.
 - [ ] **P0-06** Consistent money, currency and reporting across clients and services.
 
@@ -120,6 +146,17 @@ HAVING e.amount IS NULL OR e.amount NOT BETWEEN 0.01 AND 9999999999.99
                OR scale(s.amount) > 2);
 ```
 
+## Currency preflight
+
+```sql
+SELECT g.id, g.currency, e.currency AS expense_currency, count(*) AS expense_count
+FROM groups.expense_groups g
+JOIN groups.shared_expenses e ON e.group_id=g.id
+WHERE e.currency IS DISTINCT FROM g.currency
+GROUP BY g.id, g.currency, e.currency
+ORDER BY g.id, e.currency;
+```
+
 ## Running the ledger regression
 
 Start a disposable PostgreSQL 15 container with an empty `varavu_test` database.
@@ -133,7 +170,7 @@ docker exec -i "$VARAVU_TEST_PG_CONTAINER" psql -Xq -v ON_ERROR_STOP=1 -U postgr
 Start Command with the database and loopback-published test instances of Redis,
 RabbitMQ and MinIO, using the variables in
 `command-service/rust/startup.rs` and `command-service/rust/storage`.
-Load migrations 015 and 016 after the fixture for the current branch. For the
+Load migrations 015 through 017 after the fixture for the current branch. For the
 Query authorization test, also load migration 007 in each test database to
 create the auth schema. Start Query with a second disposable PostgreSQL
 container as its read database, and use `DB_PRIMARY_HOST` and

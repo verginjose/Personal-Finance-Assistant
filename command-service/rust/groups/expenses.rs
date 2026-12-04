@@ -1,5 +1,6 @@
 use super::EXPENSE_COLS;
 use super::SPLIT_COLS;
+use super::balance::require_group_currency;
 use super::helpers::{
     Notice, actor, expense_json, lock_group, log_activity, members, require_accepted_member,
     send_notices,
@@ -116,22 +117,21 @@ pub(crate) async fn add_expense_core(
     if !["EQUAL", "PERCENTAGE", "EXACT", "SETTLEMENT"].contains(&split_type.as_str()) {
         return Err(bad("Invalid split type"));
     }
-    let currency = body.currency.clone().unwrap_or_else(|| {
-        if g.is_friend {
-            g.currency.clone()
-        } else {
-            "INR".into()
-        }
-    });
-    if g.is_friend && currency != g.currency {
-        return Err(bad("Use the currency set for these direct expenses"));
+    let currency = body.currency.as_deref().unwrap_or(&g.currency);
+    if currency != g.currency {
+        return Err(bad("Use the currency set for this group"));
     }
+    require_group_currency(tx, &g).await?;
     receipt_owned(body.receipt_url.as_deref(), user)?;
     let category = body
         .expense_category
         .clone()
         .map(|c| c.to_uppercase())
         .filter(|c| crate::entries::valid_category(c));
+
+    if split_type != "SETTLEMENT" && category.as_deref() == Some("SETTLEMENT") {
+        return Err(bad("Settlement category is reserved for payments"));
+    }
 
     let expense = insert_expense_row(
         tx,
@@ -140,7 +140,7 @@ pub(crate) async fn add_expense_core(
             created_by: user,
             description: &description,
             amount,
-            currency: &currency,
+            currency,
             paid_by,
             split_type: &split_type,
             category: category.as_deref(),
@@ -393,16 +393,11 @@ pub(crate) async fn update_expense(
     if !["EQUAL", "PERCENTAGE", "EXACT"].contains(&split_type.as_str()) {
         return Err(bad("Invalid split type"));
     }
-    let currency = body.currency.clone().unwrap_or_else(|| {
-        if g.is_friend {
-            g.currency.clone()
-        } else {
-            "INR".into()
-        }
-    });
-    if g.is_friend && currency != g.currency {
-        return Err(bad("Use the currency set for these direct expenses"));
+    let currency = body.currency.as_deref().unwrap_or(&g.currency);
+    if currency != g.currency {
+        return Err(bad("Use the currency set for this group"));
     }
+    require_group_currency(&mut tx, &g).await?;
     if body.receipt_url != old.receipt_url {
         receipt_owned(body.receipt_url.as_deref(), user)?;
     }
@@ -413,6 +408,10 @@ pub(crate) async fn update_expense(
         .filter(|c| crate::entries::valid_category(c))
         .or(old.expense_category.clone());
 
+    if category.as_deref() == Some("SETTLEMENT") {
+        return Err(bad("Settlement category is reserved for payments"));
+    }
+
     let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
         "UPDATE groups.shared_expenses SET description=$2,amount=$3,currency=$4,paid_by=$5,\
          split_type=$6,expense_category=$7,expense_date=COALESCE($8::timestamp,expense_date),\
@@ -421,7 +420,7 @@ pub(crate) async fn update_expense(
     .bind(expense_id)
     .bind(&description)
     .bind(amount)
-    .bind(&currency)
+    .bind(currency)
     .bind(paid_by)
     .bind(&split_type)
     .bind(&category)

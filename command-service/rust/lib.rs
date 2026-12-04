@@ -1,8 +1,10 @@
 //! Command-side transaction, group and planning operations.
 mod cache;
 mod config;
+mod currency;
 mod entries;
 mod groups;
+mod idempotency;
 mod jobs;
 mod notifications;
 mod planning;

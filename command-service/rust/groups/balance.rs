@@ -1,7 +1,7 @@
 use super::EXPENSE_COLS;
 use super::SPLIT_COLS;
 use super::helpers::members;
-use super::models::{ExpenseRow, SplitRow};
+use super::models::{ExpenseRow, GroupRow, SplitRow};
 use crate::Result;
 use rust_decimal::Decimal;
 use sqlx::{Postgres, Transaction};
@@ -18,14 +18,25 @@ pub(crate) async fn group_name(tx: &mut Transaction<'_, Postgres>, group: i64) -
     )
 }
 
-pub(crate) async fn currency_of(tx: &mut Transaction<'_, Postgres>, group: i64) -> Result<String> {
-    Ok(
-        sqlx::query_scalar("SELECT currency FROM groups.expense_groups WHERE id=$1")
-            .bind(group)
-            .fetch_optional(&mut **tx)
-            .await?
-            .unwrap_or_else(|| "INR".into()),
+pub(crate) async fn require_group_currency(
+    tx: &mut Transaction<'_, Postgres>,
+    group: &GroupRow,
+) -> Result<()> {
+    let mismatch = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM groups.shared_expenses
+         WHERE group_id=$1 AND currency IS DISTINCT FROM $2)",
     )
+    .bind(group.id)
+    .bind(&group.currency)
+    .fetch_one(&mut **tx)
+    .await?;
+    if mismatch || crate::currency::require_supported(&group.currency).is_err() {
+        return Err(crate::Error(
+            axum::http::StatusCode::CONFLICT,
+            "This group's currency or historical expenses need review".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -44,8 +55,10 @@ pub(crate) struct Suggestion {
 
 pub(crate) async fn balances(
     tx: &mut Transaction<'_, Postgres>,
-    group: i64,
+    group: &GroupRow,
 ) -> Result<Vec<Balance>> {
+    require_group_currency(tx, group).await?;
+    let group = group.id;
     let members = members(tx, group).await?;
     let expenses = sqlx::query_as::<_, ExpenseRow>(&format!(
         "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE group_id=$1 ORDER BY created_at DESC"
@@ -86,7 +99,7 @@ pub(crate) async fn balances(
         .collect())
 }
 
-pub(crate) fn minimize_debts(balances: &[Balance], currency: &str) -> Vec<Suggestion> {
+pub(crate) fn minimize_debts(balances: &[Balance]) -> Vec<Suggestion> {
     let mut debt: Vec<(Uuid, Decimal)> = balances
         .iter()
         .filter(|b| b.net < Decimal::ZERO)
@@ -126,6 +139,5 @@ pub(crate) fn minimize_debts(balances: &[Balance], currency: &str) -> Vec<Sugges
             ci += 1;
         }
     }
-    let _ = currency;
     out
 }

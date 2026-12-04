@@ -2,12 +2,14 @@ import { api, Auth, toast } from '../utils/api.js';
 import {
   esc, escAttr, safeImageUrl, emptyState, formatMoney, formatDate, formatCategory, dateTooltip,
   openModal, confirmModal, modalActions, avatar, displayName, chip, displayAmountFor,
-  skeletonRows, SPENDING_CATS, categoryOptions, currencyOptionHtml, categoryIconHtml,
+  skeletonRows, SPENDING_CATS, CURRENCY_OPTIONS, categoryOptions, currencyOptionHtml, categoryIconHtml,
   pictureLightbox,
 } from '../utils/ui.js';
 import { icon } from '../utils/icons.js';
 import { groupSpending } from './group-spending.js';
 import { openSplitwiseImport } from './splitwise-import.js';
+
+const GROUP_CURRENCIES = CURRENCY_OPTIONS.filter(currency => currency !== 'JPY');
 
 let currentGroupId = null;
 let splitMode = 'groups';
@@ -110,24 +112,27 @@ async function loadGroups(userId) {
     const activeGroups = groups.filter(g => !g.isArchived);
     const archivedGroups = groups.filter(g => g.isArchived);
 
-    const owed = groups.reduce((sum, g) => sum + Math.max(0, Number(g.currentUserNetBalance) || 0), 0);
-    const owes = groups.reduce((sum, g) => sum + Math.max(0, -(Number(g.currentUserNetBalance) || 0)), 0);
-    const owedGroups = groups.filter(g => Number(g.currentUserNetBalance) > 0).length;
-    const oweGroups = groups.filter(g => Number(g.currentUserNetBalance) < 0).length;
-    const currency = Auth.getDefaultCurrency();
+    const byCurrency = new Map();
+    for (const group of groups) {
+      if (!group.currency || group.currencyConflict || group.currentUserNetBalance == null) continue;
+      const net = Number(group.currentUserNetBalance);
+      if (!net) continue;
 
-    let summary;
-    if (owed > 0 && owes === 0) {
-      summary = `<p class="split-summary-line">You are owed <strong class="is-pos">${formatMoney(owed, currency)}</strong> across ${owedGroups} group${owedGroups === 1 ? '' : 's'}</p>`;
-    } else if (owes > 0 && owed === 0) {
-      summary = `<p class="split-summary-line">You owe <strong class="is-neg">${formatMoney(owes, currency)}</strong> across ${oweGroups} group${oweGroups === 1 ? '' : 's'}</p>`;
-    } else if (owed > 0 && owes > 0) {
-      summary = `<p class="split-summary-line">Net <strong class="${owed - owes >= 0 ? 'is-pos' : 'is-neg'}">${formatMoney(owed - owes, currency)}</strong> · ${formatMoney(owed, currency)} owed to you · <strong class="is-neg">${formatMoney(owes, currency)}</strong> owed by you</p>`;
-    } else {
-      summary = `<p class="split-summary-line">${icon('check-circle', 'sm')} All settled up</p>`;
+      const totals = byCurrency.get(group.currency) || { owed: 0, owes: 0 };
+      if (net > 0) totals.owed += net;
+      else totals.owes -= net;
+      byCurrency.set(group.currency, totals);
     }
-
-    let html = summary;
+    let html = [...byCurrency].map(([currency, { owed, owes }]) => {
+      const incoming = owed ? `<strong class="is-pos">${formatMoney(owed, currency)}</strong> owed to you` : '';
+      const outgoing = owes ? `<strong class="is-neg">${formatMoney(owes, currency)}</strong> owed by you` : '';
+      return `<p class="split-summary-line">${esc(currency)} · ${[incoming, outgoing].filter(Boolean).join(' · ')}</p>`;
+    }).join('');
+    if (groups.some(group => group.currencyConflict)) {
+      html += '<p class="split-summary-line">Some group balances need a currency review.</p>';
+    } else if (!html && groups.some(group => group.currentUserNetBalance != null)) {
+      html = `<p class="split-summary-line">${icon('check-circle', 'sm')} All settled up</p>`;
+    }
 
     if (activeGroups.length) {
       html += `<div class="card-grid card-grid-3">${activeGroups.map(g => groupCard(g, [])).join('')}</div>`;
@@ -264,7 +269,9 @@ function groupCard(g, members) {
   const currency = g.currency || Auth.getDefaultCurrency();
 
   let balanceHtml = '<div class="group-balance is-zero">Settled up</div>';
-  if (balance > 0) balanceHtml = `<div class="group-balance is-pos">You get back ${formatMoney(balance, currency)}</div>`;
+  if (g.currencyConflict) balanceHtml = '<div class="group-balance">Currency review needed</div>';
+  else if (isPending) balanceHtml = '';
+  else if (balance > 0) balanceHtml = `<div class="group-balance is-pos">You get back ${formatMoney(balance, currency)}</div>`;
   else if (balance < 0) balanceHtml = `<div class="group-balance is-owe">You owe ${formatMoney(Math.abs(balance), currency)}</div>`;
 
 
@@ -1024,6 +1031,7 @@ async function recordSettlement(groupId, userId, btn) {
   try {
     await api.post(`/upsert/groups/${groupId}/settle`, null, {
       params: { fromUserId: btn.dataset.from, toUserId: btn.dataset.to },
+      headers: { 'X-Idempotency-Key': crypto.randomUUID() },
     });
     const withWhom = btn.dataset.from === userId ? btn.dataset.toName : btn.dataset.fromName;
     toast(`Settled with ${displayName(withWhom)}`, 'success');
@@ -1039,6 +1047,7 @@ async function settleAll(groupId, userId, myDebts) {
     for (const d of myDebts) {
       await api.post(`/upsert/groups/${groupId}/settle`, null, {
         params: { fromUserId: d.fromUserId, toUserId: d.toUserId },
+        headers: { 'X-Idempotency-Key': crypto.randomUUID() },
       });
     }
     toast('All settled', 'success');
@@ -1267,7 +1276,8 @@ function editGroupModal(group, userId) {
     <form id="eg-form">
       <div class="form-group"><label for="eg-name">Group name</label><input class="form-input" id="eg-name" required maxlength="100" value="${escAttr(group.name)}"></div>
       <div class="form-group"><label for="eg-desc">Description</label><textarea class="form-textarea" id="eg-desc" maxlength="300">${esc(group.description || '')}</textarea></div>
-      <div class="form-group"><label for="eg-currency">Currency</label><select class="form-select" id="eg-currency">${currencyOptionHtml(group.currency || 'INR')}</select></div>
+      <div class="form-group"><label for="eg-currency">Currency</label><select class="form-select" id="eg-currency">${currencyOptionHtml(group.currency || 'INR', GROUP_CURRENCIES.includes(group.currency)
+        ? GROUP_CURRENCIES : [group.currency, ...GROUP_CURRENCIES])}</select></div>
       ${modalActions('Cancel', 'Save changes')}
     </form>`, {
     onSubmit: async () => {
@@ -1287,7 +1297,7 @@ function createGroupModal(userId) {
     <form id="cg-form">
       <div class="form-group"><label for="cg-name">Group name</label><input class="form-input" id="cg-name" required maxlength="100" placeholder="e.g. Office lunch crew"></div>
       <div class="form-group"><label for="cg-desc">Description (optional)</label><textarea class="form-textarea" id="cg-desc" maxlength="300"></textarea></div>
-      <div class="form-group"><label for="cg-currency">Currency</label><select class="form-select" id="cg-currency">${currencyOptionHtml(Auth.getDefaultCurrency())}</select></div>
+      <div class="form-group"><label for="cg-currency">Currency</label><select class="form-select" id="cg-currency">${currencyOptionHtml(Auth.getDefaultCurrency(), GROUP_CURRENCIES)}</select></div>
       ${modalActions('Cancel', 'Create group')}
     </form>`, {
     onSubmit: async () => {
@@ -1463,7 +1473,7 @@ function activityTypeLabel(type) {
   return map[(type || '').toUpperCase()] || type || 'Activity';
 }
 
-export function addExpenseModal(groupId, members, userId, initialData = null, groupCurrency = null, groupName = '', onSaved, fixedCurrency = false) {
+export function addExpenseModal(groupId, members, userId, initialData = null, groupCurrency = null, groupName = '', onSaved) {
   if (!members.length) {
     toast('Add a member before creating an expense', 'error');
     return;
@@ -1472,7 +1482,11 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
   const isEdit = !!(initialData && initialData.id);
   const defaultDesc = initialData ? esc(initialData.description) : '';
   const defaultAmt = initialData && initialData.amount ? initialData.amount : '';
-  const defaultCur = initialData && initialData.currency ? esc(initialData.currency) : (groupCurrency || Auth.getDefaultCurrency());
+  const defaultCur = groupCurrency || initialData?.currency || Auth.getDefaultCurrency();
+  if (!isEdit && initialData?.currency && initialData.currency !== defaultCur) {
+    toast(`Receipt currency ${initialData.currency} differs from group currency ${defaultCur}.`, 'error');
+    return;
+  }
   const defaultDate = initialData && (initialData.expenseDate || initialData.createdAt)
     ? esc(String(initialData.expenseDate || initialData.createdAt).split('T')[0]) : '';
   const defaultReceipt = initialData && initialData.receiptUrl ? escAttr(initialData.receiptUrl) : '';
@@ -1531,7 +1545,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
         <summary>Date, currency and receipt <span class="meta" id="ae-currency-summary">(${esc(defaultCur)})</span></summary>
         <div class="form-row">
           <div class="form-group"><label for="ae-date">Date</label><input class="form-input" id="ae-date" type="date" value="${defaultDate}"></div>
-          <div class="form-group"><label for="ae-currency">Currency</label><select class="form-select" id="ae-currency" required ${fixedCurrency ? 'disabled' : ''}>${currencyOptionHtml(defaultCur)}</select></div>
+          <div class="form-group"><label for="ae-currency">Currency</label><select class="form-select" id="ae-currency" required disabled><option value="${escAttr(defaultCur)}">${esc(defaultCur)}</option></select></div>
         </div>
         <div class="form-group">
           <label>Receipt or bill</label>
@@ -1650,10 +1664,6 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
   const splitDetailsEl = field('ae-split-details');
   const amountInput = field('ae-amt');
   const currencyInput = field('ae-currency');
-  currencyInput.onchange = () => {
-    field('ae-currency-summary').textContent = `(${currencyInput.value})`;
-    updateSplitSummary();
-  };
 
   field('ae-receipt-remove')?.addEventListener('click', () => {
     field('ae-receipt-preview').style.display = 'none';

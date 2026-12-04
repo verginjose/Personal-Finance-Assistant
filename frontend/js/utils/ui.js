@@ -216,9 +216,10 @@ export function currencyLabel(code) {
   return `${currencySymbol(c)} ${c} · ${CURRENCY_NAMES[c] || c}`;
 }
 
-export function currencyOptionHtml(selected = 'INR') {
-  const current = currencyCode(selected);
-  const list = CURRENCY_OPTIONS.includes(current) ? CURRENCY_OPTIONS : [current, ...CURRENCY_OPTIONS];
+export function currencyOptionHtml(selected = 'INR', options) {
+  const selectedCode = currencyCode(selected);
+  const list = options || (CURRENCY_OPTIONS.includes(selectedCode) ? CURRENCY_OPTIONS : [selectedCode, ...CURRENCY_OPTIONS]);
+  const current = list.includes(selectedCode) ? selectedCode : list[0];
   return list.map(c => `<option value="${escAttr(c)}" ${c === current ? 'selected' : ''}>${esc(currencyLabel(c))}</option>`).join('');
 }
 

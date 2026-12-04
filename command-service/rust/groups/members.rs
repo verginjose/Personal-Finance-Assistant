@@ -1,4 +1,4 @@
-use super::balance::{Suggestion, balances, currency_of, group_name, minimize_debts};
+use super::balance::{Suggestion, balances, group_name, minimize_debts};
 use super::helpers::{
     Notice, actor, count_other_admins, lock_group, log_activity, member, members, q_bool,
     require_admin, send_notices,
@@ -24,7 +24,8 @@ pub(crate) async fn remove_or_leave(
 ) -> Result<Response> {
     let user = actor(&h)?;
     let mut tx = a.db.begin().await?;
-    if lock_group(&mut tx, group_id).await?.is_friend {
+    let group = lock_group(&mut tx, group_id).await?;
+    if group.is_friend {
         return Err(bad("Direct expenses cannot use group membership changes"));
     }
 
@@ -44,7 +45,7 @@ pub(crate) async fn remove_or_leave(
                 "You are the group's only admin. Promote another admin before leaving.",
             ));
         }
-        let bals = balances(&mut tx, group_id).await?;
+        let bals = balances(&mut tx, &group).await?;
         if bals
             .iter()
             .any(|b| b.user_id == user && b.net != Decimal::ZERO)
@@ -136,9 +137,8 @@ pub(crate) async fn remove_or_leave(
     let mut settle_affected = Vec::new();
     if settle_first {
         for _ in 0..10 {
-            let bals = balances(&mut tx, group_id).await?;
-            let currency = currency_of(&mut tx, group_id).await?;
-            let involving: Vec<Suggestion> = minimize_debts(&bals, &currency)
+            let bals = balances(&mut tx, &group).await?;
+            let involving: Vec<Suggestion> = minimize_debts(&bals)
                 .into_iter()
                 .filter(|s| {
                     (s.from == member_user_id || s.to == member_user_id)
@@ -160,7 +160,7 @@ pub(crate) async fn remove_or_leave(
         }
     }
 
-    let bals = balances(&mut tx, group_id).await?;
+    let bals = balances(&mut tx, &group).await?;
     let residual = bals
         .iter()
         .find(|b| b.user_id == member_user_id)

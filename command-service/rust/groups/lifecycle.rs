@@ -48,6 +48,7 @@ pub(crate) async fn create_group(
         .filter(|c| !c.is_empty())
         .unwrap_or_else(|| "INR".into());
 
+    crate::currency::require_supported(&currency)?;
     let mut tx = a.db.begin().await?;
     let member_name = display_name(&mut tx, user).await?;
     let group = sqlx::query_as::<_, GroupRow>(&format!(
@@ -106,12 +107,26 @@ pub(crate) async fn update_group(
     {
         return Err(bad("Description cannot exceed 300 characters"));
     }
-    if body.currency.as_ref().is_some_and(|c| c.len() != 3) {
-        return Err(bad("Currency must be 3 characters"));
-    }
     let mut tx = a.db.begin().await?;
-    let _ = lock_group(&mut tx, group_id).await?;
+    let current = lock_group(&mut tx, group_id).await?;
     let admin = require_admin(&mut tx, group_id, user).await?;
+    if let Some(currency) = body.currency.as_deref()
+        && currency != current.currency
+    {
+        crate::currency::require_supported(currency)?;
+        let any_expenses = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM groups.shared_expenses WHERE group_id=$1)",
+        )
+        .bind(group_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if any_expenses {
+            return Err(crate::Error(
+                StatusCode::CONFLICT,
+                "Group currency cannot change after recording expenses".into(),
+            ));
+        }
+    }
     let updated = sqlx::query_as::<_, GroupRow>(&format!(
         "UPDATE groups.expense_groups SET name=$2, description=$3, \
          currency=COALESCE($4::text,currency) WHERE id=$1 RETURNING {GROUP_COLS}"
@@ -149,9 +164,9 @@ pub(crate) async fn delete_group(
 ) -> Result<Response> {
     let user = actor(&h)?;
     let mut tx = a.db.begin().await?;
-    let _ = lock_group(&mut tx, group_id).await?;
+    let group = lock_group(&mut tx, group_id).await?;
     let _ = require_admin(&mut tx, group_id, user).await?;
-    let bals = balances(&mut tx, group_id).await?;
+    let bals = balances(&mut tx, &group).await?;
     if bals.iter().any(|b| b.net != Decimal::ZERO) {
         return Err(bad("Cannot delete group: all debts must be settled first."));
     }

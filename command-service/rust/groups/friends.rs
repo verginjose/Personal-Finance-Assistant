@@ -39,16 +39,25 @@ pub(crate) async fn add_friend(
     .await?
     .ok_or_else(|| bad("Varavu account not found"))?;
 
+    let currency = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT default_currency FROM auth.users WHERE id=$1",
+    )
+    .bind(user)
+    .fetch_one(&mut *tx)
+    .await?
+    .unwrap_or_else(|| "INR".to_owned());
+
     // The active pair index serializes crossed invitations and retries.
     let group_id = sqlx::query_scalar::<_, i64>(
         "INSERT INTO groups.expense_groups (friend_pair,name,created_by,currency,created_at,is_deleted)
          VALUES ($1,'Direct expenses',$2,
-             COALESCE((SELECT default_currency FROM auth.users WHERE id=$2),'INR'),now(),false)
+             $3,now(),false)
          ON CONFLICT (friend_pair) WHERE friend_pair IS NOT NULL AND NOT is_deleted DO NOTHING
          RETURNING id",
     )
     .bind(pair.as_slice())
     .bind(user)
+    .bind(&currency)
     .fetch_optional(&mut *tx)
     .await?;
 
@@ -63,6 +72,7 @@ pub(crate) async fn add_friend(
         return Ok(Json(json!({"id": existing, "created": false})).into_response());
     };
 
+    crate::currency::require_supported(&currency)?;
     sqlx::query(
         "INSERT INTO groups.group_members (group_id,user_id,name,joined_at,status,is_archived,role)
          VALUES ($1,$2,$4,now(),'ACCEPTED',false,'MEMBER'),

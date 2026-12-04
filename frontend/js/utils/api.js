@@ -2,6 +2,13 @@
    api.js — Fetch wrapper with JWT injection + toast notifications
    ═══════════════════════════════════════════════════════════════════════════ */
 
+// Only the bundled Android origin uses cross-origin requests. Keep the
+// browser deployment same-origin and never accept a caller-provided API host.
+export const MOBILE_ORIGIN = 'https://mobile.verginjose.cloud';
+export const MOBILE_API_ORIGIN = 'https://verginjose.cloud';
+export const isNativeMobile = () => location.origin === MOBILE_ORIGIN
+  && window.Capacitor?.isNativePlatform?.() === true;
+export const apiOrigin = () => isNativeMobile() ? MOBILE_API_ORIGIN : '';
 const API_BASE = '/api';
 
 /**
@@ -69,7 +76,7 @@ export const SseManager = {
       .then((data) => {
         if (!data || !data.ticket) throw new Error('No stream ticket');
         this.eventSource = new EventSource(
-          `${API_BASE}/upsert/notifications/stream?ticket=${encodeURIComponent(data.ticket)}`);
+          `${apiOrigin()}${API_BASE}/upsert/notifications/stream?ticket=${encodeURIComponent(data.ticket)}`);
         this._wireSource();
       })
       .catch(() => { this._scheduleReconnect(); })
@@ -196,9 +203,9 @@ function showBrowserNotification(data) {
 async function refreshTokens() {
   if (!isRefreshing) {
     isRefreshing = true;
-    refreshPromise = fetch(API_BASE + '/auth/refresh', {
+    refreshPromise = fetch(apiOrigin() + API_BASE + '/auth/refresh', {
       method: 'POST',
-      credentials: 'same-origin',
+      credentials: isNativeMobile() ? 'include' : 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     }).then(async (refreshRes) => {
@@ -291,11 +298,11 @@ document.addEventListener('visibilitychange', () => {
 scheduleProactiveRefresh();
 
 async function request(method, path, { body, params, headers = {}, raw = false } = {}) {
-  const url = new URL(API_BASE + path, location.origin);
+  const url = new URL(API_BASE + path, apiOrigin() || location.origin);
   if (params) Object.entries(params).forEach(([k, v]) => { if (v != null) url.searchParams.set(k, v); });
 
   const getOpts = () => {
-    const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+    const opts = { method, headers: { ...headers }, credentials: isNativeMobile() ? 'include' : 'same-origin' };
     const token = Auth.getToken();
     if (token) opts.headers['Authorization'] = `Bearer ${token}`;
 

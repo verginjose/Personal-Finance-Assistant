@@ -273,11 +273,10 @@ export async function renderTransactions(container) {
   const closePanel = () => { panel.classList.remove('open'); overlay.classList.remove('open'); };
 
   if (window.TomSelect) {
-    ['#t-type-filter', '#t-category'].forEach(sel => {
-      const el = document.querySelector(sel);
-      if (el && !el.tomselect) new TomSelect(sel, { create: false, controlInput: null, maxOptions: 200 });
-    });
+    new TomSelect(panel.querySelector('#t-type-filter'), { create: false, controlInput: null, maxOptions: 200 });
   }
+  const categorySelect = panel.querySelector('#t-category');
+  setupCategorySearch(categorySelect, { allowEmptyOption: true });
   if (window.flatpickr) {
     flatpickr('#t-start', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', disableMobile: true });
     flatpickr('#t-end', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', disableMobile: true });
@@ -321,9 +320,8 @@ export async function renderTransactions(container) {
   const pendingCategory = urlCategory || sessionStorage.getItem('pendingCategoryFilter');
   if (pendingCategory) {
     sessionStorage.removeItem('pendingCategoryFilter');
-    const catEl = document.getElementById('t-category');
-    if (catEl.tomselect) catEl.tomselect.setValue(pendingCategory, true);
-    else catEl.value = pendingCategory;
+    if (categorySelect.tomselect) categorySelect.tomselect.setValue(pendingCategory, true);
+    else categorySelect.value = pendingCategory;
     renderFilterChips();
   }
 

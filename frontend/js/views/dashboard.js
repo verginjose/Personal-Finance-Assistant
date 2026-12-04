@@ -74,6 +74,18 @@ export async function openDashboardTransaction(onSaved) {
   }
 }
 
+function loadRecentTransactions(userId) {
+  const container = document.getElementById('d-recent');
+  const range = periodRange(currentPeriod);
+  api.get('/upsert/entries', { userId, page: 0, size: RECENT_LIMIT, ...range })
+    .then(result => { if (container?.isConnected) renderRecent(result); })
+    .catch(() => { if (container?.isConnected) renderRecent(null); });
+}
+
+window.addEventListener('mobile-ledger-change', ({ detail }) => {
+  if (detail.entriesChanged && document.getElementById('d-recent')) loadRecentTransactions(Auth.getUserId());
+});
+
 let currentPeriod = 'month';
 /** Recent transactions is a glance, not a ledger. */
 const RECENT_LIMIT = 3;
@@ -176,10 +188,7 @@ export async function renderDashboard(container) {
       })
       .catch(() => renderFigures(null, null));
 
-    // Three rows is the recent list; "View all" carries the rest.
-    api.get('/upsert/entries', { userId, page: 0, size: 3, ...range })
-      .then(renderRecent)
-      .catch(() => renderRecent(null));
+    loadRecentTransactions(userId);
   };
 
   // The top expense category lets the statement say "most of it went to X"

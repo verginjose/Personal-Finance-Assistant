@@ -48,13 +48,27 @@ async fn create_bulk(
     Ok((StatusCode::CREATED, Json(value)).into_response())
 }
 
+fn offline_headers<'a>(
+    h: &'a HeaderMap,
+    prefix: &str,
+) -> Result<(Option<&'a str>, Option<&'a str>)> {
+    let key = h.get("x-idempotency-key").and_then(|v| v.to_str().ok());
+    let version = h.get("x-entry-version").and_then(|v| v.to_str().ok());
+    match (key, version) {
+        (None, None) => Ok((None, None)),
+        (Some(key), Some(version)) if key.starts_with(prefix) => Ok((Some(key), Some(version))),
+        _ => Err(crate::bad("Invalid offline transaction headers")),
+    }
+}
+
 async fn update(
     State(a): State<App>,
     h: HeaderMap,
     JsonBody(body): JsonBody<entries::EntryRequest>,
 ) -> Result<Response> {
     let uid = same_user(&h, body.user_id)?;
-    Ok(Json(entries::update(&a, uid, body).await?).into_response())
+    let (key, version) = offline_headers(&h, "varavu-offline:update:")?;
+    Ok(Json(entries::update(&a, uid, body, key, version).await?).into_response())
 }
 
 #[derive(serde::Deserialize)]
@@ -80,7 +94,8 @@ async fn delete_entry(
     Query(q): Query<Params>,
 ) -> Result<Response> {
     let uid = query_user(&h, &q)?;
-    entries::delete(&a, id, uid).await?;
+    let (key, version) = offline_headers(&h, "varavu-offline:delete:")?;
+    entries::delete(&a, id, uid, key, version).await?;
     Ok(Json(json!({"message":"Entry deleted successfully"})).into_response())
 }
 
@@ -92,7 +107,7 @@ async fn bulk_delete(
 ) -> Result<Response> {
     let uid = query_user(&h, &q)?;
     for id in &ids {
-        entries::delete(&a, *id, uid).await?;
+        entries::delete(&a, *id, uid, None, None).await?;
     }
     Ok(Json(json!({"message":"Entries deleted successfully","count":ids.len()})).into_response())
 }

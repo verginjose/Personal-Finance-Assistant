@@ -1,7 +1,10 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    app.js — Router + application shell
    ═══════════════════════════════════════════════════════════════════════════ */
-import { Auth, SseManager, api, toast, requestBrowserNotificationPermission, ensureSession } from './utils/api.js';
+import {
+  Auth, SseManager, api, toast, requestBrowserNotificationPermission, ensureSession,
+  isNativeMobile, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
+} from './utils/api.js';
 import { icon } from './utils/icons.js';
 import { renderAuth }          from './views/auth.js';
 import {
@@ -302,6 +305,10 @@ function renderShell() {
             ${icon('bell')}<span class="notif-badge" data-notif-badge hidden></span>
           </button>
         </header>
+        ${isNativeMobile() ? `<div class="offline-ledger-status" id="mobile-ledger-status">
+          <span role="status" id="mobile-ledger-message"></span>
+          <button class="btn btn-ghost btn-sm" type="button" id="mobile-ledger-review" hidden>Review</button>
+        </div>` : ''}
         <main id="view-root"></main>
       </div>
 
@@ -329,6 +336,8 @@ function renderShell() {
     </div>`;
 
   wireShell();
+  updateMobileLedgerStatus();
+  startMobileLedgerSync();
   updateNavActive(currentView);
   renderView();
   refreshNotifications();
@@ -343,6 +352,53 @@ function renderShell() {
     }
   }).catch(() => {});
 }
+
+async function updateMobileLedgerStatus() {
+  const label = document.getElementById('mobile-ledger-message');
+  const review = document.getElementById('mobile-ledger-review');
+  if (!label || !review) return;
+  const owner = Auth.getUserId();
+  const state = await mobileLedgerStatus().catch(() => null);
+  if (!label.isConnected || owner !== Auth.getUserId()) return;
+  if (!state) {
+    label.textContent = 'Could not open the local transaction database.';
+    review.hidden = true;
+    return;
+  }
+  const pending = state.pending ? `${state.pending} pending · ` : '';
+  const message = state.failure ? 'Sync needs attention'
+    : state.phase === 'syncing' ? 'Syncing transactions…'
+    : state.phase === 'ready' ? 'Transactions synced'
+    : state.lastSync ? 'Showing saved transactions · Waiting for connection'
+    : 'Waiting to download transactions';
+  if (label.textContent !== pending + message) label.textContent = pending + message;
+  review.hidden = !state.failure;
+  review.onclick = () => {
+    const failure = state.failure;
+    const { overlay, close } = openModal('Transaction sync', `
+      ${failure.name ? `<p><strong>${esc(failure.name)}</strong></p>` : ''}
+      <p>${esc(failure.message)}</p>
+      <p>You can discard the pending changes for this transaction and start again from the server copy.</p>
+      <div class="modal-actions">
+        <button class="btn btn-secondary" type="button" data-modal-cancel>Keep changes</button>
+        <button class="btn btn-danger" type="button" data-discard>Discard changes</button>
+      </div>`);
+    const discard = overlay.querySelector('[data-discard]');
+    discard.onclick = async () => {
+      if (owner !== Auth.getUserId()) return close();
+      discard.disabled = true;
+      try {
+        await discardMobileLedgerChanges(failure.target);
+        close();
+      } catch (error) {
+        toast(error.message, 'error');
+        discard.disabled = false;
+      }
+    };
+  };
+}
+
+window.addEventListener('mobile-ledger-change', updateMobileLedgerStatus);
 
 function wireShell() {
   document.getElementById('sidebar-bell')?.addEventListener('click', openNotificationsPanel);
@@ -637,8 +693,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   applyTheme();
   // The access token is memory-only; restore it from the HttpOnly refresh
   // cookie before rendering so /auth/me and the notification stream work.
-  await ensureSession();
-  renderShell();
+  if (isNativeMobile()) {
+    renderShell();
+    ensureSession();
+  } else {
+    await ensureSession();
+    renderShell();
+  }
   if (Auth.isLoggedIn() && !VIEW_BY_PATH[location.pathname.replace(/\/+$/, '') || '/']) {
     history.replaceState({ view: 'dashboard' }, '', '/dashboard');
   }

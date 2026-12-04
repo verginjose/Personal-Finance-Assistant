@@ -1,3 +1,4 @@
+import { destroyOverlayPickers, showOverlay } from '../utils/overlays.js';
 import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
@@ -137,6 +138,7 @@ function startCategoryEdit(btn, t, userId, onDone) {
       if (onDone) onDone(value);
       loadTransactions(userId);
     } catch (err) {
+      if (!select.isConnected) return;
       toast(err.message || 'Could not update category', 'error');
       select.disabled = false;
       if (picker) picker.enable();
@@ -146,6 +148,7 @@ function startCategoryEdit(btn, t, userId, onDone) {
   };
 
   document.addEventListener('keydown', onKey, true);
+  select.closest('.modal-overlay')?.addEventListener('overlay-close', cancel, { once: true });
 
   // A searchable picker beats a hundred-item native dropdown: type to filter.
   if (window.TomSelect) {
@@ -175,7 +178,7 @@ export async function renderTransactions(container) {
     ${pageHeader('Transactions', '', '<button class="btn btn-primary" id="t-add" title="Add transaction (N)">Add transaction</button>')}
     <div class="toolbar">
       <div class="search-box page-search">${icon('search', 'sm')}<input class="form-input" id="t-search" placeholder="Search by name or note…" aria-label="Search transactions" autocomplete="off"></div>
-      <button class="btn btn-ghost btn-sm" id="t-filter-btn">${icon('filter', 'sm')} Filters</button>
+      <button class="btn btn-ghost btn-sm" id="t-filter-btn" aria-haspopup="dialog" aria-controls="t-filter-panel" aria-expanded="false">${icon('filter', 'sm')} Filters</button>
       <button class="btn btn-ghost btn-sm" id="t-export">${icon('download', 'sm')} Export CSV</button>
       <button class="btn btn-ghost btn-sm" id="t-batch-import">${icon('upload', 'sm')} Import statement</button>
       <input type="file" id="t-batch-file" accept=".pdf,.csv" hidden>
@@ -190,10 +193,10 @@ export async function renderTransactions(container) {
     <div class="txn-mobile" id="t-mobile" aria-live="polite"></div>
     <div class="pagination" id="t-pagination"></div>
 
-    <div class="side-panel-overlay" id="t-filter-overlay"></div>
-    <div class="side-panel" id="t-filter-panel">
+    <div class="side-panel-overlay" id="t-filter-overlay" aria-hidden="true" hidden></div>
+    <div class="side-panel" id="t-filter-panel" role="dialog" aria-modal="true" aria-labelledby="t-filter-title" hidden inert>
       <div class="side-panel-header">
-        <h2>Filters</h2>
+        <h2 id="t-filter-title">Filters</h2>
         <button class="btn btn-icon btn-ghost" id="t-filter-close" aria-label="Close filters">${icon('close', 'sm')}</button>
       </div>
       <div class="side-panel-body">
@@ -242,10 +245,31 @@ export async function renderTransactions(container) {
   const groupSelect = panel.querySelector('#t-group');
   const groupStatus = panel.querySelector('#t-group-status');
   const groupNames = new Map();
+  const filterButton = document.getElementById('t-filter-btn');
+  let activePanel;
   let groupsRequested = false;
   const openPanel = async () => {
+    if (activePanel) return;
+    panel.hidden = false;
+    panel.removeAttribute('inert');
+    overlay.hidden = false;
     panel.classList.add('open');
     overlay.classList.add('open');
+    filterButton.setAttribute('aria-expanded', 'true');
+    activePanel = showOverlay({
+      root: panel, backdrop: overlay, trigger: filterButton,
+      initialFocus: () => document.getElementById('t-filter-close'),
+      onClose: () => {
+        panel.querySelectorAll('input').forEach(input => input._flatpickr?.close());
+        panel.querySelectorAll('select').forEach(select => select.tomselect?.close());
+        panel.classList.remove('open');
+        overlay.classList.remove('open');
+        panel.hidden = overlay.hidden = true;
+        panel.setAttribute('inert', '');
+        filterButton.setAttribute('aria-expanded', 'false');
+        activePanel = null;
+      },
+    });
     if (groupsRequested) return;
     groupsRequested = true;
     groupStatus.hidden = false;
@@ -270,19 +294,19 @@ export async function renderTransactions(container) {
       groupsRequested = false;
     }
   };
-  const closePanel = () => { panel.classList.remove('open'); overlay.classList.remove('open'); };
+  const closePanel = () => activePanel?.dismiss();
 
   if (window.TomSelect) {
-    new TomSelect(panel.querySelector('#t-type-filter'), { create: false, controlInput: null, maxOptions: 200 });
+    new TomSelect(panel.querySelector('#t-type-filter'), { create: false, allowEmptyOption: true, controlInput: null, maxOptions: 200 });
   }
   const categorySelect = panel.querySelector('#t-category');
   setupCategorySearch(categorySelect, { allowEmptyOption: true });
   if (window.flatpickr) {
-    flatpickr('#t-start', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', disableMobile: true });
-    flatpickr('#t-end', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', disableMobile: true });
+    flatpickr('#t-start', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', static: true });
+    flatpickr('#t-end', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', static: true });
   }
 
-  document.getElementById('t-filter-btn').onclick = openPanel;
+  filterButton.onclick = openPanel;
   document.getElementById('t-filter-close').onclick = closePanel;
   overlay.onclick = closePanel;
 
@@ -292,7 +316,7 @@ export async function renderTransactions(container) {
     load();
     closePanel();
   };
-  document.getElementById('t-filter-reset').onclick = () => {
+  const resetFilters = () => {
     const set = (id, value) => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -311,6 +335,7 @@ export async function renderTransactions(container) {
     closePanel();
   };
 
+  document.getElementById('t-filter-reset').onclick = resetFilters;
   let debounce;
   document.getElementById('t-search').oninput = () => {
     clearTimeout(debounce);
@@ -404,13 +429,11 @@ export async function renderTransactions(container) {
   };
 
   window.addEventListener('app-notification', handleBatchOcr);
-  const observer = new MutationObserver(() => {
-    if (!document.contains(container)) {
-      window.removeEventListener('app-notification', handleBatchOcr);
-      observer.disconnect();
-    }
-  });
-  observer.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('view-unmount', () => {
+    window.removeEventListener('app-notification', handleBatchOcr);
+    clearTimeout(debounce);
+    destroyOverlayPickers(panel);
+  }, { once: true });
 
   function currentFilters() {
     return {
@@ -438,7 +461,13 @@ export async function renderTransactions(container) {
     chips.innerHTML = entries.map(([key, value]) => `
       <span class="filter-chip">${esc(labelFor[key](value))}
         <button type="button" data-clear="${key}" aria-label="Remove ${esc(labelFor[key](value))} filter">${icon('close', 'xs')}</button>
-      </span>`).join('');
+      </span>`).join('') + (entries.length > 1
+      ? '<button type="button" class="btn btn-ghost btn-sm" data-clear-all>Clear all filters</button>' : '');
+    const clearAll = chips.querySelector('[data-clear-all]');
+    if (clearAll) clearAll.onclick = () => {
+      resetFilters();
+      filterButton.focus();
+    };
     chips.querySelectorAll('[data-clear]').forEach(btn => {
       btn.onclick = () => {
         const key = btn.dataset.clear;
@@ -584,12 +613,13 @@ async function loadTransactions(userId) {
           else if (isSplit) subParts.push(`Your share${total != null ? ` of ${formatMoney(total, currency)}` : ''}`);
           else if (t.description) subParts.push(esc(humanizeSystemText(t.description)));
           if (isSplit && t.groupName) {
-            subParts.push(`<a href="#" class="txn-group-link" data-group="${esc(String(t.groupId || ''))}">${esc(t.groupName)}</a>`);
+            const groupQuery = t.groupId ? `?group=${encodeURIComponent(t.groupId)}` : '';
+            subParts.push(`<a href="/split${groupQuery}" class="txn-group-link">${esc(t.groupName)}</a>`);
           }
           if (shown.secondary) subParts.push(`<span class="amount-hint">${esc(shown.secondary)}</span>`);
 
           const receipt = t.receiptUrl
-            ? `<button type="button" class="attach-btn" data-receipt="${escAttr(t.receiptUrl)}" aria-label="Receipt attached" title="Receipt attached">${icon('paperclip', 'sm')}</button>`
+            ? `<button type="button" class="attach-btn" data-receipt="${escAttr(t.receiptUrl)}" aria-label="Open receipt" title="Open receipt">${icon('paperclip', 'sm')}</button>`
             : '';
           const recurring = t.recurring
             ? `<span class="txn-tag" title="Recurring">${icon('repeat', 'xs')} ${esc(titleCase(t.recurringPeriod || 'Recurring'))}</span>`
@@ -599,11 +629,11 @@ async function loadTransactions(userId) {
             ? `<span class="chip chip--neutral">Settlement</span>`
             : categoryDisplayHtml(t);
 
-          return `<tr data-txn='${escAttr(JSON.stringify(t))}' tabindex="0" class="txn-row ${settlement ? 'is-settlement' : ''}" style="cursor:pointer">
+          return `<tr data-txn='${escAttr(JSON.stringify(t))}' class="txn-row ${settlement ? 'is-settlement' : ''}" style="cursor:pointer">
             <td>
               <div class="txn-row-main">
                 <div class="txn-row-text">
-                  <div class="txn-name">${esc(title)}${receipt}${recurring}</div>
+                  <div class="txn-name"><button type="button" class="ledger-detail">${esc(title)}</button>${receipt}${recurring}</div>
                   ${subParts.length ? `<div class="txn-sub">${subParts.join(' · ')}</div>` : ''}
                 </div>
               </div>
@@ -617,31 +647,21 @@ async function loadTransactions(userId) {
           ${dayRows}`;
       }).join('');
 
-      tbody.querySelectorAll('.txn-group-link').forEach(a => {
-        a.onclick = (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          window.navigateTo('split');
-        };
-      });
+      wireLedgerGroupLinks(tbody);
 
-      tbody.querySelectorAll('tr[data-txn]').forEach(tr => {
-        tr.onclick = (e) => {
-          if (e.target.closest('.attach-btn')) return;
-          const t = JSON.parse(tr.dataset.txn);
-          openTransactionDetailsModal(t, userId);
+      const detailButtons = [...tbody.querySelectorAll('.ledger-detail')];
+      detailButtons.forEach((button, index) => {
+        const tr = button.closest('[data-txn]');
+        const open = () => openTransactionDetailsModal(JSON.parse(tr.dataset.txn), userId, { trigger: button });
+        button.onclick = open;
+        tr.onclick = event => {
+          if (!event.defaultPrevented && !event.target.closest('button, a, input, select')) open();
         };
-        tr.onkeydown = (e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            openTransactionDetailsModal(JSON.parse(tr.dataset.txn), userId);
-          } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            const rows = [...tbody.querySelectorAll('tr[data-txn]')];
-            const i = rows.indexOf(tr);
-            const next = rows[e.key === 'ArrowDown' ? i + 1 : i - 1];
-            next?.focus();
-          }
+        button.onkeydown = event => {
+          if (event.defaultPrevented || event.isComposing) return;
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          detailButtons[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
         };
       });
 
@@ -658,6 +678,16 @@ async function loadTransactions(userId) {
     const mobile = document.getElementById('t-mobile');
     if (mobile) mobile.textContent = err.message;
   }
+}
+
+function wireLedgerGroupLinks(container) {
+  container.querySelectorAll('.txn-group-link').forEach(link => {
+    link.onclick = event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
+      event.preventDefault();
+      window.navigateTo('split', { query: link.search });
+    };
+  });
 }
 
 /** The phone layout: same rows, no sideways scrolling. */
@@ -682,18 +712,21 @@ function renderMobileTransactions(items, currency, userId) {
       const signedAmount = isIncome ? shown.amount : -shown.amount;
       const amount = formatMoney(signedAmount, shown.currency);
       const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Transaction');
+      const groupLink = t.groupId && t.groupName
+        ? ` · <a href="/split?group=${encodeURIComponent(t.groupId)}" class="txn-group-link">${esc(t.groupName)}</a>` : '';
       const sub = settlement
         ? esc(settlementGroup(t) || 'Settlement')
         : `${categoryDisplayHtml(t, { dot: false })}${transactionKindLabel(t) ? ` · ${esc(transactionKindLabel(t))}` : ''}${shown.secondary ? ` · ${esc(shown.secondary)}` : ''}`;
       return `
-        <div class="ledger-row ${settlement ? 'is-settlement' : ''}" role="button" tabindex="0" data-txn-id="${esc(String(t.id || ''))}">
+        <div class="ledger-row ${settlement ? 'is-settlement' : ''}" data-txn-id="${esc(String(t.id || ''))}">
           ${settlement
             ? `<span class="row-icon">${icon('arrow-right', 'sm')}</span>`
             : categoryIconHtml(cat)}
           <div class="ledger-name">
-            <span class="txn-title">${esc(title)}</span>
-            <div class="txn-sub">${sub}${t.pendingSync ? ' · Pending sync' : ''}</div>
+            <button type="button" class="ledger-detail txn-title">${esc(title)}</button>
+            <div class="txn-sub">${sub}${groupLink}${t.pendingSync ? ' · Pending sync' : ''}</div>
           </div>
+          ${t.receiptUrl ? `<button type="button" class="attach-btn" data-receipt="${escAttr(t.receiptUrl)}" aria-label="Open receipt">${icon('paperclip', 'sm')}</button>` : ''}
           <span class="ledger-amount ${signedAmount < 0 ? 'is-neg' : isIncome ? 'is-pos' : ''}">${amount}</span>
         </div>`;
     }).join('');
@@ -701,18 +734,18 @@ function renderMobileTransactions(items, currency, userId) {
     return `<div class="ledger-day"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${esc(dayTotal)}</span></div>${rowHtml}`;
   }).join('');
   el.innerHTML = html;
+  wireLedgerGroupLinks(el);
 
+  const byId = new Map(items.map(item => [String(item.id), item]));
   el.querySelectorAll('[data-txn-id]').forEach(row => {
-    const open = () => {
-      const t = items.find(i => String(i.id) === row.dataset.txnId);
-      if (t) openTransactionDetailsModal(t, userId);
+    const button = row.querySelector('.ledger-detail');
+    const entry = byId.get(row.dataset.txnId);
+    button.onclick = () => openTransactionDetailsModal(entry, userId, { trigger: button });
+    row.onclick = event => {
+      if (!event.defaultPrevented && !event.target.closest('button, a')) button.click();
     };
-    row.onclick = open;
-    row.onkeydown = (e) => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      open();
-    };
+    const receipt = row.querySelector('[data-receipt]');
+    if (receipt) receipt.onclick = () => window.openReceiptLightbox(receipt.dataset.receipt);
   });
 }
 
@@ -1055,10 +1088,10 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   };
 }
 
-async function editTransaction(userId, id) {
+async function editTransaction(userId, id, onChanged = () => loadTransactions(userId)) {
   try {
     const t = await api.get(`/upsert/entries/${id}`, { userId });
-    showModal(userId, t, () => loadTransactions(userId));
+    showModal(userId, t, onChanged);
   } catch (err) { toast(err.message, 'error'); }
 }
 
@@ -1088,13 +1121,18 @@ async function exportCsv(userId) {
   } catch (err) { toast(err.message, 'error'); }
 }
 
-async function openTransactionDetailsModal(t, userId) {
+export async function openTransactionDetailsModal(t, userId, { trigger, onChanged = () => loadTransactions(userId) } = {}) {
+  if (!t || (trigger && trigger.getAttribute('aria-busy') === 'true')) return;
+  trigger?.setAttribute('aria-busy', 'true');
   try {
     t = await api.get(`/upsert/entries/${t.id}`, { userId });
   } catch (err) {
     toast(err.message, 'error');
     return;
+  } finally {
+    trigger?.removeAttribute('aria-busy');
   }
+  if (trigger && !trigger.isConnected) return;
 
   const isIncome = t.type === 'INCOME';
   const shown = displayAmountFor(t, Auth.getDefaultCurrency());
@@ -1102,7 +1140,7 @@ async function openTransactionDetailsModal(t, userId) {
   const cat = t.expenseCategory || t.incomeCategory || t.category || '';
   const signedAmount = isIncome ? shown.amount : -shown.amount;
 
-  openModal('Transaction', `
+  const { overlay, close } = openModal('Transaction', `
     <div class="modal-amount-hero">
       <div class="amount-value ${signedAmount < 0 ? 'amount--neg' : isIncome ? 'amount--pos' : ''}">${formatMoney(signedAmount, currency)}</div>
       ${shown.secondary ? `<div class="amount-secondary">${esc(shown.secondary)}</div>` : ''}
@@ -1139,40 +1177,40 @@ async function openTransactionDetailsModal(t, userId) {
         ? '<button class="btn btn-secondary" id="m-refund-btn">Record refund</button><button class="btn btn-secondary" id="m-reimburse-btn">Reimbursement</button>' : ''}
       <button class="btn btn-danger" id="m-del-btn" style="flex:1">${icon('trash', 'sm')} Delete</button>
     </div>
-  `);
+  `, { trigger });
 
   const recordRecovery = kind => {
-    document.querySelector('.modal-overlay').click();
+    close();
     const draft = { name: `${kind === 'REFUND' ? 'Refund' : 'Reimbursement'}: ${t.name}`.slice(0, 100),
       type: 'INCOME', transactionKind: kind, originalTransactionId: t.id,
       category: cat, currency: t.currency, subcategory: t.subcategory };
-    showModal(userId, draft, () => loadTransactions(userId), t);
+    showModal(userId, draft, onChanged, t);
   };
-  document.getElementById('m-refund-btn')?.addEventListener('click', () => recordRecovery('REFUND'));
-  document.getElementById('m-reimburse-btn')?.addEventListener('click', () => recordRecovery('REIMBURSEMENT'));
-  document.getElementById('m-edit-btn').onclick = () => {
-    document.querySelector('.modal-overlay').click();
-    setTimeout(() => editTransaction(userId, t.id), 50);
+  overlay.querySelector('#m-refund-btn')?.addEventListener('click', () => recordRecovery('REFUND'));
+  overlay.querySelector('#m-reimburse-btn')?.addEventListener('click', () => recordRecovery('REIMBURSEMENT'));
+  overlay.querySelector('#m-edit-btn').onclick = () => {
+    close();
+    setTimeout(() => editTransaction(userId, t.id, onChanged), 50);
   };
   // Change the category straight from the detail sheet — the edit form is only
   // for name, amount, date and note.
-  const catBox = document.getElementById('m-detail-cat');
+  const catBox = overlay.querySelector('#m-detail-cat');
   if (catBox) {
     catBox.onclick = (e) => {
       const btn = e.target.closest('.cat-edit-btn');
       if (!btn) return;
       e.stopPropagation();
-      startCategoryEdit(btn, t, userId, () => { catBox.innerHTML = categoryButtonHtml(t); });
+      startCategoryEdit(btn, t, userId, () => { catBox.innerHTML = categoryButtonHtml(t); onChanged(); });
     };
   }
-  document.getElementById('m-del-btn').onclick = async () => {
+  overlay.querySelector('#m-del-btn').onclick = async () => {
     if (!(await confirmModal('Delete transaction', 'This transaction will be removed permanently.', 'Delete'))) return;
     try {
       const result = await api.delete(`/upsert/delete/${t.id}`, { userId }, t);
       if (result?.pendingSync) {
         toast('Deletion pending sync', 'success');
-        document.querySelector('.modal-overlay').click();
-        loadTransactions(userId);
+        close();
+        onChanged();
         return;
       }
       const restore = { ...t };
@@ -1181,11 +1219,11 @@ async function openTransactionDetailsModal(t, userId) {
         undo: async () => {
           await api.post('/upsert/create', restore);
           toast('Transaction restored', 'info');
-          loadTransactions(userId);
+          onChanged();
         },
       });
-      document.querySelector('.modal-overlay').click();
-      loadTransactions(userId);
+      close();
+      onChanged();
     } catch (err) { toast(err.message, 'error'); }
   };
 }

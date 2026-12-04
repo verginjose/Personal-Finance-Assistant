@@ -14,28 +14,29 @@ then get out of the way.
 
 ## Colour
 
-Five working colours plus two semantic tones. Named tokens, no scattered hex.
+The palette is defined in [theme-tokens.json](../frontend/theme-tokens.json).
+Run `node frontend/generate-theme.mjs` after changing a token. The generator
+keeps the CSS, first-paint script and HTML metadata in sync. The frontend tests
+and Android bundle check the generated assets.
 
-| Token | Light (paper) | Dark (ink) | Used for |
+| Token | Light | Dark | Used for |
 |---|---|---|---|
-| `--bg` (paper / ink) | `#F2F3EE` faint green-grey paper | `#141A22` deep ink blue | page ground |
-| `--surface` (sheet) | `#FBFBF7` | `#1B232C` | raised sheets, inputs |
-| `--raised` | `#FFFFFF` | `#232D38` | menus, dialogs |
-| `--ink` | `#1D2B32` deep blue-black | `#E9EDF1` | body text, headings |
-| `--ink-soft` | `#5C6C6D` | `#9CA9B6` | secondary text |
-| `--line` | `#DEE2D8` hairline | `#2C3746` | rules and dividers |
-| `--accent` | `#2B4CC9` cobalt | `#8098FF` | the one primary action per screen |
-| `--pos` | `#1F7A4D` deep green | `#63C295` | income, money kept |
-| `--neg` | `#B4462F` brick red | `#E39580` | expense, overspend |
-| `--warn` | `#8A5A00` ochre | `#E0B45C` | behind pace, near a limit |
+| `--bg` | `#F3F5FA` | `#141A22` | Canvas and browser chrome |
+| `--surface` | `#FFFFFF` | `#1B232C` | Forms and grouped content |
+| `--raised` | `#FFFFFF` | `#232D38` | Menus and dialogs |
+| `--text` | `#1D2B32` | `#E9EDF1` | Primary text |
+| `--text-2` | `#52627A` | `#AAB6C6` | Secondary text |
+| `--line` | `#DFE5EF` | `#2C3746` | Decorative dividers |
+| `--control-border` | `#8291A8` | `#687B91` | Essential control outlines |
+| `--brand` | `#2B4CC9` | `#8098FF` | Primary action and selection |
+| `--pos` | `#1F7A4D` | `#63C295` | Income and receivables |
+| `--neg` | `#B4462F` | `#E39580` | Spending, debt and error |
+| `--warn` | `#8A5A00` | `#E0B45C` | Limits and attention |
 
-Why these: the paper is faintly green-grey rather than cream, the ink is blue-black
-rather than `#000`, and the accent is pen-nib cobalt used **once per screen** (the
-primary button). Positive and negative amounts keep their sign (`+₹…` / `−₹…`), so
-colour is never the only signal. All body text is ≥ 4.5:1 in both themes.
-
-The dark theme is a deep ink blue, not a near-black with a green cast, and it shares
-the same accent semantics rather than flipping to gold.
+Home uses a 125° gradient on the month statement, from `#EAF0FC` to
+`#F8FAFD` in light mode and `#26354C` to `#1B232C` in dark mode. Income
+and spending sit directly on the statement. Use flat surfaces for other
+content and preserve signs and labels alongside semantic color.
 
 ## Typography
 
@@ -49,7 +50,7 @@ Two families, clearly different jobs:
 Neither is on the "avoid" list; numbers use `font-variant-numeric: tabular-nums`
 everywhere, and the rupee glyph renders correctly in both faces (verified in-browser).
 
-Fixed scale: **11 / 12 / 13 / 14 / 15 / 17 / 22 / 32 / 56 px**. Eleven is reserved for
+Use a 16px default root with browser text scaling and fluid page headings. Eleven is reserved for
 axis ticks and calendar numerals; 14 is the dense-UI size (buttons, ledger rows,
 table cells); 15 is body copy at 1.55 line height, measure capped at ~66ch. Nothing
 is sized ad hoc. Sentence case everywhere; no tracked-out eyebrow labels, no coloured
@@ -106,7 +107,7 @@ Dashboard wireframe:
    Indian grouping, true minus sign, `+` on income.
 4. **State facts, not badges.** "₹49,057 left, 25 days to go" instead of an "On track"
    pill. Colour is a second signal, never the only one.
-5. **Quiet chrome.** The sidebar is a margin, not a toolbar. Two radii (6px controls,
+5. **Quiet chrome.** The sidebar is a margin, not a toolbar. Two radii (9px controls,
    14px panels), no shadows except one tinted shadow on floating menus.
 
 ## Signature detail
@@ -149,7 +150,7 @@ primary action now lives where the task happens, and the `N` shortcut is a toolt
 1. **Could this be any finance app?** The statement layout, the ruled ledger and the
    deadline ruler are specific to a personal daily ledger. The one thing I would change
    next is the sidebar wordmark, still plain type: it is the least specific element.
-2. **More than two border radii?** No. `--r-control` 6px and `--r-panel` 14px, plus
+2. **More than two border radii?** No. `--r-control` 9px and `--r-panel` 14px, plus
    fully round avatars/dots (a shape, not a radius token).
 3. **Any page still a stack of identical cards?** No. Dashboard, transactions, analytics,
    subscriptions and goals use open sections with hairline rules; only dialogs and the
@@ -194,3 +195,12 @@ keyboard shortcuts (including `N`, `/`, `?`, `G`-then-key), focus traps, mobile
 navigation, CSV export, batch import, receipt upload and the profile flows. The
 information architecture is unchanged: the same eight destinations, the same tabs
 on Split, the same modals.
+
+## UI validation
+
+Run `npm test` in `frontend` for data and interaction regressions. Run
+`npm run test:browser` with Chrome or Chromium installed. Set `CHROME_BIN` to
+a custom executable and `VARAVU_SCREENSHOTS` to a directory for fixture captures.
+For Android, run `bash mobile/build-android.sh debug` and use the preview package
+on an emulator or test device. Verify system bars, gesture and three-button
+navigation, the keyboard and TalkBack in the installed Capacitor WebView.

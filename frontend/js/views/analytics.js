@@ -489,12 +489,14 @@ function mountCategoryList(wrapId, data, foldLabel, kind) {
     const pct = total > 0 ? (r.value / total) * 100 : 0;
     const scale = hasRecoveries ? max : total;
     const width = scale > 0 ? Math.min(100, (Math.abs(r.value) / scale) * 100) : 0;
+    const share = r.value < 0 ? 'Recovered' : hasRecoveries ? '—' : pctLabel(pct);
+    const description = hasRecoveries ? (r.value < 0 ? ', Recovered' : '') : `, ${share} of total`;
     return `
-      <div class="barlist-row ${folded ? 'is-folded' : ''}" ${folded ? 'data-fold' : `data-category="${esc(r.raw)}"`} role="button" tabindex="0" aria-label="${esc(r.label)}, ${formatMoney(r.value, currency)}, ${pctLabel(pct)} of total">
+      <div class="barlist-row ${folded ? 'is-folded' : ''}" ${folded ? 'data-fold' : `data-category="${esc(r.raw)}"`} role="button" tabindex="0" aria-label="${esc(`${r.label}, ${formatMoney(r.value, currency)}${description}`)}">
         <div class="barlist-label"><span>${esc(r.label)}</span></div>
         <div class="barlist-track"><div class="barlist-fill${r.value < 0 ? ' barlist-recovered' : ''}" style="width:${width.toFixed(1)}%"></div></div>
         <div class="barlist-value">${formatMoney(r.value, currency, { decimals: 0 })}</div>
-        <div class="barlist-pct">${r.value < 0 ? 'Recovered' : hasRecoveries ? '—' : pctLabel(pct)}</div>
+        <div class="barlist-pct">${esc(share)}</div>
       </div>`;
   };
 
@@ -520,6 +522,14 @@ function mountCategoryList(wrapId, data, foldLabel, kind) {
     <button type="button" class="barlist-showall" ${rows.length > 5 ? '' : 'hidden'}>Show all ${rows.length} categories</button>
     <div class="barlist-extra ${isIncome ? 'barlist-income' : 'barlist-spending'}" hidden>${mobileExtra.map(r => rowHtml(r)).join('')}</div>
     <div class="barlist-total">Total ${formatMoney(total, currency)}</div>
+    <details class="category-values">
+      <summary>View full values</summary>
+      <div class="table-wrap"><table>
+        <caption class="sr-only">${isIncome ? 'Income' : 'Spending'} by category</caption>
+        <thead><tr><th scope="col">Category</th><th scope="col">Amount</th></tr></thead>
+        <tbody>${rows.map(row => `<tr><th scope="row">${esc(row.label)}${row.value < 0 ? ' · Recovered' : ''}</th><td>${formatMoney(row.value, currency)}</td></tr>`).join('')}</tbody>
+      </table></div>
+    </details>
     ${uncatNote}`;
 
   document.getElementById('a-uncat-btn')?.addEventListener('click', () => {
@@ -628,7 +638,7 @@ function mountTimeline(wrapId, canvasId, timeline, timelineType) {
   const chart = createBarChart(document.getElementById(canvasId), {
     labels, income, expense, net,
     currency: reportCurrency(),
-    mobile: window.matchMedia?.('(max-width: 767px)').matches,
+    mobile: window.matchMedia?.('(max-width: 880px)').matches,
     showIncome, showExpense, showNet,
   });
   charts.push(chart);

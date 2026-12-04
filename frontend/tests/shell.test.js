@@ -76,7 +76,8 @@ describe('app shell navigation', () => {
   it('highlights More while a grouped view is open', () => {
     window.navigateTo('goals');
     expect(document.getElementById('mobile-more-btn').classList.contains('active')).toBe(true);
-    expect(document.getElementById('mobile-more-btn').getAttribute('aria-current')).toBe('page');
+    expect(document.getElementById('mobile-more-btn').hasAttribute('aria-current')).toBe(false);
+    expect(document.querySelector('#more-menu-sheet [data-view="goals"]').getAttribute('aria-current')).toBe('page');
 
     window.navigateTo('dashboard');
     expect(document.getElementById('mobile-more-btn').classList.contains('active')).toBe(false);

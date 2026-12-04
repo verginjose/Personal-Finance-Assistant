@@ -1,0 +1,281 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile, mkdir } from 'node:fs/promises';
+import { join, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import axe from 'axe-core';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const captureDirectory = process.env.VARAVU_SCREENSHOTS;
+if (captureDirectory) await mkdir(captureDirectory, { recursive: true });
+
+const userId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const today = new Date().toISOString().slice(0, 10);
+const entry = {
+  id: 41, userId, name: 'Groceries and household supplies', amount: 420.25, currency: 'INR',
+  type: 'EXPENSE', expenseCategory: 'GROCERIES', createdAt: today,
+  receiptUrl: '/api/storage/receipts/fixture.jpg', groupId: 5, groupName: 'Weekend trip',
+};
+const group = { id: 5, name: 'Weekend trip', currency: 'INR', currentUserStatus: 'ACCEPTED' };
+const chart = { labels: ['GROCERIES', 'MEDICINES'], datasets: [{ data: [420.25, -25.75] }] };
+const summary = { totalIncome: '9999999999.99', totalExpense: '420.25', netBalance: '9999999579.74',
+  totalCount: 3, byCurrency: [{ currency: 'USD', totalIncome: 1000, totalExpense: 2, netBalance: 998 }] };
+let detailRequests = 0;
+
+function fixture(path) {
+  if (path === '/api/auth/refresh') return { token: 'fixture-token' };
+  if (path === '/api/auth/me') return { userId, username: 'Fixture', email: 'fixture@example.test', defaultCurrency: 'INR' };
+  if (path.endsWith('/stream-ticket')) return { ticket: 'fixture-ticket' };
+  if (path.endsWith('/notifications')) return { items: [], unread: 0 };
+  if (path.endsWith('/summary')) return summary;
+  if (path.endsWith('/entries/41')) { detailRequests++; return entry; }
+  if (path.endsWith('/entries')) {
+    return { content: [entry, { ...entry, id: 42, groupName: null, groupId: null, receiptUrl: null,
+      name: 'International reimbursement', currency: 'USD', type: 'INCOME', amount: 12999.25 }],
+    totalElements: 2, totalPages: 1 };
+  }
+  if (path.endsWith('/groups')) return [group];
+  if (path.endsWith('/goals')) return [];
+  if (path.endsWith('/budgets')) return [];
+  if (path.endsWith('/groups/5')) return group;
+  if (path.endsWith('/members')) return [{ id: 1, userId, status: 'ACCEPTED', role: 'ADMIN', name: 'Fixture' }];
+  if (path.endsWith('/balances')) return { memberBalances: [], simplifiedDebts: [] };
+  if (path.endsWith('/expenses') || path.endsWith('/activity')) return { content: [], totalPages: 1 };
+  if (path.endsWith('/category-pie-chart')) return chart;
+  if (path.endsWith('/timeline-chart')) return chart;
+  if (path.endsWith('/ai-insights')) return { insights: [] };
+  if (path.endsWith('/subscriptions')) return [
+    { id: 2, name: 'Internet plan', amount: 799, currency: 'INR', recurringPeriod: 'MONTHLY', nextChargeDate: today },
+  ];
+  return [];
+}
+
+const mime = { '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.html': 'text/html' };
+const server = createServer(async (request, response) => {
+  const { pathname } = new URL(request.url, 'http://127.0.0.1');
+  if (pathname.endsWith('/notifications/stream')) {
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.write('event: ping\ndata: ok\n\n');
+    return;
+  }
+  if (pathname.includes('/receipts/')) {
+    response.writeHead(200, { 'Content-Type': 'image/png' });
+    response.end(await readFile(join(root, 'assets/varavu-mark.png')));
+    return;
+  }
+  if (pathname.startsWith('/api/')) {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify(fixture(pathname)));
+    return;
+  }
+  const local = pathname.match(/^\/(?:js|css|assets)\/[a-z0-9_./-]+$/i) && !pathname.includes('..')
+    ? pathname.slice(1) : 'index.html';
+  try {
+    response.writeHead(200, { 'Content-Type': mime[extname(local)] || 'application/octet-stream' });
+    response.end(await readFile(join(root, local)));
+  } catch { response.end(); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const url = `http://127.0.0.1:${server.address().port}`;
+let browser;
+
+try {
+  browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'light', reducedMotion: 'reduce' });
+  page.setDefaultTimeout(12000);
+  const exceptions = [];
+  page.on('pageerror', err => exceptions.push(err.message));
+  await page.addInitScript(id => {
+    if (sessionStorage.getItem('fixture-session')) return;
+    sessionStorage.setItem('fixture-session', '1');
+    localStorage.setItem('pfa_userId', id);
+    localStorage.setItem('pfa_session', '1');
+    localStorage.setItem('pfa_defaultCurrency', 'INR');
+  }, userId);
+  const open = async (path, ready = '#view-root h1') => {
+    await page.goto(url + path, { waitUntil: 'domcontentloaded' });
+    await page.locator(ready).first().waitFor();
+  };
+  const capture = async name => {
+    if (captureDirectory) await page.screenshot({ path: join(captureDirectory, name + '.png'), fullPage: true });
+  };
+
+  await open('/dashboard', '#d-recent [data-txn] .ledger-detail');
+  const pageFit = async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForFunction(expected => document.documentElement.dataset.theme === expected, scheme);
+    const chrome = await page.evaluate(() => [
+      document.querySelector('meta[name=theme-color]').content.toLowerCase(),
+      getComputedStyle(document.documentElement).getPropertyValue('--bg').trim().toLowerCase(),
+    ]);
+    assert.equal(chrome[0], chrome[1], `${scheme} chrome theme`);
+    for (const width of [320, 360, 390, 430, 768, 1024, 1280, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      if (!(await pageFit())) {
+        const offenders = await page.evaluate(() => [...document.querySelectorAll('#view-root *')]
+          .map(el => [el.id || String(el.className), el.getBoundingClientRect().right, el.scrollWidth, el.clientWidth])
+          .filter(([, right]) => right > window.innerWidth + 1).slice(0, 12));
+        assert.fail(`Dashboard overflow at ${scheme} ${width}px: ${JSON.stringify(offenders)}`);
+      }
+      const gradients = await page.locator('#view-root *').evaluateAll(elements =>
+        elements.filter(el => getComputedStyle(el).backgroundImage.includes('linear-gradient') && el.getClientRects().length));
+      assert.equal(gradients.length, 1);
+      if (width === 390 || width === 1440) await capture(`home-${scheme}-${width}`);
+    }
+    const ratios = await page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      const luminance = token => {
+        const hex = style.getPropertyValue('--' + token).trim().slice(1);
+        const rgb = hex.match(/../g).map(channel => parseInt(channel, 16) / 255)
+          .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+        return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+      };
+      const contrast = (ink, paper) => {
+        const values = [luminance(ink), luminance(paper)].sort((a, b) => b - a);
+        return (values[0] + 0.05) / (values[1] + 0.05);
+      };
+      return {
+        text: ['statement-start', 'statement-end'].flatMap(paper =>
+          ['text', 'text-2', 'pos', 'neg'].map(ink => contrast(ink, paper))),
+        button: [contrast('brand-ink', 'brand'), contrast('brand-ink', 'brand-hover')],
+        input: [contrast('control-border', 'surface'), contrast('control-border', 'raised')],
+      };
+    });
+    assert(ratios.text.every(value => value >= 4.5), `${scheme} statement text contrast`);
+    assert(ratios.button.every(value => value >= 4.5), `${scheme} button contrast`);
+    assert(ratios.input.every(value => value >= 3), `${scheme} input contrast`);
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#d-recent .attach-btn').first().focus();
+  await page.keyboard.press('Space');
+  await page.getByRole('dialog', { name: 'Receipt' }).waitFor();
+  assert.equal(detailRequests, 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.attach-btn:focus').count(), 1);
+  await page.locator('#d-recent .ledger-detail').first().click();
+  const transaction = page.getByRole('dialog', { name: 'Transaction', exact: true });
+  await transaction.waitFor();
+  assert.equal(new URL(page.url()).pathname, '/dashboard');
+  assert.equal(detailRequests, 1);
+  await transaction.getByRole('button', { name: 'Delete' }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Delete transaction' });
+  await confirmation.waitFor();
+  assert.notEqual(await transaction.getAttribute('aria-labelledby'), await confirmation.getAttribute('aria-labelledby'));
+  await page.keyboard.press('Escape');
+  await confirmation.waitFor({ state: 'hidden' });
+  await transaction.waitFor();
+  await page.keyboard.press('Escape');
+
+  await open('/transactions', '.txn-mobile .ledger-detail');
+  const filters = page.getByRole('button', { name: 'Filters', exact: true });
+  assert.equal(await page.locator('#t-filter-panel').isVisible(), false);
+  await filters.focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('#t-filter-panel :focus').count(), 0);
+  await filters.click();
+  const drawer = page.getByRole('dialog', { name: 'Filters' });
+  await drawer.waitFor();
+  assert.equal(await page.locator('#t-filter-close:focus').count(), 1);
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await page.locator('#t-filter-apply:focus').count(), 1);
+  await page.keyboard.press('n');
+  assert.equal(await page.getByRole('dialog').count(), 1);
+  await capture('transaction-filters-mobile');
+  await page.keyboard.press('Escape');
+  assert.equal(await filters.evaluate(el => el === document.activeElement), true);
+  assert(await pageFit());
+  const groupLink = page.locator('.txn-mobile a.txn-group-link').first();
+  await groupLink.focus();
+  await page.keyboard.press('Enter');
+  await page.locator('.split-title').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('group'), '5');
+  assert.equal(detailRequests, 1);
+  await page.goBack();
+  await filters.waitFor();
+
+  const more = page.getByRole('button', { name: 'More' });
+  await more.click();
+  const sheet = page.getByRole('dialog', { name: 'More destinations' });
+  await sheet.waitFor();
+  await sheet.getByRole('link', { name: 'Goals and budgets' }).click();
+  await page.getByText('No savings goals').waitFor();
+  assert.equal(await page.locator('#view-root .btn-primary:visible').count(), 1);
+  assert.equal(await page.locator('#more-menu-sheet [aria-current=page]').textContent().then(s => s.trim()), 'Goals and budgets');
+  await more.click();
+  await page.setViewportSize({ width: 1024, height: 844 });
+  await sheet.waitFor({ state: 'hidden' });
+
+  await open('/analytics', '.category-values summary');
+  assert.equal(await page.getByRole('button', { name: /Recovered/ }).count() > 0, true);
+  await page.locator('.category-values summary').first().click();
+  assert.equal(await page.getByRole('table', { name: /by category/ }).count(), 1);
+
+  await open('/subscriptions', '.upcoming-charges time');
+  await page.setViewportSize({ width: 320, height: 750 });
+  assert(await pageFit());
+  await capture('subscriptions-mobile');
+
+  await open('/split?group=5', '.split-title');
+  assert.equal((await page.locator('.split-title').textContent()).trim(), 'Weekend trip');
+  const tabs = page.getByRole('tab');
+  await tabs.first().focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await tabs.nth(1).getAttribute('aria-selected'), 'true');
+  await capture('group-mobile');
+
+  await open('/bill-scanner', '#bs-upload-stage');
+  await page.waitForFunction(() => typeof document.querySelector('#bs-file')?.onchange === 'function');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('ocr-completed', { detail: {
+    status: 'SUCCESS', data: { name: 'Groceries', amount: 420.25, currency: 'INR', type: 'EXPENSE', date: '2026-12-04' },
+  } })));
+  await page.locator('#bs-save').waitFor();
+  await page.locator('#bs-name').fill('Edited groceries');
+  await page.locator('#bottom-nav [data-view=dashboard]').click();
+  await page.getByRole('dialog', { name: 'Discard receipt edits?' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#bs-name').inputValue(), 'Edited groceries');
+  await capture('scanner-review-mobile');
+
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      const routes = [
+        ['transactions', '/transactions', width === 390 ? '.txn-mobile .ledger-detail' : '.txn-desktop .ledger-detail'],
+        ['group', '/split?group=5', '.split-title'],
+        ['analytics', '/analytics', '.category-values summary'],
+        ['goals-empty', '/goals', '#empty-new-goal'],
+        ['subscriptions', '/subscriptions', '.upcoming-charges time'],
+        ['profile', '/profile', '#view-root h1'],
+      ];
+      for (const [name, route, ready] of routes) {
+        await open(route, ready);
+        assert(await pageFit(), `${name} overflow at ${scheme} ${width}px`);
+        await capture(`${name}-${scheme}-${width}`);
+      }
+    }
+  }
+
+  await open('/dashboard', '#d-recent .ledger-detail');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  if (!(await pageFit())) {
+    const offenders = await page.evaluate(() => [...document.querySelectorAll('body *')]
+      .map(el => [el.id || String(el.className), el.getBoundingClientRect().right, el.scrollWidth, el.clientWidth])
+      .filter(([, right]) => right > window.innerWidth + 1).slice(0, 16));
+    assert.fail(`Dashboard overflow at 200% text size: ${JSON.stringify(offenders)}`);
+  }
+  await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
+  await page.evaluate(axe.source);
+  const results = await page.evaluate(() => window.axe.run('#view-root', { runOnly: ['wcag2a', 'wcag2aa'] }));
+  assert.deepEqual(results.violations.map(violation => ({ id: violation.id, targets: violation.nodes.map(n => n.target) })), []);
+  assert.deepEqual(exceptions, []);
+  console.log('Browser checks passed for both themes, eight widths, overlays, ledger, groups, scanner, subscriptions, and Home axe.');
+} finally {
+  await browser?.close();
+  server.closeAllConnections();
+  await new Promise(resolve => server.close(resolve));
+}

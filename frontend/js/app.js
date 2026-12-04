@@ -1,3 +1,4 @@
+import { closeOverlays, hasOpenOverlay, showOverlay } from './utils/overlays.js';
 /* ═══════════════════════════════════════════════════════════════════════════
    app.js — Router + application shell
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -224,6 +225,8 @@ function renderShell() {
   const root = document.getElementById('app');
 
   if (!Auth.isLoggedIn()) {
+    window.dispatchEvent(new Event('view-unmount'));
+    closeOverlays();
     SseManager.disconnect();
     NOTIF.items = [];
     NOTIF.unread = 0;
@@ -328,12 +331,12 @@ function renderShell() {
       </nav>
 
       <!-- Mobile More sheet -->
-      <div class="bottom-sheet-overlay" id="more-menu-overlay"></div>
+      <div class="bottom-sheet-overlay" id="more-menu-overlay" aria-hidden="true" hidden></div>
       <div class="bottom-sheet" id="more-menu-sheet" role="dialog" aria-modal="true" aria-label="More destinations" hidden>
         <div class="bottom-sheet-handle" aria-hidden="true"></div>
-        <div class="more-menu-list" role="menu">
+        <div class="more-menu-list">
           ${NAV_ITEMS.filter(n => MORE_VIEWS.includes(n.id)).map(n => `
-            <a href="${n.path}" data-view="${n.id}" class="more-menu-item" role="menuitem">${icon(n.icon)} ${esc(n.label)}</a>`).join('')}
+            <a href="${n.path}" data-view="${n.id}" class="more-menu-item">${icon(n.icon)} ${esc(n.label)}</a>`).join('')}
         </div>
       </div>
     </div>`;
@@ -420,7 +423,6 @@ function wireShell() {
   document.querySelectorAll('.more-menu-item[data-view], .user-menu-item[data-view]').forEach(a => {
     a.onclick = (e) => {
       e.preventDefault();
-      closeBottomSheets();
       closeUserMenu();
       navigateTo(a.dataset.view);
     };
@@ -439,50 +441,28 @@ function wireShell() {
   const moreOverlay = document.getElementById('more-menu-overlay');
   const moreSheet = document.getElementById('more-menu-sheet');
   const moreBtn = document.getElementById('mobile-more-btn');
-  const sheetItems = () => [...moreSheet.querySelectorAll('.more-menu-item')];
-
-  const closeMore = () => {
-    moreOverlay.classList.remove('open');
-    moreSheet.classList.remove('open');
-    moreSheet.hidden = true;
-    document.body.classList.remove('sheet-open');
-    moreBtn.setAttribute('aria-expanded', 'false');
-  };
+  let moreLayer;
+  const closeOnResize = () => { if (window.innerWidth > 880) moreLayer?.close(); };
   const openMore = () => {
+    moreOverlay.hidden = moreSheet.hidden = false;
     moreOverlay.classList.add('open');
     moreSheet.classList.add('open');
-    moreSheet.hidden = false;
-    document.body.classList.add('sheet-open');
     moreBtn.setAttribute('aria-expanded', 'true');
-    sheetItems()[0]?.focus();
+    moreLayer = showOverlay({
+      root: moreSheet, backdrop: moreOverlay, trigger: moreBtn,
+      onClose: () => {
+        moreOverlay.classList.remove('open');
+        moreSheet.classList.remove('open');
+        moreOverlay.hidden = moreSheet.hidden = true;
+        moreBtn.setAttribute('aria-expanded', 'false');
+        window.removeEventListener('resize', closeOnResize);
+        moreLayer = null;
+      },
+    });
+    window.addEventListener('resize', closeOnResize);
   };
-  moreBtn.onclick = () => {
-    if (moreSheet.classList.contains('open')) closeMore();
-    else openMore();
-  };
-  moreOverlay.onclick = () => { closeMore(); moreBtn.focus(); };
-
-  // Trap focus in the sheet and let Escape dismiss it.
-  moreSheet.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      closeMore();
-      moreBtn.focus();
-      return;
-    }
-    if (e.key !== 'Tab') return;
-    const items = sheetItems();
-    if (!items.length) return;
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  });
+  moreBtn.onclick = () => { if (moreLayer) moreLayer.dismiss(); else openMore(); };
+  moreOverlay.onclick = () => moreLayer?.dismiss();
 }
 
 function wireUserMenu() {
@@ -538,18 +518,13 @@ function closeUserMenu() {
   if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 
-function closeBottomSheets() {
-  const overlay = document.getElementById('more-menu-overlay');
-  const sheet = document.getElementById('more-menu-sheet');
-  if (overlay) overlay.classList.remove('open');
-  if (sheet) { sheet.classList.remove('open'); sheet.hidden = true; }
-  document.body.classList.remove('sheet-open');
-  document.getElementById('mobile-more-btn')?.setAttribute('aria-expanded', 'false');
-}
-
 /** Navigate to a top-level view and reflect it in the URL. */
 export function navigateTo(view, { replace = false, query = '' } = {}) {
   if (!PATH_BY_VIEW[view]) view = 'dashboard';
+  const proceed = window.dispatchEvent(new CustomEvent('before-view-change', {
+    cancelable: true, detail: { next: view, replace, query },
+  }));
+  if (!proceed) return;
   currentView = view;
 
   const path = PATH_BY_VIEW[view] + (query || '');
@@ -582,10 +557,11 @@ function updateNavActive(view) {
   if (moreBtn) {
     const active = MORE_VIEWS.includes(view);
     moreBtn.classList.toggle('active', active);
-    if (active) moreBtn.setAttribute('aria-current', 'page');
-    else moreBtn.removeAttribute('aria-current');
   }
-
+  document.querySelectorAll('.more-menu-item[data-view]').forEach(link => {
+    if (link.dataset.view === view) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
 }
 
 function openAddTransaction() {
@@ -602,6 +578,9 @@ function openAddTransaction() {
 function renderView() {
   const root = document.getElementById('view-root');
   if (!root) return;
+  gPressed = 0;
+  closeOverlays();
+  window.dispatchEvent(new Event('view-unmount'));
   root.innerHTML = '';
 
   const views = {
@@ -621,39 +600,46 @@ function renderView() {
 /* ── Keyboard shortcuts ─────────────────────────────────────────────────── */
 let gPressed = 0;
 
-function isTypingTarget(el) {
-  if (!el) return false;
-  const tag = el.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+window.addEventListener('overlay-change', () => { gPressed = 0; });
+
+function singleKeyShortcutsEnabled() {
+  try { return localStorage.getItem('pfa_single_key_shortcuts') !== 'off'; }
+  catch { return true; }
 }
 
 document.addEventListener('keydown', (e) => {
-  if (!Auth.isLoggedIn() || e.metaKey || e.ctrlKey || e.altKey) return;
-  const typing = isTypingTarget(e.target);
+  const target = e.target instanceof Element ? e.target : null;
+  if (!Auth.isLoggedIn() || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented ||
+      e.isComposing || e.repeat || hasOpenOverlay() ||
+      target?.closest('input, textarea, select, button, a[href], [contenteditable]:not([contenteditable=false]), [role=button], [role=combobox]')) {
+    gPressed = 0;
+    return;
+  }
+  if (!singleKeyShortcutsEnabled() && e.key !== 'F1') return;
   const key = e.key;
 
-  if (!typing && (key === 'n' || key === 'N')) {
+  if (key === 'n' || key === 'N') {
     e.preventDefault();
     openAddTransaction();
     return;
   }
 
-  if (!typing && key === '/') {
+  if (key === '/') {
     const search = document.getElementById('t-search') || document.querySelector('.page-search input');
     if (search) { e.preventDefault(); search.focus(); }
     return;
   }
 
-  if (!typing && key === '?') {
+  if (key === '?' || key === 'F1') {
     e.preventDefault();
     openShortcutsDialog();
     return;
   }
 
-  if (typing) return;
-
   if (key === 'g' || key === 'G') { gPressed = Date.now(); return; }
-  if (Date.now() - gPressed < 1500) {
+  const activeSequence = gPressed && Date.now() - gPressed < 1500;
+  gPressed = 0;
+  if (activeSequence) {
     const map = { d: 'dashboard', t: 'transactions', a: 'analytics', s: 'split', b: 'bill-scanner', p: 'profile' };
     const dest = map[key.toLowerCase()];
     if (dest) { e.preventDefault(); gPressed = 0; navigateTo(dest); }
@@ -668,16 +654,23 @@ function openShortcutsDialog() {
     ['G then T', 'Transactions'],
     ['G then A', 'Analytics'],
     ['G then S', 'Split expenses'],
-    ['?', 'Show this dialog'],
+    ['? or F1', 'Show this dialog'],
   ];
-  openModal('Keyboard shortcuts', `
+  const { overlay } = openModal('Keyboard shortcuts', `
     <div class="modal-detail-panel">
       ${rows.map(([keys, label]) => `
         <div class="modal-detail-row">
           <span class="detail-label">${esc(label)}</span>
           <span class="detail-value"><kbd class="kbd">${esc(keys)}</kbd></span>
         </div>`).join('')}
-    </div>`);
+    </div>
+    <label class="keyboard-preference">
+      <input type="checkbox" ${singleKeyShortcutsEnabled() ? 'checked' : ''}> Enable single-key shortcuts
+    </label>`);
+  overlay.querySelector('.keyboard-preference input').onchange = event => {
+    try { localStorage.setItem('pfa_single_key_shortcuts', event.target.checked ? 'on' : 'off'); }
+    catch { /* storage unavailable */ }
+  };
 }
 
 window.navigateTo = navigateTo;

@@ -1,7 +1,7 @@
 import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
-  esc, pageHeader, emptyState, formatMoney, formatUpcoming,
+  esc, pageHeader, emptyState, formatMoney, formatUpcoming, formatDate,
   confirmModal, openModal, modalActions, avatar, asDate, daysUntilDate,
 } from '../utils/ui.js';
 
@@ -14,8 +14,8 @@ export async function renderSubscriptions(container) {
   container.innerHTML = `
     ${pageHeader('Subscriptions', '')}
     <div class="subs-summary" id="subs-summary"></div>
-    <div id="subs-month"></div>
-    <div id="subs-grid"></div>`;
+    <div id="subs-grid"></div>
+    <div id="subs-month"></div>`;
 
   await loadSubscriptions(userId);
 
@@ -60,12 +60,14 @@ export async function renderSubscriptions(container) {
 
       grid.innerHTML = `
         ${upcoming.length ? `
-          <div class="upcoming-strip">
-            ${icon('calendar', 'sm')}
-            <span><strong>Due this week</strong> · ${upcoming.map(({ sub, days }) =>
-              `${esc(sub.name)} ${days === 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`}`
-            ).join(', ')}</span>
-          </div>` : ''}
+          <section class="upcoming-charges" aria-labelledby="subs-upcoming-title">
+            <h2 id="subs-upcoming-title">Due this week</h2>
+            <ul>${upcoming.map(({ sub }) => `<li>
+              <time datetime="${esc(sub.nextChargeDate)}">${esc(formatDate(sub.nextChargeDate))}</time>
+              <span>${esc(sub.name)}</span>
+              <strong>${formatMoney(sub.amount, sub.currency || currency)}</strong>
+            </li>`).join('')}</ul>
+          </section>` : ''}
         <div class="subs-columns">
           <span class="card-subtitle" id="subs-sort-caption"></span>
           <div class="subs-sort" role="group" aria-label="Show subscription costs">
@@ -88,7 +90,12 @@ export async function renderSubscriptions(container) {
         btn.onclick = () => { sortKey = btn.dataset.sort; renderRows(); };
       });
       renderRows();
-    } catch (err) { toast(err.message, 'error'); }
+    } catch (err) {
+      if (!grid.isConnected) return;
+      grid.innerHTML = `<p class="form-error" role="alert">${esc(err.message || 'Could not load subscriptions.')}</p>
+        <button type="button" class="btn btn-secondary">Retry</button>`;
+      grid.querySelector('button').onclick = () => loadSubscriptions(uid);
+    }
   }
 
   function sortSubs(list) {

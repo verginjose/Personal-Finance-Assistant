@@ -11,7 +11,7 @@ import {
   comparisonLabel, getTotals,
 } from '../utils/totals.js';
 
-import { addPersonalTransaction } from './transactions.js';
+import { addPersonalTransaction, openTransactionDetailsModal } from './transactions.js';
 import { addExpenseModal } from './split.js';
 
 export async function openDashboardTransaction(onSaved) {
@@ -106,7 +106,6 @@ export async function renderDashboard(container) {
     <header class="page-header dashboard-heading">
       <div class="page-header-text"><h1>Overview</h1></div>
       <div class="page-header-actions">
-        <button type="button" class="btn btn-secondary" data-nav="split">${icon('users', 'sm')} Groups</button>
         <button type="button" class="btn btn-primary" id="d-add-transaction">${icon('plus', 'sm')} Add transaction</button>
       </div>
     </header>
@@ -149,8 +148,6 @@ export async function renderDashboard(container) {
       </div>
 
       <aside class="dash-col dash-col--side">
-        ${aiPanelHtml('d')}
-
         <section class="dash-card" id="d-comingup-section" aria-labelledby="d-comingup-title" hidden>
           <div class="ledger-head">
             <h2 id="d-comingup-title">Coming up</h2>
@@ -159,6 +156,7 @@ export async function renderDashboard(container) {
           <div id="d-comingup"></div>
           <p class="dash-comingup-foot" id="d-comingup-foot"></p>
         </section>
+        ${aiPanelHtml('d')}
       </aside>
     </div>`;
 
@@ -275,7 +273,7 @@ function renderFigures(totals, previous) {
   const available = totals?.available;
   if (netValue) {
     netValue.textContent = available ? formatMoney(exact?.netBalance ?? net, currency) : '—';
-    netValue.className = `hero-number ${available && net !== 0 ? (net > 0 ? 'is-pos' : 'is-neg') : ''}`;
+    netValue.className = `hero-number ${netValue.textContent.length > 13 ? 'hero-number--long' : ''} ${available && net !== 0 ? (net > 0 ? 'is-pos' : 'is-neg') : ''}`;
   }
   if (earnedEl) {
     earnedEl.textContent = available ? formatMoney(exact?.totalIncome ?? income, currency) : '—';
@@ -425,17 +423,17 @@ function renderRecent(result) {
         t.recurring ? `<span class="txn-tag">${icon('repeat', 'xs')} ${esc(titleCase(t.recurringPeriod || 'Recurring'))}</span>` : '',
       ].join('');
       const receipt = t.receiptUrl
-        ? `<button type="button" class="attach-btn" data-receipt="${esc(t.receiptUrl)}" aria-label="Receipt attached" title="Receipt attached">${icon('paperclip', 'sm')}</button>`
+        ? `<button type="button" class="attach-btn" data-receipt="${esc(t.receiptUrl)}" aria-label="Open receipt" title="Open receipt">${icon('paperclip', 'sm')}</button>`
         : '';
       const isSettlement = String(cat).toUpperCase() === 'SETTLEMENT';
       const marker = isSettlement
         ? `<span class="row-icon">${icon('arrow-right', 'sm')}</span>`
         : categoryIconHtml(cat);
       return `
-        <div class="ledger-row" role="button" tabindex="0" data-txn="${esc(String(t.id || ''))}">
+        <div class="ledger-row" data-txn="${esc(String(t.id || ''))}">
           ${marker}
           <div class="ledger-name">
-            ${esc(settlementTitle(t))}
+            <button type="button" class="ledger-detail">${esc(settlementTitle(t))}</button>
             <div class="txn-sub">${esc(isSettlement ? (settlementGroup(t) || formatCategory(cat)) : formatCategory(cat))}${t.subcategory ? ` · ${esc(t.subcategory)}` : ''}${transactionKindLabel(t) ? ` · ${esc(transactionKindLabel(t))}` : ''}${shown.secondary ? ` · ${esc(shown.secondary)}` : ''}${tags}</div>
           </div>
           ${receipt}
@@ -448,10 +446,18 @@ function renderRecent(result) {
       ${rowsHtml}`;
   }).join('');
 
+  const entries = new Map(items.map(entry => [String(entry.id), entry]));
   wrap.querySelectorAll('.ledger-row').forEach(row => {
-    row.onclick = () => window.navigateTo('transactions');
-    row.onkeydown = (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); window.navigateTo('transactions'); }
+    const button = row.querySelector('.ledger-detail');
+    button.onclick = () => openTransactionDetailsModal(entries.get(row.dataset.txn), Auth.getUserId(), {
+      trigger: button,
+      onChanged: () => {
+        const root = wrap.closest('#view-root');
+        if (root?.isConnected) renderDashboard(root);
+      },
+    });
+    row.onclick = event => {
+      if (!event.defaultPrevented && !event.target.closest('button, a')) button.click();
     };
   });
   wrap.querySelectorAll('[data-receipt]').forEach(btn => {

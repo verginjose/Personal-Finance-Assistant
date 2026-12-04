@@ -29,7 +29,7 @@ window.addEventListener('group-invite', () => {
 window.addEventListener('expense-added', (e) => {
   const userId = Auth.getUserId();
   const data = e.detail;
-  if (userId && currentGroupId && data.groupId === currentGroupId && document.getElementById('sp-content')) {
+  if (userId && currentGroupId && String(data.groupId) === String(currentGroupId) && document.getElementById('sp-content')) {
     loadGroupDetail(currentGroupId, userId, { preserveView: true });
   }
 });
@@ -37,14 +37,15 @@ window.addEventListener('expense-added', (e) => {
 window.addEventListener('debt-settled', (e) => {
   const userId = Auth.getUserId();
   const data = e.detail;
-  if (userId && currentGroupId && data.groupId === currentGroupId && document.getElementById('sp-content')) {
+  if (userId && currentGroupId && String(data.groupId) === String(currentGroupId) && document.getElementById('sp-content')) {
     loadGroupDetail(currentGroupId, userId, { preserveView: true });
   }
 });
 
 export async function renderSplit(container) {
   currentGroupId = null;
-  splitMode = 'groups';
+  const route = new URLSearchParams(location.search);
+  splitMode = route.get('list') === 'friends' ? 'friends' : 'groups';
   activePanel = 'expenses';
   const userId = Auth.getUserId();
 
@@ -52,11 +53,12 @@ export async function renderSplit(container) {
     <div id="sp-list-header"></div>
     <div id="sp-content"></div>`;
 
-  // Opened from a notification: jump straight to that group.
-  if (window._pfaOpenGroupId) {
-    const gid = window._pfaOpenGroupId;
+  // Ledger links and notifications share the authenticated group detail.
+  const linkedGroup = route.get('group');
+  if (window._pfaOpenGroupId || /^[1-9]\d*$/.test(linkedGroup || '')) {
+    const gid = window._pfaOpenGroupId || linkedGroup;
     delete window._pfaOpenGroupId;
-    loadGroupDetail(gid, userId);
+    loadGroupDetail(gid, userId, { panel: route.get('panel') });
     return;
   }
 
@@ -225,6 +227,9 @@ function wireListHeader(userId) {
     button.onclick = () => {
       if (splitMode === button.dataset.splitList) return;
       splitMode = button.dataset.splitList;
+      if (location.pathname === '/split') {
+        history.replaceState(history.state, '', splitMode === 'friends' ? '/split?list=friends' : '/split');
+      }
       loadGroups(userId);
       document.querySelector(`[data-split-list="${splitMode}"]`)?.focus({ preventScroll: true });
     };
@@ -333,6 +338,11 @@ function wireGroupCardActions(el, userId) {
   el.querySelectorAll('.group-card').forEach(card => {
     const open = () => {
       window.scrollTo({ top: 0, behavior: 'instant' });
+      if (location.pathname === '/split') {
+        const query = new URLSearchParams(location.search);
+        query.set('group', card.dataset.id);
+        history.pushState(history.state, '', '/split?' + query);
+      }
       loadGroupDetail(+card.dataset.id, userId);
     };
     card.onclick = (e) => {
@@ -351,7 +361,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
   if (!opts.preserveView) {
     expensesPage = 0;
     activityPage = 0;
-    activePanel = 'expenses';
+    activePanel = ['balances', 'activity', 'spending'].includes(opts.panel) ? opts.panel : 'expenses';
     feedFilter = 'all';
     feedSearch = '';
     spendingSelection = {};
@@ -485,7 +495,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             ${owesMe ? '' : '<span class="side-balance-hint">you owe</span>'}
           </span>
           <button type="button" class="btn btn-secondary btn-sm settle-btn"
-            data-from="${owesMe ? member.userId : userId}" data-to="${owesMe ? userId : member.userId}"
+            data-amount="${esc(formatMoney(amount, currency))}" data-from="${owesMe ? member.userId : userId}" data-to="${owesMe ? userId : member.userId}"
             data-from-name="${esc(owesMe ? member.displayName : nameOf(userId))}"
             data-to-name="${esc(owesMe ? nameOf(userId) : member.displayName)}">Settle up</button>
         </div>`;
@@ -584,13 +594,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       <div class="split-layout">
         <div class="split-main">
           <div class="tabs" role="tablist" aria-label="Group sections">
-            <button type="button" class="tab ${activePanel === 'expenses' ? 'is-active' : ''}" role="tab" data-panel="expenses" aria-selected="${activePanel === 'expenses'}">Expenses</button>
-            <button type="button" class="tab ${activePanel === 'balances' ? 'is-active' : ''}" role="tab" data-panel="balances" aria-selected="${activePanel === 'balances'}">Balances</button>
-            <button type="button" class="tab ${activePanel === 'activity' ? 'is-active' : ''}" role="tab" data-panel="activity" aria-selected="${activePanel === 'activity'}">Activity</button>
-            <button type="button" class="tab ${activePanel === 'spending' ? 'is-active' : ''}" role="tab" data-panel="spending" aria-selected="${activePanel === 'spending'}">Spending</button>
+            <button type="button" class="tab ${activePanel === 'expenses' ? 'is-active' : ''}" role="tab" id="sp-tab-expenses" aria-controls="panel-expenses" data-panel="expenses" aria-selected="${activePanel === 'expenses'}">Expenses</button>
+            <button type="button" class="tab ${activePanel === 'balances' ? 'is-active' : ''}" role="tab" id="sp-tab-balances" aria-controls="panel-balances" data-panel="balances" aria-selected="${activePanel === 'balances'}">Balances</button>
+            <button type="button" class="tab ${activePanel === 'activity' ? 'is-active' : ''}" role="tab" id="sp-tab-activity" aria-controls="panel-activity" data-panel="activity" aria-selected="${activePanel === 'activity'}">Activity</button>
+            <button type="button" class="tab ${activePanel === 'spending' ? 'is-active' : ''}" role="tab" id="sp-tab-spending" aria-controls="panel-spending" data-panel="spending" aria-selected="${activePanel === 'spending'}">Spending</button>
           </div>
 
-          <div class="panel ${activePanel === 'expenses' ? 'is-active' : ''}" id="panel-expenses" role="tabpanel">
+          <div class="panel ${activePanel === 'expenses' ? 'is-active' : ''}" id="panel-expenses" aria-labelledby="sp-tab-expenses" role="tabpanel">
             <div class="split-feed-tools">
               <div class="split-filter-chips" role="group" aria-label="Filter the feed">
                 ${['all', 'expenses', 'settlements'].map(f => `
@@ -607,7 +617,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             <div id="expenses-pagination" class="pagination"></div>
           </div>
 
-          <div class="panel ${activePanel === 'balances' ? 'is-active' : ''}" id="panel-balances" role="tabpanel">
+          <div class="panel ${activePanel === 'balances' ? 'is-active' : ''}" id="panel-balances" aria-labelledby="sp-tab-balances" role="tabpanel">
             <div class="balances-block" style="max-width:none">
               <div class="balances-block-head"><span class="balances-block-title">Who owes who</span></div>
               ${debts.length ? debts.map(s => {
@@ -619,7 +629,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
                     <span class="balance-person-name">${esc(from)} ${s.fromUserId === userId ? 'owe' : 'owes'} ${esc(to)}</span>
                     <span class="balance-person-amount ${s.toUserId === userId ? 'is-pos' : 'is-owe'}">${formatMoney(s.amount, currency)}</span>
                     <button class="btn btn-secondary btn-sm settle-btn"
-                      data-from="${s.fromUserId}" data-to="${s.toUserId}"
+                      data-amount="${esc(formatMoney(s.amount, currency))}" data-from="${s.fromUserId}" data-to="${s.toUserId}"
                       data-from-name="${esc(s.fromUserName || nameOf(s.fromUserId))}"
                       data-to-name="${esc(s.toUserName || nameOf(s.toUserId))}">Record payment</button>
                   </div>`;
@@ -627,12 +637,12 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             </div>
           </div>
 
-          <div class="panel ${activePanel === 'activity' ? 'is-active' : ''}" id="panel-activity" role="tabpanel">
+          <div class="panel ${activePanel === 'activity' ? 'is-active' : ''}" id="panel-activity" aria-labelledby="sp-tab-activity" role="tabpanel">
             <div id="activity-list"></div>
             <div id="activity-pagination" class="pagination"></div>
           </div>
 
-          <div class="panel ${activePanel === 'spending' ? 'is-active' : ''}" id="panel-spending" role="tabpanel">
+          <div class="panel ${activePanel === 'spending' ? 'is-active' : ''}" id="panel-spending" aria-labelledby="sp-tab-spending" role="tabpanel">
             <div id="sp-spending"></div>
             ${spendByHtml}
             <div class="sp-mobile-summary">
@@ -650,8 +660,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     document.getElementById('sp-back').onclick = (e) => {
       e.preventDefault();
       currentGroupId = null;
-      window.scrollTo({ top: 0, behavior: 'instant' });
-      loadGroups(userId);
+      if (new URLSearchParams(location.search).has('group')) {
+        const query = splitMode === 'friends' ? '?list=friends' : '';
+        window.navigateTo('split', { replace: true, query });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'instant' });
+        loadGroups(userId);
+      }
     };
     document.getElementById('sp-view-members')?.addEventListener('click', () => viewMembersModal(members, groupId, userId, group));
     document.getElementById('sp-add-member')?.addEventListener('click', () => addMemberModal(groupId, userId, members));
@@ -700,22 +715,45 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     });
 
     const loadSpending = groupSpending(el.querySelector('#sp-spending'), group, currency, userId, spendingSelection);
-    const setPanel = (panel) => {
+    const tabs = [...el.querySelectorAll('[role=tab]')];
+    const setPanel = panel => {
       activePanel = panel;
-      document.querySelectorAll('.tab').forEach(b => {
+      const route = new URL(location.href);
+      if (route.pathname === '/split' && route.searchParams.has('group')) {
+        if (panel === 'expenses') route.searchParams.delete('panel');
+        else route.searchParams.set('panel', panel);
+        history.replaceState(history.state, '', route.pathname + route.search);
+      }
+      tabs.forEach(b => {
         const active = b.dataset.panel === panel;
         b.classList.toggle('is-active', active);
         b.setAttribute('aria-selected', String(active));
+        b.tabIndex = active ? 0 : -1;
+        const content = document.getElementById(b.getAttribute('aria-controls'));
+        content.hidden = !active;
+        content.classList.toggle('is-active', active);
       });
-      document.querySelectorAll('.panel').forEach(p => p.classList.remove('is-active'));
-      document.getElementById(`panel-${panel}`)?.classList.add('is-active');
       if (panel === 'spending') loadSpending();
     };
-    document.querySelectorAll('.tab').forEach(btn => { btn.onclick = () => setPanel(btn.dataset.panel); });
+    tabs.forEach((button, index) => {
+      button.onclick = () => setPanel(button.dataset.panel);
+      button.onkeydown = event => {
+        const targets = {
+          Home: 0, End: tabs.length - 1,
+          ArrowLeft: (index + tabs.length - 1) % tabs.length,
+          ArrowRight: (index + 1) % tabs.length,
+        };
+        if (!Object.hasOwn(targets, event.key)) return;
+        event.preventDefault();
+        const next = tabs[targets[event.key]];
+        setPanel(next.dataset.panel);
+        next.focus();
+      };
+    });
     setPanel(activePanel);
 
-    document.getElementById('sp-settle-all')?.addEventListener('click', () => settleAll(groupId, userId, myDebts));
-    document.getElementById('sp-settle-all-mobile')?.addEventListener('click', () => settleAll(groupId, userId, myDebts));
+    document.getElementById('sp-settle-all')?.addEventListener('click', () => settleAll(groupId, userId, myDebts, currency));
+    document.getElementById('sp-settle-all-mobile')?.addEventListener('click', () => settleAll(groupId, userId, myDebts, currency));
     document.getElementById('sp-add-expense').onclick = () => addExpenseModal(groupId, eligibleMembers, userId, null, currency, title);
 
     const memberCount = Math.max(eligibleMembers.length, 1);
@@ -1030,7 +1068,7 @@ function renderInvitation(el, group, groupId, userId) {
 
 async function recordSettlement(groupId, userId, btn) {
   if (!(await confirmModal('Record payment',
-    `Did ${btn.dataset.fromName} pay ${btn.dataset.toName}? Balances update immediately.`, 'Record payment'))) return;
+    `Did ${btn.dataset.fromName} pay ${btn.dataset.amount || 'the displayed balance'} to ${btn.dataset.toName}? Balances update immediately.`, 'Record payment'))) return;
   try {
     await api.post(`/upsert/groups/${groupId}/settle`, null, {
       params: { fromUserId: btn.dataset.from, toUserId: btn.dataset.to },
@@ -1042,10 +1080,11 @@ async function recordSettlement(groupId, userId, btn) {
   } catch (e) { toast(e.message, 'error'); }
 }
 
-async function settleAll(groupId, userId, myDebts) {
+async function settleAll(groupId, userId, myDebts, currency) {
   if (!myDebts.length) return;
-  if (!(await confirmModal('Settle all',
-    `Record ${myDebts.length} payment${myDebts.length === 1 ? '' : 's'} to clear your balance in this group?`, 'Settle all'))) return;
+  const payments = myDebts.map(debt =>
+    `${displayName(debt.fromUserName || debt.fromUserId)} → ${displayName(debt.toUserName || debt.toUserId)}: ${formatMoney(debt.amount, currency)}`);
+  if (!(await confirmModal('Settle all', payments.join('\n'), 'Settle all'))) return;
   try {
     for (const d of myDebts) {
       await api.post(`/upsert/groups/${groupId}/settle`, null, {
@@ -1109,7 +1148,7 @@ function wireGroupMenu(group, groupId, userId) {
 /* ── Expense details ────────────────────────────────────────────────────── */
 function openExpenseDetailsModal(e, groupId, userId, members, isAdmin) {
   const canChangeExpense = isAdmin || e.createdBy === userId || e.paidBy === userId;
-  openModal(e.description || 'Expense', `
+  const { close } = openModal(e.description || 'Expense', `
     <div class="modal-amount-hero">
       <div class="amount-value">${formatMoney(e.amount, e.currency || Auth.getDefaultCurrency())}</div>
       <div class="amount-name">${esc(e.description || 'Expense')}</div>
@@ -1138,7 +1177,7 @@ function openExpenseDetailsModal(e, groupId, userId, members, isAdmin) {
   `);
 
   document.getElementById('m-edit-exp-btn')?.addEventListener('click', async () => {
-    document.querySelector('.modal-overlay').click();
+    close();
     let eligible = members.filter(m => m.status === 'ACCEPTED');
     if (!eligible.length) {
       try {
@@ -1157,7 +1196,7 @@ function openExpenseDetailsModal(e, groupId, userId, members, isAdmin) {
     try {
       await api.delete(`/upsert/groups/${groupId}/expenses/${e.id}`, { userId });
       toast('Expense deleted', 'success');
-      document.querySelector('.modal-overlay').click();
+      close();
       loadGroupDetail(groupId, userId, { preserveView: true });
     } catch (err) { toast(err.message, 'error'); }
   });

@@ -21,6 +21,20 @@ checked-in Java and Gradle sources. CI builds and lints both variants and
 verifies the unsigned release's manifest and bundled SQLite version. The
 preview has a separate application ID for testing.
 
+To build, verify and copy an installable APK to your Downloads folder, run:
+
+```sh
+bash mobile/publish-android.sh          # Varavu-UI-Preview.apk
+bash mobile/publish-android.sh release  # Varavu-<version>.apk
+```
+
+The preview replaces the previous preview file. Signed releases keep an
+existing file for the same version. Bump `versionCode` and `versionName` in
+`mobile/native/release.gradle` for a new release. The publisher uses the
+existing release key in the signing directory below unless you set
+`VARAVU_KEYSTORE` and `VARAVU_KEYSTORE_PASSWORD_FILE`. Set
+`VARAVU_DOWNLOADS_DIR` to copy the APK to a different folder.
+
 For a new release signing identity, create a keystore in a private directory
 outside Git. Keep a private backup of the keystore and password. Reuse this
 keystore for every update to the sideloaded app.

@@ -23,14 +23,23 @@ successfully. Physical-device and production restore evidence remains open.
   process-lifecycle unittest suites passed. The full corpus and real model
   inference gates remain open. External receipts require provenance review
   under the synthetic-only test restriction.
-- [ ] P0-15 fresh schema and restore. On clean PostgreSQL 15, applying the SQL
-  files in filename order with `ON_ERROR_STOP=1` failed at
-  `008_group_admin_notifications.sql` because `groups.group_members` is
-  missing. The ledger, shared expense and outbox tables were absent. The
-  synthetic Command fixture supported a separate `pg_dump -Fc` / `pg_restore -e`
-  round trip. It covers PostgreSQL test data only. The versioned application
-  baseline, MinIO restore, off-host backup, PITR, production data reconciliation
-  and RPO/RTO evidence remain open.
+- [ ] P0-15 fresh schema and restore. Previously, initialization stopped at
+  `008_group_admin_notifications.sql` because the old Hibernate-managed tables
+  were absent. `006z_application_baseline.sql` supplies the application schema
+  from a schema-only PostgreSQL 15 reference. A disposable PostgreSQL 15.20
+  server initialized from empty storage through migration 020. A separate
+  isolated database restored the existing database backup and applied
+  migrations 015–020. The split, currency, money, recovery link and allocation
+  preflights reported no anomalies. MinIO restore, off-host backup, PITR,
+  broader reconciliation and RPO/RTO evidence remain open.
+
+The PostgreSQL entrypoint uses the baseline and numbered scripts only when
+creating a database. Keep the Kubernetes `postgres-init` ConfigMap in sync with
+`db-init/`, as checked by CI. On an existing database, take and verify a backup,
+run the read-only preflights, and apply 015–020 in order before building and
+promoting application images. Run each file separately with `psql -X -v
+ON_ERROR_STOP=1` and let the read replica replay the migrations. Keep the
+existing PostgreSQL roles and grants when using an existing volume.
 
 ## Financial integrity
 

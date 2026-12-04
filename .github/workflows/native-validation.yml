@@ -9,9 +9,12 @@ on:
       - requests/laptop_guard.py
       - requests/test_laptop_guard.py
       - docker-compose.yml
+      - db-init/**
       - edge-router/**
       - k8s/apps/**
+      - k8s/config/infra/postgres-init.yaml
       - k8s/infrastructure/tests/test_storage_consolidation.py
+      - k8s/infrastructure/tests/test_postgres_init.py
       - k8s/config/infra/prometheus-config.yaml
       - k8s/config/infra/grafana-dashboards.yaml
       - observability/**
@@ -48,4 +51,27 @@ jobs:
           persist-credentials: false
       - run: python3 -m pip install PyYAML
       - run: python3 -m unittest discover -s k8s/infrastructure/tests -p test_storage_consolidation.py
+      - run: python3 -m unittest discover -s k8s/infrastructure/tests -p test_postgres_init.py
+      - name: Initialize an empty PostgreSQL 15 database
+        run: |
+          set -euo pipefail
+          db=$(docker run --detach --network none --env POSTGRES_HOST_AUTH_METHOD=trust \
+            --mount "type=bind,source=$PWD/db-init,target=/docker-entrypoint-initdb.d,readonly" \
+            postgres:15.20-alpine3.24)
+          trap 'docker rm -fv "$db" >/dev/null' EXIT
+          for attempt in {1..60}; do
+            if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres; then
+              docker exec "$db" psql -X -v ON_ERROR_STOP=1 -U postgres -c \
+                'SELECT id FROM auth.users; SELECT role FROM groups.group_members;
+                 SELECT created_by FROM groups.shared_expenses;
+                 SELECT operation, request_hash, response, expires_at FROM finance.idempotency_records;'
+              test "$(docker exec "$db" psql -XAt -U postgres -c \
+                "SELECT indisvalid FROM pg_index WHERE indexrelid='finance.uq_transaction_entries_owner_id'::regclass")" = t
+              exit 0
+            fi
+            test "$(docker inspect --format '{{.State.Running}}' "$db")" = true || break
+            sleep 1
+          done
+          docker logs "$db"
+          exit 1
       - run: python3 -m unittest discover -s requests -p test_laptop_guard.py

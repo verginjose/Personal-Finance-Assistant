@@ -264,7 +264,9 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     const entry = await local(async (db) => {
       assertOwner(owner);
       const uuid = crypto.randomUUID();
-      const key = idempotencyKey || `${KEY_PREFIX}${kind}-group:${uuid}`;
+      // Group endpoints reject keys prefixed with `varavu-offline:`; the API
+      // supplies its own `varavu-group:` key, so this fallback must match.
+      const key = idempotencyKey || `varavu-group:${kind}:${uuid}`;
       let target;
       if (kind === 'create') {
         target = -parseInt(uuid.replaceAll('-', '').slice(0, 12), 16) - 1;

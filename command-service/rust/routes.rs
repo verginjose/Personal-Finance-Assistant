@@ -61,9 +61,77 @@ fn offline_headers<'a>(
     let version = h.get("x-entry-version").and_then(|v| v.to_str().ok());
     match (key, version) {
         (None, None) => Ok((None, None)),
-        (Some(key), None) if !key.starts_with("varavu-offline:") => Ok((Some(key), None)),
+        // The Android queue omits the version so replay follows arrival order;
+        // online keys may omit it too. A supplied version must still belong to
+        // this operation so a stale key cannot be replayed across kinds.
+        (Some(key), None) => Ok((Some(key), None)),
         (Some(key), Some(version)) if key.starts_with(prefix) => Ok((Some(key), Some(version))),
         _ => Err(crate::bad("Invalid offline transaction headers")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::offline_headers;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    fn headers(key: Option<&str>, version: Option<&str>) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        if let Some(key) = key {
+            map.insert("x-idempotency-key", HeaderValue::from_str(key).unwrap());
+        }
+        if let Some(version) = version {
+            map.insert("x-entry-version", HeaderValue::from_str(version).unwrap());
+        }
+        map
+    }
+
+    #[test]
+    fn accepts_queued_offline_writes_without_a_version() {
+        for (key, prefix) in [
+            ("varavu-offline:update:abc", "varavu-offline:update:"),
+            ("varavu-offline:delete:abc", "varavu-offline:delete:"),
+        ] {
+            assert_eq!(
+                offline_headers(&headers(Some(key), None), prefix).unwrap(),
+                (Some(key), None)
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_rejecting_mismatched_or_version_without_key() {
+        assert!(
+            offline_headers(
+                &headers(None, Some("2026-12-04T10:00:00")),
+                "varavu-offline:update:"
+            )
+            .is_err()
+        );
+        assert!(
+            offline_headers(
+                &headers(
+                    Some("varavu-offline:delete:abc"),
+                    Some("2026-12-04T10:00:00")
+                ),
+                "varavu-offline:update:"
+            )
+            .is_err()
+        );
+        assert_eq!(
+            offline_headers(
+                &headers(
+                    Some("varavu-offline:update:abc"),
+                    Some("2026-12-04T10:00:00")
+                ),
+                "varavu-offline:update:"
+            )
+            .unwrap(),
+            (
+                Some("varavu-offline:update:abc"),
+                Some("2026-12-04T10:00:00")
+            )
+        );
     }
 }
 

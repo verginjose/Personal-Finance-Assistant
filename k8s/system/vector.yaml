@@ -201,7 +201,7 @@ data:
           msg = replace(msg, r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}', "[EMAIL_REDACTED]")
           msg = replace(msg, r'(?i)"password"\s*:\s*"[^"]+"', "\"password\":\"[REDACTED]\"")
           # Tunnel errors can include the full notification stream URL.
-          msg = replace(msg, r'(?i)([?&]ticket=)[^&#"\x27\s]+', "$1[REDACTED]")
+          msg = replace(msg, r'(?i)\bticket=[^&#"\x27\s]+', "ticket=[REDACTED]")
           .message = msg
 
       filter_errors:

@@ -2,8 +2,13 @@
 
 This branch starts at `2b0c399a7aef93dad9e87ec8c699bc38994ef777`. Since
 the reviewed `8f8d3e4267868664a3351461a7f3f41a7aaa1921`, #227 changed
-the Friends settlement summary query and #228 promoted Query. The linked
-review remains the backlog. Production launch remains gated.
+the Friends settlement summary query and #228 promoted Query. The
+production readiness review remains the backlog. Production launch remains gated.
+
+The latest branch checks passed 22 disposable ledger integration tests, 34
+Rust tests, 104 frontend tests, 35 synthetic OCR tests and 41 infrastructure/CI
+tests. Rust formatting and Clippy passed. The mobile web bundle packaged
+successfully. Physical-device and production restore evidence remains open.
 
 ## Phase A
 
@@ -14,10 +19,10 @@ review remains the backlog. Production launch remains gated.
 - [x] Check runtime without writes. k3s was active, all seven Argo apps were
   Synced and Healthy, the GitHub runner was online and idle, and the tunnel
   frontend and three service health routes returned HTTP 200.
-- [ ] Full OCR baseline. The eight OCR accounting unittest cases passed.
-  The host Python environment lacks pytest and the OCR runtime. Existing
-  external receipt fixtures require provenance review under the synthetic-only
-  test restriction.
+- [ ] Full OCR baseline. Synthetic OCR accounting, parser, readiness and
+  process-lifecycle unittest suites passed. The full corpus and real model
+  inference gates remain open. External receipts require provenance review
+  under the synthetic-only test restriction.
 - [ ] P0-15 fresh schema and restore. On clean PostgreSQL 15, applying the SQL
   files in filename order with `ON_ERROR_STOP=1` failed at
   `008_group_admin_notifications.sql` because `groups.group_members` is
@@ -151,7 +156,38 @@ review remains the backlog. Production launch remains gated.
     operation-aware rows. The current results verify application persistence
     and process restart. Physical Android and OCR end-to-end checks remain
     release gates.
-- [ ] **P0-06** Consistent money, currency and reporting across clients and services.
+- [ ] **P0-06**. Implemented the agreed two-decimal money boundary and
+  currency-separated reporting. Baseline HTTP accepted exponent, sign and
+  separator strings as amounts, accepted JPY/KWD/arbitrary codes for personal
+  writes, and returned aggregate totals without currency. The isolated
+  integration suite checks exact decimal storage and reports, the supported
+  currency and maximum amount boundary, goal and budget currency isolation,
+  CSV parity and the movement and recovery reporting contract.
+  - Command, Auth, Query, OCR and the frontend use the reviewed write and
+    reporting contract. Dashboard and analytics use the preferred currency
+    first, with separate native totals. The authoritative totals come from
+    PostgreSQL decimals. Ledger display subtotals use integer minor units.
+    Budget spending uses the budget currency and goal contributions use the
+    goal currency. OCR conversion uses Decimal and leaves an unavailable
+    rate without a substituted value.
+  - Migration 019 adds deferred-validation persisted money checks. Migration
+    020 adds the direction and treatment check plus an owner-qualified
+    recovery FK, with its index built concurrently. Both were applied twice
+    in disposable PostgreSQL. Run 020 directly in psql with transaction
+    wrapping disabled. Audit the baseline schema and anomalies before
+    production rollout or constraint validation.
+  - The changes are in Auth currency validation, Command money, group
+    and planning handlers, Query reporting, charts and budget/goal
+    handlers, frontend reporting and the OCR parser adapter. Numeric API
+    fields remain for compatibility. New amount decimals and currency
+    breakdowns are additive. CSV preserves original amounts and currency.
+    Roll back through a compatible app version. If a schema rollback
+    is needed, review removal of new constraints and then the owner index.
+  - Full reconciliation against the restored production schema and signed
+    Android device verification remain open. The synthetic report fixture
+    validates API amounts but does not substitute for auditing historical
+    allocation/FK data or comparing the installed Android release with
+    production reports.
 
 ## Split integrity preflight
 
@@ -183,6 +219,43 @@ GROUP BY g.id, g.currency, e.currency
 ORDER BY g.id, e.currency;
 ```
 
+## Ledger money and recovery preflight
+
+Run on the sanitized restored schema. The outputs are exception counts by
+relation and currency. Review historical anomalies before considering a
+backfill or validating the new constraints.
+
+```sql
+WITH money(source, amount, currency) AS (
+    SELECT 'entry', amount, currency FROM finance.transaction_entries
+    UNION ALL SELECT 'shared expense', amount, currency FROM groups.shared_expenses
+    UNION ALL SELECT 'goal target', target_amount, currency FROM finance.savings_goals
+    UNION ALL SELECT 'budget', budget_amount, currency FROM finance.category_budgets
+    UNION ALL SELECT 'subscription', amount, currency FROM finance.subscriptions
+)
+SELECT source, currency, count(*) AS anomalies
+FROM money
+WHERE amount IS NULL OR amount NOT BETWEEN 0.01 AND 9999999999.99
+   OR scale(amount) > 2 OR currency IS NULL
+   OR currency NOT IN ('INR','USD','EUR','GBP','AED','AUD','CAD','CHF','CNY',
+                       'SGD','HKD','NZD','SEK','ZAR','BRL','MXN','THB','MYR','PHP')
+GROUP BY source, currency ORDER BY source, currency;
+
+SELECT count(*) AS invalid_recovery_links
+FROM finance.transaction_entries r
+LEFT JOIN finance.transaction_entries e ON e.id = r.original_transaction_id
+WHERE r.original_transaction_id IS NOT NULL
+  AND (e.id IS NULL OR e.user_id IS DISTINCT FROM r.user_id
+       OR e.currency IS DISTINCT FROM r.currency);
+
+SELECT count(*) AS invalid_goal_allocation_links
+FROM finance.transaction_goal_allocations a
+LEFT JOIN finance.transaction_entries t ON t.id=a.transaction_id
+LEFT JOIN finance.savings_goals g ON g.id=a.goal_id
+WHERE t.id IS NULL OR g.id IS NULL OR t.user_id IS DISTINCT FROM g.user_id
+   OR t.currency IS DISTINCT FROM g.currency;
+```
+
 ## Running the ledger regression
 
 Start a disposable PostgreSQL 15 container with an empty `varavu_test` database.
@@ -193,13 +266,13 @@ docker exec -i "$VARAVU_TEST_PG_CONTAINER" psql -Xq -v ON_ERROR_STOP=1 -U postgr
 docker exec -i "$VARAVU_TEST_PG_CONTAINER" psql -Xq -v ON_ERROR_STOP=1 -U postgres -d varavu_test < db-init/008_group_admin_notifications.sql
 ```
 
-Start Command with the database and loopback-published test instances of Redis,
-RabbitMQ and MinIO, using the variables in
-`command-service/rust/startup.rs` and `command-service/rust/storage`.
-Load migration 012 and migrations 015 through 018 after the fixture for the current branch. For the
-Query authorization test, also load migration 007 in each test database to
-create the auth schema. Start Query with a second disposable PostgreSQL
-container as its read database, and use `DB_PRIMARY_HOST` and
+Load migration 012 and migrations 015 through 020 after the fixture. Apply
+migration 007 to both databases when running the Query tests. Start Command
+with the primary test database and loopback-published instances of Redis,
+RabbitMQ and MinIO. See `command-service/rust/startup.rs` and
+`command-service/rust/storage` for configuration. Start Query with a second
+disposable PostgreSQL container as its read database and use
+`DB_PRIMARY_HOST` and
 `DB_PRIMARY_PORT` to point to the Command database. Set
 `VARAVU_TEST_QUERY` and `VARAVU_TEST_QUERY_PG_CONTAINER` to enable that case.
 

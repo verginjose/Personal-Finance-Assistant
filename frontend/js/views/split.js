@@ -9,8 +9,6 @@ import { icon } from '../utils/icons.js';
 import { groupSpending } from './group-spending.js';
 import { openSplitwiseImport } from './splitwise-import.js';
 
-const GROUP_CURRENCIES = CURRENCY_OPTIONS.filter(currency => currency !== 'JPY');
-
 let currentGroupId = null;
 let splitMode = 'groups';
 let groupListRequest = 0;
@@ -1281,8 +1279,8 @@ function editGroupModal(group, userId) {
     <form id="eg-form">
       <div class="form-group"><label for="eg-name">Group name</label><input class="form-input" id="eg-name" required maxlength="100" value="${escAttr(group.name)}"></div>
       <div class="form-group"><label for="eg-desc">Description</label><textarea class="form-textarea" id="eg-desc" maxlength="300">${esc(group.description || '')}</textarea></div>
-      <div class="form-group"><label for="eg-currency">Currency</label><select class="form-select" id="eg-currency">${currencyOptionHtml(group.currency || 'INR', GROUP_CURRENCIES.includes(group.currency)
-        ? GROUP_CURRENCIES : [group.currency, ...GROUP_CURRENCIES])}</select></div>
+      <div class="form-group"><label for="eg-currency">Currency</label><select class="form-select" id="eg-currency">${currencyOptionHtml(group.currency || 'INR', CURRENCY_OPTIONS.includes(group.currency)
+        ? CURRENCY_OPTIONS : [group.currency, ...CURRENCY_OPTIONS])}</select></div>
       ${modalActions('Cancel', 'Save changes')}
     </form>`, {
     onSubmit: async () => {
@@ -1302,7 +1300,7 @@ function createGroupModal(userId) {
     <form id="cg-form">
       <div class="form-group"><label for="cg-name">Group name</label><input class="form-input" id="cg-name" required maxlength="100" placeholder="e.g. Office lunch crew"></div>
       <div class="form-group"><label for="cg-desc">Description (optional)</label><textarea class="form-textarea" id="cg-desc" maxlength="300"></textarea></div>
-      <div class="form-group"><label for="cg-currency">Currency</label><select class="form-select" id="cg-currency">${currencyOptionHtml(Auth.getDefaultCurrency(), GROUP_CURRENCIES)}</select></div>
+      <div class="form-group"><label for="cg-currency">Currency</label><select class="form-select" id="cg-currency">${currencyOptionHtml(Auth.getDefaultCurrency(), CURRENCY_OPTIONS)}</select></div>
       ${modalActions('Cancel', 'Create group')}
     </form>`, {
     onSubmit: async () => {

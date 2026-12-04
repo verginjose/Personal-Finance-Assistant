@@ -437,8 +437,15 @@ paths:
                 $ref: '#/components/schemas/TransactionEntryPage'
   /upsert/summary:
     get:
+      description: Summary numeric totals apply to the selected currency. The byCurrency breakdown includes exact decimal strings and lists the preferred currency first when it has activity.
       summary: Financial summary (totals)
       parameters:
+        - name: currency
+          in: query
+          description: Native report currency. Defaults to the account preference.
+          schema:
+            type: string
+            pattern: '^[A-Z]{3}$'
         - name: userId
           in: query
           required: true
@@ -934,6 +941,12 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: currency
+          in: query
+          description: Native report currency. Defaults to the account preference.
+          schema:
+            type: string
+            pattern: '^[A-Z]{3}$'
         - name: userId
           in: query
           required: true
@@ -970,6 +983,12 @@ paths:
       security:
         - bearerAuth: []
       parameters:
+        - name: currency
+          in: query
+          description: Native report currency. Defaults to the account preference.
+          schema:
+            type: string
+            pattern: '^[A-Z]{3}$'
         - name: userId
           in: query
           required: true
@@ -1373,6 +1392,9 @@ components:
           format: uuid
         name:
           type: string
+        amountDecimal:
+          type: string
+          description: Exact amount in the original currency, with two decimal places for supported new entries.
         amount:
           type: number
         type:
@@ -1530,6 +1552,9 @@ components:
       properties:
         id:
           type: integer
+        amountDecimal:
+          type: string
+          description: Exact expense amount in the group currency.
         amount:
           type: number
         description:

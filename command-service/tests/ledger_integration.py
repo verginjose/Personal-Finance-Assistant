@@ -1,6 +1,7 @@
 """HTTP regressions against a local Command and disposable PostgreSQL fixture."""
 
 import concurrent.futures
+import csv
 import json
 import os
 import random
@@ -502,6 +503,139 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.request("POST", path, owner, body, headers=key), result)
         self.assertEqual(self.request("POST", path, owner, {**body, "memberIds": [peer, owner]}, headers=key)[0], 409)
         self.assertEqual(self.sql(f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"), "1")
+
+
+    def test_personal_amount_precision_and_currency_match_the_ledger_contract(self):
+        owner = str(uuid.uuid4())
+        data = {"userId": owner, "name": "Synthetic amount", "type": "EXPENSE",
+                "category": "OTHERS", "amount": "0.10", "currency": "INR"}
+        for amount in ("1e2", "NaN", "0.009", "10000000000.00", "+1.00", "1_0.00"):
+            with self.subTest(amount=amount):
+                self.assertEqual(self.request("POST", "/create", owner, {**data, "amount": amount})[0], 400)
+        for currency in ("JPY", "KWD", "ZZZ", "12!"):
+            with self.subTest(currency=currency):
+                self.assertEqual(self.request("POST", "/create", owner, {**data, "currency": currency})[0], 400)
+        for amount, expected in ((0.1, "0.10"), ("0.2", "0.20")):
+            status, entry = self.request("POST", "/create", owner, {**data, "amount": amount})
+            self.assertEqual(status, 201, entry)
+            self.assertEqual(entry["amountDecimal"], expected)
+        self.assertEqual(self.sql(f"SELECT count(*), sum(amount) FROM finance.transaction_entries WHERE user_id='{owner}'"),
+                         "2|0.30")
+
+
+    @unittest.skipUnless(QUERY and QUERY_PG, "requires local Query and its disposable read database")
+    def test_reports_and_export_keep_native_currency_and_accounting_treatment(self):
+        owner = str(uuid.uuid4())
+        self.sql(
+            "INSERT INTO auth.users (id,email,username,password,role,default_currency) "
+            f"VALUES ('{owner}','{owner}@example.test','fixture-{owner[:8]}','synthetic','USER','USD')",
+            container=QUERY_PG,
+        )
+        facts = [
+            ("100.00", "INCOME", "SALARY", "STANDARD", "USD"),
+            ("30.00", "EXPENSE", "GROCERIES", "STANDARD", "USD"),
+            ("4.25", "INCOME", "GROCERIES", "REFUND", "USD"),
+            ("0.75", "INCOME", "GROCERIES", "REIMBURSEMENT", "USD"),
+            ("5.00", "EXPENSE", "RESTAURANTS", "STANDARD", "USD"),
+            ("17.00", "EXPENSE", "SETTLEMENT", "STANDARD", "USD"),
+            ("80.00", "EXPENSE", "OWN_ACCOUNT_TRANSFER", "TRANSFER", "USD"),
+            ("20.00", "EXPENSE", "MUTUAL_FUNDS_SIP", "INVESTMENT", "USD"),
+            ("10.00", "EXPENSE", "GOAL", "STANDARD", "USD"),
+            ("0.10", "EXPENSE", "GROCERIES", "STANDARD", "INR"),
+            ("0.20", "EXPENSE", "GROCERIES", "STANDARD", "INR"),
+            ("2.00", "INCOME", "SALARY", "STANDARD", "INR"),
+        ]
+        for amount, kind, category, treatment, currency in facts:
+            self.sql(
+                "INSERT INTO finance.transaction_entries "
+                "(user_id,name,amount,type,category,transaction_kind,currency,created_at,recurring) "
+                f"VALUES ('{owner}','Synthetic report',{amount},'{kind}','{category}','{treatment}','{currency}',now(),false)",
+                container=QUERY_PG,
+            )
+        status, summary = self.request("GET", f"/summary?userId={owner}", owner, base=QUERY)
+        self.assertEqual(status, 200, summary)
+        self.assertEqual((summary["currency"], summary["totalIncome"], summary["totalExpense"], summary["netBalance"]),
+                         ("USD", 100, 30, 70))
+        self.assertEqual([row["currency"] for row in summary["byCurrency"]], ["USD", "INR"])
+        self.assertEqual(summary["byCurrency"][1]["totalExpense"], "0.30")
+        status, chosen = self.request("GET", f"/summary?currency=INR&userId={owner}", owner, base=QUERY)
+        self.assertEqual(status, 200, chosen)
+        self.assertEqual((chosen["currency"], chosen["netBalance"]), ("INR", 1.7))
+
+        for route in ("category-pie-chart", "timeline-chart", "comprehensive"):
+            url = f"{QUERY}/analytics/{route}?currency=USD&userId={owner}"
+            with urlopen(Request(url, headers={"X-User-Id": owner}), timeout=10) as response:
+                chart = json.load(response)
+            self.assertEqual(chart["currency"], "USD")
+            if route == "category-pie-chart":
+                self.assertEqual(dict(zip(chart["labels"], chart["datasets"][0]["data"])),
+                                 {"GROCERIES": 25, "RESTAURANTS": 5})
+            if route == "comprehensive":
+                self.assertEqual(chart["totalExpense"], 30)
+
+        with urlopen(Request(f"{QUERY}/upsert/entries/export?userId={owner}", headers={"X-User-Id": owner}), timeout=10) as response:
+            rows = list(csv.DictReader(response.read().decode().splitlines()))
+        expected = sorted((Decimal(amount), kind, category, treatment, currency)
+                          for amount, kind, category, treatment, currency in facts)
+        actual = sorted((Decimal(row["amount"]), row["type"], row["category"], row["transactionKind"], row["currency"])
+                        for row in rows)
+        self.assertEqual(actual, expected)
+
+    def test_goal_and_budget_do_not_combine_currencies(self):
+        owner = str(uuid.uuid4())
+        status, goal = self.request("POST", "/goals", owner, {
+            "userId": owner, "name": "Synthetic goal", "targetAmount": "200.00", "currency": "USD",
+        })
+        self.assertIn(status, (200, 201), goal)
+        path = f"/goals/{goal['id']}/contribute?userId={owner}"
+        self.assertEqual(self.request("PATCH", path, owner, {"amount": "10.00", "currency": "INR"})[0], 400)
+        status, result = self.request("PATCH", path, owner, {"amount": "0.10"})
+        self.assertEqual(status, 200, result)
+        status, result = self.request("PATCH", path, owner, {"amount": "0.20"})
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.sql(f"SELECT saved_amount FROM finance.savings_goals WHERE id={goal['id']}"), "0.30")
+
+        data = {"userId": owner, "name": "Synthetic spending", "type": "EXPENSE",
+                "category": "GROCERIES", "amount": "10.00", "currency": "USD"}
+        self.assertEqual(self.request("POST", "/create", owner, data)[0], 201)
+        self.assertEqual(self.request("POST", "/create", owner, {**data, "currency": "INR"})[0], 201)
+        status, budget = self.request("POST", "/budgets", owner, {
+            "userId": owner, "expenseCategory": "GROCERIES", "budgetAmount": "100.00", "currency": "USD",
+        })
+        self.assertIn(status, (200, 201), budget)
+        self.assertEqual(budget["spentAmount"], 10)
+
+
+    def test_every_supported_currency_accepts_an_exact_maximum_personal_amount(self):
+        owner = str(uuid.uuid4())
+        for currency in ("INR", "USD", "EUR", "GBP", "AED", "AUD", "CAD", "CHF", "CNY", "SGD",
+                         "HKD", "NZD", "SEK", "ZAR", "BRL", "MXN", "THB", "MYR", "PHP"):
+            with self.subTest(currency=currency):
+                status, entry = self.request("POST", "/create", owner, {
+                    "userId": owner, "name": "Synthetic maximum", "type": "EXPENSE",
+                    "category": "OTHERS", "amount": "9999999999.99", "currency": currency,
+                })
+                self.assertEqual(status, 201, entry)
+                self.assertEqual((entry["currency"], entry["amountDecimal"]), (currency, "9999999999.99"))
+
+
+    def test_concurrent_recoveries_keep_the_original_expense_cap(self):
+        owner = str(uuid.uuid4())
+        data = {"userId": owner, "name": "Synthetic original", "type": "EXPENSE",
+                "category": "GROCERIES", "amount": "10.00", "currency": "USD"}
+        status, expense = self.request("POST", "/create", owner, data)
+        self.assertEqual(status, 201, expense)
+        original = expense["id"]
+        payload = {**data, "type": "INCOME", "amount": "6.00", "originalTransactionId": original}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            expected = [pool.submit(self.request, "POST", "/create", owner, {
+                **payload, "transactionKind": treatment,
+            }) for treatment in ("REFUND", "REIMBURSEMENT")]
+            self.assertEqual(sorted(response.result()[0] for response in expected), [201, 400])
+        self.assertEqual(self.sql(
+            f"SELECT sum(amount) FROM finance.transaction_entries WHERE original_transaction_id={original}"
+        ), "6.00")
+        self.assertEqual(self.patch(owner, original, "7.00")[0], 400)
 
 
 

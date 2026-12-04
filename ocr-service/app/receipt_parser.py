@@ -1,4 +1,5 @@
 """Shared deterministic receipt extraction; no network or model calls."""
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import datetime as dt
 import re
 from accounting import MOVEMENT_CATEGORIES, INVESTMENT_CATEGORIES
@@ -773,17 +774,47 @@ def is_recurring(text, vendor, items=None):
 
 
 def convert_amount(amount, currency, target, rates):
-    """Mirror ocr-service ``_convert_currency``."""
-    normalized = "INR" if currency == "₹" else (currency or "INR").upper()
+    """Estimate display conversions using decimal provider rates."""
+    source = "INR" if currency == "₹" else (currency or "").upper()
     target = (target or "INR").upper()
-    if target != "USD" and target not in rates:
-        target = "INR"
-    in_usd = amount if normalized == "USD" else amount / rates.get(normalized, 1.0)
-    in_inr = in_usd * rates.get("INR", 83.0)
+
+    def rate(code):
+        if code == "USD":
+            return Decimal(1)
+        try:
+            value = Decimal(str(rates.get(code)))
+            if value.is_finite() and value > 0:
+                return value
+        except InvalidOperation:
+            pass
+        return None
+
+    try:
+        value = Decimal(str(amount))
+        if not value.is_finite():
+            value = None
+    except InvalidOperation:
+        value = None
+
+    def convert(code):
+        if value is None:
+            return None
+        try:
+            if source == code:
+                converted = value
+            else:
+                source_rate, target_rate = rate(source), rate(code)
+                if source_rate is None or target_rate is None:
+                    return None
+                converted = value * target_rate / source_rate
+            return float(converted.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        except (ArithmeticError, ValueError):
+            return None
+
     return {
-        "amountInr": round(in_inr, 2),
-        "amountUsd": round(in_usd, 2),
-        "amountDefault": round(in_usd * rates.get(target, 1.0), 2),
+        "amountInr": convert("INR"),
+        "amountUsd": convert("USD"),
+        "amountDefault": convert(target),
         "defaultCurrency": target,
     }
 

@@ -184,7 +184,7 @@ export function avatar(name, size = 32, profilePicUrl = null) {
 
 /* ── Currencies ─────────────────────────────────────────────────────────── */
 export const CURRENCY_OPTIONS = [
-  'INR', 'USD', 'EUR', 'GBP', 'AED', 'AUD', 'CAD', 'CHF', 'CNY', 'JPY',
+  'INR', 'USD', 'EUR', 'GBP', 'AED', 'AUD', 'CAD', 'CHF', 'CNY',
   'SGD', 'HKD', 'NZD', 'SEK', 'ZAR', 'BRL', 'MXN', 'THB', 'MYR', 'PHP',
 ];
 
@@ -234,13 +234,41 @@ export function formatMoney(amount, currency = 'INR', { compact = false, decimal
   const value = Number.isFinite(num) ? num : 0;
   const cur = currencyCode(currency);
   const digits = compact ? 0 : Math.min(20, Math.max(0, Number(decimals ?? 2) || 0));
-  const body = new Intl.NumberFormat('en-IN', {
+  const formatter = new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: cur,
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
-  }).format(Math.abs(value));
+  });
+  const exact = typeof amount === 'string' && digits === 2 ? /^(-?)([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(amount) : null;
+  if (exact) {
+    const fraction = (exact[3] || '').padEnd(2, '0');
+    const body = formatter.formatToParts(BigInt(exact[2]))
+      .map(part => part.type === 'fraction' ? fraction : part.value).join('');
+    return exact[1] && (BigInt(exact[2]) !== 0n || fraction !== '00') ? `−${body}` : body;
+  }
+  const body = formatter.format(Math.abs(value));
   return value < 0 ? `−${body}` : body;
+}
+
+/** Sum ledger rows in integer minor units and display each currency separately. */
+export function formatNativeTotals(rows, preferred, signed = true) {
+  const totals = new Map();
+  for (const row of rows) {
+    const amount = /^([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(String(row.amountDecimal ?? row.amount ?? ''));
+    if (!amount || !row.currency) continue;
+    const minor = BigInt(amount[1]) * 100n + BigInt((amount[2] || '').padEnd(2, '0'));
+    const direction = signed && row.type !== 'INCOME' ? -1n : 1n;
+    totals.set(row.currency, (totals.get(row.currency) ?? 0n) + minor * direction);
+  }
+  return [...totals.keys()].sort((a, b) => Number(b === preferred) - Number(a === preferred) || a.localeCompare(b))
+    .map(currency => {
+      const amount = totals.get(currency);
+      const magnitude = amount < 0n ? -amount : amount;
+      const decimal = `${amount < 0n ? '-' : ''}${magnitude / 100n}.${String(magnitude % 100n).padStart(2, '0')}`;
+      const label = totals.size > 1 ? `${currency} ` : '';
+      return `${label}${formatMoney(decimal, currency)}`;
+    }).join(' · ');
 }
 
 /** Backwards-compatible alias used across the views. */

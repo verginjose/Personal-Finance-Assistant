@@ -7,7 +7,8 @@ use super::helpers::{
 };
 use super::models::{ExpenseRequest, ExpenseRow, MemberRow, SplitRow};
 use super::personal_entries::{create_personal_transactions, delete_personal_transactions};
-use super::splits::{insert_splits, parse_amount, receipt_owned};
+use super::splits::{insert_splits, receipt_owned};
+use crate::format::parse_amount;
 use crate::{App, JsonBody, Result};
 use crate::{bad, cache, forbidden, idempotency, not_found};
 use axum::{

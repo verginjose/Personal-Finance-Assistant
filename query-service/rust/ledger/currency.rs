@@ -27,8 +27,10 @@ pub async fn decorate(a: &App, id: Uuid, p: &Params, rows: &mut [Value]) -> Resu
         if let Some(amount) = decimal(&row["amount"]) {
             if source == *target {
                 row["amountDefault"] = money(amount)
-            } else if let Some(rate) = rate(a, &source, target).await {
-                row["amountDefault"] = money((amount * rate).round_dp_with_strategy(
+            } else if let Some(rate) = rate(a, &source, target).await
+                && let Some(converted) = amount.checked_mul(rate)
+            {
+                row["amountDefault"] = money(converted.round_dp_with_strategy(
                     2,
                     rust_decimal::RoundingStrategy::MidpointAwayFromZero,
                 ));
@@ -65,7 +67,7 @@ async fn rate(a: &App, from: &str, to: &str) -> Option<Decimal> {
     if let Some((at, v)) = &cached
         && at.elapsed() < Duration::from_secs(21600)
     {
-        return decimal(&v["rates"][to]);
+        return decimal(&v["rates"][to]).filter(|rate| *rate > Decimal::ZERO);
     }
     let value = match a
         .http
@@ -86,7 +88,7 @@ async fn rate(a: &App, from: &str, to: &str) -> Option<Decimal> {
             cached.map(|(_, v)| v).unwrap_or(Value::Null),
         )
     };
-    let result = decimal(&value["rates"][to]);
+    let result = decimal(&value["rates"][to]).filter(|rate| *rate > Decimal::ZERO);
     let mut cache = a.fx.lock().await;
     if cache.len() >= 256 && !cache.contains_key(from) {
         cache.clear();

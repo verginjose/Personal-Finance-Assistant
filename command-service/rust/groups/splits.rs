@@ -1,17 +1,16 @@
 use super::models::{ExpenseRequest, ExpenseRow, MemberRow, SplitRow};
 use crate::Result;
+use crate::format::{max_amount, parse_amount};
 use crate::{bad, forbidden, server_error};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
-use serde_json::Value;
 use sqlx::{Postgres, Transaction};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
-const MAX_MINOR_UNITS: i64 = 999_999_999_999;
 const PERCENTAGE_DENOMINATOR: i64 = 10_000;
 
 fn minor_units(amount: Decimal) -> Result<i64> {
-    if amount < Decimal::ZERO || amount.scale() > 2 || amount > Decimal::new(MAX_MINOR_UNITS, 2) {
+    if amount < Decimal::ZERO || amount.scale() > 2 || amount > max_amount() {
         return Err(bad(
             "Use a nonnegative amount with at most two decimal places and ten integer digits",
         ));
@@ -19,32 +18,6 @@ fn minor_units(amount: Decimal) -> Result<i64> {
     (amount * Decimal::from(100))
         .to_i64()
         .ok_or_else(|| bad("Amount is outside the supported range"))
-}
-
-pub(crate) fn parse_amount(value: &Value) -> Result<Decimal> {
-    let number;
-    let raw = match value {
-        Value::String(raw) => raw.as_str(),
-        Value::Number(value) => {
-            number = value.to_string();
-            &number
-        }
-        _ => return Err(bad("Invalid amount")),
-    };
-    let (integer, fraction) = raw.split_once('.').unwrap_or((raw, ""));
-    if integer.is_empty()
-        || !integer.bytes().all(|byte| byte.is_ascii_digit())
-        || fraction.len() > 2
-        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
-        || raw.ends_with('.')
-    {
-        return Err(bad(
-            "Use a nonnegative amount with at most two decimal places",
-        ));
-    }
-    let amount = Decimal::from_str_exact(raw).map_err(|_| bad("Invalid amount"))?;
-    minor_units(amount)?;
-    Ok(amount)
 }
 
 pub(crate) fn receipt_owned(url: Option<&str>, user: Uuid) -> Result<()> {

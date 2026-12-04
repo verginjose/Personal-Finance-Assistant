@@ -2,7 +2,7 @@ import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
   transactionKindLabel, aiPanelHtml, renderAiData, categoryIconHtml,
-  formatMoney, formatCategory, formatDayLabel, formatDue, dateTooltip, daysUntilDate, esc,
+  formatMoney, formatNativeTotals, formatCategory, formatDayLabel, formatDue, dateTooltip, daysUntilDate, esc,
   segmentedControl, wireSegmented, skeletonRows,
   displayAmountFor, displayName, humanizeNamesIn, openModal, modalActions, setupGroupSearch,
 } from '../utils/ui.js';
@@ -133,6 +133,7 @@ export async function renderDashboard(container) {
 
           <p class="statement-sentence" id="d-sentence"></p>
           <div class="dash-pace" id="d-pace"></div>
+          <div id="d-currencies"></div>
 
         </section>
 
@@ -270,16 +271,27 @@ function renderFigures(totals, previous) {
   const netValue = document.getElementById('d-net');
   const earnedEl = document.getElementById('d-earned');
   const spentEl = document.getElementById('d-spent');
+  const exact = totals?.byCurrency?.find(row => row.currency === currency);
   const available = totals?.available;
   if (netValue) {
-    netValue.textContent = available ? formatMoney(net, currency) : '—';
+    netValue.textContent = available ? formatMoney(exact?.netBalance ?? net, currency) : '—';
     netValue.className = `hero-number ${available && net !== 0 ? (net > 0 ? 'is-pos' : 'is-neg') : ''}`;
   }
   if (earnedEl) {
-    earnedEl.textContent = available ? formatMoney(income, currency) : '—';
+    earnedEl.textContent = available ? formatMoney(exact?.totalIncome ?? income, currency) : '—';
     earnedEl.classList.toggle('is-neg', available && income < 0);
   }
-  if (spentEl) spentEl.textContent = available ? formatMoney(expense, currency) : '—';
+  if (spentEl) spentEl.textContent = available ? formatMoney(exact?.totalExpense ?? expense, currency) : '—';
+  const otherCurrencies = document.getElementById('d-currencies');
+  const breakdown = (totals?.byCurrency || []).filter(row => row.currency !== currency);
+  if (otherCurrencies) {
+    otherCurrencies.replaceChildren(...breakdown.map(row => {
+      const line = document.createElement('p');
+      line.className = 'meta';
+      line.textContent = `${row.currency} · Income ${formatMoney(row.totalIncome, row.currency)} · Spending ${formatMoney(row.totalExpense, row.currency)} · Net ${formatMoney(row.netBalance, row.currency)}`;
+      return line;
+    }));
+  }
 
   // Like-for-like comparison: the same days of the previous month, short of
   // comparing four days of spending against a whole month.
@@ -330,7 +342,9 @@ function updateSentence() {
   if (expense === 0) {
     el.textContent = income > 0
       ? `You earned ${formatMoney(income, currency)} and have not spent any of it yet.`
-      : 'Nothing recorded for this period yet. Add a transaction to start the ledger.';
+      : (totals.byCurrency?.length
+        ? `No earnings or spending in ${currency} for this period.`
+        : 'Nothing recorded for this period yet. Add a transaction to start the ledger.');
     return;
   }
 
@@ -400,11 +414,7 @@ function renderRecent(result) {
   }
 
   wrap.innerHTML = [...groups.entries()].map(([key, rows]) => {
-    const total = rows.reduce((sum, t) => {
-      const shown = displayAmountFor(t, currency);
-      if (shown.currency !== currency) return sum;
-      return sum + (t.type === 'INCOME' ? Number(shown.amount) : -Number(shown.amount));
-    }, 0);
+    const dayTotal = formatNativeTotals(rows, currency);
     const rowsHtml = rows.map(t => {
       const isIncome = t.type === 'INCOME';
       const cat = t.expenseCategory || t.incomeCategory || t.category || '';
@@ -434,7 +444,7 @@ function renderRecent(result) {
     }).join('');
 
     return `
-      <div class="ledger-day"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${formatMoney(total, currency)}</span></div>
+      <div class="ledger-day"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${esc(dayTotal)}</span></div>
       ${rowsHtml}`;
   }).join('');
 
@@ -488,8 +498,8 @@ function renderComingUp(subs) {
     </div>`).join('');
 
   if (due.length) {
-    const total = due.reduce((sum, s) => sum + (Number(s.amount) || 0), 0);
-    foot.textContent = `${formatMoney(total, currency)} due this week`;
+    const total = formatNativeTotals(due, currency, false);
+    foot.textContent = total ? `${total} due this week` : '';
   } else {
     foot.textContent = 'No charges in the next 7 days.';
   }

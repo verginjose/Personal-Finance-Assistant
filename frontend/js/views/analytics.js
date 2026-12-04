@@ -1,3 +1,4 @@
+import { CURRENCY_OPTIONS, currencyOptionHtml } from '../utils/ui.js';
 import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { createBarChart, destroyChart } from '../utils/charts.js';
@@ -33,6 +34,8 @@ export async function renderAnalytics(container) {
   clearTimeout(debounceTimer);
 
   const userId = Auth.getUserId();
+  const preferredCurrency = Auth.getDefaultCurrency();
+  const currencies = [preferredCurrency, ...CURRENCY_OPTIONS.filter(code => code !== preferredCurrency)];
 
   container.innerHTML = `
     ${pageHeader('Analytics', '', `<button class="btn btn-ghost btn-sm" id="a-export">${icon('download', 'sm')} Export CSV</button>`)}
@@ -57,6 +60,10 @@ export async function renderAnalytics(container) {
           <option value="DAILY">Daily</option>
           <option value="YEARLY" selected>Yearly</option>
         </select>
+      </div>
+      <div>
+        <label for="a-currency">Currency</label>
+        <select class="form-select" id="a-currency">${currencyOptionHtml(preferredCurrency, currencies)}</select>
       </div>
       <div class="analytics-field analytics-field--range" id="a-custom-range" hidden>
         <label for="a-range">Date range</label>
@@ -177,6 +184,7 @@ export async function renderAnalytics(container) {
     onFilterChange();
   });
   timelineEl?.addEventListener('change', onFilterChange);
+  document.getElementById('a-currency')?.addEventListener('change', onFilterChange);
   document.getElementById('a-range')?.addEventListener('change', () => {
     if (presetEl) setSelect('a-preset', 'CUSTOM');
     onFilterChange();
@@ -186,6 +194,7 @@ export async function renderAnalytics(container) {
     setSelect('a-preset', DEFAULT_FILTERS.preset);
     document.getElementById('a-custom-range').hidden = true;
     setSelect('a-timeline', DEFAULT_FILTERS.timeline);
+    setSelect('a-currency', preferredCurrency);
     setRangeDisplayEmpty();
     updateResetVisibility();
     loadAnalytics(userId);
@@ -304,10 +313,14 @@ function browserTzOffsetMinutes() {
   return -new Date().getTimezoneOffset();
 }
 
+function reportCurrency() {
+  return document.getElementById('a-currency')?.value || Auth.getDefaultCurrency();
+}
+
 function buildParams() {
   const timelineType = document.getElementById('a-timeline')?.value || DEFAULT_FILTERS.timeline;
   const { start, end } = readRange();
-  const params = { userId: Auth.getUserId(), timelineType, tzOffsetMinutes: browserTzOffsetMinutes() };
+  const params = { userId: Auth.getUserId(), timelineType, currency: reportCurrency(), tzOffsetMinutes: browserTzOffsetMinutes() };
   if (start) params.startDate = start + 'T00:00:00';
   if (end) params.endDate = end + 'T23:59:59.999';
   return params;
@@ -325,6 +338,7 @@ function updateResetVisibility() {
   if (!clear) return;
   const differs = (document.getElementById('a-preset')?.value || 'ALL') !== DEFAULT_FILTERS.preset
     || (document.getElementById('a-timeline')?.value || DEFAULT_FILTERS.timeline) !== DEFAULT_FILTERS.timeline
+    || reportCurrency() !== Auth.getDefaultCurrency()
     || !!readRange().start;
   clear.hidden = !differs;
 }
@@ -352,7 +366,7 @@ function setFigureValue(el, value, currency) {
 }
 
 function renderKpis(income, expense, count, netValue = null) {
-  const currency = Auth.getDefaultCurrency();
+  const currency = reportCurrency();
   const net = netValue != null && Number.isFinite(netValue) ? netValue : income - expense;
   lastKpis = { income, expense, count, net };
   const netEl = document.getElementById('a-net');
@@ -380,9 +394,10 @@ async function loadAnalytics(userId) {
   const params = buildParams();
   const caption = document.getElementById('a-timeline-caption');
   const granularity = params.timelineType.charAt(0) + params.timelineType.slice(1).toLowerCase();
-  if (caption) caption.textContent = `${granularity} · ${describeRange()}`;
+  if (caption) caption.textContent = `${granularity} · ${params.currency} · ${describeRange()}`;
 
   const rangeForTotals = {
+    currency: params.currency,
     startDate: params.startDate ? params.startDate.slice(0, 10) : null,
     endDate: params.endDate ? params.endDate.slice(0, 10) : null,
   };
@@ -409,6 +424,12 @@ async function loadAnalytics(userId) {
   // and the Dashboard agree. Pie sums are only a fallback when it is unavailable.
   const totals = totalsResult.status === 'fulfilled' ? totalsResult.value : null;
   const available = !!totals?.available;
+  const selector = document.getElementById('a-currency');
+  for (const row of totals?.byCurrency || []) {
+    if (/^[A-Z]{3}$/.test(row.currency) && ![...selector.options].some(option => option.value === row.currency)) {
+      selector.add(new Option(row.currency, row.currency));
+    }
+  }
   const incomeTotal = available ? totals.income : sum(incPie?.datasets?.[0]?.data);
   const expenseTotal = available ? totals.expense : sum(expPie?.datasets?.[0]?.data);
   const netTotal = available ? totals.net : incomeTotal - expenseTotal;
@@ -435,7 +456,7 @@ function showError(wrapId, message) {
 function mountCategoryList(wrapId, data, foldLabel, kind) {
   const wrap = document.getElementById(wrapId);
   if (!wrap) return;
-  const currency = Auth.getDefaultCurrency();
+  const currency = reportCurrency();
   const labels = data?.labels || [];
   const values = data?.datasets?.[0]?.data || [];
 
@@ -599,14 +620,14 @@ function mountTimeline(wrapId, canvasId, timeline, timelineType) {
   const labels = timelineType === 'MONTHLY' ? rawLabels.map(formatMonth) : rawLabels;
 
   const summaryText = labels.map((label, i) =>
-    `${label}: income ${formatMoney(income[i] || 0, Auth.getDefaultCurrency())}, expenses ${formatMoney(expense[i] || 0, Auth.getDefaultCurrency())}, net ${formatMoney(net[i] || 0, Auth.getDefaultCurrency())}`
+    `${label}: income ${formatMoney(income[i] || 0, reportCurrency())}, expenses ${formatMoney(expense[i] || 0, reportCurrency())}, net ${formatMoney(net[i] || 0, reportCurrency())}`
   ).join('. ');
   wrap.innerHTML = `
     <canvas id="${canvasId}" role="img" aria-describedby="a-timeline-summary" aria-label="Grouped bars of income and expenses over time"></canvas>
     <p class="sr-only" id="a-timeline-summary">${esc(summaryText)}</p>`;
   const chart = createBarChart(document.getElementById(canvasId), {
     labels, income, expense, net,
-    currency: Auth.getDefaultCurrency(),
+    currency: reportCurrency(),
     mobile: window.matchMedia?.('(max-width: 767px)').matches,
     showIncome, showExpense, showNet,
   });

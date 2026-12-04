@@ -53,6 +53,7 @@ function project(rows, pending) {
     } else if (op.kind !== 'delete') {
       const entry = { ...entries.get(op.target), ...storedEntry(op.body), id: op.target, pendingSync: true };
       // Server conversions belong to the previous confirmed amount/currency.
+      delete entry.amountDecimal;
       delete entry.amountDefault;
       delete entry.convertedAmount;
       entries.set(op.target, entry);

@@ -1,7 +1,7 @@
 import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
-  esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatCategory, formatDate,
+  esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate,
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
   setupCategorySearch, setupGroupSearch, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
@@ -566,13 +566,7 @@ async function loadTransactions(userId) {
       }
 
       tbody.innerHTML = [...groups.entries()].map(([key, rows]) => {
-        // A day total only adds rows in one currency; never mix currencies.
-        let mixed = false;
-        const dayTotal = rows.reduce((sum, t) => {
-          const shown = displayAmountFor(t, currency);
-          if (shown.currency !== currency) { mixed = true; return sum; }
-          return sum + (t.type === 'INCOME' ? Number(shown.amount) : -Number(shown.amount));
-        }, 0);
+        const dayTotal = formatNativeTotals(rows, currency);
         const dayRows = rows.map(t => {
           const isIncome = t.type === 'INCOME';
           const shown = displayAmountFor(t, currency);
@@ -619,7 +613,7 @@ async function loadTransactions(userId) {
           </tr>`;
         }).join('');
         return `
-          <tr class="ledger-day-row"><td colspan="3"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total" title="${mixed ? 'Excludes amounts in another currency' : ''}">${formatMoney(dayTotal, currency)}${mixed ? ' <span class="day-total-mark" aria-label="Excludes amounts in another currency">*</span>' : ''}</span></td></tr>
+          <tr class="ledger-day-row"><td colspan="3"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${esc(dayTotal)}</span></td></tr>
           ${dayRows}`;
       }).join('');
 
@@ -678,15 +672,8 @@ function renderMobileTransactions(items, currency, userId) {
     groups.get(key).push(t);
   }
 
-  let anyMixed = false;
   const html = [...groups.entries()].map(([key, rows]) => {
-    let mixed = false;
-    const dayTotal = rows.reduce((sum, t) => {
-      const shown = displayAmountFor(t, currency);
-      if (shown.currency !== currency) { mixed = true; return sum; }
-      return sum + (t.type === 'INCOME' ? Number(shown.amount) : -Number(shown.amount));
-    }, 0);
-    if (mixed) anyMixed = true;
+    const dayTotal = formatNativeTotals(rows, currency);
     const rowHtml = rows.map(t => {
       const isIncome = t.type === 'INCOME';
       const cat = txCategory(t);
@@ -711,11 +698,9 @@ function renderMobileTransactions(items, currency, userId) {
         </div>`;
     }).join('');
 
-    return `<div class="ledger-day"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total" title="${mixed ? 'Excludes amounts in another currency' : ''}">${formatMoney(dayTotal, currency)}${mixed ? ' <span class="day-total-mark" aria-label="Excludes amounts in another currency">*</span>' : ''}</span></div>${rowHtml}`;
+    return `<div class="ledger-day"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${esc(dayTotal)}</span></div>${rowHtml}`;
   }).join('');
-  el.innerHTML = html + (anyMixed
-    ? '<p class="day-total-footnote">* Excludes amounts in another currency.</p>'
-    : '');
+  el.innerHTML = html;
 
   el.querySelectorAll('[data-txn-id]').forEach(row => {
     const open = () => {

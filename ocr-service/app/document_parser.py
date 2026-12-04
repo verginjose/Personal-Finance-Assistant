@@ -13,10 +13,13 @@ from accounting import (INCOME_CATEGORIES, EXPENSE_CATEGORIES, MOVEMENT_CATEGORI
 
 def _money(value):
     try:
-        amount = Decimal(str(value).strip().replace(",", ""))
-        if not amount.is_finite() or abs(amount) >= 10_000_000:
-            raise ValueError("Amount is not finite or is out of range")
-        return float(amount)
+        text = str(value).strip().replace(",", "")
+        if not re.fullmatch(r"-?[0-9]+(?:\.[0-9]{1,2})?", text):
+            raise ValueError("Use a decimal amount with at most two decimal places")
+        amount = Decimal(text)
+        if abs(amount) >= 10_000_000:
+            raise ValueError("Amount is out of range")
+        return amount
     except (InvalidOperation, TypeError) as exc:
         raise ValueError("Invalid amount") from exc
 
@@ -144,7 +147,7 @@ def _single_csv_error():
 def analyze_history(transactions):
     if not isinstance(transactions, list):
         raise ValueError("transactions must be a list")
-    groups = collections.defaultdict(lambda: collections.defaultdict(float))
+    groups = collections.defaultdict(lambda: collections.defaultdict(Decimal))
     for row in transactions:
         if not isinstance(row, dict):
             raise ValueError("Each transaction must be an object")

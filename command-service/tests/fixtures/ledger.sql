@@ -33,7 +33,8 @@ CREATE TABLE finance.transaction_goal_allocations (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     transaction_id bigint UNIQUE REFERENCES finance.transaction_entries(id),
     goal_id bigint,
-    amount numeric(12,2)
+    amount numeric(12,2),
+    created_at timestamp NOT NULL DEFAULT now()
 );
 CREATE TABLE finance.outbox_events (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -106,4 +107,44 @@ CREATE TABLE activity.group_activities (
     message text NOT NULL,
     reference_id bigint NOT NULL,
     created_at timestamp NOT NULL
+);
+CREATE TABLE finance.savings_goals (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id uuid NOT NULL,
+    name text NOT NULL,
+    target_amount numeric(12,2) NOT NULL,
+    saved_amount numeric(12,2) NOT NULL DEFAULT 0,
+    currency text NOT NULL,
+    description text,
+    deadline date,
+    created_at timestamp NOT NULL DEFAULT now(),
+    completed_at timestamp,
+    active boolean NOT NULL DEFAULT true,
+    priority text NOT NULL DEFAULT 'MEDIUM'
+);
+CREATE TABLE finance.category_budgets (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id uuid NOT NULL,
+    expense_category text NOT NULL,
+    budget_amount numeric(12,2) NOT NULL,
+    period text NOT NULL,
+    currency text NOT NULL,
+    active boolean NOT NULL DEFAULT true,
+    carry_forward boolean NOT NULL DEFAULT false,
+    custom_start_date date,
+    custom_end_date date,
+    created_at timestamp NOT NULL DEFAULT now(),
+    UNIQUE (user_id, expense_category, period)
+);
+CREATE TABLE finance.subscriptions (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id uuid NOT NULL,
+    name text NOT NULL,
+    amount numeric(12,2) NOT NULL,
+    currency text NOT NULL,
+    period text NOT NULL,
+    next_charge_date date,
+    days_until_charge integer NOT NULL DEFAULT 0,
+    active boolean NOT NULL DEFAULT true,
+    period_locked boolean NOT NULL DEFAULT false
 );

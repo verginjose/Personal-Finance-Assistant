@@ -64,10 +64,13 @@ pub async fn forecast(a: &App, id: Uuid, g: i64) -> Result<Value> {
             .checked_add_months(Months::new(months.min(120000) as u32))
             .map(|d| d.to_string())
     );
+    let currency = goal["currency"]
+        .as_str()
+        .ok_or_else(|| bad("Goal currency is missing"))?;
     let rounded = |v: Decimal| {
         format!(
-            "₹{}",
-            v.round_dp_with_strategy(0, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
+            "{currency} {}",
+            v.round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
         )
     };
     if let Some(deadline) = goal["deadline"].as_str() {

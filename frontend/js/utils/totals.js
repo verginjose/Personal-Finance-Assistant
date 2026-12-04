@@ -128,7 +128,8 @@ export function normalizeTotals(summary, currency = Auth.getDefaultCurrency()) {
     expense,
     net,
     count: Number(summary?.totalCount) || 0,
-    currency: String(currency || 'INR').toUpperCase(),
+    currency: String(summary?.currency || currency || 'INR').toUpperCase(),
+    ...(Array.isArray(summary?.byCurrency) ? { byCurrency: summary.byCurrency } : {}),
     available,
   };
 }
@@ -148,18 +149,19 @@ function rangeKey({ startDate, endDate }) {
  * Fetch the shared totals for a period id or an explicit date range.
  * Identical ranges share a short-lived cache and in-flight request.
  */
-export async function getTotals({ period = null, startDate = null, endDate = null, force = false } = {}) {
+export async function getTotals({ period = null, startDate = null, endDate = null, currency = null, force = false } = {}) {
   const userId = Auth.getUserId();
   if (!userId) return emptyTotals();
   let start = startDate;
   let end = endDate;
   if (period) ({ startDate: start, endDate: end } = periodRange(period));
-  const key = `${userId}:${rangeKey({ startDate: start, endDate: end })}`;
+  const key = `${userId}:${currency || Auth.getDefaultCurrency()}:${rangeKey({ startDate: start, endDate: end })}`;
   const now = Date.now();
   const hit = cache.get(key);
   if (!force && hit && now - hit.at < CACHE_TTL_MS) return hit.promise;
 
   const params = { userId };
+  if (currency) params.currency = currency;
   if (start) params.startDate = start;
   if (end) params.endDate = end;
   const promise = api.get('/upsert/summary', params)

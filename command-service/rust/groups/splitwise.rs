@@ -138,9 +138,14 @@ fn category_key(raw: &str) -> Option<&'static str> {
 }
 
 fn decimal(value: &str) -> std::result::Result<Decimal, &'static str> {
-    let value = value.parse::<Decimal>().map_err(|_| "invalid amount")?;
-    if value.normalize().scale() > 2 || value.abs() >= Decimal::from(10_000_000) {
-        return Err("amounts must have up to two decimal places and be below 10,000,000");
+    let (negative, magnitude) = match value.strip_prefix('-') {
+        Some(magnitude) => (true, magnitude),
+        None => (false, value),
+    };
+    let amount = crate::format::parse_amount_text(magnitude).map_err(|_| "invalid amount")?;
+    let value = if negative { -amount } else { amount };
+    if amount >= Decimal::from(10_000_000) {
+        return Err("amounts must be below 10,000,000");
     }
     Ok(value)
 }
@@ -159,9 +164,7 @@ fn parse_row(
         return Err("zero or negative costs need to be entered manually");
     }
     let currency = record[4].to_ascii_uppercase();
-    if currency.len() != 3 || !currency.bytes().all(|char| char.is_ascii_uppercase()) {
-        return Err("invalid three-letter currency");
-    }
+    crate::currency::require_supported(&currency).map_err(|_| "unsupported currency")?;
 
     let balances: Vec<Decimal> = record
         .iter()

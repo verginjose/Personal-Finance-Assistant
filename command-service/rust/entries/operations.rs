@@ -1,10 +1,8 @@
 use super::ENTRY_COLS;
 use super::models::{EntryRequest, EntryRow, Validated};
-use super::validation::{
-    group_link_exists, outbox, parse_amount, reportable, validate, validate_patched,
-};
+use super::validation::{group_link_exists, outbox, reportable, validate, validate_patched};
 use crate::{App, Result, bad, forbidden, illegal_state, money, not_found, ts};
-use crate::{cache, idempotency, subscriptions};
+use crate::{cache, format::parse_amount, idempotency, subscriptions};
 use axum::http::StatusCode;
 use chrono::{NaiveDateTime, Utc};
 use rust_decimal::Decimal;
@@ -225,6 +223,17 @@ pub async fn update(
     require_no_recoveries(&mut tx, user, &existing).await?;
 
     let v = validate(&mut tx, user, &req, Some(id)).await?;
+    if (v.currency != existing.currency || v.category.as_deref() != Some("GOAL"))
+        && existing.category.as_deref() == Some("GOAL")
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM finance.transaction_goal_allocations WHERE transaction_id=$1)",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Err(bad("A goal contribution must retain its goal currency and category"));
+    }
     let diff = v.amount - existing.amount;
     let sql = format!(
         "UPDATE finance.transaction_entries SET name=$2,amount=$3,type=$4,category=$5,\
@@ -273,9 +282,6 @@ pub async fn patch_amount(
     let new_amount = parse_amount(&amount)?;
     if new_amount <= Decimal::ZERO {
         return Err(bad("Amount must be greater than zero"));
-    }
-    if new_amount.scale() > 2 || new_amount.abs().trunc().to_string().len() > 10 {
-        return Err(bad("Invalid amount format"));
     }
     let mut tx = a.db.begin().await?;
     if let Some(response) = idempotency::claim(
@@ -486,16 +492,21 @@ pub(crate) async fn adjust_allocation(
             .execute(&mut **tx)
             .await?;
     }
-    sqlx::query(
+    let changed = sqlx::query(
         "UPDATE finance.savings_goals SET saved_amount=saved_amount+$2, \
          completed_at=CASE WHEN saved_amount+$2>=target_amount AND completed_at IS NULL \
-         THEN now() ELSE completed_at END WHERE id=$1 AND user_id=$3",
+         THEN now() ELSE completed_at END WHERE id=$1 AND user_id=$3
+         AND saved_amount+$2 BETWEEN 0 AND $4",
     )
     .bind(goal_id)
     .bind(delta)
     .bind(user)
+    .bind(crate::format::max_amount())
     .execute(&mut **tx)
     .await?;
+    if changed.rows_affected() != 1 {
+        return Err(bad("The goal balance would be outside the supported range"));
+    }
     Ok(())
 }
 
@@ -505,6 +516,7 @@ pub fn entry_response(r: &EntryRow) -> Value {
         "userId": r.user_id,
         "name": r.name,
         "amount": money(r.amount),
+        "amountDecimal": format!("{:.2}", r.amount),
         "type": r.r#type,
         "category": r.category,
         "currency": r.currency,

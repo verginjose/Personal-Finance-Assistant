@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'ocr-service' / 'app'))
 from accounting import INCOME_CATEGORIES, EXPENSE_CATEGORIES, MOVEMENT_CATEGORIES
 from document_parser import parse_file_text, analyze_history
-from receipt_parser import parse_document, CATEGORY_RULES
+from receipt_parser import parse_document, CATEGORY_RULES, convert_amount
 
 
 class AccountingTests(unittest.TestCase):
@@ -29,6 +29,25 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(categories, expected)
         examples = json.loads((ROOT / 'ocr-service/app/category_examples.json').read_text())
         self.assertTrue({e['category'] for e in examples} <= {n for n, _ in CATEGORY_RULES})
+
+    def test_two_decimal_currency_allowlist_matches_public_write_clients(self):
+        command = (ROOT / 'command-service/rust/currency.rs').read_text()
+        auth = (ROOT / 'auth-service/rust/auth/password.rs').read_text()
+        frontend = (ROOT / 'frontend/js/utils/ui.js').read_text().split('export const CURRENCY_OPTIONS = [', 1)[1].split('];', 1)[0]
+        migration = (ROOT / 'db-init/019_ledger_money_constraints.sql').read_text().split('ARRAY[', 1)[1].split('];', 1)[0]
+        expected = set(re.findall(r'"([A-Z]{3})"', command))
+        for source, quote in ((auth, '"'), (frontend, "'"), (migration, "'")):
+            self.assertEqual(set(re.findall(f'{quote}([A-Z]{{3}}){quote}', source)), expected)
+        self.assertNotIn('JPY', expected)
+        self.assertNotIn('KWD', expected)
+
+    def test_decimal_conversion_preserves_rounding_and_missing_rates(self):
+        converted = convert_amount("0.10", "USD", "INR", {"INR": "10.05"})
+        self.assertEqual(converted["amountDefault"], 1.01)
+        missing = convert_amount("10.00", "USD", "AED", {"INR": "80"})
+        self.assertEqual(missing["defaultCurrency"], "AED")
+        self.assertIsNone(missing["amountDefault"])
+        self.assertIsNone(convert_amount("1.00", "EUR", "USD", {"EUR": "NaN"})["amountDefault"])
 
     def test_new_expense_rules(self):
         cases = {'Ikea furniture': 'FURNITURE', 'Cleaning supplies': 'HOUSEHOLD_SUPPLIES',

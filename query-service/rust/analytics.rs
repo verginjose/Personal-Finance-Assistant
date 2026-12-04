@@ -8,10 +8,10 @@ use uuid::Uuid;
 fn dataset(label: &str, data: Vec<Value>) -> Value {
     json!({"label":label,"data":data,"backgroundColor":null,"borderColor":null,"borderWidth":1})
 }
-async fn categories(a: &App, id: Uuid, p: &Params) -> Result<Vec<Value>> {
+async fn categories(a: &App, id: Uuid, p: &Params, currency: &str) -> Result<Vec<Value>> {
     let (start, end) = dates(p, true)?;
     let sql = format!(
-        "{} SELECT jsonb_build_object('category',category,'amount',sum(report_amount),'count',count(*)) FROM reporting WHERE user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<=$3) AND ($4::text IS NULL OR report_type=$4) GROUP BY category ORDER BY sum(report_amount) DESC",
+        "{} SELECT jsonb_build_object('category',category,'amount',sum(report_amount),'count',count(*)) FROM reporting WHERE user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<=$3) AND ($4::text IS NULL OR report_type=$4) AND currency=$5 GROUP BY category ORDER BY sum(report_amount) DESC",
         ledger::reporting()
     );
     Ok(sqlx::query_scalar(&sql)
@@ -23,11 +23,13 @@ async fn categories(a: &App, id: Uuid, p: &Params) -> Result<Vec<Value>> {
                 .map(String::as_str)
                 .or(Some("EXPENSE")),
         )
+        .bind(currency)
         .fetch_all(&a.db)
         .await?)
 }
 async fn category(a: &App, id: Uuid, p: &Params) -> Result<Value> {
-    let rows = categories(a, id, p).await?;
+    let currency = ledger::report_currency(a, id, p).await?;
+    let rows = categories(a, id, p, &currency).await?;
     let negative = rows
         .iter()
         .any(|r| ledger::decimal(&r["amount"]).is_some_and(|d| d.is_sign_negative()));
@@ -38,11 +40,12 @@ async fn category(a: &App, id: Uuid, p: &Params) -> Result<Value> {
         .map(|s| format!("{s} Category Distribution"))
         .unwrap_or_else(|| "Category Distribution".into());
     Ok(
-        json!({"chartType":if negative{"bar"}else{"pie"},"title":title,"labels":labels,"datasets":[dataset("Amount",data)]}),
+        json!({"chartType":if negative{"bar"}else{"pie"},"title":title,"currency":currency,"labels":labels,"datasets":[dataset("Amount",data)]}),
     )
 }
 async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
     let (start, end) = dates(p, true)?;
+    let currency = ledger::report_currency(a, id, p).await?;
     let offset = integer(p, "tzOffsetMinutes", 0)?.clamp(-1080, 1080);
     let kind = p
         .get("timelineType")
@@ -55,7 +58,7 @@ async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
         _ => ("month", "YYYY-MM", "Monthly"),
     };
     let sql = format!(
-        "{} SELECT jsonb_build_object('label',to_char(date_trunc('{unit}',created_at + $4 * interval '1 minute'),'{format}'),'income',coalesce(sum(report_amount) FILTER(WHERE report_type='INCOME'),0),'expense',coalesce(sum(report_amount) FILTER(WHERE report_type='EXPENSE'),0)) FROM reporting WHERE user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<=$3) GROUP BY date_trunc('{unit}',created_at + $4 * interval '1 minute') ORDER BY date_trunc('{unit}',created_at + $4 * interval '1 minute')",
+        "{} SELECT jsonb_build_object('label',to_char(date_trunc('{unit}',created_at + $4 * interval '1 minute'),'{format}'),'income',coalesce(sum(report_amount) FILTER(WHERE report_type='INCOME'),0),'expense',coalesce(sum(report_amount) FILTER(WHERE report_type='EXPENSE'),0)) FROM reporting WHERE user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<=$3) AND currency=$5 GROUP BY date_trunc('{unit}',created_at + $4 * interval '1 minute') ORDER BY date_trunc('{unit}',created_at + $4 * interval '1 minute')",
         ledger::reporting()
     );
     let rows: Vec<Value> = sqlx::query_scalar(&sql)
@@ -63,6 +66,7 @@ async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
         .bind(start)
         .bind(end)
         .bind(offset as i32)
+        .bind(&currency)
         .fetch_all(&a.db)
         .await?;
     let mut ds = vec![];
@@ -80,7 +84,7 @@ async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
         ))
     }
     Ok(
-        json!({"chartType":"line","title":format!("{}{name} Transaction Trends",filter.map(|s|format!("{s} ")).unwrap_or_default()),"labels":rows.iter().map(|r|r["label"].clone()).collect::<Vec<_>>(),"datasets":ds}),
+        json!({"chartType":"line","title":format!("{}{name} Transaction Trends",filter.map(|s|format!("{s} ")).unwrap_or_default()),"currency":currency,"labels":rows.iter().map(|r|r["label"].clone()).collect::<Vec<_>>(),"datasets":ds}),
     )
 }
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> {
@@ -105,7 +109,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
             expense.insert("transactionFilter".into(), "EXPENSE".into());
             let rows = ledger::analytics_entries(a, id, &Params::new(), true).await?;
             Ok(
-                json!({"totalIncome":totals["totalIncome"],"totalExpense":totals["totalExpense"],"netAmount":totals["netBalance"],"incomeByCategory":category(a,id,&income).await?,"expenseByCategory":category(a,id,&expense).await?,"timelineTrends":timeline(a,id,&params).await?,"recentTransactions":rows,"transactionCount":totals["totalCount"]}),
+                json!({"totalIncome":totals["totalIncome"],"totalExpense":totals["totalExpense"],"netAmount":totals["netBalance"],"currency":totals["currency"],"byCurrency":totals["byCurrency"],"incomeByCategory":category(a,id,&income).await?,"expenseByCategory":category(a,id,&expense).await?,"timelineTrends":timeline(a,id,&params).await?,"recentTransactions":rows,"transactionCount":totals["totalCount"]}),
             )
         }
         "/analytics/transaction-entries"

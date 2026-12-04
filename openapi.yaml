@@ -184,6 +184,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateEntryResponse'
+        '400':
+          description: Validation failed, including entries managed by a shared expense
   /upsert/entries/{id}/amount:
     patch:
       summary: Patch only the amount of an entry
@@ -212,6 +214,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateEntryResponse'
+        '400':
+          description: Validation failed, including entries managed by a shared expense
   /upsert/delete/{id}:
     delete:
       summary: Soft‑delete an entry
@@ -237,9 +241,12 @@ paths:
                 properties:
                   message:
                     type: string
+        '400':
+          description: Validation failed, including entries managed by a shared expense
   /upsert/delete/bulk:
     post:
       summary: Bulk soft‑delete entries
+      description: All requested deletions commit together. A rejected entry rolls back the batch.
       parameters:
         - name: userId
           in: query
@@ -267,6 +274,8 @@ paths:
                     type: string
                   count:
                     type: integer
+        '400':
+          description: Validation failed, including entries managed by a shared expense
   /upsert/entries/{id}:
     get:
       summary: Retrieve a single entry by ID

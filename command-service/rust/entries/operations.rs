@@ -264,11 +264,7 @@ pub async fn update(
         ));
     }
     check_version(&existing, version)?;
-    if group_link_exists(&mut tx, id).await? {
-        return Err(illegal_state(
-            "This transaction is managed by a group expense. Please modify the shared expense instead.",
-        ));
-    }
+    require_personal_entry(&mut tx, &existing).await?;
     require_no_recoveries(&mut tx, user, &existing).await?;
 
     let v = validate(&mut tx, user, &req, Some(id)).await?;
@@ -327,6 +323,7 @@ pub async fn patch_amount(a: &App, id: i64, user: Uuid, amount: Value) -> Result
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| not_found(&format!("Transaction entry with ID {id} not found")))?;
+    require_personal_entry(&mut tx, &existing).await?;
     require_no_recoveries(&mut tx, user, &existing).await?;
     validate_patched(&mut tx, user, &existing, new_amount).await?;
 
@@ -363,23 +360,52 @@ pub async fn delete(
         cache::evict_users(a, &[user]).await;
         return Ok(());
     }
-    if sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT 1 FROM groups.expense_transaction_links WHERE transaction_entry_id=$1)",
-    )
-    .bind(id)
-    .fetch_one(&a.db)
-    .await?
-    {
-        return Err(illegal_state(
-            "This transaction is managed by a group expense. Please modify the shared expense instead.",
-        ));
+    delete_in_transaction(&mut tx, id, user, version).await?;
+    record(&mut tx, user, key, id).await?;
+    tx.commit().await?;
+    cache::evict_users(a, &[user]).await;
+    metrics::counter!("transactions.delete.success").increment(1);
+    tracing::info!(id, user = %user, "transaction deleted");
+    Ok(())
+}
+
+pub async fn delete_bulk(a: &App, user: Uuid, ids: &[i64]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
     }
+
+    let mut tx = a.db.begin().await?;
+    // Acquire entry locks in a consistent order across overlapping batches.
+    // Apply deletions in request order so clients can remove recoveries first.
+    sqlx::query(
+        "SELECT id FROM finance.transaction_entries WHERE id = ANY($1)
+         AND user_id=$2 AND deleted_at IS NULL ORDER BY id FOR UPDATE",
+    )
+    .bind(ids)
+    .bind(user)
+    .execute(&mut *tx)
+    .await?;
+    for &id in ids {
+        delete_in_transaction(&mut tx, id, user, None).await?;
+    }
+    tx.commit().await?;
+    cache::evict_users(a, &[user]).await;
+    metrics::counter!("transactions.delete.success").increment(ids.len() as u64);
+    Ok(())
+}
+
+async fn delete_in_transaction(
+    tx: &mut Transaction<'_, Postgres>,
+    id: i64,
+    user: Uuid,
+    version: Option<&str>,
+) -> Result<()> {
     let existing = sqlx::query_as::<_, EntryRow>(&format!(
         "SELECT {ENTRY_COLS} FROM finance.transaction_entries \
          WHERE id=$1 AND deleted_at IS NULL FOR UPDATE"
     ))
     .bind(id)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?
     .ok_or_else(|| not_found(&format!("Transaction entry with ID {id} not found")))?;
     if existing.user_id != user {
@@ -388,20 +414,28 @@ pub async fn delete(
         ));
     }
     check_version(&existing, version)?;
-    require_no_recoveries(&mut tx, user, &existing).await?;
-    adjust_allocation(&mut tx, user, id, Decimal::ZERO, false).await?;
+    require_personal_entry(tx, &existing).await?;
+    require_no_recoveries(tx, user, &existing).await?;
+    adjust_allocation(tx, user, id, Decimal::ZERO, false).await?;
     sqlx::query(
         "UPDATE finance.transaction_entries SET deleted_at=now(), updated_at=now() WHERE id=$1",
     )
     .bind(id)
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
-    record(&mut tx, user, key, id).await?;
-    outbox(&mut tx, user, "DELETE", id).await?;
-    tx.commit().await?;
-    cache::evict_users(a, &[user]).await;
-    metrics::counter!("transactions.delete.success").increment(1);
-    tracing::info!(id, user = %user, "transaction deleted");
+    outbox(tx, user, "DELETE", id).await?;
+    Ok(())
+}
+
+// Group projections are inserted with their links in one transaction. Group
+// deletion locks the entry before removing its link. Call after locking the
+// owned entry so a group edit cannot leave a mutable projection in between.
+async fn require_personal_entry(tx: &mut Transaction<'_, Postgres>, row: &EntryRow) -> Result<()> {
+    if group_link_exists(tx, row.id).await? {
+        return Err(illegal_state(
+            "This transaction is managed by a group expense. Please modify the shared expense instead.",
+        ));
+    }
     Ok(())
 }
 

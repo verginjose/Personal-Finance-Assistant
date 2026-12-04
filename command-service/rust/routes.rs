@@ -106,9 +106,7 @@ async fn bulk_delete(
     JsonBody(ids): JsonBody<Vec<i64>>,
 ) -> Result<Response> {
     let uid = query_user(&h, &q)?;
-    for id in &ids {
-        entries::delete(&a, *id, uid, None, None).await?;
-    }
+    entries::delete_bulk(&a, uid, &ids).await?;
     Ok(Json(json!({"message":"Entries deleted successfully","count":ids.len()})).into_response())
 }
 

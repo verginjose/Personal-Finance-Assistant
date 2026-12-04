@@ -1,0 +1,153 @@
+"""HTTP regressions against a local Command and disposable PostgreSQL fixture."""
+
+import concurrent.futures
+import json
+import os
+import subprocess
+import time
+import unittest
+import uuid
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+BASE = os.environ.get("VARAVU_TEST_COMMAND", "")
+PG = os.environ.get("VARAVU_TEST_PG_CONTAINER", "")
+
+
+@unittest.skipUnless(BASE and PG, "requires disposable Command and PostgreSQL")
+class LedgerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        url = urlsplit(BASE)
+        if url.scheme != "http" or url.hostname != "127.0.0.1":
+            raise ValueError("VARAVU_TEST_COMMAND must point to local HTTP")
+
+    def sql(self, statement):
+        return subprocess.check_output(
+            ["docker", "exec", PG, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
+             "-U", "postgres", "-d", "varavu_test", "-c", statement],
+            text=True,
+            timeout=15,
+        ).strip()
+
+    def request(self, method, path, actor, data=None):
+        request = Request(
+            BASE + "/upsert" + path,
+            method=method,
+            headers={"X-User-Id": actor, "Content-Type": "application/json"},
+            data=json.dumps(data).encode() if data is not None else None,
+        )
+        try:
+            response = urlopen(request, timeout=10)
+        except HTTPError as error:
+            response = error
+        with response:
+            return response.status, json.load(response)
+
+    def group(self, size=2):
+        users = [str(uuid.uuid4()) for _ in range(size)]
+        group = int(self.sql(
+            "INSERT INTO groups.expense_groups (name,created_by,currency)"
+            f" VALUES ('Synthetic test','{users[0]}','INR') RETURNING id"
+        ))
+        for index, user in enumerate(users):
+            role = "ADMIN" if index == 0 else "MEMBER"
+            self.sql(
+                "INSERT INTO groups.group_members (group_id,user_id,name,status,role)"
+                f" VALUES ({group},'{user}','Test member','ACCEPTED','{role}')"
+            )
+        return group, users
+
+    def create_group_expense(self, group, payer, **overrides):
+        return self.request("POST", f"/groups/{group}/expenses", payer, {
+            "description": "Synthetic expense",
+            "amount": "100.00",
+            "paidBy": payer,
+            **overrides,
+        })
+
+    def wait_for_fanout(self, expense, count):
+        query = (
+            "SELECT l.user_id, l.transaction_entry_id FROM groups.expense_transaction_links l "
+            f"WHERE l.shared_expense_id={expense} AND EXISTS (SELECT 1 FROM finance.outbox_events "
+            f"WHERE entity_id={expense} AND event_type='FANOUT' AND status='PROCESSED') ORDER BY l.user_id"
+        )
+        for _ in range(40):
+            links = self.sql(query).splitlines()
+            if len(links) == count:
+                return [line.split("|") for line in links]
+            time.sleep(0.15)
+        self.fail(f"fanout did not finish for synthetic expense {expense}")
+
+    def patch(self, user, entry_id, amount="70.00"):
+        return self.request("PATCH", f"/entries/{entry_id}/amount?userId={user}", user, {"amount": amount})
+
+    def snapshot_projection(self, expense, users):
+        actors = ",".join(f"'{user}'" for user in users)
+        return (
+            self.sql(f"SELECT * FROM groups.shared_expenses WHERE id={expense}"),
+            self.sql(f"SELECT * FROM groups.expense_splits WHERE shared_expense_id={expense} ORDER BY id"),
+            self.sql(f"SELECT * FROM groups.expense_transaction_links WHERE shared_expense_id={expense} ORDER BY user_id"),
+            self.sql(f"SELECT * FROM finance.transaction_entries WHERE user_id IN ({actors}) ORDER BY id"),
+            self.sql(f"SELECT id,entity_id,event_type FROM finance.outbox_events WHERE user_id IN ({actors}) ORDER BY id"),
+        )
+
+    def test_group_projection_is_read_only_from_personal_ledger(self):
+        group, users = self.group()
+        status, expense = self.create_group_expense(group, users[0])
+        self.assertEqual(status, 201, expense)
+        links = self.wait_for_fanout(expense["id"], 2)
+        before = self.snapshot_projection(expense["id"], users)
+        responses = [self.patch(owner, entry_id) for owner, entry_id in links]
+        self.assertEqual(self.snapshot_projection(expense["id"], users), before)
+        for status, error in responses:
+            self.assertEqual(status, 400)
+            self.assertIn("managed by a group expense", error["message"])
+
+    def test_personal_amount_patch_and_atomic_bulk_delete(self):
+        group, users = self.group()
+        owner = users[0]
+        status, expense = self.create_group_expense(group, owner)
+        self.assertEqual(status, 201, expense)
+        links = dict(self.wait_for_fanout(expense["id"], 2))
+        entry_id = int(self.sql(
+            "INSERT INTO finance.transaction_entries (user_id,name,amount,type,category,currency,created_at,recurring)"
+            f" VALUES ('{owner}','Personal fixture',10,'EXPENSE','OTHERS','INR',now(),false) RETURNING id"
+        ))
+        status, result = self.patch(owner, entry_id, "15.00")
+        self.assertEqual(status, 200, result)
+        self.assertEqual(self.sql(f"SELECT amount FROM finance.transaction_entries WHERE id={entry_id}"), "15.00")
+
+        before = self.snapshot_projection(expense["id"], users)
+        status, error = self.request(
+            "DELETE", f"/delete/{links[owner]}?userId={owner}", owner
+        )
+        self.assertEqual(status, 400, error)
+        status, error = self.request(
+            "POST", f"/delete/bulk?userId={owner}", owner, [entry_id, int(links[owner])]
+        )
+        self.assertEqual(status, 400, error)
+        self.assertEqual(self.snapshot_projection(expense["id"], users), before)
+
+    def test_group_category_edit_and_personal_patch_can_race_safely(self):
+        group, users = self.group()
+        status, expense = self.create_group_expense(group, users[0])
+        self.assertEqual(status, 201, expense)
+        links = dict(self.wait_for_fanout(expense["id"], 2))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            edit = pool.submit(
+                self.request, "PUT", f"/groups/{group}/expenses/{expense['id']}",
+                users[0], {"expenseCategory": "GROCERIES"}
+            )
+            patch = pool.submit(self.patch, users[1], links[users[1]])
+            self.assertEqual(edit.result()[0], 200)
+            self.assertEqual(patch.result()[0], 400)
+        self.assertEqual(self.sql(
+            "SELECT amount,category FROM finance.transaction_entries "
+            f"WHERE id IN ({','.join(links.values())}) ORDER BY id"
+        ), "50.00|GROCERIES\n50.00|GROCERIES")
+
+
+if __name__ == "__main__":
+    unittest.main()

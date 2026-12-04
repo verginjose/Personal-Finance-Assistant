@@ -8,6 +8,7 @@ COPY index.html /usr/share/nginx/html/
 COPY css/       /usr/share/nginx/html/css/
 COPY js/        /usr/share/nginx/html/js/
 COPY assets/    /usr/share/nginx/html/assets/
+COPY .well-known/ /usr/share/nginx/html/.well-known/
 
 # The pod runs as a non-root user, so the base image's `user nginx;` directive
 # is ignored and nginx warns about it on every start. Remove the line.

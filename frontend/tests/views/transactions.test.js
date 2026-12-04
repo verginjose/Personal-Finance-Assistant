@@ -29,6 +29,40 @@ describe('renderTransactions', () => {
     expect(container.querySelector('#t-body')).toBeTruthy();
   });
 
+  it('combines a searchable group filter with text search and clears the group chip', async () => {
+    const empty = { content: [], totalPages: 0 };
+    mockFetchJson(empty);
+    await renderTransactions(container);
+    mockFetchJson([
+      { id: 7, name: 'Trip', currentUserStatus: 'ACCEPTED' },
+      { id: 8, name: 'Household', currentUserStatus: 'ACCEPTED' },
+      { id: 9, name: 'Pending', currentUserStatus: 'PENDING' },
+    ]);
+    container.querySelector('#t-filter-btn').click();
+    const group = container.querySelector('#t-group');
+    await vi.waitFor(() => expect(group.options).toHaveLength(3));
+    const groupSearch = container.querySelector('[aria-label="Search groups"]');
+    groupSearch.value = 'tri';
+    groupSearch.dispatchEvent(new Event('input'));
+    expect([...group.options].map(option => option.value)).toEqual(['', '7']);
+
+    group.value = '7';
+    container.querySelector('#t-search').value = 'dinner';
+    container.querySelector('#t-type-filter').value = 'EXPENSE';
+    mockFetchJson(empty);
+    container.querySelector('#t-filter-apply').click();
+    const request = new URL(global.fetch.mock.lastCall[0]);
+    expect(request.pathname).toMatch(/upsert\/search$/);
+    expect(Object.fromEntries(request.searchParams)).toMatchObject({
+      groupId: '7', q: 'dinner', type: 'EXPENSE', page: '0',
+    });
+
+    mockFetchJson(empty);
+    container.querySelector('[data-clear="group"]').click();
+    expect(new URL(global.fetch.mock.lastCall[0]).searchParams.has('groupId')).toBe(false);
+    expect(group.value).toBe('');
+  });
+
   it('displays transaction rows from API', async () => {
     mockFetchJson({
       content: [{

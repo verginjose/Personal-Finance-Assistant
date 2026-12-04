@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest';
-import { renderSplit } from '../../js/views/split.js';
+import { addExpenseModal, renderSplit } from '../../js/views/split.js';
 import { Auth } from '../../js/utils/api.js';
 
 function mockFetchJson(data, status = 200) {
@@ -233,6 +233,37 @@ describe('renderSplit', () => {
     // making this throw "unterminated string".
     expect(JSON.parse(row.dataset.exp).description).toBe("Dinner at Jo's");
     expect(() => row.click()).not.toThrow();
+  });
+
+  it('submits only the category when recategorizing a shared expense with an exact split', async () => {
+    const payer = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+    const members = [
+      { userId, name: 'Morgan', status: 'ACCEPTED' },
+      { userId: payer, name: 'Alex', status: 'ACCEPTED' },
+    ];
+    const saved = vi.fn();
+    mockFetchJson({});
+    addExpenseModal(5, members, userId, {
+      id: 42,
+      description: 'Dinner',
+      amount: 300,
+      paidBy: payer,
+      splitType: 'EXACT',
+      currency: 'INR',
+      expenseCategory: 'GROCERIES',
+      receiptUrl: `/api/storage/receipts/${payer}/receipt.png`,
+    }, 'INR', 'Trip', saved);
+
+    const category = document.querySelector('#ae-cat');
+    expect(category.value).toBe('GROCERIES');
+    category.value = 'RESTAURANTS';
+    category.form.requestSubmit();
+
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    const [url, options] = global.fetch.mock.calls[0];
+    expect(new URL(url).pathname).toMatch(/groups\/5\/expenses\/42$/);
+    expect(options.method).toBe('PUT');
+    expect(JSON.parse(options.body)).toEqual({ expenseCategory: 'RESTAURANTS' });
   });
 
   it('sends paidBy UUID when adding a shared expense', async () => {

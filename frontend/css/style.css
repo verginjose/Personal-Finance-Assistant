@@ -979,7 +979,7 @@ tbody tr:hover { background: transparent; }
 .ledger-cat { flex: 0 0 auto; font-size: var(--fs-sm); color: var(--text-2); }
 .ledger-amount { margin-left: auto; color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ledger-amount.is-pos { color: var(--pos); }
-.ledger-amount.is-neg { color: var(--text); }
+.ledger-amount.is-neg { color: var(--neg); }
 .ledger-amount.is-over { color: var(--neg); }
 
 /* Category dot — the replacement for an icon tile on every row. */
@@ -1386,7 +1386,7 @@ tbody tr:hover { background: transparent; }
 .statement-amount dt { font-size: var(--fs-sm); color: var(--text-2); }
 .statement-amount dd { margin: 4px 0 0; font-size: var(--fs-md); font-weight: 700; overflow-wrap: anywhere; }
 #d-earned, #a-income { color: var(--chart-income); }
-#d-spent, #a-expense { color: var(--chart-spending); }
+#d-spent, #d-earned.is-neg, #a-income.is-neg, #a-expense { color: var(--neg); }
 .statement-sentence { margin-top: var(--s4); max-width: 66ch; font-size: var(--fs-base); color: var(--text); }
 .statement-sentence .is-pos { color: var(--pos); }
 .statement-sentence .is-neg { color: var(--neg); }
@@ -1661,7 +1661,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .group-balance.is-pos { color: var(--pos); }
 .group-balance.is-neg { color: var(--neg); }
 .group-balance.is-zero { color: var(--text-2); font-weight: 400; }
-.group-balance.is-owe { color: var(--warn); }
+.group-balance.is-owe { color: var(--neg); }
 .sp-pending-actions, .sp-archived-actions { margin-top: var(--s3); display: flex; gap: var(--s2); }
 
 .group-compact-header {
@@ -1759,7 +1759,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .settlement-group { margin-top: var(--s5); }
 .settlement-group-title { font-size: var(--fs-sm); color: var(--text-2); margin-bottom: 4px; }
 .expense-row-share.is-pos { color: var(--pos); }
-.expense-row-share.is-muted { color: var(--text-2); }
+.expense-row-share.is-neg { color: var(--neg); }
 
 .group-balance-summary { max-width: 560px; margin-bottom: var(--s4); }
 .group-balance-total { font-size: var(--fs-base); color: var(--text); margin-bottom: 4px; }
@@ -1788,6 +1788,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 }
 .split-summary-line strong { color: var(--text); font-weight: 600; }
 .split-summary-line strong.is-pos { color: var(--pos); }
+.split-summary-line strong.is-neg { color: var(--neg); }
 
 .group-header {
   padding: clamp(16px, 3vw, 26px);
@@ -1848,7 +1849,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   line-height: 1.15;
 }
 .split-side-amount.is-pos { color: var(--pos); }
-.split-side-amount.is-owe, .side-balance-amount.is-owe, .balance-person-amount.is-owe { color: var(--warn); }
+.split-side-amount.is-owe, .side-balance-amount.is-owe, .balance-person-amount.is-owe, .split-side-label.is-owe, .side-balance-amount.is-owe .side-balance-hint { color: var(--neg); }
 .split-side-amount.is-settled { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-md); color: var(--text-2); }
 
 .side-balance-list { display: flex; flex-direction: column; }

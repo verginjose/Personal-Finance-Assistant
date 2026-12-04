@@ -28,6 +28,10 @@ pub async fn entries(
     let typ = p.get("type").or(p.get("transactionType"));
     let cat = p.get("category").or(p.get("categoryName"));
     let search = p.get("q").map(|q| format!("%{q}%"));
+    let group = p
+        .get("groupId")
+        .map(|value| value.parse::<i64>().map_err(|_| bad("Invalid group ID")))
+        .transpose()?;
     // Keep the nullable no-search condition out of prepared text searches so
     // PostgreSQL can use the partial trigram indexes in a generic plan as well.
     let text_filter = if search.is_some() {
@@ -47,10 +51,15 @@ pub async fn entries(
          AND ($9::bigint IS NULL OR EXISTS(
              SELECT 1 FROM finance.transaction_goal_allocations ga
              WHERE ga.transaction_id=t.id AND ga.goal_id=$9
+         ))
+         AND ($10::bigint IS NULL OR EXISTS(
+             SELECT 1 FROM groups.expense_transaction_links gl
+             JOIN groups.shared_expenses ge ON ge.id=gl.shared_expense_id
+             WHERE gl.transaction_entry_id=t.id AND ge.group_id=$10
          ))"
     );
     let query = format!(
-        "SELECT to_jsonb(t)||jsonb_build_object('group_id',g.id,'group_name',g.name,'total_amount',e.amount,'my_share',s.amount) FROM finance.transaction_entries t LEFT JOIN groups.expense_transaction_links l ON l.transaction_entry_id=t.id LEFT JOIN groups.shared_expenses e ON e.id=l.shared_expense_id LEFT JOIN groups.expense_groups g ON g.id=e.group_id LEFT JOIN groups.expense_splits s ON s.shared_expense_id=e.id AND s.user_id=t.user_id WHERE {filter} ORDER BY t.created_at DESC,t.id DESC LIMIT $10 OFFSET $11"
+        "SELECT to_jsonb(t)||jsonb_build_object('group_id',g.id,'group_name',g.name,'total_amount',e.amount,'my_share',s.amount) FROM finance.transaction_entries t LEFT JOIN groups.expense_transaction_links l ON l.transaction_entry_id=t.id LEFT JOIN groups.shared_expenses e ON e.id=l.shared_expense_id LEFT JOIN groups.expense_groups g ON g.id=e.group_id LEFT JOIN groups.expense_splits s ON s.shared_expense_id=e.id AND s.user_id=t.user_id WHERE {filter} ORDER BY t.created_at DESC,t.id DESC LIMIT $11 OFFSET $12"
     );
     let mut rows: Vec<Value> = sqlx::query_scalar(&query)
         .bind(id)
@@ -62,6 +71,7 @@ pub async fn entries(
         .bind(single)
         .bind(recurring)
         .bind(goal)
+        .bind(group)
         .bind(size)
         .bind(n.saturating_mul(size))
         .fetch_all(&a.db)
@@ -144,6 +154,7 @@ pub async fn entries(
         .bind(single)
         .bind(recurring)
         .bind(goal)
+        .bind(group)
         .fetch_one(&a.db)
         .await?;
     Ok(page(rows, count, n, size))

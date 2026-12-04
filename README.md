@@ -293,6 +293,19 @@ kubectl -n pfa exec -i postgres-primary-0 -c postgres -- \
   < db-init/013_transaction_search.sql
 ```
 
+### Friends database migration
+
+Before deploying the Friends feature to an existing database, apply
+[`014_friend_expenses.sql`](db-init/014_friend_expenses.sql) to the PostgreSQL
+primary. For a new database initialized before the groups schema is restored,
+run the same script after restoring the schema.
+
+```bash
+kubectl -n pfa exec -i postgres-primary-0 -c postgres -- \
+  sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U pfa_admin -d "$POSTGRES_DB"' \
+  < db-init/014_friend_expenses.sql
+```
+
 ### Update a secret (`.env`)
 
 `.env` is gitignored and never reaches the cluster directly. Secrets are

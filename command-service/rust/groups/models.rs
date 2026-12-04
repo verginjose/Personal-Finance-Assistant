@@ -14,6 +14,7 @@ pub(crate) struct GroupRow {
     pub(crate) currency: String,
     pub(crate) created_at: NaiveDateTime,
     pub(crate) is_deleted: bool,
+    pub(crate) is_friend: bool,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]

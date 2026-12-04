@@ -1,6 +1,6 @@
 use super::balance::{Suggestion, balances, currency_of, group_name, minimize_debts};
 use super::helpers::{
-    Notice, actor, count_other_admins, log_activity, member, members, q_bool, require_admin,
+    Notice, actor, count_other_admins, group, log_activity, member, members, q_bool, require_admin,
     send_notices,
 };
 use super::settlements::settle_debt_core;
@@ -24,6 +24,9 @@ pub(crate) async fn remove_or_leave(
 ) -> Result<Response> {
     let user = actor(&h)?;
     let mut tx = a.db.begin().await?;
+    if group(&mut tx, group_id).await?.is_friend {
+        return Err(bad("Direct expenses cannot use group membership changes"));
+    }
 
     if user == member_user_id {
         let m = member(&mut tx, group_id, user)

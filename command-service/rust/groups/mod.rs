@@ -8,7 +8,7 @@ use self::settlements::settle_debt;
 use crate::App;
 use axum::{Router, routing as rt};
 
-pub(crate) const GROUP_COLS: &str = "id,name,description,created_by,currency,created_at,is_deleted";
+pub(crate) const GROUP_COLS: &str = "id,name,description,created_by,currency,created_at,is_deleted,friend_pair IS NOT NULL AS is_friend";
 pub(crate) const MEMBER_COLS: &str =
     "id,group_id,user_id,name,joined_at,status::text AS status,is_archived,role::text AS role";
 pub(crate) const EXPENSE_COLS: &str = "id,group_id,description,amount,currency,paid_by,split_type::text AS split_type,\
@@ -18,6 +18,7 @@ pub(crate) const SPLIT_COLS: &str =
 
 mod balance;
 mod expenses;
+mod friends;
 mod helpers;
 mod invitations;
 mod lifecycle;
@@ -31,6 +32,7 @@ mod splitwise;
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/upsert/groups", rt::post(create_group))
+        .route("/upsert/groups/friends", rt::post(friends::add_friend))
         .route(
             "/upsert/groups/{group_id}",
             rt::put(update_group).delete(delete_group),

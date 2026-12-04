@@ -2,7 +2,7 @@
    ui.js — Shared formatting, theme, and component builders
    ═══════════════════════════════════════════════════════════════════════════ */
 import { icon, categoryIcon } from './icons.js';
-import { api } from './api.js';
+import { api, apiOrigin } from './api.js';
 
 const receiptBlobs = new WeakMap();
 const activeReceiptImages = new Set();
@@ -58,6 +58,8 @@ export function safeImageUrl(url) {
   if (!s) return '';
   if (/[\u0000-\u001f\u007f"'<>\\]/.test(s)) return '';
   if (s.startsWith('//')) return '';              // protocol-relative
+  // Protected receipt URLs stay relative for the authenticated blob loader.
+  if (s.startsWith('/api/') && !s.startsWith('/api/storage/receipts/')) return apiOrigin() + s;
   if (s.startsWith('/')) return s;                // same-origin path
   if (/^https:\/\/[^\s]+$/i.test(s)) return s;
   return '';

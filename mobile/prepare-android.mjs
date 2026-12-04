@@ -13,9 +13,31 @@ await writeFile(manifest, xml);
 
 const java = new URL('./android/app/src/main/java/cloud/verginjose/varavu/', import.meta.url);
 await mkdir(java, { recursive: true });
-for (const name of ['MainActivity.java', 'VaravuLedgerPlugin.java', 'VaravuNotificationsPlugin.java']) {
+for (const name of ['MainActivity.java', 'VaravuLedgerPlugin.java', 'VaravuNotificationsPlugin.java', 'VaravuAppearancePlugin.java']) {
   await copyFile(new URL('./native/' + name, import.meta.url), new URL(name, java));
 }
+const tokens = JSON.parse(await readFile(new URL('../frontend/theme-tokens.json', import.meta.url), 'utf8'));
+const resources = new URL('./android/app/src/main/res/', import.meta.url);
+for (const [directory, mode] of [['values', 'light'], ['values-night', 'dark']]) {
+  const location = new URL(directory + '/', resources);
+  await mkdir(location, { recursive: true });
+  await writeFile(new URL('varavu_appearance.xml', location), `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="varavu_chrome_light">${tokens.light.bg}</color>
+    <color name="varavu_chrome_dark">${tokens.dark.bg}</color>
+    <color name="varavu_window_background">${tokens[mode].bg}</color>
+</resources>
+`);
+}
+const styles = new URL('values/styles.xml', resources);
+const originalStyles = await readFile(styles, 'utf8');
+if (!originalStyles.includes('@color/varavu_window_background')) {
+  const pattern = /(<style name="AppTheme.NoActionBar"[^>]*>)/;
+  if (!pattern.test(originalStyles)) throw new Error('Missing Android application theme');
+  await writeFile(styles, originalStyles.replace(pattern,
+    '$1\n        <item name="android:windowBackground">@color/varavu_window_background</item>'));
+}
+
 const appGradle = new URL('./android/app/build.gradle', import.meta.url);
 const releaseConfig = 'apply from: "../../native/release.gradle"';
 const app = await readFile(appGradle, 'utf8');

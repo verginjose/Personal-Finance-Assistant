@@ -534,11 +534,26 @@ export function resolvedTheme(pref = getThemePreference()) {
 export function applyTheme(pref = getThemePreference()) {
   const resolved = theme?.apply(pref) ?? resolvedTheme(pref);
   if (!theme) document.documentElement.dataset.theme = resolved;
-  if (isNativeMobile()) {
-    window.Capacitor?.Plugins?.SystemBars?.setStyle?.({ style: resolved.toUpperCase() })?.catch(() => {});
-  }
+  if (isNativeMobile()) applyAndroidChrome(resolved);
   return resolved;
 }
+
+function applyAndroidChrome(resolved) {
+  const plugins = window.Capacitor?.Plugins;
+  // SystemBars changes icon colors. On older WebViews the native window also
+  // paints the insets, so paint those with the same theme after setting icons.
+  Promise.resolve(plugins?.SystemBars?.setStyle?.({ style: resolved.toUpperCase() }))
+    .catch(() => {})
+    .then(() => {
+      if (document.documentElement.dataset.theme !== resolved) return;
+      return plugins?.VaravuAppearance?.setBackground?.({ theme: resolved });
+    })
+    .catch(() => {});
+}
+
+window.addEventListener('orientationchange', () => {
+  if (isNativeMobile()) applyAndroidChrome(resolvedTheme());
+});
 
 function announceTheme(preference) {
   const resolved = applyTheme(preference);

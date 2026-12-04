@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         EdgeToEdge.enable(this);
         registerPlugin(VaravuLedgerPlugin.class);
         registerPlugin(VaravuNotificationsPlugin.class);
+        registerPlugin(VaravuAppearancePlugin.class);
         super.onCreate(savedInstanceState);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             private boolean checkingWebView;

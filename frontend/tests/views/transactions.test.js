@@ -198,4 +198,68 @@ describe('renderTransactions', () => {
     mockFetchJson({ content: [], totalPages: 0 });
     await vi.waitFor(() => expect(document.querySelector('#txn-form')).toBeFalsy(), { timeout: 2000 });
   });
+
+  it('loads the next page when the list scrolls to the sentinel', async () => {
+    const pageOne = {
+      content: [{ id: 1, name: 'One', amount: 10, type: 'EXPENSE', currency: 'INR', createdAt: '2026-12-04T10:00:00Z' }],
+      totalPages: 2,
+    };
+    const pageTwo = {
+      content: [{ id: 2, name: 'Two', amount: 20, type: 'EXPENSE', currency: 'INR', createdAt: '2026-12-04T09:00:00Z' }],
+      totalPages: 2,
+    };
+    let observerCallback;
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback) { observerCallback = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      mockFetchJson(pageOne);
+      await renderTransactions(container);
+      await vi.waitFor(() => expect(container.querySelectorAll('#t-body tr[data-txn]')).toHaveLength(1));
+      expect(container.querySelector('#t-pagination')).toBeNull();
+      const firstRow = container.querySelector('#t-body tr[data-txn]');
+
+      mockFetchJson(pageTwo);
+      observerCallback([{ isIntersecting: true }]);
+      await vi.waitFor(() => expect(container.querySelectorAll('#t-body tr[data-txn]')).toHaveLength(2));
+      const names = [...container.querySelectorAll('#t-body tr[data-txn] .txn-name')].map(el => el.textContent);
+      expect(names).toEqual(['One', 'Two']);
+      expect(String(global.fetch.mock.calls.at(-1)[0])).toContain('page=1');
+      // Appending preserves the rows already on screen and extends the same day
+      // block instead of duplicating its header.
+      expect(container.querySelector('#t-body tr[data-txn]')).toBe(firstRow);
+      expect(container.querySelectorAll('#t-body .ledger-day-row')).toHaveLength(1);
+      expect(container.querySelectorAll('#t-mobile .ledger-day')).toHaveLength(1);
+      expect(container.querySelector('#t-sentinel').textContent).toContain('end');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('offers a Load more button when IntersectionObserver is unavailable', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const pageOne = {
+      content: [{ id: 1, name: 'One', amount: 10, type: 'EXPENSE', currency: 'INR', createdAt: '2026-12-04T10:00:00Z' }],
+      totalPages: 2,
+    };
+    const pageTwo = {
+      content: [{ id: 2, name: 'Two', amount: 20, type: 'EXPENSE', currency: 'INR', createdAt: '2026-12-03T10:00:00Z' }],
+      totalPages: 2,
+    };
+    try {
+      mockFetchJson(pageOne);
+      await renderTransactions(container);
+      await vi.waitFor(() => expect(container.querySelectorAll('#t-body tr[data-txn]')).toHaveLength(1));
+      const loadMore = container.querySelector('.scroll-load-more');
+      expect(loadMore).toBeTruthy();
+
+      mockFetchJson(pageTwo);
+      loadMore.click();
+      await vi.waitFor(() => expect(container.querySelectorAll('#t-body tr[data-txn]')).toHaveLength(2));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

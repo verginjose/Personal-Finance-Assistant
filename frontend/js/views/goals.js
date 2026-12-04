@@ -1,5 +1,6 @@
 import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
+import { renderScrollFooter } from '../utils/scroll.js';
 import {
   esc, escAttr, pageHeader, emptyState, formatMoney, formatCategory, formatDate,
   progressBar, goalRuler, budgetStatusColor, openModal, confirmModal, modalActions,
@@ -386,22 +387,57 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
     </div>
 
     <div id="goal-txns-list" style="max-height:300px;overflow-y:auto"></div>
-    <div id="goal-txns-pagination" class="pagination"></div>
   `);
 
   const txnsContainer = document.getElementById('goal-txns-list');
   let txnsPage = 0;
   let txnsTotal = 1;
+  let allTxns = [];
+  let txnsObserver = null;
+
+  const updateTxnsFooter = (loading = false) => renderScrollFooter(
+    document.getElementById('goal-txns-sentinel'),
+    {
+      page: txnsPage,
+      totalPages: txnsTotal,
+      loading,
+      loadNext: () => {
+        const sentinel = document.getElementById('goal-txns-sentinel');
+        if (!sentinel || sentinel.dataset.loading === '1' || txnsPage >= txnsTotal - 1) return;
+        txnsPage++;
+        loadTxns();
+      },
+    },
+  );
+  const startTxnsScroll = () => {
+    txnsObserver?.disconnect();
+    txnsObserver = null;
+    updateTxnsFooter();
+    const sentinel = document.getElementById('goal-txns-sentinel');
+    if (!sentinel || typeof IntersectionObserver !== 'function') return;
+    txnsObserver = new IntersectionObserver((entries) => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      if (txnsPage >= txnsTotal - 1 || sentinel.dataset.loading === '1') return;
+      sentinel.dataset.loading = '1';
+      updateTxnsFooter(true);
+      txnsPage++;
+      loadTxns().finally(() => { sentinel.dataset.loading = '0'; });
+    }, { root: txnsContainer, rootMargin: '120px 0px' });
+    txnsObserver.observe(sentinel);
+  };
 
   const loadTxns = async () => {
     try {
       const res = await api.get(`/upsert/goals/${goal.id}/transactions`, { userId: uid, page: txnsPage, size: 8 });
       txnsTotal = res.totalPages || 1;
-      const txns = res.content || [];
-      if (!txns.length) {
-        txnsContainer.innerHTML = '<p class="meta" style="padding:16px 0">No contributions yet.</p>';
+      const incoming = res.content || [];
+      if (txnsPage === 0) {
+        allTxns = incoming;
       } else {
-        txnsContainer.innerHTML = txns.map(t => `
+        const seen = new Set(allTxns.map(t => String(t.id)));
+        allTxns = allTxns.concat(incoming.filter(t => !seen.has(String(t.id))));
+      }
+      const rows = allTxns.map(t => `
           <div class="member-row">
             <div>
               <div style="font-weight:600">${formatMoney(t.amount, t.currency || goal.currency)}</div>
@@ -409,8 +445,9 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
             </div>
             <button class="btn btn-ghost btn-icon btn-sm" data-delete-contribution="${t.id}" data-amount="${escAttr(formatMoney(t.amount, t.currency || goal.currency))}" aria-label="Delete contribution">${icon('trash', 'sm')}</button>
           </div>`).join('');
-      }
-      renderTxnsPagination();
+      txnsContainer.innerHTML = (rows || '<p class="meta" style="padding:16px 0">No contributions yet.</p>')
+        + '<div id="goal-txns-sentinel" class="scroll-sentinel" role="status" aria-live="polite"></div>';
+      startTxnsScroll();
     } catch (e) {
       // A 401 means the session ended; the shell is already switching to the
       // login view, so don't misreport it as a data error.
@@ -419,23 +456,6 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
         ? '<p class="meta" style="padding:10px">Session expired. Please sign in again.</p>'
         : '<p style="color:var(--neg);padding:10px">Could not load contributions.</p>';
     }
-  };
-
-  const renderTxnsPagination = () => {
-    const el = document.getElementById('goal-txns-pagination');
-    if (!el || txnsTotal <= 1) { if (el) el.innerHTML = ''; return; }
-    let html = `<button class="btn-icon" id="gp-prev" ${txnsPage === 0 ? 'disabled' : ''} aria-label="Previous page">${icon('chevron-left', 'sm')}</button>`;
-    let startPage = Math.max(0, txnsPage - 2);
-    let endPage = Math.min(txnsTotal - 1, startPage + 4);
-    if (endPage - startPage < 4) startPage = Math.max(0, endPage - 4);
-    for (let i = startPage; i <= endPage; i++) {
-      html += `<button class="${i === txnsPage ? 'active' : ''}" data-p="${i}" aria-label="Page ${i + 1}">${i + 1}</button>`;
-    }
-    html += `<button class="btn-icon" id="gp-next" ${txnsPage === txnsTotal - 1 ? 'disabled' : ''} aria-label="Next page">${icon('chevron-right', 'sm')}</button>`;
-    el.innerHTML = html;
-    if (txnsPage > 0) document.getElementById('gp-prev').onclick = () => { txnsPage--; loadTxns(); };
-    if (txnsPage < txnsTotal - 1) document.getElementById('gp-next').onclick = () => { txnsPage++; loadTxns(); };
-    el.querySelectorAll('button[data-p]').forEach(b => { b.onclick = () => { txnsPage = +b.dataset.p; loadTxns(); }; });
   };
 
   txnsContainer.onclick = async event => {

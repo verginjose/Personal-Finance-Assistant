@@ -1,6 +1,7 @@
 import { destroyOverlayPickers, showOverlay } from '../utils/overlays.js';
 import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
+import { renderScrollFooter } from '../utils/scroll.js';
 import {
   esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate,
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
@@ -11,6 +12,44 @@ import {
 
 let currentPage = 0, totalPages = 0;
 let loadSequence = 0;
+let mergedItems = [];
+let lastDesktopDay = null;
+let lastMobileDay = null;
+let scrollingObserver = null;
+
+/** Keep the sentinel below the list while the next page is in flight. */
+function stopInfiniteScroll() {
+  if (scrollingObserver) { scrollingObserver.disconnect(); scrollingObserver = null; }
+}
+
+function startInfiniteScroll(userId) {
+  stopInfiniteScroll();
+  const sentinel = document.getElementById('t-sentinel');
+  if (!sentinel || typeof IntersectionObserver !== 'function') return;
+  scrollingObserver = new IntersectionObserver((entries) => {
+    if (!entries.some(entry => entry.isIntersecting)) return;
+    if (currentPage >= totalPages - 1) return;
+    if (sentinel.dataset.loading === '1') return;
+    sentinel.dataset.loading = '1';
+    sentinel.textContent = 'Loading more…';
+    currentPage++;
+    loadTransactions(userId).finally(() => { sentinel.dataset.loading = '0'; });
+  }, { rootMargin: '400px 0px' });
+  scrollingObserver.observe(sentinel);
+}
+
+function updateScrollFooter(userId) {
+  renderScrollFooter(document.getElementById('t-sentinel'), {
+    page: currentPage,
+    totalPages,
+    loadNext: () => {
+      const sentinel = document.getElementById('t-sentinel');
+      if (!sentinel || sentinel.dataset.loading === '1' || currentPage >= totalPages - 1) return;
+      currentPage++;
+      loadTransactions(userId);
+    },
+  });
+}
 
 function isoDay(iso) {
   const d = new Date(iso);
@@ -56,16 +95,7 @@ function settlementGroup(t) {
   return m ? m[1].trim() : '';
 }
 
-/** Sync the page into the URL so refresh and Back both work. */
-function setPageInUrl(page) {
-  try {
-    const url = new URL(location.href);
-    if (page > 0) url.searchParams.set('page', String(page + 1));
-    else url.searchParams.delete('page');
-    history.replaceState(history.state || {}, '', `${url.pathname}${url.search}`);
-  } catch { /* jsdom or file URLs */ }
-}
-
+/** The list loads more pages as it scrolls; the URL no longer carries a page. */
 function titleCase(value) {
   return String(value || '').toLowerCase().replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
@@ -171,8 +201,12 @@ export async function renderTransactions(container) {
   const userId = Auth.getUserId();
   // Keep the active page (and any category deep-link) in the URL.
   const urlParams = new URLSearchParams(location.search);
-  const pageParam = Number(urlParams.get('page'));
-  currentPage = Number.isInteger(pageParam) && pageParam > 0 ? pageParam - 1 : 0;
+  // The list loads by scrolling; always start from the newest page.
+  currentPage = 0;
+  mergedItems = [];
+  lastDesktopDay = null;
+  lastMobileDay = null;
+  stopInfiniteScroll();
   const urlCategory = urlParams.get('category');
   container.innerHTML = `
     ${pageHeader('Transactions', '', '<button class="btn btn-primary" id="t-add" title="Add transaction (N)">Add transaction</button>')}
@@ -191,7 +225,7 @@ export async function renderTransactions(container) {
       </table>
     </div>
     <div class="txn-mobile" id="t-mobile" aria-live="polite"></div>
-    <div class="pagination" id="t-pagination"></div>
+    <div class="scroll-sentinel" id="t-sentinel" role="status" aria-live="polite"></div>
 
     <div class="side-panel-overlay" id="t-filter-overlay" aria-hidden="true" hidden></div>
     <div class="side-panel" id="t-filter-panel" role="dialog" aria-modal="true" aria-labelledby="t-filter-title" hidden inert>
@@ -563,7 +597,6 @@ async function loadTransactions(userId) {
   const tbody = document.getElementById('t-body');
   if (!tbody) return;
   const request = ++loadSequence;
-  setPageInUrl(currentPage);
 
   try {
     const params = { userId, page: currentPage, size: 8 };
@@ -578,105 +611,41 @@ async function loadTransactions(userId) {
       : await api.get('/upsert/entries', params);
 
     if (request !== loadSequence || !tbody.isConnected) return;
-    const items = result.content || [];
+    const pageItems = result.content || [];
     totalPages = result.totalPages || 1;
+    const firstPage = currentPage === 0;
+    const known = new Set(mergedItems.map(item => String(item.id)));
+    const newItems = firstPage ? pageItems : pageItems.filter(item => !known.has(String(item.id)));
+    mergedItems = firstPage ? pageItems : mergedItems.concat(newItems);
+    const items = mergedItems;
 
     if (!items.length) {
       tbody.innerHTML = `<tr><td colspan="3">${emptyState('receipt', 'No transactions found', 'Add a transaction or adjust your filters.')}</td></tr>`;
       const mobile = document.getElementById('t-mobile');
       if (mobile) mobile.innerHTML = emptyState('receipt', 'No transactions found', 'Add a transaction or adjust your filters.');
-    } else {
+    } else if (firstPage) {
       const currency = Auth.getDefaultCurrency();
-      const groups = new Map();
-      for (const t of items) {
-        const key = isoDay(t.createdAt);
-        if (!groups.has(key)) groups.set(key, []);
-        groups.get(key).push(t);
-      }
-
-      tbody.innerHTML = [...groups.entries()].map(([key, rows]) => {
-        const dayTotal = formatNativeTotals(rows, currency);
-        const dayRows = rows.map(t => {
-          const isIncome = t.type === 'INCOME';
-          const shown = displayAmountFor(t, currency);
-          const signedAmount = isIncome ? shown.amount : -shown.amount;
-          const amount = formatMoney(signedAmount, shown.currency);
-          const settlement = isSettlementRow(t);
-
-          // A split row names the group and what the number means. The API
-          // resolves groupName/groupId/totalAmount/myShare from the link table.
-          const isSplit = !!(t.groupName || t.groupId);
-          const total = t.totalAmount != null ? Number(t.totalAmount) : null;
-          const subParts = [];
-          if (transactionKindLabel(t)) subParts.push(esc(transactionKindLabel(t)));
-          if (settlement) subParts.push(esc(settlementGroup(t) || 'Settlement'));
-          else if (isSplit) subParts.push(`Your share${total != null ? ` of ${formatMoney(total, currency)}` : ''}`);
-          else if (t.description) subParts.push(esc(humanizeSystemText(t.description)));
-          if (isSplit && t.groupName) {
-            const groupQuery = t.groupId ? `?group=${encodeURIComponent(t.groupId)}` : '';
-            subParts.push(`<a href="/split${groupQuery}" class="txn-group-link">${esc(t.groupName)}</a>`);
-          }
-          if (shown.secondary) subParts.push(`<span class="amount-hint">${esc(shown.secondary)}</span>`);
-
-          const receipt = t.receiptUrl
-            ? `<button type="button" class="attach-btn" data-receipt="${escAttr(t.receiptUrl)}" aria-label="Open receipt" title="Open receipt">${icon('paperclip', 'sm')}</button>`
-            : '';
-          const recurring = t.recurring
-            ? `<span class="txn-tag" title="Recurring">${icon('repeat', 'xs')} ${esc(titleCase(t.recurringPeriod || 'Recurring'))}</span>`
-            : '';
-          const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Transaction');
-          const categoryCell = settlement
-            ? `<span class="chip chip--neutral">Settlement</span>`
-            : categoryDisplayHtml(t);
-
-          return `<tr data-txn='${escAttr(JSON.stringify(t))}' class="txn-row ${settlement ? 'is-settlement' : ''}" style="cursor:pointer">
-            <td>
-              <div class="txn-row-main">
-                <div class="txn-row-text">
-                  <div class="txn-name"><button type="button" class="ledger-detail">${esc(title)}</button>${receipt}${recurring}</div>
-                  ${subParts.length ? `<div class="txn-sub">${subParts.join(' · ')}</div>` : ''}
-                </div>
-              </div>
-            </td>
-            <td>${categoryCell}</td>
-            <td class="amount-cell"><span class="amount ${signedAmount < 0 ? 'amount--neg' : isIncome ? 'amount--pos' : ''}" style="display:inline-flex">${amount}</span></td>
-          </tr>`;
-        }).join('');
-        return `
-          <tr class="ledger-day-row"><td colspan="3"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${esc(dayTotal)}</span></td></tr>
-          ${dayRows}`;
-      }).join('');
-
+      const groups = groupByDay(items);
+      tbody.innerHTML = [...groups.entries()]
+        .map(([key, rows]) => desktopDayHtml(key, rows, currency, userId)).join('');
+      wireDesktopTxnRows([...tbody.querySelectorAll('.txn-row')], userId);
       wireLedgerGroupLinks(tbody);
-
-      const detailButtons = [...tbody.querySelectorAll('.ledger-detail')];
-      detailButtons.forEach((button, index) => {
-        const tr = button.closest('[data-txn]');
-        const open = () => openTransactionDetailsModal(JSON.parse(tr.dataset.txn), userId, { trigger: button });
-        button.onclick = open;
-        tr.onclick = event => {
-          if (!event.defaultPrevented && !event.target.closest('button, a, input, select')) open();
-        };
-        button.onkeydown = event => {
-          if (event.defaultPrevented || event.isComposing) return;
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-          event.preventDefault();
-          detailButtons[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
-        };
-      });
-
-      tbody.querySelectorAll('[data-receipt]').forEach(btn => {
-        btn.onclick = (e) => { e.stopPropagation(); window.openReceiptLightbox(btn.dataset.receipt); };
-      });
-
+      const keys = [...groups.keys()];
+      lastDesktopDay = keys.length ? keys[keys.length - 1] : null;
       renderMobileTransactions(items, currency, userId);
+    } else if (newItems.length) {
+      const currency = Auth.getDefaultCurrency();
+      appendDesktopTransactions(newItems, items, currency, userId);
+      appendMobileTransactions(newItems, items, currency, userId);
     }
-    renderPagination();
+    updateScrollFooter(userId);
+    startInfiniteScroll(userId);
   } catch (err) {
     if (request !== loadSequence || !tbody.isConnected) return;
     tbody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:40px;color:var(--neg)">${esc(err.message)}</td></tr>`;
     const mobile = document.getElementById('t-mobile');
     if (mobile) mobile.textContent = err.message;
+    updateScrollFooter(userId);
   }
 }
 
@@ -690,56 +659,132 @@ function wireLedgerGroupLinks(container) {
   });
 }
 
-/** The phone layout: same rows, no sideways scrolling. */
-function renderMobileTransactions(items, currency, userId) {
-  const el = document.getElementById('t-mobile');
-  if (!el) return;
-
+function groupByDay(items) {
   const groups = new Map();
   for (const t of items) {
     const key = isoDay(t.createdAt);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(t);
   }
+  return groups;
+}
 
-  const html = [...groups.entries()].map(([key, rows]) => {
-    const dayTotal = formatNativeTotals(rows, currency);
-    const rowHtml = rows.map(t => {
-      const isIncome = t.type === 'INCOME';
-      const cat = txCategory(t);
-      const settlement = isSettlementRow(t);
-      const shown = displayAmountFor(t, currency);
-      const signedAmount = isIncome ? shown.amount : -shown.amount;
-      const amount = formatMoney(signedAmount, shown.currency);
-      const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Transaction');
-      const groupLink = t.groupId && t.groupName
-        ? ` · <a href="/split?group=${encodeURIComponent(t.groupId)}" class="txn-group-link">${esc(t.groupName)}</a>` : '';
-      const sub = settlement
-        ? esc(settlementGroup(t) || 'Settlement')
-        : `${categoryDisplayHtml(t, { dot: false })}${transactionKindLabel(t) ? ` · ${esc(transactionKindLabel(t))}` : ''}${shown.secondary ? ` · ${esc(shown.secondary)}` : ''}`;
-      return `
-        <div class="ledger-row ${settlement ? 'is-settlement' : ''}" data-txn-id="${esc(String(t.id || ''))}">
-          ${settlement
-            ? `<span class="row-icon">${icon('arrow-right', 'sm')}</span>`
-            : categoryIconHtml(cat)}
-          <div class="ledger-name">
-            <button type="button" class="ledger-detail txn-title">${esc(title)}</button>
-            <div class="txn-sub">${sub}${groupLink}${t.pendingSync ? ' · Pending sync' : ''}</div>
-          </div>
-          ${t.receiptUrl ? `<button type="button" class="attach-btn" data-receipt="${escAttr(t.receiptUrl)}" aria-label="Open receipt">${icon('paperclip', 'sm')}</button>` : ''}
-          <span class="ledger-amount ${signedAmount < 0 ? 'is-neg' : isIncome ? 'is-pos' : ''}">${amount}</span>
-        </div>`;
-    }).join('');
+function desktopTxnRowHtml(t, currency, userId) {
+  const isIncome = t.type === 'INCOME';
+  const shown = displayAmountFor(t, currency);
+  const signedAmount = isIncome ? shown.amount : -shown.amount;
+  const amount = formatMoney(signedAmount, shown.currency);
+  const settlement = isSettlementRow(t);
 
-    return `<div class="ledger-day"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${esc(dayTotal)}</span></div>${rowHtml}`;
-  }).join('');
-  el.innerHTML = html;
-  wireLedgerGroupLinks(el);
+  // A split row names the group and what the number means. The API
+  // resolves groupName/groupId/totalAmount/myShare from the link table.
+  const isSplit = !!(t.groupName || t.groupId);
+  const total = t.totalAmount != null ? Number(t.totalAmount) : null;
+  const subParts = [];
+  if (transactionKindLabel(t)) subParts.push(esc(transactionKindLabel(t)));
+  if (settlement) subParts.push(esc(settlementGroup(t) || 'Settlement'));
+  else if (isSplit) subParts.push(`Your share${total != null ? ` of ${formatMoney(total, currency)}` : ''}`);
+  else if (t.description) subParts.push(esc(humanizeSystemText(t.description)));
+  if (isSplit && t.groupName) {
+    const groupQuery = t.groupId ? `?group=${encodeURIComponent(t.groupId)}` : '';
+    subParts.push(`<a href="/split${groupQuery}" class="txn-group-link">${esc(t.groupName)}</a>`);
+  }
+  if (shown.secondary) subParts.push(`<span class="amount-hint">${esc(shown.secondary)}</span>`);
 
+  const receipt = t.receiptUrl
+    ? `<button type="button" class="attach-btn" data-receipt="${escAttr(t.receiptUrl)}" aria-label="Open receipt" title="Open receipt">${icon('paperclip', 'sm')}</button>`
+    : '';
+  const recurring = t.recurring
+    ? `<span class="txn-tag" title="Recurring">${icon('repeat', 'xs')} ${esc(titleCase(t.recurringPeriod || 'Recurring'))}</span>`
+    : '';
+  const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Transaction');
+  const categoryCell = settlement
+    ? `<span class="chip chip--neutral">Settlement</span>`
+    : categoryDisplayHtml(t);
+
+  return `<tr data-txn='${escAttr(JSON.stringify(t))}' class="txn-row ${settlement ? 'is-settlement' : ''}" style="cursor:pointer">
+    <td>
+      <div class="txn-row-main">
+        <div class="txn-row-text">
+          <div class="txn-name"><button type="button" class="ledger-detail">${esc(title)}</button>${receipt}${recurring}</div>
+          ${subParts.length ? `<div class="txn-sub">${subParts.join(' · ')}</div>` : ''}
+        </div>
+      </div>
+    </td>
+    <td>${categoryCell}</td>
+    <td class="amount-cell"><span class="amount ${signedAmount < 0 ? 'amount--neg' : isIncome ? 'amount--pos' : ''}" style="display:inline-flex">${amount}</span></td>
+  </tr>`;
+}
+
+function desktopDayHtml(key, rows, currency, userId) {
+  const dayTotal = formatNativeTotals(rows, currency);
+  return `
+    <tr class="ledger-day-row"><td colspan="3"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${esc(dayTotal)}</span></td></tr>
+    ${rows.map(t => desktopTxnRowHtml(t, currency, userId)).join('')}`;
+}
+
+function mobileTxnRowHtml(t, currency, userId) {
+  const isIncome = t.type === 'INCOME';
+  const cat = txCategory(t);
+  const settlement = isSettlementRow(t);
+  const shown = displayAmountFor(t, currency);
+  const signedAmount = isIncome ? shown.amount : -shown.amount;
+  const amount = formatMoney(signedAmount, shown.currency);
+  const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Transaction');
+  const groupLink = t.groupId && t.groupName
+    ? ` · <a href="/split?group=${encodeURIComponent(t.groupId)}" class="txn-group-link">${esc(t.groupName)}</a>` : '';
+  const sub = settlement
+    ? esc(settlementGroup(t) || 'Settlement')
+    : `${categoryDisplayHtml(t, { dot: false })}${transactionKindLabel(t) ? ` · ${esc(transactionKindLabel(t))}` : ''}${shown.secondary ? ` · ${esc(shown.secondary)}` : ''}`;
+  return `
+    <div class="ledger-row ${settlement ? 'is-settlement' : ''}" data-txn-id="${esc(String(t.id || ''))}">
+      ${settlement
+        ? `<span class="row-icon">${icon('arrow-right', 'sm')}</span>`
+        : categoryIconHtml(cat)}
+      <div class="ledger-name">
+        <button type="button" class="ledger-detail txn-title">${esc(title)}</button>
+        <div class="txn-sub">${sub}${groupLink}${t.pendingSync ? ' · Pending sync' : ''}</div>
+      </div>
+      ${t.receiptUrl ? `<button type="button" class="attach-btn" data-receipt="${escAttr(t.receiptUrl)}" aria-label="Open receipt">${icon('paperclip', 'sm')}</button>` : ''}
+      <span class="ledger-amount ${signedAmount < 0 ? 'is-neg' : isIncome ? 'is-pos' : ''}">${amount}</span>
+    </div>`;
+}
+
+function mobileDayHtml(key, rows, currency, userId) {
+  const dayTotal = formatNativeTotals(rows, currency);
+  return `<div class="ledger-day"><span title="${esc(dateTooltip(`${key}T00:00:00`))}">${esc(formatDayLabel(key))}</span><span class="day-total">${esc(dayTotal)}</span></div>${rows.map(t => mobileTxnRowHtml(t, currency, userId)).join('')}`;
+}
+
+function wireDesktopTxnRows(rows, userId) {
+  const detailButtons = rows.map(row => row.querySelector('.ledger-detail')).filter(Boolean);
+  detailButtons.forEach((button, index) => {
+    const tr = button.closest('[data-txn]');
+    const open = () => openTransactionDetailsModal(JSON.parse(tr.dataset.txn), userId, { trigger: button });
+    button.onclick = open;
+    tr.onclick = event => {
+      if (!event.defaultPrevented && !event.target.closest('button, a, input, select')) open();
+    };
+    button.onkeydown = event => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      event.preventDefault();
+      detailButtons[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+    };
+  });
+  rows.forEach(row => {
+    row.querySelectorAll('[data-receipt]').forEach(btn => {
+      btn.onclick = (e) => { e.stopPropagation(); window.openReceiptLightbox(btn.dataset.receipt); };
+    });
+  });
+}
+
+/** Wire only rows whose entries are in `items`; already-wired rows are left alone. */
+function wireMobileTxnRows(el, items, userId) {
   const byId = new Map(items.map(item => [String(item.id), item]));
   el.querySelectorAll('[data-txn-id]').forEach(row => {
-    const button = row.querySelector('.ledger-detail');
     const entry = byId.get(row.dataset.txnId);
+    if (!entry) return;
+    const button = row.querySelector('.ledger-detail');
     button.onclick = () => openTransactionDetailsModal(entry, userId, { trigger: button });
     row.onclick = event => {
       if (!event.defaultPrevented && !event.target.closest('button, a')) button.click();
@@ -747,34 +792,65 @@ function renderMobileTransactions(items, currency, userId) {
     const receipt = row.querySelector('[data-receipt]');
     if (receipt) receipt.onclick = () => window.openReceiptLightbox(receipt.dataset.receipt);
   });
+  wireLedgerGroupLinks(el);
 }
 
-function renderPagination() {
-  const el = document.getElementById('t-pagination');
-  if (!el || totalPages <= 1) { if (el) el.innerHTML = ''; return; }
-  const userId = Auth.getUserId();
-  const goPage = (page) => { currentPage = page; loadTransactions(userId); };
+/** The phone layout: same rows, no sideways scrolling. */
+function renderMobileTransactions(items, currency, userId) {
+  const el = document.getElementById('t-mobile');
+  if (!el) return;
+  const entries = [...groupByDay(items).entries()];
+  el.innerHTML = entries.map(([key, rows]) => mobileDayHtml(key, rows, currency, userId)).join('');
+  lastMobileDay = entries.length ? entries[entries.length - 1][0] : null;
+  wireMobileTxnRows(el, items, userId);
+}
 
-  let html = `<span class="pagination-info">Page ${currentPage + 1} of ${totalPages}</span>`;
-  html += `<button class="btn-icon" id="t-prev" ${currentPage === 0 ? 'disabled' : ''} aria-label="Previous page">${icon('chevron-left', 'sm')}</button>`;
-
-  let startPage = Math.max(0, currentPage - 2);
-  let endPage = Math.min(totalPages - 1, startPage + 4);
-  if (endPage - startPage < 4) startPage = Math.max(0, endPage - 4);
-
-  for (let i = startPage; i <= endPage; i++) {
-    html += `<button class="${i === currentPage ? 'active' : ''}" data-p="${i}" aria-label="Page ${i + 1}" aria-current="${i === currentPage ? 'page' : 'false'}">${i + 1}</button>`;
+function appendDesktopTransactions(newItems, allItems, currency, userId) {
+  const tbody = document.getElementById('t-body');
+  if (!tbody) return;
+  const entries = [...groupByDay(newItems).entries()];
+  if (!entries.length) return;
+  const [firstKey, firstRows] = entries[0];
+  let html = '';
+  if (firstKey === lastDesktopDay) {
+    // The page boundary fell inside a day: extend its block and refresh the
+    // day total from every row loaded for that day.
+    const headers = tbody.querySelectorAll('.ledger-day-row');
+    const total = headers[headers.length - 1]?.querySelector('.day-total');
+    if (total) total.textContent = formatNativeTotals(
+      allItems.filter(t => isoDay(t.createdAt) === firstKey), currency);
+    html += firstRows.map(t => desktopTxnRowHtml(t, currency, userId)).join('');
+  } else {
+    html += desktopDayHtml(firstKey, firstRows, currency, userId);
   }
+  for (const [key, rows] of entries.slice(1)) html += desktopDayHtml(key, rows, currency, userId);
+  const renderedRows = tbody.querySelectorAll('.txn-row').length;
+  tbody.insertAdjacentHTML('beforeend', html);
+  lastDesktopDay = entries[entries.length - 1][0];
+  wireDesktopTxnRows([...tbody.querySelectorAll('.txn-row')].slice(renderedRows), userId);
+  wireLedgerGroupLinks(tbody);
+}
 
-  html += `<button class="btn-icon" id="t-next" ${currentPage === totalPages - 1 ? 'disabled' : ''} aria-label="Next page">${icon('chevron-right', 'sm')}</button>`;
-
-  el.innerHTML = html;
-
-  if (currentPage > 0) document.getElementById('t-prev').onclick = () => goPage(currentPage - 1);
-  if (currentPage < totalPages - 1) document.getElementById('t-next').onclick = () => goPage(currentPage + 1);
-  el.querySelectorAll('button[data-p]').forEach(b => {
-    b.onclick = () => goPage(+b.dataset.p);
-  });
+function appendMobileTransactions(newItems, allItems, currency, userId) {
+  const el = document.getElementById('t-mobile');
+  if (!el) return;
+  const entries = [...groupByDay(newItems).entries()];
+  if (!entries.length) return;
+  const [firstKey, firstRows] = entries[0];
+  let html = '';
+  if (firstKey === lastMobileDay) {
+    const days = el.querySelectorAll('.ledger-day');
+    const total = days[days.length - 1]?.querySelector('.day-total');
+    if (total) total.textContent = formatNativeTotals(
+      allItems.filter(t => isoDay(t.createdAt) === firstKey), currency);
+    html += firstRows.map(t => mobileTxnRowHtml(t, currency, userId)).join('');
+  } else {
+    html += mobileDayHtml(firstKey, firstRows, currency, userId);
+  }
+  for (const [key, rows] of entries.slice(1)) html += mobileDayHtml(key, rows, currency, userId);
+  el.insertAdjacentHTML('beforeend', html);
+  lastMobileDay = entries[entries.length - 1][0];
+  wireMobileTxnRows(el, newItems, userId);
 }
 
 export function addPersonalTransaction(userId, onSaved) {

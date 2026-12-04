@@ -1119,6 +1119,8 @@ tbody tr:hover { background: transparent; }
 .pagination button.active { background: transparent; color: var(--text); border-color: var(--line-strong); font-weight: 600; }
 .pagination button:disabled { opacity: 0.4; cursor: not-allowed; }
 .pagination-info { font-size: var(--fs-sm); color: var(--text-2); margin-right: auto; }
+.scroll-sentinel { min-height: 1px; margin-top: var(--s4); text-align: center; font-size: var(--fs-sm); color: var(--text-2); }
+.scroll-sentinel .scroll-load-more { margin: 0 auto; }
 
 /* ── Alerts ─────────────────────────────────────────────────────────────── */
 .alert-banner {

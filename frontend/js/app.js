@@ -377,17 +377,17 @@ async function updateMobileLedgerStatus() {
     review.hidden = true;
     return;
   }
-  const message = state.failure ? 'Transaction sync needs attention'
-    : state.pending ? `${state.pending} pending ${state.pending === 1 ? 'transaction' : 'transactions'}` : '';
+  const message = state.failure ? 'Change sync needs attention'
+    : state.pending ? `${state.pending} pending ${state.pending === 1 ? 'change' : 'changes'}` : '';
   if (label.textContent !== message) label.textContent = message;
   banner.hidden = !message;
   review.hidden = !state.failure;
   review.onclick = () => {
     const failure = state.failure;
-    const { overlay, close } = openModal('Transaction sync', `
+    const { overlay, close } = openModal('Sync needs attention', `
       ${failure.name ? `<p><strong>${esc(failure.name)}</strong></p>` : ''}
       <p>${esc(failure.message)}</p>
-      <p>You can discard the pending changes for this transaction and start again from the server copy.</p>
+      <p>You can discard the pending change and start again from the server copy.</p>
       <div class="modal-actions">
         <button class="btn btn-secondary" type="button" data-modal-cancel>Keep changes</button>
         <button class="btn btn-danger" type="button" data-discard>Discard changes</button>
@@ -397,7 +397,7 @@ async function updateMobileLedgerStatus() {
       if (owner !== Auth.getUserId()) return close();
       discard.disabled = true;
       try {
-        await discardMobileLedgerChanges(failure.target);
+        await discardMobileLedgerChanges(failure.target, failure.groupId);
         close();
       } catch (error) {
         toast(error.message, 'error');

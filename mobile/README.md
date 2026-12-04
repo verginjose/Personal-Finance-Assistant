@@ -75,14 +75,23 @@ is authoritative and replaces the local copy after each accepted write. A
 server rejection, such as an entry that no longer exists, remains queued for
 review. Keep the app installed until local changes sync.
 
+Shared group expenses use the same encrypted queue. An offline create, edit or
+delete of a group expense is applied to the cached group feed (marked "Pending
+sync") and replayed with an idempotency key when the connection returns. An
+expense created offline can still be edited or cancelled before it syncs.
+Group balances and settlement suggestions reflect the server copy until the
+queue drains; settlements, member changes and group creation still need the
+backend.
+
 Android downloads summaries for the built-in dashboard periods, default
 analytics, subscriptions, goals, budgets, the inbox, and shared group data in
 the background after sign-in. Friends lists accepted members of your shared
 groups. Browsing online also saves the results for custom reports and other
 pages. Offline screens show the last saved data.
 
-Group changes, first-time sign-in, receipt files and OCR, statement imports,
-and generating new advisory reports need the backend. The deployed frontend proxy
+Settlements, member and group administration, first-time sign-in, receipt files
+and OCR, statement imports, and generating new advisory reports need the
+backend. The deployed frontend proxy
 must allow credentialed requests from the bundled WebView origin
 `https://mobile.verginjose.cloud`. The API origin is `https://verginjose.cloud`.
 
@@ -96,6 +105,9 @@ must allow credentialed requests from the bundled WebView origin
 - Simulate an outage. Save and edit a transaction, force-close and reopen the
   app, then restore connectivity. Verify the queued change reaches the server
   once. Repeat for deletion and a second-device edit conflict.
+- Repeat the outage test for a shared group expense: create, edit and delete
+  while offline, confirm the feed shows "Pending sync", then reconnect and
+  verify the group feed and balances match the server.
 - Verify the local database file has no plaintext SQLite header or readable
   transaction content and still opens after process restart.
 - Scroll through each Android tab and the group detail page in portrait. Check

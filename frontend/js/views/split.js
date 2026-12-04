@@ -916,6 +916,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
               ${chip(splitTypeLabel(e.splitType), 'neutral')}
               <span>${esc(formatCategory(category))}</span>
               ${metaSecondary}
+              ${e.pendingSync ? '<span class="expense-meta-badge">Pending sync</span>' : ''}
               ${e.receiptUrl ? `<button type="button" class="attach-btn" data-receipt="${escAttr(e.receiptUrl)}" aria-label="Receipt attached" title="Receipt attached">${icon('paperclip', 'xs')}</button>` : ''}
             </div>
           </div>
@@ -1002,8 +1003,8 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           const expenseId = e.currentTarget.dataset.id;
           if (await confirmModal('Revert settlement', 'The balances will go back to what they were before this payment.', 'Revert')) {
             try {
-              await api.delete(`/upsert/groups/${groupId}/expenses/${expenseId}`, { userId });
-              toast('Settlement reverted', 'success');
+              const result = await api.delete(`/upsert/groups/${groupId}/expenses/${expenseId}`, { userId });
+              toast(result?.pendingSync ? 'Reversal pending sync' : 'Settlement reverted', 'success');
               loadGroupDetail(groupId, userId, { preserveView: true });
             } catch (err) { toast(err.message, 'error'); }
           }
@@ -1235,8 +1236,8 @@ function openExpenseDetailsModal(e, groupId, userId, members, isAdmin) {
   document.getElementById('m-del-exp-btn')?.addEventListener('click', async () => {
     if (!(await confirmModal('Delete expense', 'This shared expense will be removed for everyone in the group.', 'Delete'))) return;
     try {
-      await api.delete(`/upsert/groups/${groupId}/expenses/${e.id}`, { userId });
-      toast('Expense deleted', 'success');
+      const result = await api.delete(`/upsert/groups/${groupId}/expenses/${e.id}`, { userId });
+      toast(result?.pendingSync ? 'Deletion pending sync' : 'Expense deleted', 'success');
       close();
       loadGroupDetail(groupId, userId, { preserveView: true });
     } catch (err) { toast(err.message, 'error'); }
@@ -1658,8 +1659,8 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
       const category = fieldValue('ae-cat') || 'OTHERS';
       if (isEdit && otherFieldValues(form) === initialFields) {
         if (category !== defaultCategory) {
-          await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, { expenseCategory: category });
-          toast('Saved', 'success');
+          const result = await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, { expenseCategory: category });
+          toast(result?.pendingSync ? 'Saved on this device; syncs when online' : 'Saved', 'success');
           refreshAfterSave();
         }
         return;
@@ -1731,13 +1732,13 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
 
       if (isEdit) {
         payload.id = initialData.id;
-        await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, payload);
-        toast('Saved', 'success');
+        const result = await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, payload);
+        toast(result?.pendingSync ? 'Saved on this device; syncs when online' : 'Saved', 'success');
       } else {
-        await api.post(`/upsert/groups/${groupId}/expenses`, payload, {
+        const result = await api.post(`/upsert/groups/${groupId}/expenses`, payload, {
           headers: { 'X-Idempotency-Key': key },
         });
-        toast('Expense added', 'success');
+        toast(result?.pendingSync ? 'Expense saved on this device; syncs when online' : 'Expense added', 'success');
       }
       refreshAfterSave();
     }

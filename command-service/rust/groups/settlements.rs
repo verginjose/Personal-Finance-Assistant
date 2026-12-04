@@ -59,6 +59,7 @@ pub(crate) async fn settle_debt_core(
         currency: Some(currency.clone()),
         paid_by: Some(from),
         split_type: Some("SETTLEMENT".into()),
+        participants: None,
         expense_category: Some("SETTLEMENT".into()),
         expense_date: None,
         split_details: Some(vec![SplitDetail {

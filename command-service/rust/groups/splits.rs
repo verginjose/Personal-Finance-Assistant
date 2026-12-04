@@ -63,14 +63,43 @@ fn allocations(
     }
     let total = minor_units(expense.amount)?;
     let details = request.split_details.as_deref().unwrap_or_default();
+    let participants = match request.participants.as_deref() {
+        Some(ids) if !ids.is_empty() => Some(ids),
+        _ => None,
+    };
     if expense.split_type == "EQUAL" {
         if !details.is_empty() {
             return Err(bad("Equal splits cannot include split details"));
         }
-        let count = i64::try_from(accepted.len()).map_err(|_| bad("Too many group members"))?;
-        return Ok((0..count)
-            .map(|index| Decimal::new(total / count + i64::from(index < total % count), 2))
-            .collect());
+        let accepted_ids: HashSet<_> = accepted.iter().map(|member| member.user_id).collect();
+        if let Some(ids) = participants
+            && let Some(unknown) = ids.iter().find(|id| !accepted_ids.contains(*id))
+        {
+            return Err(bad(&format!(
+                "Participant {unknown} is not an accepted group member"
+            )));
+        }
+        // Omitted accepted members keep a zero row so reads and settlements
+        // still see every member. The payer is not required to participate.
+        let indices: Vec<usize> = accepted
+            .iter()
+            .enumerate()
+            .filter(|(_, member)| participants.is_none_or(|ids| ids.contains(&member.user_id)))
+            .map(|(index, _)| index)
+            .collect();
+        if indices.is_empty() {
+            return Err(bad("Select at least one member to split with"));
+        }
+        let count = i64::try_from(indices.len()).map_err(|_| bad("Too many group members"))?;
+        let mut amounts = vec![Decimal::ZERO; accepted.len()];
+        for (position, &index) in indices.iter().enumerate() {
+            let share = total / count + i64::from((position as i64) < total % count);
+            amounts[index] = Decimal::new(share, 2);
+        }
+        return Ok(amounts);
+    }
+    if participants.is_some() {
+        return Err(bad("Participants apply only to equal splits"));
     }
     if details.is_empty() {
         return Err(bad("Split details are required for this split type"));

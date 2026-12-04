@@ -355,6 +355,85 @@ describe('renderSplit', () => {
       ]);
     });
   });
+
+  it('distributes percentages with two decimals across three members', async () => {
+    const ids = ['bbbbbbbb-cccc-dddd-eeee-fffffffffff1',
+      'bbbbbbbb-cccc-dddd-eeee-fffffffffff2',
+      'bbbbbbbb-cccc-dddd-eeee-fffffffffff3'];
+    mockGroupDetailApi(ids.map((id, index) => ({
+      id: index + 1, name: ['alice', 'bob', 'carol'][index], userId: id, status: 'ACCEPTED',
+    })));
+    await renderSplit(container);
+    await vi.waitFor(() => expect(container.querySelector('.group-card')).toBeTruthy());
+    container.querySelector('.group-card').click();
+    await vi.waitFor(() => expect(document.getElementById('sp-add-expense')).toBeTruthy());
+    document.getElementById('sp-add-expense').click();
+    await vi.waitFor(() => expect(document.querySelector('#ae-split-type')).toBeTruthy());
+
+    document.querySelector('#ae-desc').value = 'Cabin';
+    document.querySelector('#ae-amt').value = '2500';
+    document.querySelector('#ae-split-type').value = 'PERCENTAGE';
+    document.querySelector('#ae-split-type').dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(document.getElementById(`ae-split-${ids[0]}`)).toBeTruthy());
+
+    const values = ids.map(id => document.getElementById(`ae-split-${id}`).value);
+    expect(values.reduce((sum, value) => sum + Number(value), 0)).toBeCloseTo(100, 6);
+    values.forEach(value => expect(value).toMatch(/^\d+(\.\d{1,2})?$/));
+
+    document.querySelector('#ae-form').requestSubmit();
+    await vi.waitFor(() => {
+      const call = global.fetch.mock.calls.find(([, o]) => {
+        try { return JSON.parse(o.body).description === 'Cabin'; } catch { return false; }
+      });
+      expect(call).toBeTruthy();
+      const body = JSON.parse(call[1].body);
+      expect(body.splitType).toBe('PERCENTAGE');
+      expect(body.splitDetails.map(detail => detail.value).reduce((a, b) => a + b, 0)).toBe(100);
+      body.splitDetails.forEach(detail => expect(String(detail.value)).toMatch(/^\d+(\.\d{1,2})?$/));
+    });
+  });
+
+  it('splits an equal expense only between the checked members', async () => {
+    const ids = ['bbbbbbbb-cccc-dddd-eeee-fffffffffff1',
+      'bbbbbbbb-cccc-dddd-eeee-fffffffffff2',
+      'bbbbbbbb-cccc-dddd-eeee-fffffffffff3'];
+    mockGroupDetailApi(ids.map((id, index) => ({
+      id: index + 1, name: ['alice', 'bob', 'carol'][index], userId: id, status: 'ACCEPTED',
+    })));
+    await renderSplit(container);
+    await vi.waitFor(() => expect(container.querySelector('.group-card')).toBeTruthy());
+    container.querySelector('.group-card').click();
+    await vi.waitFor(() => expect(document.getElementById('sp-add-expense')).toBeTruthy());
+    document.getElementById('sp-add-expense').click();
+    await vi.waitFor(() => expect(document.querySelector('#ae-form')).toBeTruthy());
+
+    const checks = ids.map(id => document.getElementById(`ae-include-${id}`));
+    expect(checks.every(check => check && check.checked)).toBe(true);
+    expect(document.querySelector('#ae-payer-summary').textContent)
+      .toContain('Split equally among 3 members');
+
+    const excluded = checks[2];
+    excluded.checked = false;
+    excluded.dispatchEvent(new Event('change'));
+    expect(document.querySelector('#ae-payer-summary').textContent)
+      .toContain('Split equally among 2 members');
+    expect(document.querySelector('#ae-split-summary').textContent).toContain('2 of 3 members');
+
+    document.querySelector('#ae-desc').value = 'Petrol';
+    document.querySelector('#ae-amt').value = '900';
+    document.querySelector('#ae-form').requestSubmit();
+
+    await vi.waitFor(() => {
+      const call = global.fetch.mock.calls.find(([, o]) => {
+        try { return JSON.parse(o.body).description === 'Petrol'; } catch { return false; }
+      });
+      expect(call).toBeTruthy();
+      const body = JSON.parse(call[1].body);
+      expect(body.splitType).toBe('EQUAL');
+      expect(body.participants).toEqual([ids[0], ids[1]]);
+      expect(body).not.toHaveProperty('splitDetails');
+    });
+  });
 });
 
 describe('group list latency', () => {

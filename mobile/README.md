@@ -1,82 +1,87 @@
-# Varavu Capacitor Android preview
+# Varavu for Android
 
-The Android package contains the shared frontend (HTML, JavaScript, CSS and
-images) rather than a privileged WebView pointed at a remote site. It uses
-Capacitor 8 and a native Camera plugin. Backend services remain shared with the
-web application.
+Varavu packages the shared frontend in a Capacitor WebView. It uses the native
+Camera plugin and an encrypted SQLCipher ledger. The database key is generated
+on the device, wrapped with an Android Keystore key, and saved before the
+database is created. Android backup, WebView debugging and cleartext traffic
+are disabled in the release APK.
 
-## Local build (Android 8+)
+## Build and install
 
-Install Node 22+, Android Studio with API 36 and JDK 21. Run:
+Install Node 22+, JDK 21, Android SDK Platform 36 and Build Tools 36.0.0.
+Set `JAVA_HOME` and `ANDROID_HOME`, then run from the repository root.
 
 ```sh
-cd mobile
-npm ci
-npm run android:init
-node prepare-android.mjs
-npx cap sync android
-cd android
-./gradlew :app:assembleDebug :app:lintDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+bash mobile/build-android.sh debug
+bash mobile/build-android.sh unsigned
 ```
 
-The Android project is generated from the pinned Capacitor packages and is
-ignored in Git for this preview. For subsequent updates run
-`npm run android:sync` and `node prepare-android.mjs` from mobile/.
-The lockfile pins the Android build dependencies. A CI workflow builds a debug APK for testing.
-No production signing keys should be committed.
+The build regenerates the untracked Capacitor project as needed from the
+checked-in Java and Gradle sources. CI builds and lints both variants and
+verifies the unsigned release's manifest and bundled SQLite version. The
+preview has a separate application ID for testing.
 
-## Network and authentication
+For a new release signing identity, create a keystore in a private directory
+outside Git. Keep a private backup of the keystore and password. Reuse this
+keystore for every update to the sideloaded app.
 
-The bundled app's virtual HTTPS origin is `https://mobile.verginjose.cloud`.
-This is a local WebView origin, not a new public website; reserve that
-subdomain under your control and do not host untrusted content on it.
-The API origin is fixed to `https://verginjose.cloud`. Deploy the updated
-frontend/nginx.conf before testing the APK. The API explicitly allows only the
-mobile origin for credentialed CORS. Web clients continue to use same-origin
-requests. The host-only HttpOnly refresh cookie and SameSite=Strict are
-unchanged; the two HTTPS origins share a registrable domain. Android WebView
-cookie handling must be tested, including refresh after process restart.
-No refresh token is copied into localStorage or returned by a new endpoint.
-Native HTTP/cookie patches are disabled. The bundled executable CDN scripts
-are checked against the existing SRI digests at build time; CSP restricts
-script execution to packaged files and connections to the API. External
-styles/fonts may still require network access.
+```sh
+umask 077
+signing_dir="${XDG_DATA_HOME:-$HOME/.local/share}/varavu/android-signing"
+mkdir -p "$signing_dir"
+openssl rand -hex 32 > "$signing_dir/keystore.password"
+keytool -genkeypair -storetype PKCS12 -keystore "$signing_dir/varavu.p12" \
+  -alias varavu -storepass:file "$signing_dir/keystore.password" \
+  -dname 'CN=Varavu Android Release' -keyalg RSA -keysize 3072 -validity 10000
+```
 
-## Offline personal transactions
+Run the following for each signed release.
 
-Sign in online once and let the transaction ledger download. Android stores the
-downloaded ledger and pending personal transaction creates, edits, and deletes
-in its private SQLite database. The UI acknowledges changes after they are
-saved on the device. SQLite retains the queue if Android closes the app. Sync
-runs while the app is open and retries after reconnecting or returning to the
-foreground. Every queued operation has a durable server idempotency key.
-Changes made on another device are surfaced for review when they conflict with
-a queued edit or delete.
+```sh
+signing_dir="${XDG_DATA_HOME:-$HOME/.local/share}/varavu/android-signing"
+export VARAVU_KEYSTORE="$signing_dir/varavu.p12"
+export VARAVU_KEYSTORE_PASSWORD_FILE="$signing_dir/keystore.password"
+bash mobile/build-android.sh release
+adb install -r mobile/artifacts/varavu-release.apk
+```
 
-First-time sign-in, receipt upload and OCR, statement imports, group changes,
-and server-generated reports require the backend. The desktop browser uses the
-existing online API. Deploy the updated frontend proxy and command service
-before distributing an offline-enabled APK.
+You can also open `varavu-release.apk` from Files on an Android phone. The
+original debug APK shares the production application ID but uses a different
+signing key. Android requires removing that old preview before installing the
+signed release. Wait for any preview transactions to sync first. Local-only
+drafts and the old sign-in are removed when you uninstall.
 
-## Acceptance checks
+## Offline transactions
 
-- Deploy updated frontend; check allowed and disallowed CORS origins.
-- Install debug APK; verify register/login, session refresh, process restart,
-  logout and protected receipt access. Verify cookies remain HttpOnly and
-  the web version still works. Test OCR SSE and file upload.
-- Tap Take a photo; confirm Android Camera plugin opens, cancel safely,
-  capture receipt, review OCR result and save. Also test PDF/gallery upload
-  and profile picture upload. Test camera process recreation separately.
-- Test navigation, back button, keyboard, and a small screen.
-- Download the ledger, simulate a backend outage, add and edit a personal
-  transaction, then force-close and reopen the app. Restore the backend and
-  verify the transaction appears once on the server. Repeat with a delete and
-  with an edit from a second device to verify conflict review.
-- Run frontend tests and Android build/lint; review dependency lockfile,
-  signing, app icons, privacy and security before release.
+Sign in online once and let the ledger download. Android keeps personal
+transaction creates, edits, and deletes locally until the server acknowledges
+them. Sync retries while Varavu is open and when it returns to the foreground.
+Changes made on another device surface for review if they conflict with a
+queued edit or delete. Keep the app installed until local changes sync.
 
-This is a functional integration proposal, not a device-validated release.
-Biometrics, FCM, SMS import, Android lifecycle
-restoration for a killed camera activity and production signing are deferred.
-Never enable wildcard CORS or weaken SameSite to work around a failed test.
+Android downloads summaries for the built-in dashboard periods, default
+analytics, subscriptions, goals, budgets, the inbox, and shared group data in
+the background after sign-in. Friends lists accepted members of your shared
+groups. Browsing online also saves the results for custom reports and other
+pages. Offline screens show the last saved data.
+
+Group changes, first-time sign-in, receipt files and OCR, statement imports,
+and generating new advisory reports need the backend. The deployed frontend proxy
+must allow credentialed requests from the bundled WebView origin
+`https://mobile.verginjose.cloud`. The API origin is `https://verginjose.cloud`.
+
+## Release checks
+
+- Verify the APK signature against the expected release signing certificate.
+- Verify Android is running the release package with debugging and backups
+  disabled and SQLite 3.54.1 or a reviewed newer version.
+- Test sign-in and session refresh after an app restart, including the
+  HttpOnly refresh cookie in Android WebView.
+- Simulate an outage. Save and edit a transaction, force-close and reopen the
+  app, then restore connectivity. Verify the queued change reaches the server
+  once. Repeat for deletion and a second-device edit conflict.
+- Verify the local database file has no plaintext SQLite header or readable
+  transaction content and still opens after process restart.
+- Scroll through each Android tab and the group detail page in portrait. Check
+  that the app header and notification button stay below the Android status
+  bar. Check the same views in a narrow browser and at desktop width.

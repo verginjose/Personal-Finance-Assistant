@@ -3,9 +3,10 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 import {
   Auth, SseManager, api, toast, requestBrowserNotificationPermission, ensureSession,
-  isNativeMobile, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
+  isNativeMobile, isFriendRequestNotification, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
 } from './utils/api.js';
 import { icon } from './utils/icons.js';
+import { downloadOfflineData } from './utils/offline-download.js';
 import { renderAuth }          from './views/auth.js';
 import {
   esc, avatar, applyTheme, getThemePreference, setThemePreference,
@@ -54,8 +55,10 @@ async function refreshNotifications() {
   if (!Auth.isLoggedIn()) return;
   try {
     const page = await api.get('/upsert/notifications', { page: 0, size: 25 });
-    NOTIF.items = page.items || [];
-    NOTIF.unread = page.unread ?? 0;
+    const items = page.items || [];
+    NOTIF.items = items.filter(item => !isFriendRequestNotification(item));
+    const hiddenUnread = items.filter(item => !item.readAt && isFriendRequestNotification(item)).length;
+    NOTIF.unread = Math.max(0, (page.unread ?? 0) - hiddenUnread);
     updateNotifBadges();
     if (!NOTIF.announced && NOTIF.unread > 0) {
       NOTIF.announced = true;
@@ -305,7 +308,7 @@ function renderShell() {
             ${icon('bell')}<span class="notif-badge" data-notif-badge hidden></span>
           </button>
         </header>
-        ${isNativeMobile() ? `<div class="offline-ledger-status" id="mobile-ledger-status">
+        ${isNativeMobile() ? `<div class="offline-ledger-status" id="mobile-ledger-status" hidden>
           <span role="status" id="mobile-ledger-message"></span>
           <button class="btn btn-ghost btn-sm" type="button" id="mobile-ledger-review" hidden>Review</button>
         </div>` : ''}
@@ -338,6 +341,7 @@ function renderShell() {
   wireShell();
   updateMobileLedgerStatus();
   startMobileLedgerSync();
+  downloadOfflineData();
   updateNavActive(currentView);
   renderView();
   refreshNotifications();
@@ -353,25 +357,27 @@ function renderShell() {
   }).catch(() => {});
 }
 
+window.addEventListener('online', () => downloadOfflineData({ force: true }));
+window.addEventListener('mobile-ledger-change', () => downloadOfflineData());
+
 async function updateMobileLedgerStatus() {
+  const banner = document.getElementById('mobile-ledger-status');
   const label = document.getElementById('mobile-ledger-message');
   const review = document.getElementById('mobile-ledger-review');
-  if (!label || !review) return;
+  if (!banner || !label || !review) return;
   const owner = Auth.getUserId();
   const state = await mobileLedgerStatus().catch(() => null);
   if (!label.isConnected || owner !== Auth.getUserId()) return;
   if (!state) {
     label.textContent = 'Could not open the local transaction database.';
+    banner.hidden = false;
     review.hidden = true;
     return;
   }
-  const pending = state.pending ? `${state.pending} pending · ` : '';
-  const message = state.failure ? 'Sync needs attention'
-    : state.phase === 'syncing' ? 'Syncing transactions…'
-    : state.phase === 'ready' ? 'Transactions synced'
-    : state.lastSync ? 'Showing saved transactions · Waiting for connection'
-    : 'Waiting to download transactions';
-  if (label.textContent !== pending + message) label.textContent = pending + message;
+  const message = state.failure ? 'Transaction sync needs attention'
+    : state.pending ? `${state.pending} pending ${state.pending === 1 ? 'transaction' : 'transactions'}` : '';
+  if (label.textContent !== message) label.textContent = message;
+  banner.hidden = !message;
   review.hidden = !state.failure;
   review.onclick = () => {
     const failure = state.failure;

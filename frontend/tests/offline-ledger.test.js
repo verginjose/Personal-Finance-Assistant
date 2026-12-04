@@ -19,16 +19,12 @@ function setup() {
   let db;
   let owner = user;
   const sqlite = {
-    checkConnectionsConsistency: async () => {},
-    createConnection: async () => {},
     open: async () => { db = new DatabaseSync(path); },
-    execute: async ({ statements }) => db.exec(statements),
     query: async ({ statement, values }) => ({ values: db.prepare(statement).all(...values) }),
-    executeSet: async ({ set, transaction }) => {
-      expect(transaction).toBe(true);
+    write: async ({ statements }) => {
       db.exec('BEGIN');
       try {
-        for (const { statement, values } of set) db.prepare(statement).run(...values);
+        for (const { statement, values = [] } of statements) db.prepare(statement).run(...values);
         db.exec('COMMIT');
       } catch (error) {
         db.exec('ROLLBACK');
@@ -36,7 +32,7 @@ function setup() {
       }
     },
   };
-  vi.stubGlobal('window', { Capacitor: { Plugins: { CapacitorSQLite: sqlite } } });
+  vi.stubGlobal('window', { Capacitor: { Plugins: { VaravuLedger: sqlite } } });
   const transport = vi.fn();
   const makeLedger = () => createOfflineLedger({ transport, currentOwner: () => owner, onChange: () => {} });
   const ledger = makeLedger();
@@ -128,4 +124,28 @@ it('keeps rejected changes for review, syncs unrelated deletes and protects the 
   expect((await ledger.read(user, entriesPath, {})).content).toEqual([newer]);
   setOwner(null);
   ledger.kick();
+});
+
+
+it('retains group reads across process restarts and uses them only for transient errors', async () => {
+  const { ledger, restart, setOwner } = setup();
+  const key = '/upsert/groups?';
+  const saved = [{ id: 41, name: 'Shared account' }];
+  await expect(ledger.readThrough(user, key, async () => saved)).resolves.toEqual(saved);
+
+  setOwner(null);
+  const reopened = restart();
+  setOwner(user);
+  const outage = async () => { throw Object.assign(new Error('Offline'), { transient: true }); };
+  await expect(reopened.readThrough(user, key, outage)).resolves.toEqual(saved);
+
+  setOwner('another-account');
+  await expect(reopened.readThrough('another-account', key, outage)).rejects.toThrow('not been saved');
+  setOwner(user);
+
+  const denied = async () => { throw Object.assign(new Error('Access denied'), { status: 403 }); };
+  await expect(reopened.readThrough(user, key, denied)).rejects.toThrow('Access denied');
+  await expect(reopened.readThrough(user, key, outage)).rejects.toThrow('not been saved');
+  setOwner(null);
+  reopened.kick();
 });

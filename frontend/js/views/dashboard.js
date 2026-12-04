@@ -76,10 +76,12 @@ export async function openDashboardTransaction(onSaved) {
 
 function loadRecentTransactions(userId) {
   const container = document.getElementById('d-recent');
+  const request = ++recentRequest;
+  const current = () => container?.isConnected && request === recentRequest;
   const range = periodRange(currentPeriod);
   api.get('/upsert/entries', { userId, page: 0, size: RECENT_LIMIT, ...range })
-    .then(result => { if (container?.isConnected) renderRecent(result); })
-    .catch(() => { if (container?.isConnected) renderRecent(null); });
+    .then(result => { if (current()) renderRecent(result); })
+    .catch(() => { if (current()) renderRecent(null); });
 }
 
 window.addEventListener('mobile-ledger-change', ({ detail }) => {
@@ -87,6 +89,8 @@ window.addEventListener('mobile-ledger-change', ({ detail }) => {
 });
 
 let currentPeriod = 'month';
+let periodRevision = 0;
+let recentRequest = 0;
 /** Recent transactions is a glance, not a ledger. */
 const RECENT_LIMIT = 3;
 /** Latest totals and top category, so the sentence can update from either. */
@@ -159,8 +163,12 @@ export async function renderDashboard(container) {
 
   container.querySelector('#d-add-transaction').onclick = () => window.openAddTransaction();
 
+  const netElement = container.querySelector('#d-net');
+  const isCurrentPeriod = (revision) => netElement.isConnected && revision === periodRevision;
+
   wireSegmented(container, (period) => {
     currentPeriod = period;
+    periodRevision++;
     const label = document.getElementById('d-period-label');
     if (label) label.textContent = periodHeading(currentPeriod);
     lastTotals = null;
@@ -175,18 +183,19 @@ export async function renderDashboard(container) {
   });
 
   const loadSummary = () => {
+    const revision = periodRevision;
     const range = periodRange(currentPeriod);
     const prev = previousRange(currentPeriod);
 
     getTotals({ ...range, force: true })
       .then(summary => {
-        if (!document.getElementById('d-net')) return;
+        if (!isCurrentPeriod(revision)) return;
         if (!prev) { renderFigures(summary, null); return; }
         getTotals({ ...prev, force: true })
-          .then(previous => renderFigures(summary, previous))
-          .catch(() => renderFigures(summary, null));
+          .then(previous => { if (isCurrentPeriod(revision)) renderFigures(summary, previous); })
+          .catch(() => { if (isCurrentPeriod(revision)) renderFigures(summary, null); });
       })
-      .catch(() => renderFigures(null, null));
+      .catch(() => { if (isCurrentPeriod(revision)) renderFigures(null, null); });
 
     loadRecentTransactions(userId);
   };
@@ -197,6 +206,7 @@ export async function renderDashboard(container) {
     // AnalyticsRequest binds startDate/endDate as LocalDateTime, so this call
     // needs full timestamps even though the other period-scoped endpoints
     // take bare dates.
+    const revision = periodRevision;
     const range = periodRangeDateTime(currentPeriod);
     api.get('/analytics/category-pie-chart', {
       userId,
@@ -205,6 +215,7 @@ export async function renderDashboard(container) {
       tzOffsetMinutes: -new Date().getTimezoneOffset(),
       transactionFilter: 'EXPENSE',
     }).then((pie) => {
+      if (!isCurrentPeriod(revision)) return;
       const labels = pie?.labels || [];
       const values = pie?.datasets?.[0]?.data || [];
       let best = null;
@@ -222,13 +233,14 @@ export async function renderDashboard(container) {
 
   // Notes can take seconds; never block the rest of the page on them.
   const loadInsights = () => {
+    const revision = periodRevision;
     const range = periodRange(currentPeriod);
     api.get('/analytics/ai-insights', { userId, ...range })
       .then((ai) => {
-        if (document.getElementById('d-ai-insights-list')) renderAiData('d', ai, refreshAdvisor, { scopeLabel: periodScopeLabel(currentPeriod) });
+        if (isCurrentPeriod(revision)) renderAiData('d', ai, refreshAdvisor, { scopeLabel: periodScopeLabel(currentPeriod) });
       })
       .catch((e) => {
-        if (document.getElementById('d-ai-insights-list')) renderAiData('d', { error: e.message }, refreshAdvisor, { scopeLabel: periodScopeLabel(currentPeriod) });
+        if (isCurrentPeriod(revision)) renderAiData('d', { error: e.message }, refreshAdvisor, { scopeLabel: periodScopeLabel(currentPeriod) });
       });
   };
   loadInsights();

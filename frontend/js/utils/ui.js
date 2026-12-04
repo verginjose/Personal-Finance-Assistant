@@ -2,7 +2,7 @@
    ui.js — Shared formatting, theme, and component builders
    ═══════════════════════════════════════════════════════════════════════════ */
 import { icon, categoryIcon } from './icons.js';
-import { api, apiOrigin } from './api.js';
+import { api, apiOrigin, isNativeMobile } from './api.js';
 
 const receiptBlobs = new WeakMap();
 const activeReceiptImages = new Set();
@@ -507,6 +507,9 @@ export function applyTheme(pref = getThemePreference()) {
   document.documentElement.setAttribute('data-theme', resolved);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', resolved === 'dark' ? '#141A22' : '#F2F3EE');
+  if (isNativeMobile()) {
+    window.Capacitor?.Plugins?.SystemBars?.setStyle({ style: resolved.toUpperCase() }).catch(() => {});
+  }
   return resolved;
 }
 

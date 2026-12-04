@@ -1,4 +1,3 @@
-const DATABASE = 'varavu_ledger';
 const KEY_PREFIX = 'varavu-offline:';
 const REFRESH_INTERVAL = 60_000;
 
@@ -16,21 +15,23 @@ const schema = `
     PRIMARY KEY (owner, temporary)
   );
   CREATE TABLE IF NOT EXISTS ledger_state (owner TEXT PRIMARY KEY, synced_at INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS cached_reads (
+    owner TEXT NOT NULL, request TEXT NOT NULL, body TEXT NOT NULL, saved_at INTEGER NOT NULL,
+    PRIMARY KEY (owner, request)
+  );
+  CREATE INDEX IF NOT EXISTS cached_reads_owner_time ON cached_reads (owner, saved_at);
 `;
 
 async function openDatabase() {
-  const plugin = window.Capacitor?.Plugins?.CapacitorSQLite;
-  if (!plugin) throw new Error('SQLite is unavailable in this Android build.');
-  const connection = { database: DATABASE, readonly: false };
-  // A WebView reload can leave a connection in the native plugin.
-  await plugin.checkConnectionsConsistency({ dbNames: [], openModes: [] });
-  await plugin.createConnection({ ...connection, encrypted: false, mode: 'no-encryption', version: 1 });
-  await plugin.open(connection);
-  await plugin.execute({ ...connection, statements: schema, transaction: true });
+  const plugin = window.Capacitor?.Plugins?.VaravuLedger;
+  if (!plugin) throw new Error('Encrypted SQLite is unavailable in this Android build.');
+  await plugin.open();
+  const write = (statements) => plugin.write({ statements });
+  await write(schema.split(';').map((statement) => statement.trim()).filter(Boolean)
+    .map((statement) => ({ statement })));
   return {
-    query: async (statement, values = []) =>
-      (await plugin.query({ ...connection, statement, values })).values || [],
-    write: async (set) => plugin.executeSet({ ...connection, set, transaction: true }),
+    query: async (statement, values = []) => (await plugin.query({ statement, values })).values || [],
+    write,
   };
 }
 
@@ -142,6 +143,41 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       if (!entry) throw new Error('This transaction is unavailable on this device.');
       return entry;
     });
+  }
+
+  async function readThrough(owner, key, fetchValue, { cacheFallback = true } = {}) {
+    try {
+      assertOwner(owner);
+      const value = await fetchValue();
+      assertOwner(owner);
+      // Online reads remain available even if Android cannot save the snapshot.
+      await local((db) => db.write([
+        sql('INSERT OR REPLACE INTO cached_reads (owner, request, body, saved_at) VALUES (?, ?, ?, ?)',
+          owner, key, JSON.stringify(value), Date.now()),
+        sql(`DELETE FROM cached_reads WHERE owner = ? AND request IN (
+          SELECT request FROM cached_reads WHERE owner = ? ORDER BY saved_at DESC, request LIMIT -1 OFFSET 1000
+        )`, owner, owner),
+      ])).catch(() => {});
+      assertOwner(owner);
+      return value;
+    } catch (error) {
+      assertOwner(owner);
+      if (!error.transient) {
+        if ([401, 403, 404, 410].includes(error.status)) {
+          await local((db) => db.write([sql(
+            'DELETE FROM cached_reads WHERE owner = ? AND request = ?', owner, key,
+          )])).catch(() => {});
+        }
+        throw error;
+      }
+      if (!cacheFallback) throw error;
+      const [saved] = await local((db) => db.query(
+        'SELECT body FROM cached_reads WHERE owner = ? AND request = ?', [owner, key],
+      ));
+      assertOwner(owner);
+      if (saved) return JSON.parse(saved.body);
+      throw new Error('This page has not been saved for offline use yet.');
+    }
   }
 
   async function enqueue(owner, kind, input) {
@@ -335,5 +371,5 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
   }
   function kick() { schedule(0); }
 
-  return { read, enqueue, status, discard, kick };
+  return { read, readThrough, enqueue, status, discard, kick };
 }

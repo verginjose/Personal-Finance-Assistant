@@ -5,3 +5,6 @@ android/
 *.keystore
 *.apk
 *.aab
+*.p12
+*.password
+artifacts/

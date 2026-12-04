@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 const manifest = new URL('./android/app/src/main/AndroidManifest.xml', import.meta.url);
 let xml = await readFile(manifest, 'utf8');
 if (!/<application\b/.test(xml)) throw new Error('Android application manifest missing');
@@ -7,3 +7,19 @@ xml = xml.replace(/<application\b[^>]*>/, tag => {
   return tag.replace('<application', '<application android:allowBackup="false" android:usesCleartextTraffic="false"');
 });
 await writeFile(manifest, xml);
+
+const java = new URL('./android/app/src/main/java/cloud/verginjose/varavu/', import.meta.url);
+await mkdir(java, { recursive: true });
+for (const name of ['MainActivity.java', 'VaravuLedgerPlugin.java']) {
+  await copyFile(new URL('./native/' + name, import.meta.url), new URL(name, java));
+}
+const appGradle = new URL('./android/app/build.gradle', import.meta.url);
+const releaseConfig = 'apply from: "../../native/release.gradle"';
+const app = await readFile(appGradle, 'utf8');
+if (!app.includes(releaseConfig)) await writeFile(appGradle, app.trimEnd() + '\n\n' + releaseConfig + '\n');
+
+const wrapper = new URL('./android/gradle/wrapper/gradle-wrapper.properties', import.meta.url);
+const properties = await readFile(wrapper, 'utf8');
+if (!properties.includes('gradle-8.14.3-all.zip')) throw new Error('Unexpected Gradle wrapper version');
+const checksum = 'distributionSha256Sum=ed1a8d686605fd7c23bdf62c7fc7add1c5b23b2bbc3721e661934ef4a4911d7c';
+await writeFile(wrapper, properties.replace(/^distributionSha256Sum=.*$/m, '').trimEnd() + '\n' + checksum + '\n');

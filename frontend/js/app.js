@@ -2,7 +2,7 @@
    app.js — Router + application shell
    ═══════════════════════════════════════════════════════════════════════════ */
 import {
-  Auth, SseManager, api, toast, requestBrowserNotificationPermission, ensureSession,
+  Auth, SseManager, api, toast, requestNotificationPermission, ensureSession,
   isNativeMobile, isFriendRequestNotification, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
 } from './utils/api.js';
 import { icon } from './utils/icons.js';
@@ -114,7 +114,7 @@ function openNotificationsPanel() {
       <button type="button" class="btn btn-ghost btn-sm" id="notif-read-all">Mark all as read</button>
       ${items.length ? '<button type="button" class="btn btn-ghost btn-sm" id="notif-clear">Clear all</button>' : ''}
       <button type="button" class="btn btn-ghost btn-sm" id="notif-permission">
-        ${icon('bell', 'sm')} Enable browser notifications
+        ${icon('bell', 'sm')} Enable ${isNativeMobile() ? 'Android' : 'browser'} notifications
       </button>
     </div>
     ${rows ? `<ul class="notif-list">${rows}</ul>` : '<p class="meta">No notifications yet.</p>'}`);
@@ -200,8 +200,8 @@ function openNotificationsPanel() {
   });
 
   overlay.querySelector('#notif-permission').onclick = async () => {
-    const state = await requestBrowserNotificationPermission();
-    toast(state === 'granted' ? 'Browser notifications enabled' : 'Browser notifications not enabled',
+    const state = await requestNotificationPermission();
+    toast(state === 'granted' ? 'Notifications enabled' : 'Notifications are disabled in your settings',
       state === 'granted' ? 'success' : 'info');
   };
   syncReadState();

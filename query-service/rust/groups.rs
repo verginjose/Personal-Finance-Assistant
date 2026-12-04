@@ -247,6 +247,40 @@ coalesce((SELECT sum(amount) FROM groups.shared_expenses
     WHERE e.group_id=g.id AND s.user_id=$1), 0)
 "#;
 
+// A settlement is a payment from the debtor with a split assigned to the
+// recipient, so it reduces the pair's balance using the same signed arithmetic.
+const SHARED_PEOPLE_SQL: &str = r#"
+WITH shared AS (
+    SELECT g.id, g.name, g.currency
+    FROM groups.expense_groups g
+    JOIN groups.group_members mine ON mine.group_id = g.id
+    WHERE mine.user_id = $1 AND mine.status = 'ACCEPTED'
+      AND NOT g.is_deleted AND g.friend_pair IS NULL
+), people AS (
+    SELECT peer.user_id, min(peer.name) AS name, count(*) AS group_count,
+           jsonb_agg(g.name ORDER BY g.name, g.id) AS group_names
+    FROM shared g
+    JOIN groups.group_members peer ON peer.group_id = g.id
+    WHERE peer.status = 'ACCEPTED' AND peer.user_id <> $1
+    GROUP BY peer.user_id
+), balances AS (
+    SELECT CASE WHEN e.paid_by = $1 THEN s.user_id ELSE e.paid_by END AS peer_id,
+           upper(trim(coalesce(nullif(e.currency, ''), g.currency))) AS currency,
+           round(sum(CASE WHEN e.paid_by = $1 THEN s.amount ELSE -s.amount END), 2) AS amount
+    FROM shared g
+    JOIN groups.shared_expenses e ON e.group_id = g.id
+    JOIN groups.expense_splits s ON s.shared_expense_id = e.id
+    WHERE e.paid_by <> s.user_id AND (e.paid_by = $1 OR s.user_id = $1)
+    GROUP BY 1, 2
+)
+SELECT jsonb_build_object(
+    'userId', p.user_id, 'name', p.name, 'sharedGroupCount', p.group_count, 'sharedGroups', p.group_names,
+    'balances', coalesce((SELECT jsonb_agg(jsonb_build_object('currency', b.currency, 'amount', b.amount)
+        ORDER BY b.currency) FROM balances b WHERE b.peer_id = p.user_id AND b.amount <> 0), '[]'::jsonb)
+)
+FROM people p ORDER BY lower(p.name), p.user_id
+"#;
+
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> {
     if matches!(path, "/upsert/groups" | "/upsert/groups/friends") {
         let friends = path == "/upsert/groups/friends";
@@ -267,7 +301,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         ));
     }
     if path == "/upsert/groups/shared-people" {
-        return Ok(Value::Array(list(&a.db,"SELECT jsonb_build_object('userId',peer.user_id,'name',min(peer.name),'sharedGroupCount',count(*),'sharedGroups',jsonb_agg(g.name ORDER BY g.name)) FROM groups.group_members mine JOIN groups.group_members peer ON mine.group_id=peer.group_id JOIN groups.expense_groups g ON g.id=mine.group_id WHERE NOT g.is_deleted AND g.friend_pair IS NULL AND mine.user_id=$1 AND mine.status='ACCEPTED' AND peer.status='ACCEPTED' AND peer.user_id<>$1 GROUP BY peer.user_id ORDER BY lower(min(peer.name))",id).await?));
+        return Ok(Value::Array(list(&a.db, SHARED_PEOPLE_SQL, id).await?));
     }
     if path == "/upsert/groups/members" {
         let raw = p
@@ -326,7 +360,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
                     "SELECT to_jsonb(e) FROM {table} e WHERE group_id=$1 ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3"
                 )
             } else {
-                "SELECT to_jsonb(e)||jsonb_build_object('my_share',(SELECT sum(amount) FROM groups.expense_splits WHERE shared_expense_id=e.id AND user_id=$4),'paid_by_name',(SELECT name FROM groups.group_members WHERE group_id=e.group_id AND user_id=e.paid_by LIMIT 1),'settlement_to_name',(SELECT user_name FROM groups.expense_splits WHERE shared_expense_id=e.id AND user_id<>e.paid_by AND e.split_type='SETTLEMENT' ORDER BY id DESC LIMIT 1)) FROM groups.shared_expenses e WHERE group_id=$1 ORDER BY COALESCE(expense_date,created_at) DESC,id DESC LIMIT $2 OFFSET $3".into()
+                "SELECT to_jsonb(e)||jsonb_build_object('my_share',(SELECT sum(amount) FROM groups.expense_splits WHERE shared_expense_id=e.id AND user_id=$4),'splits',(SELECT coalesce(jsonb_agg(jsonb_build_object('user_id',s.user_id,'amount',s.amount) ORDER BY s.id),'[]'::jsonb) FROM groups.expense_splits s WHERE s.shared_expense_id=e.id),'paid_by_name',(SELECT name FROM groups.group_members WHERE group_id=e.group_id AND user_id=e.paid_by LIMIT 1),'settlement_to_name',(SELECT user_name FROM groups.expense_splits WHERE shared_expense_id=e.id AND user_id<>e.paid_by AND e.split_type='SETTLEMENT' ORDER BY id DESC LIMIT 1)) FROM groups.shared_expenses e WHERE group_id=$1 ORDER BY COALESCE(expense_date,created_at) DESC,id DESC LIMIT $2 OFFSET $3".into()
             };
             let query = sqlx::query_scalar::<_, Value>(&sql)
                 .bind(g)

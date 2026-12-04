@@ -6,11 +6,14 @@ xml = xml.replace(/<application\b[^>]*>/, tag => {
   tag = tag.replace(/\s+android:(allowBackup|usesCleartextTraffic)="[^"]*"/g, '');
   return tag.replace('<application', '<application android:allowBackup="false" android:usesCleartextTraffic="false"');
 });
+if (!xml.includes('android.permission.POST_NOTIFICATIONS')) {
+  xml = xml.replace('</manifest>', '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>');
+}
 await writeFile(manifest, xml);
 
 const java = new URL('./android/app/src/main/java/cloud/verginjose/varavu/', import.meta.url);
 await mkdir(java, { recursive: true });
-for (const name of ['MainActivity.java', 'VaravuLedgerPlugin.java']) {
+for (const name of ['MainActivity.java', 'VaravuLedgerPlugin.java', 'VaravuNotificationsPlugin.java']) {
   await copyFile(new URL('./native/' + name, import.meta.url), new URL(name, java));
 }
 const appGradle = new URL('./android/app/build.gradle', import.meta.url);

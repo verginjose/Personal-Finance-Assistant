@@ -228,6 +228,11 @@ function wireListHeader(userId) {
 
 function groupFriendCard(person) {
   const name = displayName(person.name, 'Group member');
+  const balances = person.balances;
+  const balanceItems = balances?.map(({ amount, currency }) => {
+    const owesYou = Number(amount) > 0;
+    return `<p class="group-balance ${owesYou ? 'is-pos' : 'is-owe'}">${owesYou ? 'Owes you' : 'You owe'} ${formatMoney(Math.abs(Number(amount)), currency)}</p>`;
+  }).join('');
   return `
     <article class="group-card group-friend-card">
       <div class="friend-card-person">
@@ -235,6 +240,7 @@ function groupFriendCard(person) {
         <div class="group-name">${esc(name)}</div>
       </div>
       <p class="group-meta">${esc((person.sharedGroups || []).join(' · '))}</p>
+      ${balanceItems || (balances ? '<p class="group-balance is-zero">Settled up</p>' : '')}
     </article>`;
 }
 
@@ -1475,6 +1481,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
   const defaultPaidBy = initialData?.paidBy || payerOptions[0].userId;
   const defaultSplitType = initialData && initialData.splitType ? initialData.splitType : 'EQUAL';
   const defaultCategory = initialData && initialData.expenseCategory ? initialData.expenseCategory : 'OTHERS';
+  const savedShares = new Map((initialData?.splits || []).map(split => [String(split.userId), Number(split.amount)]));
 
   const otherFieldValues = form => JSON.stringify(
     [...form.querySelectorAll('input[id], select[id]')]
@@ -1571,7 +1578,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
 
       let timeStr = '00:00:00';
       let isoDate = null;
-      if (expenseDate) {
+      if (expenseDate && (!isEdit || expenseDate !== defaultDate)) {
         const today = new Date();
         const todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
         if (expenseDate === todayStr) {
@@ -1587,8 +1594,11 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
         const splitDetails = members.map(m => ({
           userId: m.userId,
           userName: m.name,
-          value: parseFloat(document.getElementById(`ae-split-${m.userId}`).value) || 0,
+          value: Number(fieldValue(`ae-split-${m.userId}`)),
         }));
+        if (splitDetails.some(d => !Number.isFinite(d.value) || d.value < 0)) {
+          throw new Error('Enter a valid share for each member.');
+        }
         const total = splitDetails.reduce((sum, d) => sum + d.value, 0);
         if (splitType === 'PERCENTAGE' && Math.abs(total - 100) > 0.0001) {
           throw new Error('Percentages must add up to 100%');
@@ -1622,9 +1632,10 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
     }
   });
 
-  const payerSelect = document.getElementById('ae-paid');
-  const payerSummary = document.getElementById('ae-payer-summary');
-  const splitTypeSelect = document.getElementById('ae-split-type');
+  const field = (id) => overlay.querySelector(`#${id}`);
+  const payerSelect = field('ae-paid');
+  const payerSummary = field('ae-payer-summary');
+  const splitTypeSelect = field('ae-split-type');
   const updatePayerSummary = () => {
     const member = payerOptions.find(payer => String(payer.userId) === payerSelect.value);
     const payer = payerSelect.value === String(userId) ? 'You paid' : `${member?.displayName || displayName(member?.name)} paid`;
@@ -1635,29 +1646,29 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
   };
   payerSelect.addEventListener('change', updatePayerSummary);
   updatePayerSummary();
-  const splitDetailsEl = document.getElementById('ae-split-details');
-  const amountInput = document.getElementById('ae-amt');
-  const currencyInput = document.getElementById('ae-currency');
+  const splitDetailsEl = field('ae-split-details');
+  const amountInput = field('ae-amt');
+  const currencyInput = field('ae-currency');
   currencyInput.onchange = () => {
-    document.getElementById('ae-currency-summary').textContent = `(${currencyInput.value})`;
+    field('ae-currency-summary').textContent = `(${currencyInput.value})`;
     updateSplitSummary();
   };
 
-  document.getElementById('ae-receipt-remove')?.addEventListener('click', () => {
-    document.getElementById('ae-receipt-preview').style.display = 'none';
-    document.getElementById('ae-receipt-upload').style.display = 'flex';
-    document.getElementById('ae-receipt-url').value = '';
-    const fileInput = document.getElementById('ae-receipt-file');
+  field('ae-receipt-remove')?.addEventListener('click', () => {
+    field('ae-receipt-preview').style.display = 'none';
+    field('ae-receipt-upload').style.display = 'flex';
+    field('ae-receipt-url').value = '';
+    const fileInput = field('ae-receipt-file');
     if (fileInput) fileInput.value = '';
   });
 
-  const receiptFile = document.getElementById('ae-receipt-file');
+  const receiptFile = field('ae-receipt-file');
   if (receiptFile) {
     receiptFile.addEventListener('change', () => {
       const file = receiptFile.files[0];
       if (!file) return;
-      const preview = document.getElementById('ae-receipt-preview');
-      const uploadZone = document.getElementById('ae-receipt-upload');
+      const preview = field('ae-receipt-preview');
+      const uploadZone = field('ae-receipt-upload');
       const isPdf = file.type === 'application/pdf';
       const isImage = file.type.startsWith('image/');
 
@@ -1676,30 +1687,25 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
       preview.innerHTML = `${previewContent}<button type="button" class="receipt-remove" id="ae-receipt-remove" aria-label="Remove receipt">×</button>`;
       preview.style.display = 'block';
       uploadZone.style.display = 'none';
-      document.getElementById('ae-receipt-url').value = '';
+      field('ae-receipt-url').value = '';
 
-      document.getElementById('ae-receipt-remove').onclick = () => {
+      field('ae-receipt-remove').onclick = () => {
         receiptFile.value = '';
         if (objectUrl) URL.revokeObjectURL(objectUrl);
-        document.getElementById('ae-receipt-preview').style.display = 'none';
-        document.getElementById('ae-receipt-upload').style.display = 'flex';
-        document.getElementById('ae-receipt-url').value = '';
+        field('ae-receipt-preview').style.display = 'none';
+        field('ae-receipt-upload').style.display = 'flex';
+        field('ae-receipt-url').value = '';
       };
     });
   }
 
-  function defaultSplitValue(type, amount) {
-    if (!members.length) return 0;
-    if (type === 'PERCENTAGE') return Math.round((100 / members.length) * 10000) / 10000;
-    return Math.round((amount / members.length) * 10000) / 10000;
-  }
 
   function updateSplitSummary() {
-    const summary = document.getElementById('ae-split-summary');
+    const summary = field('ae-split-summary');
     if (!summary) return;
     const type = splitTypeSelect.value;
     const total = members.reduce((sum, m) => {
-      const el = document.getElementById(`ae-split-${m.userId}`);
+      const el = field(`ae-split-${m.userId}`);
       return sum + (parseFloat(el?.value) || 0);
     }, 0);
     const amount = parseFloat(amountInput.value) || 0;
@@ -1722,9 +1728,10 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
       return;
     }
 
-    const amount = parseFloat(amountInput.value) || 0;
-    const defaultVal = defaultSplitValue(type, amount);
     const isPct = type === 'PERCENTAGE';
+    const precision = isPct ? 10_000 : 100;
+    const useSaved = type === defaultSplitType && savedShares.size > 0;
+    const weights = members.map(member => useSaved ? (savedShares.get(String(member.userId)) || 0) : 1);
 
     splitDetailsEl.hidden = false;
     splitDetailsEl.innerHTML = `
@@ -1735,7 +1742,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
             <span>${esc(m.displayName || displayName(m.name))}</span>
             <div class="split-detail-input-wrap">
               <input class="form-input split-detail-input" id="ae-split-${m.userId}"
-                type="text" inputmode="decimal" value="${defaultVal}" required>
+                type="text" inputmode="decimal" required>
               ${isPct ? '<span class="split-detail-suffix">%</span>' : ''}
             </div>
           </div>`).join('')}
@@ -1746,32 +1753,26 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
 
     function runAdjustment() {
       const target = isPct ? 100 : (parseFloat(amountInput.value) || 0);
-      let dirtySum = 0;
-      let cleanCount = 0;
-
-      members.forEach(member => {
-        if (dirtyFlags[member.userId]) dirtySum += (parseFloat(document.getElementById(`ae-split-${member.userId}`).value) || 0);
-        else cleanCount++;
-      });
-
-      if (cleanCount > 0) {
-        const remainder = Math.max(0, target - dirtySum);
-        const perClean = Math.floor((remainder / cleanCount) * 10000) / 10000;
-        members.forEach(member => {
-          if (!dirtyFlags[member.userId]) document.getElementById(`ae-split-${member.userId}`).value = perClean;
-        });
-        const cleanMembers = members.filter(member => !dirtyFlags[member.userId]);
-        if (cleanMembers.length > 0) {
-          const lastClean = cleanMembers[cleanMembers.length - 1];
-          const othersSum = dirtySum + perClean * (cleanCount - 1);
-          document.getElementById(`ae-split-${lastClean.userId}`).value = Math.max(0, Math.round((target - othersSum) * 10000) / 10000);
-        }
+      const clean = members.map((member, index) => ({ member, weight: weights[index] }))
+        .filter(({ member }) => !dirtyFlags[member.userId]);
+      const dirtySum = members.reduce((sum, member) =>
+        sum + (dirtyFlags[member.userId] ? (parseFloat(field(`ae-split-${member.userId}`).value) || 0) : 0), 0);
+      const totalWeight = clean.reduce((sum, item) => sum + item.weight, 0);
+      let remainder = Math.max(0, Math.round((target - dirtySum) * precision));
+      let accumulated = 0;
+      const available = remainder;
+      for (const [index, item] of clean.entries()) {
+        accumulated += totalWeight ? item.weight / totalWeight : 1 / clean.length;
+        const units = index === clean.length - 1 ? remainder
+          : Math.min(remainder, Math.round(available * accumulated) - (available - remainder));
+        field(`ae-split-${item.member.userId}`).value = units / precision;
+        remainder -= units;
       }
       updateSplitSummary();
     }
 
     members.forEach(m => {
-      const inputEl = document.getElementById(`ae-split-${m.userId}`);
+      const inputEl = field(`ae-split-${m.userId}`);
       inputEl.addEventListener('input', () => { dirtyFlags[m.userId] = true; runAdjustment(); });
     });
 
@@ -1786,5 +1787,6 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
     updatePayerSummary();
     renderSplitDetails();
   };
+  renderSplitDetails();
   initialFields = otherFieldValues(overlay.querySelector('form'));
 }

@@ -109,7 +109,7 @@ export const SseManager = {
           const type = data.status === 'SUCCESS' ? 'success' : (data.status === 'ERROR' ? 'error' : 'info');
           // When the tab is in the background, an OS notification is the only
           // thing the user will actually see; in the foreground a toast is.
-          showBrowserNotification(data);
+          showSystemNotification(data);
           toast(data.message, type, { duration: type === 'error' ? 9000 : 7000 });
 
           // Dispatch specific event if provided, otherwise a generic one
@@ -192,14 +192,26 @@ function timedOptions(options, timeout) {
     ? { ...options, signal: AbortSignal.timeout(timeout) } : options;
 }
 
-/** Ask the browser for notification permission (must be a user gesture). */
-export async function requestBrowserNotificationPermission() {
+/** Notification permission must be requested from a user gesture. */
+export async function requestNotificationPermission() {
+  if (isNativeMobile()) {
+    try {
+      const result = await window.Capacitor.Plugins.VaravuNotifications.request();
+      return result.granted ? 'granted' : 'denied';
+    } catch { return 'unsupported'; }
+  }
   if (!('Notification' in window)) return 'unsupported';
   if (Notification.permission !== 'default') return Notification.permission;
   try { return await Notification.requestPermission(); } catch { return 'default'; }
 }
 
-function showBrowserNotification(data) {
+function showSystemNotification(data) {
+  if (isNativeMobile()) {
+    window.Capacitor?.Plugins?.VaravuNotifications?.show({
+      id: String(data.notificationId || data.event || 'activity'),
+    }).catch(() => {});
+    return;
+  }
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   // A toast already covers the foreground case; the OS notification is for
   // tabs the user cannot see.

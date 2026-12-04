@@ -842,10 +842,8 @@ export function renderAiData(prefix, ai, onRefresh, { scopeLabel = '' } = {}) {
 }
 
 /* ── Modals ─────────────────────────────────────────────────────────────── */
-let lastFocused = null;
-
 export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', size = '', variant = '' } = {}) {
-  lastFocused = document.activeElement;
+  const lastFocused = document.activeElement;
   const isLightbox = variant === 'lightbox';
   const overlay = document.createElement('div');
   overlay.className = isLightbox ? 'modal-overlay modal-overlay--lightbox' : 'modal-overlay';
@@ -877,7 +875,7 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
   const close = () => {
     overlay.remove();
     document.removeEventListener('keydown', onKeydown);
-    if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus();
+    if (lastFocused?.isConnected && typeof lastFocused.focus === 'function') lastFocused.focus({ preventScroll: true });
   };
   const focusables = () => [...overlay.querySelectorAll(
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -952,7 +950,7 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
   setTimeout(() => {
     const firstField = overlay.querySelector('input:not([type="hidden"]), textarea, select');
     const target = firstField || overlay.querySelector('.modal-close') || overlay.querySelector('.modal--lightbox');
-    if (target && typeof target.focus === 'function') target.focus();
+    if (target?.isConnected && typeof target.focus === 'function') target.focus({ preventScroll: true });
   }, 20);
 
   return { overlay, close };

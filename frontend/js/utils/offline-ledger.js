@@ -385,3 +385,9 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
   return { read, readThrough, enqueue, status, discard, kick };
 }
+
+/** Queue a delete from the encrypted cache when its caller has only the ID. */
+export async function deleteOfflineEntry(ledger, owner, id, entry) {
+  const record = entry ?? await ledger.read(owner, `/upsert/entries/${id}`, { userId: owner });
+  return ledger.enqueue(owner, 'delete', { ...record, id: Number(id) });
+}

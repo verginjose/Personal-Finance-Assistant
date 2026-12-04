@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { Auth, SseManager, api, toast } from '../js/utils/api.js';
+import { Auth, SseManager, api, isNativeMobile, toast } from '../js/utils/api.js';
 
 function mockFetchJson(data, status = 200) {
   global.fetch.mockResolvedValueOnce({
@@ -81,6 +81,14 @@ describe('api client', () => {
   beforeEach(() => {
     Auth.save({ token: 'jwt-token', refreshToken: 'refresh', userId: 'user-42', email: 'test@test.com' });
     global.fetch.mockReset();
+  });
+
+  it('recognizes the Android Capacitor WebView independent of its reported local origin', () => {
+    window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'android' };
+    expect(isNativeMobile()).toBe(true);
+    window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'web' };
+    expect(isNativeMobile()).toBe(false);
+    delete window.Capacitor;
   });
 
   it('sends Authorization and X-User-Id headers on GET', async () => {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createOfflineLedger } from '../js/utils/offline-ledger.js';
+import { createOfflineLedger, deleteOfflineEntry } from '../js/utils/offline-ledger.js';
 
 const user = 'test-account';
 const entriesPath = '/upsert/entries';
@@ -111,7 +111,9 @@ it('keeps rejected changes for review, syncs unrelated deletes and protects the 
     return page(newer);
   });
   await ledger.enqueue(user, 'update', { ...first, name: 'Offline edit' });
-  await ledger.enqueue(user, 'delete', second);
+  // The goal contribution action supplies only the transaction ID. Resolve it
+  // from the encrypted cache and queue the delete instead of attempting fetch.
+  await deleteOfflineEntry(ledger, user, second.id);
   await vi.waitFor(async () => expect(await ledger.status(user)).toMatchObject({
     pending: 1, phase: 'ready', failure: { target: 10, message: 'Changed on the server' },
   }));

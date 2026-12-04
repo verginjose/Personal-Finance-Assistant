@@ -2,15 +2,18 @@
    api.js — Fetch wrapper with JWT injection + toast notifications
    ═══════════════════════════════════════════════════════════════════════════ */
 
-import { createOfflineLedger } from './offline-ledger.js';
+import { createOfflineLedger, deleteOfflineEntry } from './offline-ledger.js';
 import { nativeNotificationPayload } from './native-notifications.js';
 
 // Only the bundled Android origin uses cross-origin requests. Keep the
 // browser deployment same-origin and never accept a caller-provided API host.
 export const MOBILE_ORIGIN = 'https://mobile.verginjose.cloud';
 export const MOBILE_API_ORIGIN = 'https://verginjose.cloud';
-export const isNativeMobile = () => location.origin === MOBILE_ORIGIN
-  && window.Capacitor?.isNativePlatform?.() === true;
+// Capacitor's Android WebView can report its local origin differently across
+// WebView versions. Native platform identity is the reliable boundary here;
+// ordinary Firefox/desktop browsers do not expose this Capacitor signal.
+export const isNativeMobile = () => window.Capacitor?.isNativePlatform?.() === true
+  && window.Capacitor?.getPlatform?.() === 'android';
 export const apiOrigin = () => isNativeMobile() ? MOBILE_API_ORIGIN : '';
 const API_BASE = '/api';
 
@@ -532,8 +535,8 @@ export const api = {
   delete: (path, params, entry) => {
     const owner = activeOfflineOwner();
     const id = path.match(/^\/upsert\/delete\/(-?\d+)$/)?.[1];
-    if (owner && id && entry && (!params?.userId || params.userId === owner)) {
-      return offlineLedger.enqueue(owner, 'delete', { ...entry, id });
+    if (owner && id && (!params?.userId || params.userId === owner)) {
+      return deleteOfflineEntry(offlineLedger, owner, id, entry);
     }
     return request('DELETE', path, { params });
   },

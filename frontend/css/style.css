@@ -1824,26 +1824,22 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .panel.is-active { display: block; }
 
 .expense-row { display: flex; align-items: center; gap: var(--s3); min-height: 58px; padding: 10px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
-.expense-row:hover { background: var(--hover); }
+@media (hover: hover) and (pointer: fine) {
+  .expense-row:hover { background: var(--hover); }
+}
+.expense-row:active { background: var(--hover); }
 .expense-row-main { flex: 1; min-width: 0; }
 .expense-row-title { font-size: 0.875rem; font-weight: 500; color: var(--text); }
 .expense-row-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--text-2); margin-top: 2px; }
 .expense-row-amount { text-align: right; white-space: nowrap; }
-.expense-row-total { font-size: 0.875rem; font-weight: 500; color: var(--text); display: block; }
-.expense-row-share { font-size: 0.75rem; color: var(--text-2); display: block; margin-top: 1px; }
-.payment-row { min-height: 44px; color: var(--text-2); }
-.payment-row .expense-row-title { color: var(--text-2); font-weight: 400; }
-.payment-row .row-icon,
-.payment-tag {
-  color: var(--brand);
-  background: var(--brand-soft);
-  border-radius: var(--r-control);
-}
-.payment-tag {
-  padding: 1px 7px;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-}
+.expense-row-total { font-size: 0.875rem; font-weight: 500; color: var(--text); display: block; font-variant-numeric: tabular-nums; }
+.expense-row-share { font-size: 0.75rem; color: var(--text-2); display: block; margin-top: 1px; font-variant-numeric: tabular-nums; }
+.payment-row { min-height: 58px; }
+.payment-row .expense-row-title { color: var(--text); font-weight: 400; }
+.payment-row .expense-row-total { color: var(--text); font-weight: 500; }
+.payment-row .expense-row-meta { margin-top: 1px; }
+.payment-row--other .expense-row-title,
+.payment-row--other .expense-row-total { color: var(--text-2); font-weight: 400; }
 .settlement-group { margin-top: var(--s5); }
 .settlement-group-title { font-size: var(--fs-sm); color: var(--text-2); margin-bottom: 4px; }
 .expense-row-share.is-pos { color: var(--pos); }
@@ -1896,6 +1892,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .split-title { font-size: var(--fs-xl); overflow-wrap: anywhere; }
 .group-description { color: var(--text-2); overflow-wrap: anywhere; margin-top: 4px; }
 .split-header-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
+.group-add-top { display: none; }
 .split-meta-line { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; font-size: var(--fs-sm); color: var(--text-2); }
 .split-meta-line .group-compact-members { min-height: 44px; color: var(--brand); font-weight: 700; }
 .group-balance-preview { display: none; }
@@ -3138,8 +3135,13 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   .dashboard-heading { flex-wrap: wrap; gap: var(--s2); }
   .dashboard-heading .btn, .split-header-actions .btn { min-height: 44px; }
   .split-header-actions .btn { flex: 1 1 auto; }
-  html:has(.group-header-top) { scroll-padding-top: calc(var(--mobile-header-h) + 53px); }
+  html:has(.group-header-top) { scroll-padding-top: 53px; }
   #view-root:has(.group-header-top) { padding-top: 0; }
+  /* On a group detail page the page header replaces the app header, so the
+     logo/bell row does not stack on top of it. */
+  html:has(.group-header-top) .mobile-header { display: none; }
+  html:has(.group-header-top) .group-header-top { top: 0; }
+  .group-add-top { display: inline-flex; width: 44px; height: 44px; padding: 0; align-items: center; justify-content: center; }
   .group-header { display: contents; }
   .group-header-top {
     position: sticky;
@@ -3165,6 +3167,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   .group-header-top .split-crumb-link { justify-content: center; min-width: 44px; }
   .group-header-top .split-crumb-label { display: none; }
   .group-header-top .btn-group-menu { width: 44px; height: 44px; }
+  .group-header-top .overflow-wrap { gap: 4px; align-items: center; }
   .group-summary {
     padding: var(--s4);
     margin-bottom: var(--s5);

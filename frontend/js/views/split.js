@@ -574,6 +574,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           <a href="/split" class="split-crumb-link" id="sp-back" aria-label="${listLabel}">${icon('chevron-left', 'sm')} <span class="split-crumb-label">${listLabel}</span></a>
           <h1 class="split-title">${esc(title)}</h1>
           <div class="overflow-wrap">
+            <button type="button" class="btn btn-primary btn-icon group-add-top" id="sp-add-expense-top" aria-label="Add expense" ${eligibleMembers.length ? '' : 'disabled'}>${icon('plus', 'sm')}</button>
             <button class="btn-group-menu" id="sp-group-menu-btn" aria-label="Group options" aria-haspopup="menu" aria-expanded="false">${icon('settings', 'sm')}</button>
             <div id="sp-group-menu" class="overflow-menu" role="menu" hidden>
               ${iAmAdmin && !group.isArchived ? `<button type="button" role="menuitem" id="sp-import-splitwise">${icon('upload', 'sm')} <span>Import Splitwise CSV</span></button>` : ''}
@@ -761,7 +762,9 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
 
     document.getElementById('sp-settle-all')?.addEventListener('click', () => settleAll(groupId, userId, myDebts, currency));
     document.getElementById('sp-settle-all-mobile')?.addEventListener('click', () => settleAll(groupId, userId, myDebts, currency));
-    document.getElementById('sp-add-expense').onclick = () => addExpenseModal(groupId, eligibleMembers, userId, null, currency, title);
+    const openAddExpense = () => addExpenseModal(groupId, eligibleMembers, userId, null, currency, title);
+    document.getElementById('sp-add-expense').onclick = openAddExpense;
+    document.getElementById('sp-add-expense-top').onclick = openAddExpense;
 
     const memberCount = Math.max(eligibleMembers.length, 1);
     const shareOf = (e) => {
@@ -874,28 +877,31 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       if (!amInSplit(e)) return { text: 'not involved', cls: 'is-muted' };
       const share = shareOf(e);
       const iPaid = e.paidBy === userId;
+      const cur = e.currency || currency;
       if (iPaid) {
         if (share == null) return null;
         const lent = Math.max(0, Number(e.amount) - share);
-        return { text: `you lent ${formatMoney(lent, e.currency || currency)}`, cls: 'is-pos' };
+        return { text: `+${formatMoney(lent, cur)}`, cls: 'is-pos' };
       }
       if (share == null) return null;
-      return { text: `you borrowed ${formatMoney(share, e.currency || currency)}`, cls: 'is-neg' };
+      return { text: formatMoney(-Number(share), cur), cls: 'is-neg' };
     };
 
     function expenseRowHtml(e) {
       const isSettlement = String(e.splitType).toUpperCase() === 'SETTLEMENT';
       const shown = displayAmountFor(e, Auth.getDefaultCurrency());
       if (isSettlement) {
+        const involvesMe = e.paidBy === userId
+          || (e.settlementToName && String(e.settlementToName) === String(nameOf(userId)));
         return `
-          <div class="expense-row payment-row" data-exp='${escAttr(JSON.stringify({ ...e, paidByName: nameOf(e.paidBy) }))}' role="button" tabindex="0">
-            <span class="row-icon">${icon('arrow-right', 'sm')}</span>
+          <div class="expense-row payment-row${involvesMe ? '' : ' payment-row--other'}" data-exp='${escAttr(JSON.stringify({ ...e, paidByName: nameOf(e.paidBy) }))}' role="button" tabindex="0">
+            <span class="category-icon">${icon('arrow-right', 'sm')}</span>
             <div class="expense-row-main">
-              <div class="expense-row-title expense-paidby">${pictureAvatar(e.paidBy, 16)}<span>${esc(settlementRowTitle(e, userId, nameOf))}</span></div>
+              <div class="expense-row-title expense-paidby">${pictureAvatar(e.paidBy, 22)}<span>${esc(settlementRowTitle(e, userId, nameOf))}</span></div>
+              <div class="expense-row-meta"><span>${involvesMe ? 'Settlement' : 'Between other members'}</span></div>
             </div>
             <div class="expense-row-amount">
               <span class="expense-row-total">${formatMoney(shown.amount, shown.currency)}</span>
-              <span class="payment-tag">Settlement</span>
             </div>
           </div>`;
       }
@@ -913,7 +919,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             <div class="expense-row-title">${esc(e.description || 'Expense')}</div>
             <div class="expense-row-meta">
               <span class="expense-paidby">${pictureAvatar(e.paidBy, 16)}<span>${esc(mine)}</span></span>
-              ${chip(splitTypeLabel(e.splitType), 'neutral')}
+              ${e.splitType && String(e.splitType).toUpperCase() !== 'EQUAL' ? chip(splitTypeLabel(e.splitType), 'neutral') : ''}
               <span>${esc(formatCategory(category))}</span>
               ${metaSecondary}
               ${e.pendingSync ? '<span class="expense-meta-badge">Pending sync</span>' : ''}
@@ -1539,8 +1545,8 @@ function addMemberModal(groupId, userId, members) {
 }
 
 function splitTypeLabel(type) {
-  const map = { EQUAL: 'Equal', PERCENTAGE: 'Percentage', EXACT: 'By amount', SETTLEMENT: 'Payment' };
-  return map[(type || 'EQUAL').toUpperCase()] || 'Equal';
+  const map = { EQUAL: 'Equally', PERCENTAGE: 'By percentage', EXACT: 'Custom amounts', SETTLEMENT: 'Payment' };
+  return map[(type || 'EQUAL').toUpperCase()] || 'Custom amounts';
 }
 
 function activityTypeLabel(type) {

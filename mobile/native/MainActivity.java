@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         setTheme(R.style.AppTheme_NoActionBar);
         EdgeToEdge.enable(this);
         registerPlugin(VaravuLedgerPlugin.class);
+        registerPlugin(VaravuNotificationsPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

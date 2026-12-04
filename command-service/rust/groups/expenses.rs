@@ -251,6 +251,9 @@ pub(crate) async fn update_expense(
         .find(|m| m.user_id == user)
         .cloned()
         .ok_or_else(|| forbidden("User is not a member of this group"))?;
+    if actor_row.status != "ACCEPTED" {
+        return Err(forbidden("Accepted group membership required"));
+    }
     let old = sqlx::query_as::<_, ExpenseRow>(&format!(
         "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1 FOR UPDATE"
     ))
@@ -275,9 +278,6 @@ pub(crate) async fn update_expense(
         && body.split_details.is_none()
         && body.receipt_url.is_none()
     {
-        if actor_row.status != "ACCEPTED" {
-            return Err(forbidden("Accepted group membership required"));
-        }
         let category = category.to_uppercase();
         if !crate::entries::valid_category(&category) || category == "SETTLEMENT" {
             return Err(bad("Invalid expense category"));
@@ -381,7 +381,9 @@ pub(crate) async fn update_expense(
     if g.is_friend && currency != g.currency {
         return Err(bad("Use the currency set for these direct expenses"));
     }
-    receipt_owned(body.receipt_url.as_deref(), user)?;
+    if body.receipt_url != old.receipt_url {
+        receipt_owned(body.receipt_url.as_deref(), user)?;
+    }
     let category = body
         .expense_category
         .clone()

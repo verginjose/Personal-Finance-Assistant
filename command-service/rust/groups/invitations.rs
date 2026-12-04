@@ -1,9 +1,10 @@
+use super::GROUP_COLS;
 use super::MEMBER_COLS;
 use super::helpers::{
     Notice, actor, display_name, group, log_activity, member, member_json, members, require_admin,
     send_notices,
 };
-use super::models::{AddMember, MemberRow};
+use super::models::{AddMember, GroupRow, MemberRow};
 use crate::{App, JsonBody, Result};
 use crate::{bad, cache, forbidden, not_found};
 use axum::{
@@ -86,6 +87,7 @@ pub(crate) async fn accept_invitation(
         return Err(forbidden("Cannot accept invitation for another user"));
     }
     let mut tx = a.db.begin().await?;
+    let g = lock_invitation_group(&mut tx, group_id).await?;
     let mut m = member(&mut tx, group_id, user)
         .await?
         .ok_or_else(|| not_found("Membership not found"))?;
@@ -114,6 +116,19 @@ pub(crate) async fn accept_invitation(
         .collect();
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
+    if g.is_friend {
+        send_notices(
+            &a,
+            vec![Notice::new(
+                g.created_by,
+                group_id,
+                "friend-invite-accepted",
+                format!("{} accepted your friend request", m.name),
+                "INFO",
+            )],
+        )
+        .await;
+    }
     Ok(Json(json!({"message":"Invitation accepted"})).into_response())
 }
 
@@ -127,6 +142,7 @@ pub(crate) async fn reject_invitation(
         return Err(forbidden("Cannot reject invitation for another user"));
     }
     let mut tx = a.db.begin().await?;
+    let g = lock_invitation_group(&mut tx, group_id).await?;
     let m = member(&mut tx, group_id, user)
         .await?
         .ok_or_else(|| not_found("Membership not found"))?;
@@ -134,6 +150,12 @@ pub(crate) async fn reject_invitation(
         return Err(bad(
             "Cannot reject an already accepted invitation. Use leave group instead.",
         ));
+    }
+    if g.is_friend {
+        sqlx::query("UPDATE groups.expense_groups SET is_deleted=true WHERE id=$1")
+            .bind(group_id)
+            .execute(&mut *tx)
+            .await?;
     }
     sqlx::query("DELETE FROM groups.group_members WHERE id=$1")
         .bind(m.id)
@@ -147,4 +169,17 @@ pub(crate) async fn reject_invitation(
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
     Ok(Json(json!({"message":"Invitation rejected"})).into_response())
+}
+
+async fn lock_invitation_group(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    group_id: i64,
+) -> Result<GroupRow> {
+    sqlx::query_as::<_, GroupRow>(&format!(
+        "SELECT {GROUP_COLS} FROM groups.expense_groups WHERE id=$1 AND NOT is_deleted FOR UPDATE"
+    ))
+    .bind(group_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(|| not_found("Invitation not found"))
 }

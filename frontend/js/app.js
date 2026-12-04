@@ -499,7 +499,7 @@ export function navigateTo(view, { replace = false, query = '' } = {}) {
   if (!document.getElementById('app-shell')) { renderShell(); return; }
   updateNavActive(view);
   renderView();
-  try { window.scrollTo(0, 0); } catch { /* jsdom has no layout */ }
+  try { window.scrollTo({ top: 0, behavior: 'instant' }); } catch { /* jsdom has no layout */ }
 }
 
 function updateNavActive(view) {

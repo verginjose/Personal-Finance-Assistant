@@ -68,13 +68,18 @@ pub(crate) async fn add_expense_core(
     body: &ExpenseRequest,
     user: Uuid,
 ) -> Result<ExpenseOutcome> {
-    let _g = group(tx, group_id).await?;
+    let g = group(tx, group_id).await?;
     let all = members(tx, group_id).await?;
     let actor_row = all
         .iter()
         .find(|m| m.user_id == user)
         .cloned()
         .ok_or_else(|| forbidden("User is not a member of this group"))?;
+    if g.is_friend && (all.len() != 2 || all.iter().any(|m| m.status != "ACCEPTED")) {
+        return Err(forbidden(
+            "Accept the friend request before adding expenses",
+        ));
+    }
     let paid_by = body.paid_by.ok_or_else(|| bad("paidBy is required"))?;
     if !all.iter().any(|m| m.user_id == paid_by) {
         return Err(forbidden("Payer is not a member of this group"));
@@ -107,7 +112,16 @@ pub(crate) async fn add_expense_core(
     if !["EQUAL", "PERCENTAGE", "EXACT", "SETTLEMENT"].contains(&split_type.as_str()) {
         return Err(bad("Invalid split type"));
     }
-    let currency = body.currency.clone().unwrap_or_else(|| "INR".into());
+    let currency = body.currency.clone().unwrap_or_else(|| {
+        if g.is_friend {
+            g.currency.clone()
+        } else {
+            "INR".into()
+        }
+    });
+    if g.is_friend && currency != g.currency {
+        return Err(bad("Use the currency set for these direct expenses"));
+    }
     receipt_owned(body.receipt_url.as_deref(), user)?;
     let category = body
         .expense_category
@@ -357,7 +371,16 @@ pub(crate) async fn update_expense(
     if !["EQUAL", "PERCENTAGE", "EXACT"].contains(&split_type.as_str()) {
         return Err(bad("Invalid split type"));
     }
-    let currency = body.currency.clone().unwrap_or_else(|| "INR".into());
+    let currency = body.currency.clone().unwrap_or_else(|| {
+        if g.is_friend {
+            g.currency.clone()
+        } else {
+            "INR".into()
+        }
+    });
+    if g.is_friend && currency != g.currency {
+        return Err(bad("Use the currency set for these direct expenses"));
+    }
     receipt_owned(body.receipt_url.as_deref(), user)?;
     let category = body
         .expense_category

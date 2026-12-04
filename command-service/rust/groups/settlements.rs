@@ -44,7 +44,7 @@ pub(crate) async fn settle_debt_core(
     let body = ExpenseRequest {
         description: Some(format!("Payment from {from_name} to {to_name}")),
         amount: Some(json!(total)),
-        currency: Some(currency),
+        currency: Some(currency.clone()),
         paid_by: Some(from),
         split_type: Some("SETTLEMENT".into()),
         expense_category: Some("SETTLEMENT".into()),
@@ -62,7 +62,7 @@ pub(crate) async fn settle_debt_core(
         group_id,
         "debt-settled",
         format!(
-            "{from_name} recorded a ₹{} settlement with {to_name}",
+            "{from_name} recorded a {currency} {} settlement with {to_name}",
             total.round_dp(2)
         ),
         "SUCCESS",

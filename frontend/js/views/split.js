@@ -10,6 +10,7 @@ import { groupSpending } from './group-spending.js';
 import { openSplitwiseImport } from './splitwise-import.js';
 
 let currentGroupId = null;
+let splitMode = 'groups';
 let groupListRequest = 0;
 let groupDetailRequest = 0;
 let expensesPage = 0, expensesTotal = 1;
@@ -20,10 +21,12 @@ let feedSearch = '';
 let spendingSelection = {};
 
 /* ── Global notifications ───────────────────────────────────────────────── */
-window.addEventListener('group-invite', () => {
-  const userId = Auth.getUserId();
-  if (userId && !currentGroupId && document.getElementById('sp-content')) loadGroups(userId);
-});
+for (const event of ['group-invite', 'friend-invite', 'friend-invite-accepted']) {
+  window.addEventListener(event, () => {
+    const userId = Auth.getUserId();
+    if (userId && !currentGroupId && document.getElementById('sp-content')) loadGroups(userId);
+  });
+}
 
 window.addEventListener('expense-added', (e) => {
   const userId = Auth.getUserId();
@@ -43,13 +46,13 @@ window.addEventListener('debt-settled', (e) => {
 
 export async function renderSplit(container) {
   currentGroupId = null;
+  splitMode = 'groups';
   activePanel = 'expenses';
   const userId = Auth.getUserId();
 
   container.innerHTML = `
-    <div id="sp-list-header">${splitListHeader()}</div>
+    <div id="sp-list-header"></div>
     <div id="sp-content"></div>`;
-  wireListHeader(userId);
 
   // Opened from a notification: jump straight to that group.
   if (window._pfaOpenGroupId) {
@@ -79,12 +82,27 @@ async function loadGroups(userId) {
   if (!el) return;
   const requestId = ++groupListRequest;
   const listHeader = document.getElementById('sp-list-header');
-  if (listHeader) listHeader.hidden = false;
+  if (listHeader) {
+    listHeader.innerHTML = splitListHeader();
+    listHeader.hidden = false;
+    wireListHeader(userId);
+  }
   el.innerHTML = '<div class="spinner-center"><span class="spinner"></span></div>';
 
   try {
-    const groups = await api.get('/upsert/groups', { userId });
+    const friends = splitMode === 'friends';
+    const path = friends ? '/upsert/groups/friends' : '/upsert/groups';
+    const groups = await api.get(path, { userId });
     if (!el.isConnected || requestId !== groupListRequest || currentGroupId) return;
+    if (friends) {
+      el.innerHTML = groups.length
+        ? `<div class="card-grid card-grid-3">${groups.map(friendCard).join('')}</div>`
+        : emptyState('users', 'No friends yet', 'Invite someone on Varavu to split expenses together.');
+      const addFriend = document.getElementById('sp-add-friend');
+      if (addFriend) addFriend.onclick = () => addMemberModal(null, userId, groups.map(group => group.friend));
+      wireGroupCardActions(el, userId);
+      return;
+    }
     if (!groups.length) {
       el.innerHTML = emptyState('users', 'No groups yet',
         'Create a group to split bills with the people you share costs with.',
@@ -185,18 +203,61 @@ async function enrichGroupCards(groups, el, cards, userId, requestId) {
 }
 
 function splitListHeader() {
+  const friends = splitMode === 'friends';
   return `
-    <div class="page-header">
-      <div class="page-header-text"><h1>Groups</h1></div>
+    <div class="page-header split-list-header">
+      <div class="page-header-text"><h1>${friends ? 'Friends' : 'Groups'}</h1></div>
       <div class="page-header-actions">
-        <button class="btn btn-primary" id="sp-create">${icon('plus', 'sm')} New group</button>
+        ${friends
+          ? `<button class="btn btn-primary" id="sp-add-friend">${icon('user-plus', 'sm')} Add friend</button>`
+          : `<button class="btn btn-primary" id="sp-create">${icon('plus', 'sm')} New group</button>`}
       </div>
+    </div>
+    <div class="segmented split-list-switch" role="group" aria-label="Split expenses">
+      <button type="button" class="segmented-item${friends ? '' : ' is-active'}" data-split-list="groups" aria-pressed="${!friends}">Groups</button>
+      <button type="button" class="segmented-item${friends ? ' is-active' : ''}" data-split-list="friends" aria-pressed="${friends}">Friends</button>
     </div>`;
 }
 
 function wireListHeader(userId) {
   const create = document.getElementById('sp-create');
   if (create) create.onclick = () => createGroupModal(userId);
+  const addFriend = document.getElementById('sp-add-friend');
+  if (addFriend) addFriend.onclick = () => addMemberModal(null, userId, []);
+  document.querySelectorAll('[data-split-list]').forEach(button => {
+    button.onclick = () => {
+      if (splitMode === button.dataset.splitList) return;
+      splitMode = button.dataset.splitList;
+      loadGroups(userId);
+      document.querySelector(`[data-split-list="${splitMode}"]`)?.focus({ preventScroll: true });
+    };
+  });
+}
+
+function friendCard(group) {
+  const friend = group.friend;
+  const incoming = group.currentUserStatus === 'PENDING';
+  const outgoing = friend.status === 'PENDING';
+  const name = displayName(friend.name, 'Friend');
+  const balance = Number(group.currentUserNetBalance) || 0;
+  const amount = formatMoney(Math.abs(balance), group.currency);
+  const text = incoming ? 'Friend request' : outgoing ? 'Request sent'
+    : balance > 0 ? `Owes you ${amount}`
+    : balance < 0 ? `You owe ${amount}` : 'Settled up';
+  const state = balance > 0 ? 'is-pos' : balance < 0 ? 'is-owe' : 'is-zero';
+
+  return `
+    <article class="group-card friend-card" data-id="${group.id}" role="button" tabindex="0">
+      <div class="friend-card-person">${avatar(name, 36, friend.profilePicture)}
+        <div class="group-name">${esc(name)}</div>
+      </div>
+      <div class="group-balance ${state}">${esc(text)}</div>
+      ${incoming ? `
+        <div class="sp-pending-actions">
+          <button class="btn btn-primary btn-sm sp-outside-accept" data-id="${group.id}">Accept</button>
+          <button class="btn btn-secondary btn-sm sp-outside-decline" data-id="${group.id}">Decline</button>
+        </div>` : ''}
+    </article>`;
 }
 
 function groupMembersHtml(members) {
@@ -258,7 +319,8 @@ function wireGroupCardActions(el, userId) {
   el.querySelectorAll('.sp-outside-decline').forEach(btn => {
     btn.onclick = async (e) => {
       e.stopPropagation();
-      if (!(await confirmModal('Decline invitation', 'You will no longer be part of this group.', 'Decline'))) return;
+      const message = splitMode === 'friends' ? 'Decline this friend request?' : 'Decline this group invitation?';
+      if (!(await confirmModal('Decline invitation', message, 'Decline'))) return;
       try {
         await api.post(`/upsert/groups/${btn.dataset.id}/members/${userId}/reject`);
         toast('Invitation declined', 'info');
@@ -279,7 +341,10 @@ function wireGroupCardActions(el, userId) {
   });
 
   el.querySelectorAll('.group-card').forEach(card => {
-    const open = () => loadGroupDetail(+card.dataset.id, userId);
+    const open = () => {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      loadGroupDetail(+card.dataset.id, userId);
+    };
     card.onclick = (e) => {
       if (e.target.closest('.sp-pending-actions') || e.target.closest('.sp-archived-actions')) return;
       open();
@@ -308,23 +373,33 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
   const isCurrent = () => el.isConnected && requestId === groupDetailRequest && currentGroupId === groupId;
   const listHeader = document.getElementById('sp-list-header');
   if (listHeader) listHeader.hidden = true;
-  el.innerHTML = `
-    <div class="split-layout">
-      <div class="split-main">
-        <div class="skeleton skeleton-line" style="width:180px;height:14px"></div>
-        <div style="margin-top:var(--s4)">${skeletonRows(5)}</div>
-      </div>
-      <aside class="split-side" aria-hidden="true">
-        <div class="skeleton skeleton-label"></div>
-        <div class="skeleton skeleton-value" style="width:160px;margin-bottom:var(--s4)"></div>
-        ${skeletonRows(3)}
-      </aside>
-    </div>`;
+  if (!opts.preserveView) {
+    el.innerHTML = `
+      <div class="split-layout">
+        <div class="split-main">
+          <div class="skeleton skeleton-line" style="width:180px;height:14px"></div>
+          <div style="margin-top:var(--s4)">${skeletonRows(5)}</div>
+        </div>
+        <aside class="split-side" aria-hidden="true">
+          <div class="skeleton skeleton-label"></div>
+          <div class="skeleton skeleton-value" style="width:160px;margin-bottom:var(--s4)"></div>
+          ${skeletonRows(3)}
+        </aside>
+      </div>`;
+  }
 
   try {
+    const group = await api.get(`/upsert/groups/${groupId}`);
+    if (!isCurrent()) return;
+    const direct = Boolean(group.friend);
+    splitMode = direct ? 'friends' : 'groups';
+    if (group.currentUserStatus === 'PENDING' || group.friend?.status === 'PENDING') {
+      renderInvitation(el, group, groupId, userId);
+      return;
+    }
+
     const activityPromise = api.get(`/upsert/groups/${groupId}/activity`, { page: activityPage, size: 8 }).catch(() => null);
-    const [group, membersRaw, expensesResult, balances] = await Promise.all([
-      api.get(`/upsert/groups/${groupId}`),
+    const [membersRaw, expensesResult, balances] = await Promise.all([
       api.get(`/upsert/groups/${groupId}/members`),
       api.get(`/upsert/groups/${groupId}/expenses`, { page: expensesPage, size: 8 }),
       api.get(`/upsert/groups/${groupId}/balances`),
@@ -340,12 +415,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       displayName: displayName(m.name || m.username, displayNameFromId(m.userId)),
     }));
 
+    const title = direct ? displayName(group.friend.name, 'Friend') : group.name;
     let pendingScan = null;
     if (window._pfaPendingScan && String(window._pfaPendingScan.groupId) === String(groupId)) {
       pendingScan = window._pfaPendingScan;
       delete window._pfaPendingScan;
       const eligible = members.filter(m => m.status === 'ACCEPTED');
-      try { addExpenseModal(groupId, eligible, userId, pendingScan, group.currency, group.name); } catch { /* modal can retry */ }
+      try { addExpenseModal(groupId, eligible, userId, pendingScan, group.currency, title, undefined, direct); } catch { /* modal can retry */ }
     }
 
     const me = members.find(m => m.userId === userId);
@@ -354,6 +430,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       return;
     }
 
+    const listLabel = direct ? 'All friends' : 'All groups';
     const eligibleMembers = members.filter(m => m.status === 'ACCEPTED');
     const pendingMembers = members.filter(m => m.status === 'PENDING').length;
     const nameOf = (id) => {
@@ -477,10 +554,11 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       </aside>`;
 
     el.innerHTML = `
-      <header class="group-header">
-        <div class="group-header-top">
-          <a href="/split" class="split-crumb-link" id="sp-back">${icon('chevron-left', 'sm')} All groups</a>
-          <div class="overflow-wrap">
+      <div class="group-header">
+        <header class="group-header-top">
+          <a href="/split" class="split-crumb-link" id="sp-back" aria-label="${listLabel}">${icon('chevron-left', 'sm')} <span class="split-crumb-label">${listLabel}</span></a>
+          <h1 class="split-title">${esc(title)}</h1>
+          ${direct ? '' : `<div class="overflow-wrap">
             <button class="btn-group-menu" id="sp-group-menu-btn" aria-label="Group options" aria-haspopup="menu" aria-expanded="false">${icon('settings', 'sm')}</button>
             <div id="sp-group-menu" class="overflow-menu" role="menu" hidden>
               ${iAmAdmin && !group.isArchived ? `<button type="button" role="menuitem" id="sp-import-splitwise">${icon('upload', 'sm')} <span>Import Splitwise CSV</span></button>` : ''}
@@ -489,20 +567,21 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
               <button type="button" role="menuitem" id="sp-leave-group">${icon('log-out', 'sm')} <span>Leave group</span></button>
               ${iAmAdmin ? `<button type="button" role="menuitem" id="sp-delete-group" style="color:var(--neg)">${icon('trash', 'sm')} <span>Delete group</span></button>` : ''}
             </div>
+          </div>`}
+        </header>
+        <div class="group-summary">
+          ${group.description ? `<p class="group-description">${esc(group.description)}</p>` : ''}
+          <div class="split-meta-line">
+            ${direct ? '' : `<button type="button" class="group-compact-members" id="sp-view-members">${icon('users', 'sm')} ${eligibleMembers.length} member${eligibleMembers.length === 1 ? '' : 's'}${pendingMembers ? ` · ${pendingMembers} pending` : ''}</button>`}
+            ${spentTotal != null ? `<span>${formatMoney(spentTotal, currency)} spent in total</span>` : ''}
+          </div>
+          <div class="group-balance-preview">${sideHero}</div>
+          <div class="split-header-actions">
+            <button type="button" class="btn btn-primary" id="sp-add-expense" ${eligibleMembers.length ? '' : 'disabled'}>${icon('plus', 'sm')} Add expense</button>
+            ${iAmAdmin ? `<button type="button" class="btn btn-secondary" id="sp-add-member">${icon('user-plus', 'sm')} Add members</button>` : ''}
           </div>
         </div>
-        <h1 class="split-title">${esc(group.name)}</h1>
-        ${group.description ? `<p class="group-description">${esc(group.description)}</p>` : ''}
-        <div class="split-meta-line">
-          <button type="button" class="group-compact-members" id="sp-view-members">${icon('users', 'sm')} ${eligibleMembers.length} member${eligibleMembers.length === 1 ? '' : 's'}${pendingMembers ? ` · ${pendingMembers} pending` : ''}</button>
-          ${spentTotal != null ? `<span>${formatMoney(spentTotal, currency)} spent in total</span>` : ''}
-        </div>
-        <div class="group-balance-preview">${sideHero}</div>
-        <div class="split-header-actions">
-          <button type="button" class="btn btn-primary" id="sp-add-expense" ${eligibleMembers.length ? '' : 'disabled'}>${icon('plus', 'sm')} Add expense</button>
-          ${iAmAdmin ? `<button type="button" class="btn btn-secondary" id="sp-add-member">${icon('user-plus', 'sm')} Add members</button>` : ''}
-        </div>
-      </header>
+      </div>
 
       <div class="split-layout">
         <div class="split-main">
@@ -573,9 +652,10 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     document.getElementById('sp-back').onclick = (e) => {
       e.preventDefault();
       currentGroupId = null;
+      window.scrollTo({ top: 0, behavior: 'instant' });
       loadGroups(userId);
     };
-    document.getElementById('sp-view-members').onclick = () => viewMembersModal(members, groupId, userId, group);
+    document.getElementById('sp-view-members')?.addEventListener('click', () => viewMembersModal(members, groupId, userId, group));
     document.getElementById('sp-add-member')?.addEventListener('click', () => addMemberModal(groupId, userId, members));
     const openGroupImport = () => openSplitwiseImport(groupId, eligibleMembers, () => {
       if (isCurrent()) loadGroupDetail(groupId, userId);
@@ -606,13 +686,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
 
     const menu = document.getElementById('sp-group-menu');
     const groupMenuBtn = document.getElementById('sp-group-menu-btn');
-    groupMenuBtn.onclick = (e) => {
+    groupMenuBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
       menu.hidden = !menu.hidden;
       groupMenuBtn.setAttribute('aria-expanded', String(!menu.hidden));
-      if (!menu.hidden) menu.querySelector('[role="menuitem"]')?.focus();
-    };
-    document.addEventListener('click', (e) => {
+      if (!menu.hidden) menu.querySelector('[role="menuitem"]')?.focus({ preventScroll: true });
+    });
+    if (menu) document.addEventListener('click', (e) => {
       if (!e.target.closest('#sp-group-menu') && !e.target.closest('#sp-group-menu-btn')) {
         if (!menu.hidden) {
           menu.hidden = true;
@@ -638,7 +718,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
 
     document.getElementById('sp-settle-all')?.addEventListener('click', () => settleAll(groupId, userId, myDebts));
     document.getElementById('sp-settle-all-mobile')?.addEventListener('click', () => settleAll(groupId, userId, myDebts));
-    document.getElementById('sp-add-expense').onclick = () => addExpenseModal(groupId, eligibleMembers, userId, null, currency, group.name);
+    document.getElementById('sp-add-expense').onclick = () => addExpenseModal(groupId, eligibleMembers, userId, null, currency, title, undefined, direct);
 
     const memberCount = Math.max(eligibleMembers.length, 1);
     const shareOf = (e) => {
@@ -692,7 +772,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       `).join('');
 
       list.querySelectorAll('.expense-row').forEach(row => {
-        const open = () => openExpenseDetailsModal(JSON.parse(row.dataset.exp), groupId, userId, eligibleMembers);
+        const open = () => openExpenseDetailsModal(JSON.parse(row.dataset.exp), groupId, userId, eligibleMembers, direct);
         row.onclick = (e) => {
           if (e.target.closest('[data-receipt]') || e.target.closest('[data-open-receipt]')
               || e.target.closest('[data-picture-src]')) return;
@@ -876,13 +956,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       renderActivity(result.content || []);
     });
 
-    wireGroupMenu(group, groupId, userId);
+    if (!direct) wireGroupMenu(group, groupId, userId);
     wireSettlementButtons(groupId, userId);
   } catch (err) {
     if (!isCurrent()) return;
     el.innerHTML = `
       <p role="alert">${esc(err.message)}</p>
-      <button type="button" class="btn btn-secondary" id="sp-back">All groups</button>`;
+      <button type="button" class="btn btn-secondary" id="sp-back">${splitMode === 'friends' ? 'All friends' : 'All groups'}</button>`;
     el.querySelector('#sp-back').onclick = () => {
       currentGroupId = null;
       loadGroups(userId);
@@ -916,15 +996,21 @@ function settlementRowTitle(e, userId, nameOf) {
 }
 
 function renderInvitation(el, group, groupId, userId) {
+  const friend = group.friend;
+  const sent = friend?.status === 'PENDING';
+  const friendName = friend ? displayName(friend.name, 'Friend') : '';
   el.innerHTML = `
-    <a href="/split" class="split-crumb-link" id="sp-back">${icon('chevron-left', 'sm')} All groups</a>
+    <a href="/split" class="split-crumb-link" id="sp-back">${icon('chevron-left', 'sm')} ${friend ? 'All friends' : 'All groups'}</a>
     <div class="card" style="max-width:560px;text-align:center;padding:var(--s7)">
-      <h2 style="margin-bottom:6px">You've been invited</h2>
-      <p class="meta" style="margin-bottom:var(--s5)">Join <strong style="color:var(--text)">${esc(group.name)}</strong> to split expenses with this group.</p>
-      <div style="display:flex;justify-content:center;gap:12px">
+      <h2 style="margin-bottom:6px">${sent ? 'Friend request sent' : friend ? 'Friend request' : "You've been invited"}</h2>
+      <p class="meta" style="margin-bottom:var(--s5)">${friend
+        ? sent ? `Waiting for <strong>${esc(friendName)}</strong> to accept.`
+          : `Accept the request from <strong>${esc(friendName)}</strong> to split expenses together.`
+        : `Join <strong style="color:var(--text)">${esc(group.name)}</strong> to split expenses with this group.`}</p>
+      ${sent ? '' : `<div style="display:flex;justify-content:center;gap:12px">
         <button class="btn btn-secondary" id="sp-decline-invite">Decline</button>
         <button class="btn btn-primary" id="sp-accept-invite">Accept invitation</button>
-      </div>
+      </div>`}
     </div>`;
 
   el.querySelector('#sp-back').onclick = (e) => {
@@ -932,6 +1018,7 @@ function renderInvitation(el, group, groupId, userId) {
     currentGroupId = null;
     loadGroups(userId);
   };
+  if (sent) return;
   document.getElementById('sp-accept-invite').onclick = async () => {
     try {
       await api.post(`/upsert/groups/${groupId}/members/${userId}/accept`);
@@ -940,7 +1027,7 @@ function renderInvitation(el, group, groupId, userId) {
     } catch (e) { toast(e.message, 'error'); }
   };
   document.getElementById('sp-decline-invite').onclick = async () => {
-    if (!(await confirmModal('Decline invitation', 'You will no longer be part of this group.', 'Decline'))) return;
+    if (!(await confirmModal('Decline invitation', friend ? 'Decline this friend request?' : 'Decline this group invitation?', 'Decline'))) return;
     try {
       await api.post(`/upsert/groups/${groupId}/members/${userId}/reject`);
       toast('Invitation declined', 'info');
@@ -1027,7 +1114,7 @@ function wireGroupMenu(group, groupId, userId) {
 }
 
 /* ── Expense details ────────────────────────────────────────────────────── */
-function openExpenseDetailsModal(e, groupId, userId, members = []) {
+function openExpenseDetailsModal(e, groupId, userId, members, direct) {
   openModal(e.description || 'Expense', `
     <div class="modal-amount-hero">
       <div class="amount-value">${formatMoney(e.amount, e.currency || Auth.getDefaultCurrency())}</div>
@@ -1068,7 +1155,7 @@ function openExpenseDetailsModal(e, groupId, userId, members = []) {
         return;
       }
     }
-    setTimeout(() => editExpense(e, groupId, userId, eligible), 50);
+    setTimeout(() => addExpenseModal(groupId, eligible, userId, e, e.currency, '', undefined, direct), 50);
   });
 
   document.getElementById('m-del-exp-btn').onclick = async () => {
@@ -1236,11 +1323,12 @@ function createGroupModal(userId) {
 }
 
 function addMemberModal(groupId, userId, members) {
+  const friends = groupId == null;
   const existing = new Map(members.map(member => [String(member.userId), member]));
   const selected = new Map();
-  const { overlay } = openModal('Add members', `
+  const { overlay } = openModal(friends ? 'Add friend' : 'Add members', `
     <form id="am-form">
-      <p class="modal-lead">Search for Varavu accounts and select everyone you want to invite.</p>
+      <p class="modal-lead">${friends ? 'Find a Varavu account to send a friend request.' : 'Search for Varavu accounts and select everyone you want to invite.'}</p>
       <div class="form-group">
         <label for="am-search">Username or email</label>
         <input class="form-input" id="am-search" placeholder="Search username or email" autocomplete="off" aria-describedby="am-status">
@@ -1257,17 +1345,18 @@ function addMemberModal(groupId, userId, members) {
       results.hidden = true;
       selection.hidden = true;
       status.textContent = 'Sending invitations…';
-      const path = `/upsert/groups/${groupId}/members`;
+      const path = friends ? '/upsert/groups/friends' : `/upsert/groups/${groupId}/members`;
       let sent = 0;
       let failure;
 
       try {
         for (const [id, user] of selected) {
           try {
-            const member = await api.post(path, { userId: user.userId, name: user.username });
-            existing.set(id, { ...member, status: 'PENDING' });
+            const result = await api.post(path, { userId: user.userId, name: user.username });
+            existing.set(id, { status: 'PENDING' });
+            if (friends && !result.created) toast('You already have a friend request or connection with this account.', 'info');
             selected.delete(id);
-            sent++;
+            if (!friends || result.created) sent++;
           } catch (err) {
             failure ||= err.message;
           }
@@ -1275,9 +1364,10 @@ function addMemberModal(groupId, userId, members) {
       } finally {
         input.disabled = false;
         renderSelection();
+        if (friends && splitMode === 'friends' && !currentGroupId && document.getElementById('sp-content')) loadGroups(userId);
         if (sent) {
           toast(sent === 1 ? 'Invitation sent' : `${sent} invitations sent`, 'success');
-          if (currentGroupId === groupId && document.getElementById('sp-content')) {
+          if (!friends && currentGroupId === groupId && document.getElementById('sp-content')) {
             loadGroupDetail(groupId, userId, { preserveView: true });
           }
         }
@@ -1330,9 +1420,11 @@ function addMemberModal(groupId, userId, members) {
         item.type = 'button';
         item.className = 'user-search-item';
         const chosen = selected.has(String(user.userId));
-        item.disabled = Boolean(member) || chosen;
+        item.disabled = user.userId === userId || Boolean(member) || chosen;
         const name = displayName(user.username);
-        const detail = member ? (member.status === 'PENDING' ? 'Invitation pending' : 'Already in this group') : chosen ? 'Selected' : user.email;
+        const detail = user.userId === userId ? 'Your account'
+          : member ? (member.status === 'PENDING' ? 'Invitation pending' : friends ? 'Already a friend' : 'Already in this group')
+          : chosen ? 'Selected' : user.email;
         item.innerHTML = `<strong>${esc(name)}</strong><span>${esc(detail)}</span>`;
         item.onclick = () => {
           ++searchRequest;
@@ -1392,11 +1484,7 @@ function activityTypeLabel(type) {
   return map[(type || '').toUpperCase()] || type || 'Activity';
 }
 
-function editExpense(e, groupId, userId, members) {
-  addExpenseModal(groupId, members, userId, e, e.currency);
-}
-
-export function addExpenseModal(groupId, members, userId, initialData = null, groupCurrency = null, groupName = '', onSaved) {
+export function addExpenseModal(groupId, members, userId, initialData = null, groupCurrency = null, groupName = '', onSaved, fixedCurrency = false) {
   if (!members.length) {
     toast('Add a member before creating an expense', 'error');
     return;
@@ -1463,7 +1551,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
         <summary>Date, currency and receipt <span class="meta" id="ae-currency-summary">(${esc(defaultCur)})</span></summary>
         <div class="form-row">
           <div class="form-group"><label for="ae-date">Date</label><input class="form-input" id="ae-date" type="date" value="${defaultDate}"></div>
-          <div class="form-group"><label for="ae-currency">Currency</label><select class="form-select" id="ae-currency" required>${currencyOptionHtml(defaultCur)}</select></div>
+          <div class="form-group"><label for="ae-currency">Currency</label><select class="form-select" id="ae-currency" required ${fixedCurrency ? 'disabled' : ''}>${currencyOptionHtml(defaultCur)}</select></div>
         </div>
         <div class="form-group">
           <label>Receipt or bill</label>

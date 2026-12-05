@@ -42,11 +42,27 @@ spec:
           imagePullPolicy: IfNotPresent
           command: ["sh", "-c"]
           args:
-            - exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"
+            - |
+              if [ -n "${THERMAL_REDIS_SHA256:-}" ]; then
+                case "$THERMAL_REDIS_SHA256" in
+                  *[!0-9a-f]*) exit 1 ;;
+                esac
+                [ "${#THERMAL_REDIS_SHA256}" -eq 64 ] || exit 1
+                exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD" \
+                  --user pfa-thermal reset on "#$THERMAL_REDIS_SHA256" \
+                  "~pfa:home-safe:thermal" "-@all" "+set"
+              fi
+              exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"
           env:
             - name: REDIS_PASSWORD
               valueFrom:
                 secretKeyRef: {name: redis-secrets, key: REDIS_PASSWORD}
+            - name: THERMAL_REDIS_SHA256
+              valueFrom:
+                secretKeyRef:
+                  name: thermal-redis-acl
+                  key: PASSWORD_SHA256
+                  optional: true
           ports:
             - name: redis
               containerPort: 6379

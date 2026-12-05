@@ -67,7 +67,7 @@ spec:
         fsGroup: 65534
       containers:
         - name: auth-service
-          image: 127.0.0.1:30500/finance/auth-service:a9dd10327c70@sha256:671e2174005360cfedfe803beda4e11a4ba88815d1239dd5f2074f5807f2ac68
+          image: 127.0.0.1:30500/finance/auth-service:31912f724bfa@sha256:f71e13bbd15c5668c46f065f8be118c1035b9e751c556bb7b1a7b098d9d3380e
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true

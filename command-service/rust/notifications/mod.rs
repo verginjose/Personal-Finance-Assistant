@@ -23,6 +23,7 @@ pub fn routes() -> Router<App> {
         .route("/notifications/unread-count", rt::get(inbox::unread_count))
         .route("/notifications/{id}/read", rt::post(inbox::mark_read))
         .route("/notifications/read-all", rt::post(inbox::mark_all_read))
+        .route("/internal/ocr-admission", rt::get(ocr::ocr_admission))
         .route("/internal/ocr-complete", rt::post(ocr::ocr_complete))
         .route(
             "/internal/batch-ocr-complete",

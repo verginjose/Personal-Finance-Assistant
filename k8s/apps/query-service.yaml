@@ -27,11 +27,9 @@ metadata:
     app.kubernetes.io/part-of: personal-finance-assistant
 data:
   # Rust service settings only. DB_USER/DB_PASSWORD/DB_NAME/REDIS_PASSWORD and
-  # GROQ_API_KEY come from query-service-secrets; the service defaults DB_HOST
+  # other credentials come from query-service-secrets; the service defaults DB_HOST
   # to postgres-replica and DB_PORT to 5432.
   REDIS_HOST: redis
-  GROQ_MODEL: openai/gpt-oss-120b
-  GROQ_URL: https://api.groq.com/openai/v1/chat/completions
 ---
 apiVersion: apps/v1
 kind: Deployment

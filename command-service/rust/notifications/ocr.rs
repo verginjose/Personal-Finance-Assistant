@@ -27,6 +27,23 @@ async fn internal_authorized(a: &App, h: &HeaderMap) -> Result<()> {
     Ok(())
 }
 
+pub(super) async fn ocr_admission(State(a): State<App>, h: HeaderMap) -> Result<StatusCode> {
+    use redis::AsyncCommands;
+    internal_authorized(&a, &h).await?;
+    let thermal: Option<String> = tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        a.redis.clone().get("pfa:home-safe:thermal"),
+    )
+    .await
+    .map_err(Error::internal)?
+    .map_err(Error::internal)?;
+    Ok(if thermal.as_deref() == Some("normal") {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    })
+}
+
 pub(super) async fn ocr_complete(
     State(a): State<App>,
     h: HeaderMap,

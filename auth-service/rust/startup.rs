@@ -64,7 +64,16 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             e
         })?;
     tracing::info!(host = %db_host, port = %db_port, "connected to database");
+    let home_safe = env("PFA_HOME_SAFE", "false").parse::<bool>()?;
+    let home_public_rps = env("PFA_HOME_PUBLIC_RPS", "50").parse::<u32>()?;
+    let home_active_users = env("PFA_HOME_ACTIVE_USERS", "50").parse::<u32>()?;
+    if !(1..=50).contains(&home_public_rps) || !(1..=50).contains(&home_active_users) {
+        return Err("Home-safe request and user limits must be within 1–50".into());
+    }
     let app = App {
+        home_safe,
+        home_public_rps,
+        home_active_users,
         redis,
         db,
         key: auth::resolve_key(&required("JWT_SECRET"))?,

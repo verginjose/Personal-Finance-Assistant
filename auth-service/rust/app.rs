@@ -15,4 +15,7 @@ pub(crate) struct App {
     // `/internal/verify` are skipped so a capacity test measures the services
     // rather than the limiter. Off unless RATE_LIMIT_DISABLED=true.
     pub(crate) rate_limit_disabled: bool,
+    pub(crate) home_safe: bool,
+    pub(crate) home_public_rps: u32,
+    pub(crate) home_active_users: u32,
 }

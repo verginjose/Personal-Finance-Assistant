@@ -1,0 +1,60 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../apps
+replicas:
+  - name: auth-service
+    count: 1
+  - name: query-service
+    count: 1
+patches:
+  - target:
+      kind: Deployment
+      name: auth-service
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: auth-service
+      spec:
+        template:
+          spec:
+            containers:
+              - name: auth-service
+                env:
+                  - name: PFA_HOME_SAFE
+                    value: "true"
+                  - name: RATE_LIMIT_DISABLED
+                    value: "false"
+  - target:
+      kind: Deployment
+      name: query-service
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: query-service
+      spec:
+        template:
+          spec:
+            containers:
+              - name: query-service
+                env:
+                  - name: DB_MAX_CONNECTIONS
+                    value: "12"
+  - target:
+      kind: Deployment
+      name: ocr-service
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: ocr-service
+      spec:
+        template:
+          spec:
+            containers:
+              - name: ocr-service
+                env:
+                  - name: PFA_HOME_SAFE
+                    value: "true"

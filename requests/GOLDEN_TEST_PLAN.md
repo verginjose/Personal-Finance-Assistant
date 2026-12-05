@@ -109,15 +109,15 @@ Correctness is unchanged — all assertions still run and the verdict is still
 - **Seeded recurring rows must not be deleted.** The random delete step
   sampled every created row, so ~25% of users lost the daily/monthly fixtures
   the recurrence checks assert on. Deletes now skip `recurring_ids`.
-- **Groq rate-limits OCR completions.** The OCR service now
+- **Historical Groq rate limits affected OCR completions.** The OCR service now
   spaces calls and retries 429s; see the section above.
 - The user-level cache paths (`summary`, single-entry, search) converge in
   ~0.5–2.5 s and pass consistently; the daily/monthly recurring seeds are
   detected and replicated to the read model on every run.
 
-## Groq OCR rate limit
+## Historical Groq OCR rate limit
 
-The OCR service calls Groq once per unique receipt text. The extractor
+Before the deterministic parser rollout, the OCR service called Groq once per unique receipt text. The extractor
 spaces calls by `60 / GROQ_RPM` (default 450, the account's limit) and
 retries `429`s with `Retry-After` (or a 2 s floor) up to `GROQ_MAX_ATTEMPTS`
 (default 5) instead of acking the job as failed. At 450 RPM the

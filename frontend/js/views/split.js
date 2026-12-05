@@ -913,8 +913,8 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             <div class="expense-row-title">${esc(e.description || 'Expense')}</div>
             <div class="expense-row-meta">
               <span class="expense-paidby">${pictureAvatar(e.paidBy, 16)}<span>${esc(mine)}</span></span>
+              <span class="expense-row-cat">${esc(formatCategory(category))}</span>
               ${chip(splitTypeLabel(e.splitType), 'neutral')}
-              <span>${esc(formatCategory(category))}</span>
               ${metaSecondary}
               ${e.pendingSync ? '<span class="expense-meta-badge">Pending sync</span>' : ''}
               ${e.receiptUrl ? `<button type="button" class="attach-btn" data-receipt="${escAttr(e.receiptUrl)}" aria-label="Receipt attached" title="Receipt attached">${icon('paperclip', 'xs')}</button>` : ''}

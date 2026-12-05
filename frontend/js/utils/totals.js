@@ -180,3 +180,5 @@ export async function getTotals({ period = null, startDate = null, endDate = nul
 export function clearTotalsCache() {
   cache.clear();
 }
+
+window.addEventListener('mobile-ledger-change', () => cache.clear());

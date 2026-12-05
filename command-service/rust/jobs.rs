@@ -240,7 +240,9 @@ async fn maintenance(a: App) {
             "DELETE FROM finance.idempotency_records WHERE created_at < now() - interval '24 hours'
              AND NOT starts_with(idempotency_key, 'varavu-offline:')
              AND NOT starts_with(idempotency_key, 'ocr-confirm:')
-             AND NOT starts_with(idempotency_key, 'ocr-batch:')",
+             AND NOT starts_with(idempotency_key, 'ocr-batch:')
+             AND NOT starts_with(idempotency_key, 'varavu-group:')
+             AND NOT starts_with(COALESCE(operation,''), 'group.expense.')",
         )
         .execute(&a.db)
         .await
@@ -250,7 +252,8 @@ async fn maintenance(a: App) {
         if let Err(e) = sqlx::query(
             "UPDATE finance.idempotency_records SET response=NULL, transaction_id=NULL
              WHERE expires_at <= now() AND (starts_with(idempotency_key, 'varavu-offline:')
-                    OR starts_with(idempotency_key, 'ocr-confirm:') OR starts_with(idempotency_key, 'ocr-batch:'))
+                    OR starts_with(idempotency_key, 'ocr-confirm:') OR starts_with(idempotency_key, 'ocr-batch:')
+                    OR starts_with(idempotency_key, 'varavu-group:') OR starts_with(COALESCE(operation,''), 'group.expense.'))
                AND (response IS NOT NULL OR transaction_id IS NOT NULL)",
         )
         .execute(&a.db)

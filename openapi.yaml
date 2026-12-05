@@ -11,6 +11,37 @@ servers:
   - url: http://localhost:8080
     description: Development API gateway
 paths:
+  /upsert/ledger/snapshot:
+    get:
+      summary: Primary ledger snapshot page for encrypted mobile reconciliation
+      description: |
+        Returns up to 200 entries ordered by ID, an opaque PostgreSQL snapshot
+        token, outboxProtocol=1 and next (last ID when another page is needed).
+        Supply the same snapshot token on every continuation. A 409 requires
+        restarting the entire download without changing the confirmed cache.
+        This is a full reconciliation endpoint, not a delta/change cursor.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+        - name: after
+          in: query
+          schema: {type: integer, format: int64, minimum: 0, default: 0}
+        - name: snapshot
+          in: query
+          schema: {type: string}
+        - name: probe
+          in: query
+          description: Return only protocol and snapshot token for an unchanged-state check.
+          schema: {type: boolean, default: false}
+      responses:
+        '200':
+          description: A primary snapshot page, or a probe result
+        '409':
+          description: Database changed between pages; restart full reconciliation
   /auth/login:
     post:
       summary: User login

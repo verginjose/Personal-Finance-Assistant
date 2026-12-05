@@ -133,13 +133,13 @@ describe('api client', () => {
     await expect(api.post('/upsert/groups', {})).rejects.toThrow('createdBy: must not be null');
   });
 
-  it('treats DELETE 404 as success (already deleted)', async () => {
+  it('retains DELETE 404 as an error without an authoritative replay outcome)', async () => {
     global.fetch.mockResolvedValueOnce({
       status: 404,
       ok: false,
       text: async () => JSON.stringify({ message: 'Transaction entry with ID 99 not found' }),
     });
-    await expect(api.delete('/upsert/delete/99', { userId: 'user-42' })).resolves.toBeNull();
+    await expect(api.delete('/upsert/delete/99', { userId: 'user-42' })).rejects.toThrow('not found');
   });
 
   it('clears auth and dispatches event on 401', async () => {

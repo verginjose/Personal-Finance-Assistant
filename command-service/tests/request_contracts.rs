@@ -51,3 +51,21 @@ async fn valid_json_reaches_the_handler_without_changes() {
         .unwrap();
     assert_eq!(value.amount, 125);
 }
+
+#[test]
+fn financial_instants_preserve_offsets_fractional_seconds_and_backdating() {
+    assert_eq!(
+        datetime("2026-12-04T23:58:00+05:30").unwrap().to_string(),
+        "2026-12-04 18:28:00"
+    );
+    assert_eq!(
+        datetime("2026-12-04T23:58:00-08:00").unwrap().to_string(),
+        "2026-12-05 07:58:00"
+    );
+    assert_eq!(
+        datetime("2026-12-04T23:59:59.999999Z").unwrap().to_string(),
+        "2026-12-04 23:59:59.999999"
+    );
+    let historic = datetime("2001-01-01T12:00:00").unwrap();
+    assert_eq!(pfa_command::ts(&historic), "2001-01-01T12:00:00Z");
+}

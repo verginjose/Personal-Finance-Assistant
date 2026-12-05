@@ -229,7 +229,7 @@ pub(crate) async fn add_expense_core(
         })
         .collect();
     Ok(ExpenseOutcome {
-        json: expense_json(&expense),
+        json: expense_with_splits(&expense, &splits, user),
         evict_users,
         affected,
         notices,
@@ -288,15 +288,27 @@ pub(crate) async fn update_expense(
 ) -> Result<Response> {
     let user = actor(&h)?;
     let key = idempotency::online_key(&h)?;
+    let revision = expense_revision(&h)?;
     let mut tx = a.db.begin().await?;
-    let replay = idempotency::claim(
-        &mut tx,
-        user,
-        key,
-        "group.expense.update",
-        &(group_id, expense_id, &body),
-    )
-    .await?;
+    let replay = if let Some(revision) = revision {
+        idempotency::claim(
+            &mut tx,
+            user,
+            key,
+            "group.expense.update",
+            &(group_id, expense_id, &body, revision),
+        )
+        .await?
+    } else {
+        idempotency::claim(
+            &mut tx,
+            user,
+            key,
+            "group.expense.update",
+            &(group_id, expense_id, &body),
+        )
+        .await?
+    };
     let g = lock_group(&mut tx, group_id).await?;
     let actor_row = require_accepted_member(&mut tx, group_id, user).await?;
     if let Some(response) = replay {
@@ -313,6 +325,7 @@ pub(crate) async fn update_expense(
     .await?
     .ok_or_else(|| not_found(&format!("Expense {expense_id} not found")))?;
     require_expense_editor(&actor_row, &old)?;
+    check_revision(&old, revision)?;
     if old.split_type == "SETTLEMENT" {
         return Err(bad("Settlements cannot be edited"));
     }
@@ -339,7 +352,7 @@ pub(crate) async fn update_expense(
             return Ok(Json(response).into_response());
         }
         let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
-            "UPDATE groups.shared_expenses SET expense_category=$2 WHERE id=$1 RETURNING {EXPENSE_COLS}"
+            "UPDATE groups.shared_expenses SET expense_category=$2,revision=revision+1 WHERE id=$1 RETURNING {EXPENSE_COLS}"
         ))
         .bind(expense_id)
         .bind(&category)
@@ -451,7 +464,7 @@ pub(crate) async fn update_expense(
     let expense = sqlx::query_as::<_, ExpenseRow>(&format!(
         "UPDATE groups.shared_expenses SET description=$2,amount=$3,currency=$4,paid_by=$5,\
          split_type=$6,expense_category=$7,expense_date=COALESCE($8::timestamp,expense_date),\
-         receipt_url=$9 WHERE id=$1 RETURNING {EXPENSE_COLS}"
+         receipt_url=$9,revision=revision+1 WHERE id=$1 RETURNING {EXPENSE_COLS}"
     ))
     .bind(expense_id)
     .bind(&description)
@@ -511,7 +524,7 @@ pub(crate) async fn update_expense(
             )
         })
         .collect();
-    let response = expense_json(&expense);
+    let response = expense_with_splits(&expense, &splits, user);
     idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
     evict_users.extend(splits.iter().map(|s| s.user_id));
@@ -529,15 +542,27 @@ pub(crate) async fn delete_expense(
 ) -> Result<Response> {
     let user = actor(&h)?;
     let key = idempotency::online_key(&h)?;
+    let revision = expense_revision(&h)?;
     let mut tx = a.db.begin().await?;
-    let replay = idempotency::claim(
-        &mut tx,
-        user,
-        key,
-        "group.expense.delete",
-        &(group_id, expense_id),
-    )
-    .await?;
+    let replay = if let Some(revision) = revision {
+        idempotency::claim(
+            &mut tx,
+            user,
+            key,
+            "group.expense.delete",
+            &(group_id, expense_id, revision),
+        )
+        .await?
+    } else {
+        idempotency::claim(
+            &mut tx,
+            user,
+            key,
+            "group.expense.delete",
+            &(group_id, expense_id),
+        )
+        .await?
+    };
     lock_group(&mut tx, group_id).await?;
     let actor_row = require_accepted_member(&mut tx, group_id, user).await?;
     if let Some(response) = replay {
@@ -554,6 +579,7 @@ pub(crate) async fn delete_expense(
     .await?
     .ok_or_else(|| not_found(&format!("Expense {expense_id} not found")))?;
     require_expense_editor(&actor_row, &expense)?;
+    check_revision(&expense, revision)?;
     let splits = sqlx::query_as::<_, SplitRow>(&format!(
         "SELECT {SPLIT_COLS} FROM groups.expense_splits WHERE shared_expense_id=$1"
     ))
@@ -612,4 +638,46 @@ fn require_expense_editor(member: &MemberRow, expense: &ExpenseRow) -> Result<()
     Err(forbidden(
         "Only the expense creator, payer or a group admin can edit or delete it",
     ))
+}
+
+fn expense_revision(headers: &HeaderMap) -> Result<Option<i64>> {
+    headers
+        .get("x-expense-revision")
+        .map(|value| {
+            let revision = value
+                .to_str()
+                .ok()
+                .and_then(|v| v.parse::<i64>().ok())
+                .filter(|v| *v >= 0)
+                .ok_or_else(|| bad("Invalid X-Expense-Revision"))?;
+            Ok(revision)
+        })
+        .transpose()
+}
+
+fn check_revision(expense: &ExpenseRow, expected: Option<i64>) -> Result<()> {
+    if expected.is_some_and(|revision| revision != expense.revision) {
+        return Err(crate::Error(
+            StatusCode::CONFLICT,
+            "This shared expense changed on the server. Review it before applying your changes."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+fn expense_with_splits(expense: &ExpenseRow, splits: &[SplitRow], viewer: Uuid) -> Value {
+    let mut response = expense_json(expense);
+    response["splits"] = json!(splits.iter().map(|split| json!({
+        "userId":split.user_id,"userName":split.user_name,"amount":crate::money(split.amount),
+        "isSettled":split.is_settled
+    })).collect::<Vec<_>>());
+    response["myShare"] = crate::money(
+        splits
+            .iter()
+            .filter(|s| s.user_id == viewer)
+            .map(|s| s.amount)
+            .sum(),
+    );
+    response
 }

@@ -43,7 +43,7 @@ pub fn money(d: rust_decimal::Decimal) -> Value {
     serde_json::from_str(&d.to_string()).unwrap_or(Value::Null)
 }
 pub fn ts(v: &chrono::NaiveDateTime) -> String {
-    v.to_string().replace(' ', "T")
+    format!("{}Z", v.to_string().replace(' ', "T"))
 }
 
 /// Accept both naive timestamps and the browser's `toISOString()` form

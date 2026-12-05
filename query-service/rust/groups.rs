@@ -116,7 +116,7 @@ const SPENDING_CACHE_TIMEOUT: Duration = Duration::from_millis(100);
 
 const SPENDING_SQL: &str = r#"
 WITH expenses AS (
-    SELECT e.id, e.amount, to_char(coalesce(e.expense_date, e.created_at), 'YYYY-MM') AS month,
+    SELECT e.id, e.amount, to_char(CASE WHEN $3::text IS NULL THEN coalesce(e.expense_date, e.created_at) + $4 * interval '1 minute' ELSE timezone($3, coalesce(e.expense_date, e.created_at) AT TIME ZONE 'UTC') END, 'YYYY-MM') AS month,
            upper(trim(e.currency)) AS currency
     FROM groups.shared_expenses e
     WHERE e.group_id = $1 AND e.split_type <> 'SETTLEMENT'
@@ -173,15 +173,33 @@ async fn spending_cache_entry(
     Some((key, wal, rows))
 }
 
-async fn spending(a: &App, viewer: Uuid, group: i64) -> Result<Value> {
+async fn spending(a: &App, viewer: Uuid, group: i64, params: &Params) -> Result<Value> {
     let mut redis = a.redis.clone();
-    let entry = timeout(
-        SPENDING_CACHE_TIMEOUT,
-        spending_cache_entry(&mut redis, group, viewer),
-    )
-    .await
-    .ok()
-    .flatten();
+    let zone = params.get("timeZone");
+    let offset = crate::request::integer(params, "tzOffsetMinutes", 0)?.clamp(-1080, 1080) as i32;
+    if let Some(zone) = zone {
+        let valid: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name=$1)")
+                .bind(zone)
+                .fetch_one(&a.db)
+                .await?;
+        if !valid {
+            return Err(bad("Invalid time zone"));
+        }
+    }
+    let bypass =
+        zone.is_some() || offset != 0 || params.get("consistency").is_some_and(|v| v == "primary");
+    let entry = if bypass {
+        None
+    } else {
+        timeout(
+            SPENDING_CACHE_TIMEOUT,
+            spending_cache_entry(&mut redis, group, viewer),
+        )
+        .await
+        .ok()
+        .flatten()
+    };
     let fill_key = match entry {
         Some((_, _, Some(rows))) => return Ok(Value::Array(rows)),
         // A replica that times out in the read-your-writes guard can still answer,
@@ -192,6 +210,8 @@ async fn spending(a: &App, viewer: Uuid, group: i64) -> Result<Value> {
     let rows: Vec<Value> = sqlx::query_scalar(SPENDING_SQL)
         .bind(group)
         .bind(viewer)
+        .bind(zone)
+        .bind(offset)
         .fetch_all(&a.db)
         .await?;
     let value = Value::Array(rows);
@@ -504,7 +524,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
     match parts[1] {
         "members" => Ok(Value::Array(members(a, id, g).await?)),
         "balances" => balances(a, id, g).await,
-        "spending" => spending(a, id, g).await,
+        "spending" => spending(a, id, g, p).await,
         "expenses" | "activity" => {
             let (n, size) = paging(p, 20)?;
             let activity = parts[1] == "activity";

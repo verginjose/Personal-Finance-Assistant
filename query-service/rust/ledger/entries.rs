@@ -44,7 +44,7 @@ pub async fn entries(
          AND ($2::text IS NULL OR t.type::text=$2)
          AND ($3::text IS NULL OR t.category::text=$3)
          AND ($4::timestamp IS NULL OR t.created_at >=$4)
-         AND ($5::timestamp IS NULL OR t.created_at <=$5)
+         AND ($5::timestamp IS NULL OR t.created_at <$5)
          AND {text_filter}
          AND ($7::bigint IS NULL OR t.id=$7)
          AND (NOT $8 OR t.recurring)
@@ -168,7 +168,7 @@ pub async fn analytics_entries(a: &App, id: Uuid, p: &Params, recent: bool) -> R
     let (start, end) = dates(p, true)?;
     let typ = p.get("type").or(p.get("transactionType"));
     let cat = p.get("categoryName");
-    let filter = "user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<=$3) AND ($4::text IS NULL OR type::text=$4) AND ($5::text IS NULL OR category::text=$5)";
+    let filter = "user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<$3) AND ($4::text IS NULL OR type::text=$4) AND ($5::text IS NULL OR category::text=$5)";
     let sort = if recent {
         " ORDER BY created_at DESC".to_string()
     } else if let Some(sort) = p.get("sort") {

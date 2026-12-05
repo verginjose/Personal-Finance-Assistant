@@ -1,0 +1,68 @@
+{
+  "environment": "Node 22.22.2, node:sqlite in-memory SQLite, synthetic transport, no SQLCipher/device/network; five simulated idle intervals and 12 local reads per size",
+  "baseline": "32c3733",
+  "before": [
+    {
+      "rows": 1000,
+      "initialRequests": 5,
+      "initialBytes": 233953,
+      "initialMs": 9,
+      "idleRequestsPerMinute": 5,
+      "idleBytesPerMinute": 233953,
+      "readMedianMs": 2.8,
+      "readP95Ms": 10.3
+    },
+    {
+      "rows": 10000,
+      "initialRequests": 50,
+      "initialBytes": 2359534,
+      "initialMs": 74.4,
+      "idleRequestsPerMinute": 50,
+      "idleBytesPerMinute": 2359534,
+      "readMedianMs": 25.9,
+      "readP95Ms": 27.7
+    },
+    {
+      "rows": 50000,
+      "initialRequests": 250,
+      "initialBytes": 11886534,
+      "initialMs": 365.4,
+      "idleRequestsPerMinute": 250,
+      "idleBytesPerMinute": 11886534,
+      "readMedianMs": 146,
+      "readP95Ms": 167.5
+    }
+  ],
+  "after": [
+    {
+      "rows": 1000,
+      "initialRequests": 6,
+      "initialBytes": 234139,
+      "initialMs": 10.5,
+      "idleRequestsPerMinute": 1,
+      "idleBytesPerMinute": 40,
+      "readMedianMs": 2.9,
+      "readP95Ms": 5.2
+    },
+    {
+      "rows": 10000,
+      "initialRequests": 51,
+      "initialBytes": 2361020,
+      "initialMs": 80,
+      "idleRequestsPerMinute": 1,
+      "idleBytesPerMinute": 40,
+      "readMedianMs": 25.8,
+      "readP95Ms": 38.6
+    },
+    {
+      "rows": 50000,
+      "initialRequests": 251,
+      "initialBytes": 11894020,
+      "initialMs": 382.5,
+      "idleRequestsPerMinute": 1,
+      "idleBytesPerMinute": 40,
+      "readMedianMs": 142.8,
+      "readP95Ms": 208.2
+    }
+  ]
+}

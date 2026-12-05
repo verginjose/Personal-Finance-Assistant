@@ -665,6 +665,111 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.patch(owner, original, "7.00")[0], 400)
 
 
+    def test_offline_timestamp_and_version_contract(self):
+        owner = str(uuid.uuid4())
+        body = {"userId": owner, "name": "Offline at midnight", "type": "EXPENSE",
+                "category": "OTHERS", "amount": "0.10", "currency": "INR",
+                "createdAt": "2026-12-04T23:58:00+05:30"}
+        key = {"X-Idempotency-Key": f"varavu-offline:create:{uuid.uuid4()}"}
+        status, first = self.request("POST", "/create", owner, body, headers=key)
+        self.assertEqual(status, 201, first)
+        self.assertEqual(first["createdAt"], "2026-12-04T18:28:00Z")
+        self.assertEqual(self.request("POST", "/create", owner, body, headers=key), (status, first))
+        version = first["updatedAt"]
+        update = {"X-Idempotency-Key": f"varavu-offline:update:{uuid.uuid4()}", "X-Entry-Version": version}
+        payload = {**body, "id": first["id"], "name": "Device A"}
+        status, edited = self.request("PUT", "/update", owner, payload, headers=update)
+        self.assertEqual(status, 200, edited)
+        self.assertEqual(edited["createdAt"], first["createdAt"])
+        self.assertEqual(self.request("PUT", "/update", owner, payload, headers=update), (status, edited))
+        stale = {**update, "X-Idempotency-Key": f"varavu-offline:update:{uuid.uuid4()}"}
+        self.assertEqual(self.request("PUT", "/update", owner, {**payload, "name": "Device B"}, headers=stale)[0], 409)
+        # An inaccurate device clock is allowed as the selected financial date,
+        # but never supersedes the server-owned version precondition.
+        self.assertEqual(self.request("PUT", "/update", owner, {**payload, "createdAt": "2099-01-01T00:00:00Z"}, headers=stale)[0], 409)
+        self.assertEqual(self.request("PUT", "/update", owner, {**payload, "createdAt": "invalid"})[0], 400)
+        self.assertEqual(self.sql(f"SELECT created_at FROM finance.transaction_entries WHERE id={first['id']}"), "2026-12-04 18:28:00")
+        # Older versionless clients keep their arrival-order contract.
+        self.assertEqual(self.request("PUT", "/update", owner, {**payload, "name": "Old app"})[0], 200)
+        deletion = f"/delete/{first['id']}?userId={owner}"
+        self.assertEqual(self.request("DELETE", deletion, owner)[0], 200)
+        self.assertEqual(self.request("DELETE", deletion, owner)[0], 200)
+        peer = str(uuid.uuid4())
+        self.assertEqual(self.request("DELETE", f"/delete/{first['id']}?userId={peer}", peer)[0], 403)
+
+    def test_group_revision_expiry_and_intended_date(self):
+        group, users = self.group()
+        owner = users[0]
+        body = {"description": "Backdated offline expense", "amount": "30.00", "paidBy": owner,
+                "expenseDate": "2026-12-04T23:58:00+05:30"}
+        path = f"/groups/{group}/expenses"
+        key = f"varavu-group:create:{uuid.uuid4()}"
+        headers = {"X-Idempotency-Key": key}
+        original = self.request("POST", path, owner, body, headers=headers)
+        self.assertEqual(original[0], 201, original)
+        expense = original[1]
+        self.assertEqual(expense["expenseDate"], "2026-12-04T18:28:00Z")
+        self.wait_for_fanout(expense["id"], 2)
+        self.assertEqual(self.sql("SELECT DISTINCT t.created_at FROM finance.transaction_entries t "
+                                 "JOIN groups.expense_transaction_links l ON l.transaction_entry_id=t.id "
+                                 f"WHERE l.shared_expense_id={expense['id']}"), "2026-12-04 18:28:00")
+        self.assertEqual(self.sql(f"SELECT expires_at-created_at FROM finance.idempotency_records WHERE idempotency_key='{key}'"), "30 days")
+        resource = f"{path}/{expense['id']}"
+        versioned = {"X-Idempotency-Key": f"varavu-group:update:{uuid.uuid4()}", "X-Expense-Revision": str(expense["revision"])}
+        edited = self.request("PUT", resource, owner, {**body, "description": "Device A"}, headers=versioned)
+        self.assertEqual(edited[0], 200, edited)
+        self.assertEqual(edited[1]["revision"], expense["revision"] + 1)
+        self.assertEqual(self.request("PUT", resource, owner, {**body, "description": "Device A"}, headers=versioned), edited)
+        stale = {**versioned, "X-Idempotency-Key": f"varavu-group:update:{uuid.uuid4()}"}
+        self.assertEqual(self.request("PUT", resource, owner, {**body, "description": "Device B"}, headers=stale)[0], 409)
+        # Expired responses keep deduplication tombstones, even after outcome cleanup.
+        self.sql(f"UPDATE finance.idempotency_records SET expires_at=now()-interval '1 day',response=NULL WHERE idempotency_key='{key}'")
+        self.assertEqual(self.request("POST", path, owner, body, headers=headers)[0], 409)
+        self.assertEqual(self.sql(f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"), "1")
+        delete = {"X-Idempotency-Key": f"varavu-group:delete:{uuid.uuid4()}", "X-Expense-Revision": str(edited[1]["revision"])}
+        removed = self.request("DELETE", resource, owner, headers=delete)
+        self.assertEqual(removed[0], 200, removed)
+        self.assertEqual(self.request("DELETE", resource, owner, headers=delete), removed)
+
+    @unittest.skipUnless(QUERY, "requires disposable Query")
+    def test_primary_snapshot_rejects_same_count_changes_and_is_scoped(self):
+        owner, peer = str(uuid.uuid4()), str(uuid.uuid4())
+        self.sql("INSERT INTO finance.transaction_entries(user_id,name,amount,type,currency,created_at,recurring) "
+                 f"SELECT '{owner}','Snapshot fixture',1,'EXPENSE','INR','2026-12-04',false FROM generate_series(1,201)")
+        path = f"/ledger/snapshot?userId={owner}"
+        status, first = self.request("GET", path, owner, base=QUERY)
+        self.assertEqual(status, 200, first)
+        self.assertEqual(len(first["content"]), 200)
+        self.assertIsNotNone(first["next"])
+        # Read database is intentionally stale and empty for this account.
+        self.assertEqual(self.request("GET", f"/entries?userId={owner}", owner, base=QUERY)[1]["content"], [])
+        self.sql(f"UPDATE finance.transaction_entries SET deleted_at=now() WHERE id={first['content'][0]['id']}")
+        self.sql("INSERT INTO finance.transaction_entries(user_id,name,amount,type,currency,created_at,recurring) "
+                 f"VALUES('{owner}','Late backdated insert',1,'EXPENSE','INR','2025-01-01',false)")
+        continuation = path + '&' + urlencode({"after": first["next"], "snapshot": first["snapshot"]})
+        self.assertEqual(self.request("GET", continuation, owner, base=QUERY)[0], 409)
+        self.assertEqual(self.request("GET", f"/ledger/snapshot?userId={peer}", peer, base=QUERY)[1]["content"], [])
+        self.assertEqual(self.request("GET", path, peer, base=QUERY)[0], 403)
+
+    @unittest.skipUnless(QUERY, "requires disposable Query")
+    def test_primary_date_boundaries_reports_and_export(self):
+        owner = str(uuid.uuid4())
+        for amount, stamp in [("0.10", "2026-12-04T23:58:00+05:30"), ("0.20", "2026-12-04T18:29:59.999999Z"), ("5.00", "2026-12-04T18:30:00Z")]:
+            status, row = self.request("POST", "/create", owner, {"userId": owner,"name":"Date fixture","amount":amount,"type":"EXPENSE","category":"OTHERS","currency":"INR","createdAt":stamp})
+            self.assertEqual(status,201,row)
+        params = urlencode({"userId":owner,"startDate":"2026-12-04","endDate":"2026-12-04","tzOffsetMinutes":330,"consistency":"primary"})
+        status, summary = self.request("GET", "/summary?"+params, owner, base=QUERY)
+        self.assertEqual(status,200,summary)
+        self.assertEqual(Decimal(str(summary["totalExpense"])),Decimal("0.30"))
+        status, rows = self.request("GET", "/entries?"+params, owner, base=QUERY)
+        self.assertEqual(status,200,rows)
+        self.assertEqual(rows["totalElements"],2)
+        with urlopen(Request(f"{QUERY}/upsert/entries/export?userId={owner}&consistency=primary",headers={"X-User-Id":owner}),timeout=10) as response:
+            rows=list(csv.DictReader(response.read().decode().splitlines()))
+        self.assertIn("2026-12-04T18:28:00Z",[row["createdAt"] for row in rows])
+
+
+
 
 if __name__ == "__main__":
     unittest.main()

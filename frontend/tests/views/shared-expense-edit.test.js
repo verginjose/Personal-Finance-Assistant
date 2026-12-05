@@ -34,5 +34,5 @@ it.each([
       splitDetails: members.map((member, i) => expect.objectContaining({ userId: member.userId, value: edited[i] })),
     }),
   ));
-  expect(put.mock.calls[0][1]).not.toHaveProperty('expenseDate');
+  expect(put.mock.calls[0][1].expenseDate).toBe('2026-12-03T16:00:00Z');
 });

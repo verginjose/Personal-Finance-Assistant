@@ -31,6 +31,7 @@ pub(crate) struct MemberRow {
 
 #[derive(Clone, Debug, sqlx::FromRow)]
 pub(crate) struct ExpenseRow {
+    pub(crate) revision: i64,
     pub(crate) id: i64,
     pub(crate) group_id: i64,
     pub(crate) description: String,

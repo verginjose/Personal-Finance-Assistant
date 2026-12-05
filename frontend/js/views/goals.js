@@ -1,3 +1,4 @@
+import { localDate } from '../utils/ledger-time.js';
 import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { renderScrollFooter } from '../utils/scroll.js';
@@ -326,7 +327,7 @@ function addContribution(goal, uid, onDone) {
           <input class="form-input" id="c-amount" type="text" inputmode="decimal" required placeholder="0.00">
         </div>
         <div class="form-group" style="flex:1"><label for="c-date">Date</label>
-          <input class="form-input" id="c-date" type="date" value="${new Date().toISOString().split('T')[0]}">
+          <input class="form-input" id="c-date" type="date" value="${localDate()}">
         </div>
       </div>
       <div class="form-group"><label for="c-desc">Note (optional)</label>

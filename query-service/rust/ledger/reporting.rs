@@ -44,7 +44,7 @@ pub async fn summary(a: &App, id: Uuid, p: &Params) -> Result<Value> {
                     count(*) AS entries
              FROM reporting WHERE user_id=$1
                AND ($2::timestamp IS NULL OR created_at >= $2)
-               AND ($3::timestamp IS NULL OR created_at <= $3)
+               AND ($3::timestamp IS NULL OR created_at < $3)
              GROUP BY currency
          ), selected AS (
              SELECT income, expense, entries FROM totals WHERE currency=$4

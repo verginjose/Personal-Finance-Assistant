@@ -51,7 +51,7 @@ async function sync(userId) {
     }
     for (const group of active) {
       const path = `/upsert/groups/${group.id}`;
-      for (const child of ['', '/members', '/balances', '/spending']) enqueue(path + child);
+      for (const child of ['', '/members', '/balances', '/spending']) enqueue(path + child, child === '/spending' ? { tzOffsetMinutes } : {});
       paged(path + '/expenses');
       paged(path + '/activity');
     }

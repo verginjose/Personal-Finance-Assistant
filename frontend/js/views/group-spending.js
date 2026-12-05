@@ -226,7 +226,7 @@ export function groupSpending(container, group, currency, userId, selection) {
     requested = true;
     container.innerHTML = '<p class="meta" role="status">Loading group spending…</p>';
     try {
-      const rows = await api.get(`/upsert/groups/${group.id}/spending`);
+      const rows = await api.get(`/upsert/groups/${group.id}/spending`, { tzOffsetMinutes: -new Date().getTimezoneOffset() });
       if (container.isConnected) renderSpending(container, rows, group, currency, userId, selection);
     } catch {
       if (!container.isConnected) return;

@@ -12,6 +12,7 @@ mod currency;
 mod entries;
 mod export;
 mod reporting;
+mod snapshot;
 
 pub(crate) use currency::{decimal, money};
 pub(crate) use entries::{analytics_entries, entries};
@@ -19,7 +20,9 @@ use export::export;
 pub(crate) use reporting::{report_currency, reporting, summary};
 
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Response> {
-    let v = if path == "/upsert/summary" {
+    let v = if path == "/upsert/ledger/snapshot" {
+        snapshot::snapshot(a, id, p).await?
+    } else if path == "/upsert/summary" {
         summary(a, id, p).await?
     } else if path == "/upsert/entries" || path == "/upsert/search" {
         entries(a, id, p, None, false, None).await?

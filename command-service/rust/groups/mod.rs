@@ -12,7 +12,7 @@ pub(crate) const GROUP_COLS: &str = "id,name,description,created_by,currency,cre
 pub(crate) const MEMBER_COLS: &str =
     "id,group_id,user_id,name,joined_at,status::text AS status,is_archived,role::text AS role";
 pub(crate) const EXPENSE_COLS: &str = "id,group_id,description,amount,currency,paid_by,split_type::text AS split_type,\
-expense_category::text AS expense_category,expense_date,created_at,receipt_url,created_by";
+expense_category::text AS expense_category,expense_date,created_at,receipt_url,created_by,revision";
 pub(crate) const SPLIT_COLS: &str =
     "id,shared_expense_id,user_id,user_name,amount,is_settled,settled_at";
 

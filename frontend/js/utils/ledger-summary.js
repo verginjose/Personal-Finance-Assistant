@@ -8,7 +8,7 @@ export function ledgerSummary(entries, currency) {
   const totals = new Map();
   for (const entry of entries) {
     const kind = entry.transactionKind || 'STANDARD';
-    if (['TRANSFER', 'INVESTMENT'].includes(kind) || excluded.has(entry.category)) continue;
+    if (entry.category == null || ['TRANSFER', 'INVESTMENT'].includes(kind) || excluded.has(entry.category)) continue;
     const text = String(entry.amountDecimal ?? entry.amount);
     if (!/^\d+(?:\.\d{1,2})?$/.test(text)) throw new Error('Invalid cached amount. Refresh the ledger.');
     const [whole, fraction = ''] = text.split('.');

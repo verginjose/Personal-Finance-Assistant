@@ -9,7 +9,7 @@ import { createOfflineLedger, deleteOfflineEntry } from '../js/utils/offline-led
 const user = 'test-account';
 const entriesPath = '/upsert/entries';
 const version = '2026-12-04T12:00:00Z';
-const testEntry = { userId: user, name: 'Coffee', description: 'Decaf', amount: 42, type: 'EXPENSE', currency: 'INR' };
+const testEntry = { userId: user, name: 'Coffee', description: 'Decaf', amount: 42, type: 'EXPENSE', category: 'OTHERS', currency: 'INR' };
 const page = (...entries) => ({ content: entries.sort((a, b) => a.id - b.id), totalElements: entries.length, outboxProtocol: 1, snapshot: 'stable', next: null });
 let cleanup;
 

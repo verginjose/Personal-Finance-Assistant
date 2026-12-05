@@ -32,6 +32,10 @@ const schema = `
     request TEXT, protocol INTEGER NOT NULL, PRIMARY KEY (owner, key)
   );
   CREATE TABLE IF NOT EXISTS ledger_ids (owner TEXT PRIMARY KEY, last_id INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS ledger_local_ids (
+    owner TEXT NOT NULL, key TEXT NOT NULL, id INTEGER NOT NULL,
+    PRIMARY KEY (owner,key), UNIQUE (owner,id)
+  );
   CREATE TABLE IF NOT EXISTS ledger_results (
     owner TEXT NOT NULL, key TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (owner,key)
   );
@@ -154,7 +158,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     "INSERT INTO ledger_operations (owner,key,state,protocol) VALUES (?,?,'queued',1)", owner, key,
   );
 
-  async function temporaryId(db, owner) {
+  async function temporaryId(db, owner, key) {
     // Seed below every identity ever allocated by older versions. Gaps after a
     // crash are intentional: an ID must never be reused, even after dequeue.
     await db.write([sql(`INSERT OR IGNORE INTO ledger_ids (owner,last_id)
@@ -163,10 +167,11 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         UNION ALL SELECT target FROM group_pending WHERE owner=?
         UNION ALL SELECT temporary FROM ledger_aliases WHERE owner=?
         UNION ALL SELECT temporary FROM group_aliases WHERE owner=?)`, owner, owner, owner, owner, owner),
-      sql('UPDATE ledger_ids SET last_id=last_id-1 WHERE owner=?', owner)]);
-    const [row] = await db.query('SELECT last_id FROM ledger_ids WHERE owner=?', [owner]);
-    if (!Number.isSafeInteger(row.last_id)) throw new Error('Local transaction IDs exhausted.');
-    return row.last_id;
+      sql('UPDATE ledger_ids SET last_id=last_id-1 WHERE owner=?', owner),
+      sql('INSERT OR IGNORE INTO ledger_local_ids (owner,key,id) SELECT owner,?,last_id FROM ledger_ids WHERE owner=?', key, owner)]);
+    const [row] = await db.query('SELECT id FROM ledger_local_ids WHERE owner=? AND key=?', [owner, key]);
+    if (!Number.isSafeInteger(row.id)) throw new Error('Local transaction IDs exhausted.');
+    return row.id;
   }
 
   function local(task) {
@@ -317,7 +322,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         }
         return storedEntry(acknowledged.body);
       }
-      const target = kind === 'create' ? await temporaryId(db, owner) : resolved?.id ?? supplied;
+      const target = kind === 'create' ? await temporaryId(db, owner, key) : resolved?.id ?? supplied;
       const pending = await queueRows(db, owner);
       const related = pending.filter((op) => op.target === target);
       if (related.some((op) => op.error)) throw new Error('Review the failed sync for this transaction first.');
@@ -401,7 +406,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       }
       let target;
       if (kind === 'create') {
-        target = await temporaryId(db, owner);
+        target = await temporaryId(db, owner, key);
       } else {
         const supplied = Number(input.id);
         if (!Number.isSafeInteger(supplied) || supplied === 0) {

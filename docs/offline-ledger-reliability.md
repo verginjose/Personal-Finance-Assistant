@@ -47,6 +47,8 @@ Group edits/deletes after an attempt remain separate dependent operations.
 Consecutive standalone updates are intentionally not compacted. Full UUIDs
 remain operation identities; a per-account negative-ID counter is seeded below
 all existing pending/alias IDs and never reuses IDs, including after cancellation.
+Each operation reserves its ID in the allocation transaction, with SQLite
+`UNIQUE(owner,id)` enforcement; overlapping allocator callers cannot alias IDs.
 
 The SQLite migration is additive and uses statements already allowed by the
 native plugin; no new native API or encrypted-store reset is required. Legacy
@@ -139,7 +141,7 @@ interruptions; they do not replace device acceptance testing.
 
 ## Executed validation (2026-12-05)
 
-- Frontend: 133/133 tests, 19 files (`npm test -- --maxWorkers=2`).
+- Frontend: 134/134 tests, 19 files (`npm test -- --maxWorkers=2`).
 - Command: 19 Rust tests; Query: 11 Rust tests. Both pass Clippy with
   `--locked --all-targets -- -D warnings`; both pass rustfmt.
 - HTTP: 27/27 ledger integration tests against disposable PostgreSQL 15,

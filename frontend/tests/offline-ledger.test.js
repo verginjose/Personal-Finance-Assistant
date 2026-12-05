@@ -24,7 +24,11 @@ function setup() {
     write: async ({ statements }) => {
       db.exec('BEGIN');
       try {
-        for (const { statement, values = [] } of statements) db.prepare(statement).run(...values);
+        for (const { statement, values = [] } of statements) {
+          // VaravuLedgerPlugin rejects every semicolon in statement text.
+          if (statement.includes(';')) throw new Error('Invalid ledger statement');
+          db.prepare(statement).run(...values);
+        }
         db.exec('COMMIT');
       } catch (error) {
         db.exec('ROLLBACK');

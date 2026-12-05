@@ -1,0 +1,13 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: thermal-redis-acl
+  namespace: pfa
+spec:
+  encryptedData:
+    PASSWORD_SHA256: AgAV85wmSSG4KVqMY61cvByhZXsA8eT+4uXNEmmYeeMUfKEpkH4JjZo58cozxIjj26SNaDvMVnfqPBCPIUqul4WD8bNUB4iDhiWE88+G3Awreu8/zQqyRdT6bA7Nm+b0xFFVCOfJYI20yp78c+sbiGFZyucA5eKJVG37nS5FWkQ8h3J/1ONH9S4BZNZ8n8qCieRhiMEp6zRsoieJtzpUszEXCCGqF9zwGdzO1udD2+j9vUqOPKnYbCR3lk9mQ2vkQ8535CSnyU8Z6Gs+Pv0fkUFhWraBmQ7ZAGfSj4ViAcGyzrVZ+VkoQlfUD/Qrl0L/J8aZgL+qscfNcBymqe7VCuXtZFzc89KL0EDsW6FluuxBen3MneHRKCdty7epoQGesyTaPQlYrw+sxoG2MjFKn8VvOi+zeVmqYwbZy3b1Z6gHx2r6kdX7W99OaVuM5RDAI1u9LT3s6xWd46k+yhvXhQphrA9fpVzjijCw6CoUjVpugOTLk4ihhQtaM5LL8r5BSkvOH9pozcfceUBruod1NGyI/018el8TTf9fmZE33cnRS6RT5bp8OJ9iA5tTNHQfN73XuRfaOWSKYeCz2pxIPagoHMip9u1bTZQyW34pHvsE9bhuKHfEM9IFBO3cMspwKu6xRUUKsDU4RWLaTF2mM6OmZ0M65jAKKbGQPQlBGuo3iqyLCa6LVAGua67ihztoBiKpThgPqSGd/BI6OJN55KXZd2V1ErlG/nKwhFoDPUv/ldTZAAVK2ibOxe1l+JwmpMAnkbcGbRbZLOrzJSbBGT2v
+  template:
+    metadata:
+      name: thermal-redis-acl
+      namespace: pfa

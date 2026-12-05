@@ -11,7 +11,7 @@ fn dataset(label: &str, data: Vec<Value>) -> Value {
 async fn categories(a: &App, id: Uuid, p: &Params, currency: &str) -> Result<Vec<Value>> {
     let (start, end) = dates(p, true)?;
     let sql = format!(
-        "{} SELECT jsonb_build_object('category',category,'amount',sum(report_amount),'count',count(*)) FROM reporting WHERE user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<=$3) AND ($4::text IS NULL OR report_type=$4) AND currency=$5 GROUP BY category ORDER BY sum(report_amount) DESC",
+        "{} SELECT jsonb_build_object('category',category,'amount',sum(report_amount),'count',count(*)) FROM reporting WHERE user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<$3) AND ($4::text IS NULL OR report_type=$4) AND currency=$5 GROUP BY category ORDER BY sum(report_amount) DESC",
         ledger::reporting()
     );
     Ok(sqlx::query_scalar(&sql)
@@ -47,6 +47,18 @@ async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
     let (start, end) = dates(p, true)?;
     let currency = ledger::report_currency(a, id, p).await?;
     let offset = integer(p, "tzOffsetMinutes", 0)?.clamp(-1080, 1080);
+    let zone = p.get("timeZone");
+    if let Some(zone) = zone {
+        let valid: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name=$1)")
+                .bind(zone)
+                .fetch_one(&a.db)
+                .await?;
+        if !valid {
+            return Err(bad("Invalid time zone"));
+        }
+    }
+    let local_time = "CASE WHEN $6::text IS NULL THEN created_at + $4 * interval '1 minute' ELSE timezone($6, created_at AT TIME ZONE 'UTC') END";
     let kind = p
         .get("timelineType")
         .map(|v| v.to_uppercase())
@@ -58,7 +70,7 @@ async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
         _ => ("month", "YYYY-MM", "Monthly"),
     };
     let sql = format!(
-        "{} SELECT jsonb_build_object('label',to_char(date_trunc('{unit}',created_at + $4 * interval '1 minute'),'{format}'),'income',coalesce(sum(report_amount) FILTER(WHERE report_type='INCOME'),0),'expense',coalesce(sum(report_amount) FILTER(WHERE report_type='EXPENSE'),0)) FROM reporting WHERE user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<=$3) AND currency=$5 GROUP BY date_trunc('{unit}',created_at + $4 * interval '1 minute') ORDER BY date_trunc('{unit}',created_at + $4 * interval '1 minute')",
+        "{} SELECT jsonb_build_object('label',to_char(date_trunc('{unit}',{local_time}),'{format}'),'income',coalesce(sum(report_amount) FILTER(WHERE report_type='INCOME'),0),'expense',coalesce(sum(report_amount) FILTER(WHERE report_type='EXPENSE'),0)) FROM reporting WHERE user_id=$1 AND ($2::timestamp IS NULL OR created_at>=$2) AND ($3::timestamp IS NULL OR created_at<$3) AND currency=$5 GROUP BY date_trunc('{unit}',{local_time}) ORDER BY date_trunc('{unit}',{local_time})",
         ledger::reporting()
     );
     let rows: Vec<Value> = sqlx::query_scalar(&sql)
@@ -67,6 +79,7 @@ async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
         .bind(end)
         .bind(offset as i32)
         .bind(&currency)
+        .bind(zone)
         .fetch_all(&a.db)
         .await?;
     let mut ds = vec![];
@@ -94,15 +107,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         "/analytics/comprehensive" => {
             let mut params = p.clone();
             params.remove("transactionFilter");
-            let mut shifted = params.clone();
-            let (start, end) = dates(p, true)?;
-            if let Some(d) = start {
-                shifted.insert("startDate".into(), d.to_string().replace(' ', "T"));
-            }
-            if let Some(d) = end {
-                shifted.insert("endDate".into(), d.to_string().replace(' ', "T"));
-            }
-            let totals = ledger::summary(a, id, &shifted).await?;
+            let totals = ledger::summary(a, id, &params).await?;
             let mut income = params.clone();
             income.insert("transactionFilter".into(), "INCOME".into());
             let mut expense = params.clone();

@@ -19,7 +19,7 @@ use axum::{
 use serde_json::json;
 
 async fn handle(
-    State(a): State<App>,
+    State(mut a): State<App>,
     h: HeaderMap,
     OriginalUri(uri): OriginalUri,
     Query(mut p): Query<Params>,
@@ -91,7 +91,11 @@ async fn handle(
             }
         }
     }
-    wait_replica(&a, &scopes).await?;
+    if p.get("consistency").is_some_and(|v| v == "primary") || path == "/upsert/ledger/snapshot" {
+        a.db = a.primary.clone();
+    } else {
+        wait_replica(&a, &scopes).await?;
+    }
     let result = if path.starts_with("/upsert/groups") {
         groups::handle(&a, id, path, &p).await?
     } else if path.starts_with("/analytics") {

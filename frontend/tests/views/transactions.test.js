@@ -263,3 +263,26 @@ describe('renderTransactions', () => {
     }
   });
 });
+
+it('preserves the original timestamp when editing today without changing the date', async () => {
+  Auth.save({ token: 't', userId: 'u1', email: 'a@b.com' });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const original = { id: 10, userId:'u1', name:'Coffee', amount:10, type:'EXPENSE', category:'OTHERS', currency:'INR', createdAt:new Date().toISOString(), updatedAt:'2026-12-04T12:00:00Z' };
+  global.fetch.mockImplementation(async (url, options={}) => ({ status:200,ok:true,
+    text:async()=>JSON.stringify(options.method==='PUT' || /entries\/10/.test(url) ? original : {content:[original],totalPages:1}),
+  }));
+  await renderTransactions(container);
+  await vi.waitFor(()=>expect(container.querySelector('tr[data-txn]')).toBeTruthy());
+  container.querySelector('tr[data-txn] .txn-name').click();
+  await vi.waitFor(()=>expect(document.querySelector('#m-edit-btn')).toBeTruthy());
+  document.querySelector('#m-edit-btn').click();
+  await vi.waitFor(()=>expect(document.querySelector('#txn-form')).toBeTruthy());
+  document.querySelector('#m-name').value='Edited coffee';
+  document.querySelector('#txn-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+  await vi.waitFor(()=>{
+    const call=global.fetch.mock.calls.find(([,opts])=>opts?.method==='PUT');
+    expect(call).toBeTruthy();
+    expect(JSON.parse(call[1].body).createdAt).toBe(original.createdAt);
+  });
+});

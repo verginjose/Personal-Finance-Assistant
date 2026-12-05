@@ -1,7 +1,6 @@
 use super::EXPENSE_COLS;
 use super::SPLIT_COLS;
 use super::models::{ExpenseRow, SplitRow};
-use crate::not_found;
 use crate::{App, Result};
 use chrono::NaiveDateTime;
 use rust_decimal::Decimal;
@@ -158,6 +157,13 @@ pub(crate) async fn delete_personal_transactions(
 /// completes the work atomically.
 pub(crate) async fn fanout_expense(a: &App, expense_id: i64) -> Result<()> {
     let mut tx = a.db.begin().await?;
+    let group: Option<i64> =
+        sqlx::query_scalar("SELECT group_id FROM groups.shared_expenses WHERE id=$1")
+            .bind(expense_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(group) = group else { return Ok(()) };
+    super::helpers::lock_group(&mut tx, group).await?;
     let existing: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM groups.expense_transaction_links WHERE shared_expense_id=$1",
     )
@@ -167,13 +173,15 @@ pub(crate) async fn fanout_expense(a: &App, expense_id: i64) -> Result<()> {
     if existing > 0 {
         return Ok(());
     }
-    let expense: ExpenseRow = sqlx::query_as(&format!(
+    let expense: Option<ExpenseRow> = sqlx::query_as(&format!(
         "SELECT {EXPENSE_COLS} FROM groups.shared_expenses WHERE id=$1"
     ))
     .bind(expense_id)
     .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| not_found("Expense not found"))?;
+    .await?;
+    let Some(expense) = expense else {
+        return Ok(());
+    };
     let splits: Vec<SplitRow> = sqlx::query_as(&format!(
         "SELECT {SPLIT_COLS} FROM groups.expense_splits WHERE shared_expense_id=$1"
     ))

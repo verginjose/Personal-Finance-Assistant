@@ -54,26 +54,43 @@ pub fn dates(p: &Params, shift: bool) -> Result<(Option<NaiveDateTime>, Option<N
     } else {
         0
     };
-    let parse = |k: &str, end: bool| -> Result<Option<NaiveDateTime>> {
-        match p.get(k) {
-            None => Ok(None),
-            Some(v) => {
-                let t = if v.len() == 10 {
-                    NaiveDate::parse_from_str(v, "%Y-%m-%d")
-                        .map_err(|_| bad("Invalid date"))?
-                        .and_hms_opt(
-                            if end { 23 } else { 0 },
-                            if end { 59 } else { 0 },
-                            if end { 59 } else { 0 },
-                        )
-                        .unwrap()
-                } else {
-                    NaiveDateTime::parse_from_str(v, "%Y-%m-%dT%H:%M:%S%.f")
-                        .map_err(|_| bad("Invalid date"))?
-                };
-                Ok(Some(t - chrono::Duration::minutes(offset)))
-            }
+    let parse = |k: &str, utc_key: &str, end: bool| -> Result<Option<NaiveDateTime>> {
+        if let Some(value) = p.get(utc_key) {
+            return chrono::DateTime::parse_from_rfc3339(value)
+                .map(|v| Some(v.naive_utc()))
+                .map_err(|_| bad("Invalid UTC boundary"));
         }
+        let Some(value) = p.get(k) else {
+            return Ok(None);
+        };
+        let explicit = chrono::DateTime::parse_from_rfc3339(value).ok();
+        let mut time = if value.len() == 10 {
+            let date =
+                NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| bad("Invalid date"))?;
+            let date = if end {
+                date.succ_opt().ok_or_else(|| bad("Invalid date"))?
+            } else {
+                date
+            };
+            date.and_hms_opt(0, 0, 0).unwrap()
+        } else if let Some(time) = explicit {
+            time.naive_utc()
+        } else {
+            NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f")
+                .map_err(|_| bad("Invalid date"))?
+        };
+        if explicit.is_none() {
+            time -= chrono::Duration::minutes(offset);
+        }
+        if end && value.len() != 10 {
+            time = time
+                .checked_add_signed(chrono::Duration::microseconds(1))
+                .ok_or_else(|| bad("Invalid date"))?;
+        }
+        Ok(Some(time))
     };
-    Ok((parse("startDate", false)?, parse("endDate", true)?))
+    Ok((
+        parse("startDate", "startUtc", false)?,
+        parse("endDate", "endUtc", true)?,
+    ))
 }

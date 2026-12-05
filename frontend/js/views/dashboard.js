@@ -1,3 +1,4 @@
+import { localDate } from '../utils/ledger-time.js';
 import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
@@ -414,7 +415,7 @@ function renderRecent(result) {
 
   const groups = new Map();
   for (const t of items) {
-    const key = (t.createdAt || '').slice(0, 10);
+    const key = t.createdAt ? localDate(t.createdAt) : '';
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(t);
   }

@@ -1,3 +1,5 @@
+import { ledgerSummary } from './ledger-summary.js';
+import { instant } from './ledger-time.js';
 const KEY_PREFIX = 'varavu-offline:';
 const REFRESH_INTERVAL = 60_000;
 
@@ -14,6 +16,7 @@ const schema = `
     owner TEXT NOT NULL, temporary INTEGER NOT NULL, id INTEGER NOT NULL, version TEXT NOT NULL,
     PRIMARY KEY (owner, temporary)
   );
+  CREATE TABLE IF NOT EXISTS ledger_snapshots (owner TEXT PRIMARY KEY, token TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS ledger_state (owner TEXT PRIMARY KEY, synced_at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS group_pending (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, group_id INTEGER NOT NULL,
@@ -23,6 +26,14 @@ const schema = `
   CREATE TABLE IF NOT EXISTS group_aliases (
     owner TEXT NOT NULL, group_id INTEGER NOT NULL, temporary INTEGER NOT NULL, id INTEGER NOT NULL,
     PRIMARY KEY (owner, group_id, temporary)
+  );
+  CREATE TABLE IF NOT EXISTS ledger_operations (
+    owner TEXT NOT NULL, key TEXT NOT NULL, state TEXT NOT NULL,
+    request TEXT, protocol INTEGER NOT NULL, PRIMARY KEY (owner, key)
+  );
+  CREATE TABLE IF NOT EXISTS ledger_ids (owner TEXT PRIMARY KEY, last_id INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS ledger_results (
+    owner TEXT NOT NULL, key TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (owner,key)
   );
   CREATE TABLE IF NOT EXISTS cached_reads (
     owner TEXT NOT NULL, request TEXT NOT NULL, body TEXT NOT NULL, saved_at INTEGER NOT NULL,
@@ -38,10 +49,26 @@ async function openDatabase() {
   const write = (statements) => plugin.write({ statements });
   await write(schema.split(';').map((statement) => statement.trim()).filter(Boolean)
     .map((statement) => ({ statement })));
-  return {
+  const db = {
     query: async (statement, values = []) => (await plugin.query({ statement, values })).values || [],
     write,
   };
+  // Additive v2 migration. Missing lifecycle metadata means possibly attempted.
+  // Old group payloads may already have been compacted after transmission.
+  await db.write([
+    sql(`INSERT OR IGNORE INTO ledger_operations (owner,key,state,protocol)
+         SELECT owner,key,'attempted',0 FROM ledger_pending`),
+    sql(`UPDATE group_pending SET error = COALESCE(error,
+         'Review this legacy shared expense against the server before discarding or reapplying; its original request may have committed.')
+         WHERE NOT EXISTS (SELECT 1 FROM ledger_operations o WHERE o.owner=group_pending.owner AND o.key=group_pending.key)`),
+    sql(`INSERT OR IGNORE INTO ledger_operations (owner,key,state,protocol)
+         SELECT owner,key,'attempted',0 FROM group_pending`),
+  ]);
+  await db.write([
+    sql(`UPDATE ledger_pending SET error=COALESCE(error,'Review this legacy dependent draft after its create is reconciled.')
+      WHERE target<0 AND kind<>'create' AND key IN (SELECT key FROM ledger_operations WHERE protocol=0)`),
+  ]);
+  return db;
 }
 
 const sql = (statement, ...values) => ({ statement, values });
@@ -50,18 +77,22 @@ const saveEntry = (owner, entry) => sql(
   owner, entry.id, JSON.stringify(entry),
 );
 const versionOf = (entry) => entry.updatedAt ?? 'none';
-const timestampOf = (entry) => String(entry.createdAt || '').slice(0, 19);
+const timestampOf = (entry) => {
+  try { return instant(entry.createdAt).getTime(); } catch { return 0; }
+};
 const storedEntry = (body) => JSON.parse(body);
-const queueRows = (db, owner) => db.query('SELECT * FROM ledger_pending WHERE owner = ? ORDER BY seq', [owner]);
-const groupQueueRows = (db, owner) => db.query('SELECT * FROM group_pending WHERE owner = ? ORDER BY seq', [owner]);
+const queueRows = (db, owner) => db.query('SELECT p.*,o.state,o.request,o.protocol FROM ledger_pending p JOIN ledger_operations o ON o.owner=p.owner AND o.key=p.key WHERE p.owner = ? ORDER BY p.seq', [owner]);
+const groupQueueRows = (db, owner) => db.query('SELECT p.*,o.state,o.request,o.protocol FROM group_pending p JOIN ledger_operations o ON o.owner=p.owner AND o.key=p.key WHERE p.owner = ? ORDER BY p.seq', [owner]);
 const GROUP_KINDS = { create: 'group-create', update: 'group-update', delete: 'group-delete' };
 
 function project(rows, pending) {
   const entries = new Map(rows.map(({ id, body }) => [id, storedEntry(body)]));
+  const blocked = new Set();
   for (const op of pending) {
+    if (op.error) blocked.add(op.target);
+    if (blocked.has(op.target)) continue;
     // A rejected mutation stays queued for review, but the displayed ledger
     // remains the last server-confirmed copy.
-    if (op.error) continue;
     if (op.kind === 'delete') {
       entries.delete(op.target);
     } else if (op.kind !== 'delete') {
@@ -79,26 +110,28 @@ function project(rows, pending) {
 function pageOf(entries, params) {
   const type = params.type ?? params.transactionType;
   const category = params.category ?? params.categoryName;
-  const start = params.startDate?.slice(0, 19);
-  const end = params.endDate?.length === 10 ? `${params.endDate}T23:59:59` : params.endDate?.slice(0, 19);
-  const search = String(params.q || '').toLowerCase();
-  // Date filters are the user's local wall-clock dates; stored timestamps are
-  // UTC. Shift each entry into local time before comparing so a 00:00 IST
-  // entry does not fall into the previous day/month.
-  const offset = Number(params.tzOffsetMinutes || 0);
-  const localTime = (entry) => {
-    const raw = timestampOf(entry);
-    const ms = Date.parse(`${raw}Z`);
-    return Number.isNaN(ms) ? raw : new Date(ms + offset * 60_000).toISOString().slice(0, 19);
+  const offset = Number(params.tzOffsetMinutes || 0) * 60_000;
+  const boundary = (value, end = false) => {
+    if (!value) return null;
+    if (value.length === 10) {
+      const date = instant(`${value}T00:00:00Z`);
+      if (end) date.setUTCDate(date.getUTCDate() + 1);
+      return date.getTime() - offset;
+    }
+    const explicit = /(?:Z|[+-]\d{2}:\d{2})$/.test(value);
+    return instant(value).getTime() - (explicit ? 0 : offset) + (end ? 1 : 0);
   };
+  const start = params.startUtc ? instant(params.startUtc).getTime() : boundary(params.startDate);
+  const end = params.endUtc ? instant(params.endUtc).getTime() : boundary(params.endDate, true);
+  const search = String(params.q || '').toLowerCase();
   const matching = [...entries.values()].filter((entry) => {
-    const date = localTime(entry);
+    const date = timestampOf(entry);
     return (!type || entry.type === type) && (!category || entry.category === category)
       && (!params.groupId || String(entry.groupId) === String(params.groupId))
-      && (!start || date.slice(0, start.length) >= start) && (!end || date <= end)
+      && (start == null || date >= start) && (end == null || date < end)
       && (!search || [entry.name, entry.description].some((value) => String(value || '').toLowerCase().includes(search)));
   });
-  matching.sort((a, b) => timestampOf(b).localeCompare(timestampOf(a)) || b.id - a.id);
+  matching.sort((a, b) => timestampOf(b) - timestampOf(a) || b.id - a.id);
   const page = Number(params.page ?? 0);
   const size = Number(params.size ?? 20);
   return {
@@ -115,6 +148,26 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
   let timer;
   let retryDelay = 5_000;
   let phase = 'waiting';
+  let cacheEpoch = 0;
+  const metrics = { syncs: 0, pulls: 0, pullRows: 0, pullBytes: 0, pullMs: 0, localReadMs: 0 };
+  const lifecycle = (owner, key) => sql(
+    "INSERT INTO ledger_operations (owner,key,state,protocol) VALUES (?,?,'queued',1)", owner, key,
+  );
+
+  async function temporaryId(db, owner) {
+    // Seed below every identity ever allocated by older versions. Gaps after a
+    // crash are intentional: an ID must never be reused, even after dequeue.
+    await db.write([sql(`INSERT OR IGNORE INTO ledger_ids (owner,last_id)
+      SELECT ?, MIN(id) FROM (SELECT 0 AS id
+        UNION ALL SELECT target FROM ledger_pending WHERE owner=?
+        UNION ALL SELECT target FROM group_pending WHERE owner=?
+        UNION ALL SELECT temporary FROM ledger_aliases WHERE owner=?
+        UNION ALL SELECT temporary FROM group_aliases WHERE owner=?)`, owner, owner, owner, owner, owner),
+      sql('UPDATE ledger_ids SET last_id=last_id-1 WHERE owner=?', owner)]);
+    const [row] = await db.query('SELECT last_id FROM ledger_ids WHERE owner=?', [owner]);
+    if (!Number.isSafeInteger(row.last_id)) throw new Error('Local transaction IDs exhausted.');
+    return row.last_id;
+  }
 
   function local(task) {
     const result = serial.then(async () => {
@@ -153,10 +206,22 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       const rows = await queueRows(db, owner);
       const groups = await groupQueueRows(db, owner);
       const failure = rows.find(({ error }) => error) || groups.find(({ error }) => error);
+      let confirmed;
+      if (failure && !failure.group_id) {
+        const [saved] = await db.query('SELECT body FROM ledger_entries WHERE owner=? AND id=?', [owner, failure.target]);
+        confirmed = saved ? storedEntry(saved.body) : null;
+      }
+      if (failure?.group_id) {
+        const cached = await db.query('SELECT body FROM cached_reads WHERE owner=? AND request LIKE ?',
+          [owner, `/upsert/groups/${failure.group_id}/expenses?%`]);
+        confirmed = cached.flatMap((row) => storedEntry(row.body).content || []).find((entry) => entry.id === failure.target) || null;
+      }
       return {
-        phase, lastSync: state?.synced_at, pending: rows.length + groups.length,
+        phase, metrics: { ...metrics }, lastSync: state?.synced_at, pending: rows.length + groups.length,
         failure: failure && {
-          target: failure.target, groupId: failure.group_id ?? null, message: failure.error,
+          drafts: (failure.group_id ? groups : rows).filter((op) => op.target === failure.target && op.group_id === failure.group_id)
+            .map((op) => ({ kind: op.kind, draft: op.body && storedEntry(op.body) })),
+          confirmed, target: failure.target, groupId: failure.group_id ?? null, message: failure.error,
           name: failure.body
             && (storedEntry(failure.body).name || storedEntry(failure.body).description),
         },
@@ -167,11 +232,16 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
   async function read(owner, path, params = {}) {
     return local(async (db) => {
       assertOwner(owner);
+      const started = performance.now();
       const rows = await db.query('SELECT id, body FROM ledger_entries WHERE owner = ?', [owner]);
       const entries = project(rows, await queueRows(db, owner));
       assertOwner(owner);
       const single = path.match(/^\/upsert\/entries\/(-?\d+)$/);
-      if (!single) return pageOf(entries, params);
+      if (!single) {
+        const result = pageOf(entries, params);
+        metrics.localReadMs += performance.now() - started;
+        return result;
+      }
       const id = Number(single[1]);
       const resolved = await alias(db, owner, id);
       assertOwner(owner);
@@ -181,19 +251,29 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     });
   }
 
+  async function summary(owner, params, currency) {
+    const result = await read(owner, '/upsert/entries', { ...params, page: 0, size: Number.MAX_SAFE_INTEGER });
+    return ledgerSummary(result.content, params.currency || currency);
+  }
+
   async function readThrough(owner, key, fetchValue, { cacheFallback = true } = {}) {
     try {
       assertOwner(owner);
+      const epoch = cacheEpoch;
       const value = await fetchValue();
+      if (epoch !== cacheEpoch) throw Object.assign(new Error('Ledger changed during read. Retry the page.'), { transient: true });
       assertOwner(owner);
-      // Online reads remain available even if Android cannot save the snapshot.
-      await local((db) => db.write([
+      // Saving and checking the epoch share the same serialization boundary.
+      await local((db) => {
+        if (epoch !== cacheEpoch) throw Object.assign(new Error('Ledger changed during read.'), { transient: true });
+        return db.write([
         sql('INSERT OR REPLACE INTO cached_reads (owner, request, body, saved_at) VALUES (?, ?, ?, ?)',
           owner, key, JSON.stringify(value), Date.now()),
         sql(`DELETE FROM cached_reads WHERE owner = ? AND request IN (
           SELECT request FROM cached_reads WHERE owner = ? ORDER BY saved_at DESC, request LIMIT -1 OFFSET 1000
         )`, owner, owner),
-      ])).catch(() => {});
+      ]);
+      });
       assertOwner(owner);
       return value;
     } catch (error) {
@@ -225,7 +305,19 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       const key = idFromReceipt ? `ocr-confirm:${uuid}` : `${KEY_PREFIX}${kind}:${uuid}`;
       const supplied = Number(input.id);
       const resolved = kind === 'create' ? null : await alias(db, owner, supplied);
-      const target = kind === 'create' ? -parseInt(uuid.replaceAll('-', '').slice(0, 12), 16) - 1 : resolved?.id ?? supplied;
+      const [acknowledged] = await db.query('SELECT body FROM ledger_results WHERE owner=? AND key=?', [owner, key]);
+      if (acknowledged) {
+        const [operation] = await db.query('SELECT request FROM ledger_operations WHERE owner=? AND key=?', [owner, key]);
+        const prior = operation?.request && JSON.parse(operation.request).options.body;
+        for (const [field, value] of Object.entries(input)) {
+          if (value !== undefined && !['id', 'updatedAt', 'pendingSync'].includes(field)
+              && JSON.stringify(value) !== JSON.stringify(prior?.[field])) {
+            throw new Error('This receipt was already confirmed with different values. Review the server transaction.');
+          }
+        }
+        return storedEntry(acknowledged.body);
+      }
+      const target = kind === 'create' ? await temporaryId(db, owner) : resolved?.id ?? supplied;
       const pending = await queueRows(db, owner);
       const related = pending.filter((op) => op.target === target);
       if (related.some((op) => op.error)) throw new Error('Review the failed sync for this transaction first.');
@@ -238,7 +330,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       const label = current?.name || input.name || input.description;
       const body = kind === 'delete'
         ? (label ? { name: label } : null)
-        : { ...input, userId: owner, createdAt: input.createdAt || current?.createdAt || new Date().toISOString() };
+        : { ...input, userId: owner, createdAt: input.createdAt ?? current?.createdAt ?? new Date().toISOString() };
       if (body?.originalTransactionId < 0) {
         const original = await alias(db, owner, Number(body.originalTransactionId));
         if (!original) throw new Error('Wait for the original transaction to sync before linking a refund or reimbursement.');
@@ -252,10 +344,30 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         }
         return { ...previousBody, id: previous.target, pendingSync: true };
       }
-      const version = resolved?.version ?? (Object.hasOwn(input, 'updatedAt') && supplied > 0
-        ? versionOf(input) : versionOf(current || {}));
+      const version = Object.hasOwn(input, 'updatedAt') && supplied > 0
+        ? versionOf(input) : versionOf(current || {});
+      if (body?.createdAt) instant(body.createdAt);
+      const create = related.find((op) => op.kind === 'create' && op.state === 'queued');
+      const original = create && storedEntry(create.body);
+      // Receipt keys and recurring/recovery/goal side effects are not compacted.
+      if (create && !create.key.startsWith('ocr-') && !original.recurring
+          && (!original.transactionKind || original.transactionKind === 'STANDARD')
+          && original.category !== 'GOAL' && !original.receiptUrl
+          && related.length === 1 && (kind === 'delete' || (!body.recurring
+            && (!body.transactionKind || body.transactionKind === 'STANDARD')
+            && body.category !== 'GOAL' && !body.receiptUrl))) {
+        if (kind === 'delete') {
+          await db.write([sql('DELETE FROM ledger_pending WHERE owner=? AND seq=?', owner, create.seq),
+            sql('DELETE FROM ledger_operations WHERE owner=? AND key=?', owner, create.key)]);
+          return { pendingSync: true, discarded: true };
+        }
+        const merged = { ...original, ...body };
+        delete merged.id;
+        await db.write([sql('UPDATE ledger_pending SET body=? WHERE owner=? AND seq=?', JSON.stringify(merged), owner, create.seq)]);
+        return { ...merged, id: target, pendingSync: true };
+      }
       assertOwner(owner);
-      await db.write([sql(
+      await db.write([lifecycle(owner, key), sql(
         'INSERT INTO ledger_pending (owner, key, kind, target, body, version) VALUES (?, ?, ?, ?, ?, ?)',
         owner, key, kind, target, body ? JSON.stringify(body) : null, version,
       )]);
@@ -266,11 +378,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     return entry;
   }
 
-  /**
-   * Queue a shared-expense change. The caller only reaches this after a
-   * transient network failure, so the server copy is unchanged and the local
-   * projection is what the user sees until sync succeeds.
-   */
+  // Every supported group mutation is durable before its first transport attempt.
   async function enqueueGroup(owner, kind, groupId, input, idempotencyKey) {
     const group = Number(groupId);
     const entry = await local(async (db) => {
@@ -279,9 +387,21 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       // Group endpoints reject keys prefixed with `varavu-offline:`; the API
       // supplies its own `varavu-group:` key, so this fallback must match.
       const key = idempotencyKey || `varavu-group:${kind}:${uuid}`;
+      const [acknowledged] = await db.query('SELECT body FROM ledger_results WHERE owner=? AND key=?', [owner, key]);
+      if (acknowledged) {
+        const [operation] = await db.query('SELECT request FROM ledger_operations WHERE owner=? AND key=?', [owner, key]);
+        const prior = operation?.request && JSON.parse(operation.request).options.body;
+        for (const [field, value] of Object.entries(input)) {
+          if (value !== undefined && !['id', 'updatedAt', 'pendingSync'].includes(field)
+              && JSON.stringify(value) !== JSON.stringify(prior?.[field])) {
+            throw new Error('This receipt was already confirmed with different values. Review the server transaction.');
+          }
+        }
+        return storedEntry(acknowledged.body);
+      }
       let target;
       if (kind === 'create') {
-        target = -parseInt(uuid.replaceAll('-', '').slice(0, 12), 16) - 1;
+        target = await temporaryId(db, owner);
       } else {
         const supplied = Number(input.id);
         if (!Number.isSafeInteger(supplied) || supplied === 0) {
@@ -296,11 +416,12 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
       // A create that has not reached the server is still editable/removable
       // locally; coalesce instead of queueing dependent operations.
-      const unsyncedCreate = related.find((op) => op.kind === 'group-create');
+      const unsyncedCreate = related.length === 1 && related.find((op) => op.kind === 'group-create' && op.state === 'queued' && !op.key.startsWith('ocr-'));
       if (unsyncedCreate) {
         if (kind === 'delete') {
           await db.write([
             sql('DELETE FROM group_pending WHERE owner = ? AND seq = ?', owner, unsyncedCreate.seq),
+            sql('DELETE FROM ledger_operations WHERE owner=? AND key=?', owner, unsyncedCreate.key),
             sql('DELETE FROM group_aliases WHERE owner = ? AND group_id = ? AND temporary = ?',
               owner, group, target),
           ]);
@@ -318,11 +439,22 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
       const label = input.description || input.name;
       const body = kind === 'delete'
-        ? (label ? { description: label } : null)
+        ? { description: label || '', ...(input.revision != null ? { revision: input.revision } : {}) }
         : { ...input };
-      if (body && kind !== 'delete') delete body.id;
+      if (body && kind !== 'delete') {
+        delete body.id;
+        if (kind === 'create') body.expenseDate ??= new Date().toISOString();
+        if (body.expenseDate) instant(body.expenseDate);
+      }
+      const previous = pending.find((op) => op.key === key);
+      if (previous) {
+        const prior = storedEntry(previous.body);
+        const compare = { ...body, expenseDate: input.expenseDate || prior.expenseDate };
+        if (JSON.stringify(compare) !== previous.body) throw new Error('This receipt already has a pending confirmation.');
+        return { ...prior, id: previous.target, pendingSync: true };
+      }
       assertOwner(owner);
-      await db.write([sql(
+      await db.write([lifecycle(owner, key), sql(
         'INSERT INTO group_pending (owner, group_id, key, kind, target, body) VALUES (?, ?, ?, ?, ?, ?)',
         owner, group, key, GROUP_KINDS[kind], target, body ? JSON.stringify(body) : null,
       )]);
@@ -341,35 +473,37 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     if (!value || !Array.isArray(value.content)) return value;
     return local(async (db) => {
       assertOwner(owner);
-      const pending = (await groupQueueRows(db, owner))
-        .filter((op) => op.group_id === Number(groupId) && !op.error);
-      assertOwner(owner);
+      const pending = (await groupQueueRows(db, owner)).filter((op) => op.group_id === Number(groupId));
       if (!pending.length) return value;
+      const blocked = new Set();
       const page = Number(params.page ?? 0);
-      const entries = new Map(value.content.map((entry) => [String(entry.id), entry]));
-      const created = [];
+      const entries = new Map(value.content.map((entry) => [entry.id, entry]));
+      const creates = new Set();
+      const deletes = new Set();
       for (const op of pending) {
+        if (op.error) blocked.add(op.target);
+        if (blocked.has(op.target)) continue;
         if (op.kind === 'group-delete') {
-          entries.delete(String(op.target));
+          entries.delete(op.target);
+          if (creates.has(op.target)) creates.delete(op.target);
+          else deletes.add(op.target);
         } else if (op.kind === 'group-update') {
-          const current = entries.get(String(op.target));
-          if (current) {
-            entries.set(String(op.target),
-              { ...current, ...storedEntry(op.body), id: op.target, pendingSync: true });
-          }
-        } else if (page === 0) {
-          const body = storedEntry(op.body);
-          created.push({
-            ...body, id: op.target, pendingSync: true,
-            createdAt: body.createdAt || new Date().toISOString(),
-          });
+          const current = entries.get(op.target);
+          if (current) entries.set(op.target, { ...current, ...storedEntry(op.body), id: op.target, pendingSync: true });
+        } else {
+          creates.add(op.target);
+          if (page === 0) entries.set(op.target, { ...storedEntry(op.body), id: op.target, pendingSync: true });
         }
       }
-      const content = [...created, ...entries.values()];
-      return {
-        ...value, content,
-        totalElements: Math.max(content.length, (value.totalElements ?? content.length) + created.length),
-      };
+      assertOwner(owner);
+      const content = [...entries.values()];
+      content.sort((a, b) => timestampOf({ createdAt: b.expenseDate || b.createdAt })
+        - timestampOf({ createdAt: a.expenseDate || a.createdAt }) || b.id - a.id);
+      const totalElements = Math.max(0, (value.totalElements ?? value.content.length) + creates.size - deletes.size);
+      return { ...value, content, totalElements,
+        totalPages: Math.ceil(totalElements / Number(params.size || value.size || 20)),
+        pendingChanges: pending.length > 0, balancesServerConfirmed: true };
+
     });
   }
 
@@ -395,30 +529,42 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     kick();
   }
 
-  async function push(owner, op) {
+  function requestFor(owner, op) {
     const headers = { 'X-Idempotency-Key': op.key };
+    if (op.protocol === 1 && ['update', 'delete'].includes(op.kind)) headers['X-Entry-Version'] = op.version;
+    const group = op.kind.startsWith('group-');
+    const revision = op.body && storedEntry(op.body).revision;
+    if (group && op.protocol === 1 && revision != null) headers['X-Expense-Revision'] = String(revision);
+    const kind = op.kind.replace('group-', '');
+    const path = group ? `/upsert/groups/${op.group_id}/expenses${kind === 'create' ? '' : `/${op.target}`}`
+      : kind === 'delete' ? `/upsert/delete/${op.target}` : `/upsert/${kind}`;
+    const options = { headers };
+    if (kind === 'delete') options.params = { userId: owner };
+    else {
+      options.body = { ...storedEntry(op.body) };
+      if (kind === 'create') delete options.body.id;
+      else options.body.id = op.target;
+    }
+    return { method: { create: 'POST', update: 'PUT', delete: 'DELETE' }[kind], path, options };
+  }
+
+  async function push(owner, queued) {
+    let op;
     let response;
     try {
-      if (op.kind === 'group-create') {
-        const body = { ...storedEntry(op.body) };
-        delete body.id;
-        response = await transport(owner, 'POST', `/upsert/groups/${op.group_id}/expenses`, { body, headers });
-      } else if (op.kind === 'group-update') {
-        const body = { ...storedEntry(op.body), id: op.target };
-        response = await transport(owner, 'PUT', `/upsert/groups/${op.group_id}/expenses/${op.target}`, { body, headers });
-      } else if (op.kind === 'group-delete') {
-        await transport(owner, 'DELETE', `/upsert/groups/${op.group_id}/expenses/${op.target}`,
-          { params: { userId: owner }, headers });
-      } else if (op.kind === 'create') {
-        const body = storedEntry(op.body);
-        delete body.id;
-        response = await transport(owner, 'POST', '/upsert/create', { body, headers });
-      } else if (op.kind === 'update') {
-        const body = { ...storedEntry(op.body), id: op.target };
-        response = await transport(owner, 'PUT', '/upsert/update', { body, headers });
-      } else {
-        await transport(owner, 'DELETE', `/upsert/delete/${op.target}`, { params: { userId: owner }, headers });
-      }
+      op = await local(async (db) => {
+        assertOwner(owner);
+        const rows = queued.kind.startsWith('group-') ? await groupQueueRows(db, owner) : await queueRows(db, owner);
+        const current = rows.find(({ seq }) => seq === queued.seq);
+        if (!current || current.error) return null;
+        if (current.target < 0 && !['create', 'group-create'].includes(current.kind)) return null;
+        const request = current.request || JSON.stringify(requestFor(owner, current));
+        await db.write([sql("UPDATE ledger_operations SET state='attempted',request=? WHERE owner=? AND key=?", request, owner, current.key)]);
+        return { ...current, request };
+      });
+      if (!op) return true;
+      const request = JSON.parse(op.request);
+      response = await transport(owner, request.method, request.path, request.options);
       if (op.kind === 'create'
           && (!Number.isSafeInteger(response?.id) || response.id <= 0 || response.userId !== owner)) {
         throw new Error('The server did not confirm the transaction.');
@@ -428,8 +574,9 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         throw new Error('The server did not confirm the shared expense.');
       }
     } catch (error) {
-      if (!error.rejected) throw error;
-      await local((db) => db.write([sql(
+      if (!error.rejected || !op) throw error;
+      const ambiguous = error.status === 409 && /original result has expired|operation key/i.test(error.message);
+      await local((db) => db.write([sql('UPDATE ledger_operations SET state=? WHERE owner=? AND key=?', ambiguous ? 'attempted' : 'failed', owner, op.key), sql(
         op.kind.startsWith('group-')
           ? 'UPDATE group_pending SET error = ? WHERE owner = ? AND seq = ?'
           : 'UPDATE ledger_pending SET error = ? WHERE owner = ? AND seq = ?',
@@ -441,7 +588,39 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
     if (op.kind.startsWith('group-')) {
       await local(async (db) => {
-        const writes = [sql('DELETE FROM group_pending WHERE owner = ? AND seq = ?', owner, op.seq)];
+        const writes = [sql('DELETE FROM group_pending WHERE owner = ? AND seq = ?', owner, op.seq),
+          sql("UPDATE ledger_operations SET state='acknowledged' WHERE owner=? AND key=?", owner, op.key),
+        sql('DELETE FROM ledger_snapshots WHERE owner=?', owner)];
+        writes.push(sql('INSERT OR REPLACE INTO ledger_results (owner,key,body) VALUES (?,?,?)',
+          owner, op.key, JSON.stringify(response || { deleted: true })));
+        // Apply authoritative expense acknowledgements to every saved page in
+        // the same SQLCipher transaction. Other group-derived reads must refetch.
+        const cached = await db.query('SELECT request,body FROM cached_reads WHERE owner=?', [owner]);
+        const prefix = `/upsert/groups/${op.group_id}/expenses?`;
+        for (const row of cached) {
+          if (!row.request.startsWith(prefix)) {
+            if (row.request.startsWith(`/upsert/groups/${op.group_id}/`) || row.request.startsWith('/upsert/groups?')
+                || row.request.startsWith('/upsert/groups/friends?') || row.request.startsWith('/upsert/groups/shared-people?')
+                || row.request.startsWith('/analytics/')) {
+              writes.push(sql('DELETE FROM cached_reads WHERE owner=? AND request=?', owner, row.request));
+            }
+            continue;
+          }
+          const page = storedEntry(row.body);
+          if (!Array.isArray(page.content)) continue;
+          const params = new URLSearchParams(row.request.slice(prefix.length));
+          const index = page.content.findIndex((entry) => entry.id === op.target);
+          if (op.kind === 'group-delete') {
+            if (index >= 0) page.content.splice(index, 1);
+            page.totalElements = Math.max(0, page.totalElements - 1);
+          } else if (op.kind === 'group-create') {
+            if (Number(params.get('page') || 0) === 0) page.content.unshift(response);
+            page.totalElements++;
+          } else if (index >= 0) page.content[index] = { ...page.content[index], ...response };
+          page.totalPages = Math.ceil(page.totalElements / Number(params.get('size') || page.size || 20));
+          page.reconciliationPending = true;
+          writes.push(sql('UPDATE cached_reads SET body=? WHERE owner=? AND request=?', JSON.stringify(page), owner, row.request));
+        }
         if (op.kind === 'group-create') {
           writes.push(sql(
             'INSERT OR REPLACE INTO group_aliases (owner, group_id, temporary, id) VALUES (?, ?, ?, ?)',
@@ -450,18 +629,32 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
           // Later updates/deletes queued against the temporary ID now follow
           // the server ID.
           writes.push(sql(
-            'UPDATE group_pending SET target = ? WHERE owner = ? AND group_id = ? AND target = ?',
-            response.id, owner, op.group_id, op.target,
+            `UPDATE group_pending SET target = ? WHERE owner = ? AND group_id = ? AND target = ?
+             AND key IN (SELECT key FROM ledger_operations WHERE owner=? AND state='queued')`,
+            response.id, owner, op.group_id, op.target, owner,
           ));
         }
+        if (response?.revision != null) {
+          const next = (await groupQueueRows(db, owner)).find((row) => row.seq !== op.seq
+            && row.group_id === op.group_id && row.target === op.target);
+          if (next?.state === 'queued') {
+            const body = { ...storedEntry(next.body), revision: response.revision };
+            writes.push(sql('UPDATE group_pending SET body=? WHERE owner=? AND seq=?', JSON.stringify(body), owner, next.seq));
+          }
+        }
         await db.write(writes);
+        cacheEpoch++;
       });
       onChange(owner, true);
       return true;
     }
 
     await local(async (db) => {
-      const writes = [sql('DELETE FROM ledger_pending WHERE owner = ? AND seq = ?', owner, op.seq)];
+      const writes = [sql('DELETE FROM ledger_pending WHERE owner = ? AND seq = ?', owner, op.seq),
+        sql("UPDATE ledger_operations SET state='acknowledged' WHERE owner=? AND key=?", owner, op.key),
+        sql('DELETE FROM ledger_snapshots WHERE owner=?', owner)];
+      writes.push(sql('INSERT OR REPLACE INTO ledger_results (owner,key,body) VALUES (?,?,?)',
+        owner, op.key, JSON.stringify(response || { deleted: true })));
       if (op.kind === 'delete') {
         writes.push(sql('DELETE FROM ledger_entries WHERE owner = ? AND id = ?', owner, op.target));
       } else {
@@ -478,17 +671,20 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         writes.push(sql(
           `UPDATE ledger_pending SET version = ? WHERE seq = (
              SELECT MIN(seq) FROM ledger_pending WHERE owner = ? AND target = ?
+             AND key IN (SELECT key FROM ledger_operations WHERE owner=? AND state='queued' AND protocol=1)
            )`,
-          version, owner, op.target,
+          version, owner, op.target, owner,
         ));
         if (op.kind === 'create') {
           writes.push(sql(
-            'UPDATE ledger_pending SET target = ? WHERE owner = ? AND target = ?',
-            confirmed.id, owner, op.target,
+            `UPDATE ledger_pending SET target = ? WHERE owner = ? AND target = ?
+             AND key IN (SELECT key FROM ledger_operations WHERE owner=? AND state='queued')`,
+            confirmed.id, owner, op.target, owner,
           ));
         }
       }
       await db.write(writes);
+      cacheEpoch++;
     });
     onChange(owner, true);
     return true;
@@ -496,26 +692,41 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
   async function pull(owner) {
     const entries = new Map();
-    const size = 200;
-    let total;
-    for (let page = 0; total === undefined || page * size < total; page++) {
+    const started = performance.now();
+    const epoch = cacheEpoch;
+    const probe = await transport(owner, 'GET', '/upsert/ledger/snapshot', { params: { userId: owner, probe: true } });
+    if (probe?.outboxProtocol !== 1 || typeof probe.snapshot !== 'string') throw new Error('A consistent server ledger is unavailable.');
+    const [saved] = await local((db) => db.query('SELECT token FROM ledger_snapshots WHERE owner=?', [owner]));
+    if (saved?.token === probe.snapshot) return false;
+    let snapshot = probe.snapshot;
+    let after = 0;
+    metrics.pulls++;
+    do {
       assertOwner(owner);
-      const result = await transport(owner, 'GET', '/upsert/entries', { params: { userId: owner, page, size } });
-      if (!Number.isSafeInteger(result?.totalElements) || result.totalElements < 0
-          || !Array.isArray(result.content) || (total !== undefined && total !== result.totalElements)) {
-        throw new Error('The server ledger changed during refresh.');
+      const result = await transport(owner, 'GET', '/upsert/ledger/snapshot', {
+        params: { userId: owner, after, snapshot },
+      });
+      if (result?.outboxProtocol !== 1 || typeof result.snapshot !== 'string'
+          || (snapshot && snapshot !== result.snapshot) || !Array.isArray(result.content)) {
+        throw new Error('A consistent server ledger is unavailable.');
       }
-      total = result.totalElements;
+      snapshot = result.snapshot;
+      metrics.pullBytes += JSON.stringify(result).length;
+      metrics.pullRows += result.content.length;
       for (const entry of result.content) {
-        if (!Number.isSafeInteger(entry?.id) || entry.id <= 0 || entry.userId !== owner) {
+        if (!Number.isSafeInteger(entry?.id) || entry.id <= after || entry.userId !== owner) {
           throw new Error('Unexpected transaction response.');
         }
         entries.set(entry.id, entry);
+        after = entry.id;
       }
-    }
-    if (entries.size !== total) throw new Error('The server ledger changed during refresh.');
+      if (result.next == null) break;
+      if (result.next !== after || !result.content.length) throw new Error('Invalid snapshot page.');
+    } while (true);
+    metrics.pullMs += performance.now() - started;
     const changed = await local(async (db) => {
       assertOwner(owner);
+      if (epoch !== cacheEpoch) throw new Error('Ledger changed during refresh.');
       const previous = await db.query('SELECT id, body FROM ledger_entries WHERE owner = ?', [owner]);
       const writes = previous.filter(({ id }) => !entries.has(id))
         .map(({ id }) => sql('DELETE FROM ledger_entries WHERE owner = ? AND id = ?', owner, id));
@@ -524,6 +735,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         if (old.get(entry.id) !== JSON.stringify(entry)) writes.push(saveEntry(owner, entry));
       }
       const changed = writes.length > 0;
+      writes.push(sql('INSERT OR REPLACE INTO ledger_snapshots (owner,token) VALUES (?,?)', owner, snapshot));
       writes.push(sql('INSERT OR REPLACE INTO ledger_state (owner, synced_at) VALUES (?, ?)', owner, Date.now()));
       await db.write(writes);
       return changed;
@@ -533,23 +745,31 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
   async function sync() {
     const owner = currentOwner();
-    if (!owner) return;
+    if (!owner || globalThis.navigator?.onLine === false || globalThis.document?.visibilityState === 'hidden') return;
     if (running) {
       rerun = true;
       return;
     }
     running = true;
+    metrics.syncs++;
     phase = 'syncing';
     onChange(owner);
     let delay = REFRESH_INTERVAL;
     let changed = false;
     try {
       const queue = await local((db) => queueRows(db, owner));
+      const groups = await local((db) => groupQueueRows(db, owner));
+      if (queue.length || groups.length) {
+        // Backend-first rollout: do not send v2 requests to a backend which
+        // still deletes group deduplication records or lacks consistent reads.
+        const capability = await transport(owner, 'GET', '/upsert/ledger/snapshot', { params: { userId: owner, probe: true } });
+        if (capability?.outboxProtocol !== 1) throw new Error('Server upgrade required for safe replay.');
+      }
       const blocked = new Set(queue.filter(({ error }) => error).map(({ target }) => target));
       for (const { seq } of queue) {
         assertOwner(owner);
         // The preceding create may have resolved this operation's temporary ID.
-        const [op] = await local((db) => db.query('SELECT * FROM ledger_pending WHERE owner = ? AND seq = ?', [owner, seq]));
+        const [op] = await local((db) => queueRows(db, owner).then((rows) => rows.filter((op) => op.seq === seq)));
         if (!op || op.error || blocked.has(op.target)) continue;
         if (!await push(owner, op)) blocked.add(op.target);
       }
@@ -558,7 +778,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         .map(({ group_id, target }) => `${group_id}:${target}`));
       for (const { seq } of groupQueue) {
         assertOwner(owner);
-        const [op] = await local((db) => db.query('SELECT * FROM group_pending WHERE owner = ? AND seq = ?', [owner, seq]));
+        const [op] = await local((db) => groupQueueRows(db, owner).then((rows) => rows.filter((op) => op.seq === seq)));
         if (!op || op.error || blockedGroups.has(`${op.group_id}:${op.target}`)) continue;
         if (!await push(owner, op)) blockedGroups.add(`${op.group_id}:${op.target}`);
       }
@@ -567,7 +787,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       retryDelay = 5_000;
     } catch {
       phase = 'waiting';
-      delay = retryDelay;
+      delay = retryDelay * (0.8 + Math.random() * 0.4);
       retryDelay = Math.min(retryDelay * 2, REFRESH_INTERVAL);
     } finally {
       running = false;
@@ -580,11 +800,14 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
   function schedule(delay) {
     clearTimeout(timer);
-    if (currentOwner()) timer = setTimeout(sync, delay);
+    if (currentOwner() && globalThis.navigator?.onLine !== false && globalThis.document?.visibilityState !== 'hidden') timer = setTimeout(sync, delay);
   }
-  function kick() { schedule(0); }
+  function kick() {
+    if (running) { rerun = true; return; }
+    schedule(0);
+  }
 
-  return { read, readThrough, enqueue, enqueueGroup, projectGroup, status, discard, kick };
+  return { read, summary, readThrough, enqueue, enqueueGroup, projectGroup, status, discard, kick };
 }
 
 /** Queue a delete from the encrypted cache when its caller has only the ID. */

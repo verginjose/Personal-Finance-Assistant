@@ -1,3 +1,4 @@
+import { reportBounds } from './ledger-time.js';
 /* ═══════════════════════════════════════════════════════════════════════════
    api.js — Fetch wrapper with JWT injection + toast notifications
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -443,14 +444,6 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
 
   if (raw) return res;
 
-  // DELETE is idempotent: if the row is already gone (e.g. a delayed read
-  // after a write showed it, and the user deleted it a second time), the
-  // user's intent — the row no longer exists — is satisfied. Treat the 404
-  // as success so the UI doesn't surface a spurious "not found" error.
-  if (method === 'DELETE' && res.status === 404) {
-    return null;
-  }
-
   const text = await res.text();
   let data;
   try { data = JSON.parse(text); } catch { data = text; }
@@ -504,6 +497,7 @@ function groupWriteKey(kind, opts) {
 
 if (offlineLedger) {
   window.addEventListener('online', startMobileLedgerSync);
+  window.addEventListener('app-notification', startMobileLedgerSync);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') startMobileLedgerSync();
   });
@@ -511,9 +505,11 @@ if (offlineLedger) {
 
 export const api = {
   get: (path, params, { cacheFallback = true } = {}) => {
+    params = reportBounds(params);
     const owner = activeOfflineOwner();
     const isLedger = path === '/upsert/entries' || path === '/upsert/search' || /^\/upsert\/entries\/-?\d+$/.test(path);
     const sameAccount = owner && (!params?.userId || params.userId === owner);
+    if (sameAccount && path === '/upsert/summary') return offlineLedger.summary(owner, params || {}, Auth.getDefaultCurrency());
     if (sameAccount && isLedger) return offlineLedger.read(owner, path, params);
     const canCache = /^(?:\/upsert\/(?:groups|goals|budgets|subscriptions|summary|notifications)(?:\/|$)|\/analytics\/|\/auth\/me$)/.test(path);
     if (sameAccount && canCache && !params?.refresh) {
@@ -526,7 +522,7 @@ export const api = {
         if (navigator.onLine === false) {
           throw Object.assign(new Error('No internet connection.'), { transient: true });
         }
-        return request('GET', path, { params, cachedRead: true });
+        return request('GET', path, { params: { ...params, consistency: 'primary' }, cachedRead: true });
       }, { cacheFallback });
       const groupPage = path.match(GROUP_EXPENSE_PAGE);
       return groupPage
@@ -536,17 +532,20 @@ export const api = {
     return request('GET', path, { params });
   },
   post: (path, body, opts) => {
+    if (!activeOfflineOwner() && path === '/upsert/create' && body && body.createdAt == null) body = { ...body, createdAt: new Date().toISOString() };
+    if (path === '/upsert/create/bulk' && Array.isArray(body)) {
+      const captured = new Date().toISOString();
+      body = body.map((entry) => ({ ...entry, createdAt: entry.createdAt ?? captured }));
+    }
+    if (!activeOfflineOwner() && GROUP_EXPENSE_PAGE.test(path) && body && body.expenseDate == null) body = { ...body, expenseDate: new Date().toISOString() };
     const owner = activeOfflineOwner();
     if (owner && path === '/upsert/create' && body?.userId === owner && !opts?.raw) {
       return offlineLedger.enqueue(owner, 'create', body, opts?.receiptId);
     }
     const group = path.match(GROUP_EXPENSE_PAGE);
     if (owner && group && body && !opts?.raw) {
-      const { headers, key } = groupWriteKey('create', opts);
-      return request('POST', path, { body, ...opts, headers }).catch((error) => {
-        if (!error.transient) throw error;
-        return offlineLedger.enqueueGroup(owner, 'create', Number(group[1]), body, key);
-      });
+      const { key } = groupWriteKey('create', opts);
+      return offlineLedger.enqueueGroup(owner, 'create', Number(group[1]), body, key);
     }
     return request('POST', path, { body, ...opts });
   },
@@ -557,12 +556,8 @@ export const api = {
     }
     const group = path.match(GROUP_EXPENSE_ONE);
     if (owner && group && body && !opts?.raw) {
-      const { headers, key } = groupWriteKey('update', opts);
-      const id = Number(group[2]);
-      return request('PUT', path, { body, ...opts, headers }).catch((error) => {
-        if (!error.transient) throw error;
-        return offlineLedger.enqueueGroup(owner, 'update', Number(group[1]), { ...body, id }, key);
-      });
+      const { key } = groupWriteKey('update', opts);
+      return offlineLedger.enqueueGroup(owner, 'update', Number(group[1]), { ...body, id: Number(group[2]) }, key);
     }
     return request('PUT', path, { body, ...opts });
   },
@@ -575,12 +570,8 @@ export const api = {
     }
     const group = path.match(GROUP_EXPENSE_ONE);
     if (owner && group) {
-      const expenseId = Number(group[2]);
-      return request('DELETE', path, { params }).catch((error) => {
-        if (!error.transient) throw error;
-        return offlineLedger.enqueueGroup(owner, 'delete', Number(group[1]), {
-          id: expenseId, description: entry?.description,
-        });
+      return offlineLedger.enqueueGroup(owner, 'delete', Number(group[1]), {
+        id: Number(group[2]), description: entry?.description, revision: entry?.revision,
       });
     }
     return request('DELETE', path, { params });

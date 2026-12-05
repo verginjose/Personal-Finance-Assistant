@@ -10,7 +10,7 @@ const user = 'test-account';
 const entriesPath = '/upsert/entries';
 const version = '2026-12-04T12:00:00Z';
 const testEntry = { userId: user, name: 'Coffee', description: 'Decaf', amount: 42, type: 'EXPENSE', currency: 'INR' };
-const page = (...entries) => ({ content: entries, totalElements: entries.length });
+const page = (...entries) => ({ content: entries.sort((a, b) => a.id - b.id), totalElements: entries.length, outboxProtocol: 1, snapshot: 'stable', next: null });
 let cleanup;
 
 function setup() {
@@ -34,7 +34,8 @@ function setup() {
   };
   vi.stubGlobal('window', { Capacitor: { Plugins: { VaravuLedger: sqlite } } });
   const transport = vi.fn();
-  const makeLedger = () => createOfflineLedger({ transport, currentOwner: () => owner, onChange: () => {} });
+  const makeLedger = () => createOfflineLedger({ transport: (...args) => args[3]?.params?.probe
+    ? Promise.resolve({ outboxProtocol: 1, snapshot: 'stable' }) : transport(...args), currentOwner: () => owner, onChange: () => {} });
   const ledger = makeLedger();
   cleanup = () => {
     owner = null;
@@ -45,6 +46,8 @@ function setup() {
   };
   return {
     transport, ledger,
+    db: () => db,
+    sqlite,
     setOwner: (id) => { owner = id; },
     restart: () => {
       ledger.kick();
@@ -80,7 +83,7 @@ it('persists a draft, replays the same create key after response loss, and resol
     if (method === 'PUT') {
       expect(opts.body.id).toBe(10);
       expect(opts.body.amount).toBe(45);
-      expect(opts.headers['X-Entry-Version']).toBeUndefined();
+      expect(opts.headers['X-Entry-Version']).toBe(version);
       return server;
     }
     return page(server);
@@ -104,11 +107,11 @@ it('keeps rejected changes for review, syncs unrelated deletes and protects the 
 
   transport.mockImplementation(async (_owner, method, _path, opts) => {
     if (method === 'PUT') {
-      expect(opts.headers['X-Entry-Version']).toBeUndefined();
+      expect(opts.headers['X-Entry-Version']).toBe(version);
       throw Object.assign(new Error('Changed on the server'), { rejected: true });
     }
     if (method === 'DELETE') {
-      expect(opts.headers['X-Entry-Version']).toBeUndefined();
+      expect(opts.headers['X-Entry-Version']).toBe(version);
       return null;
     }
     return page(newer);
@@ -207,8 +210,8 @@ it('syncs a queued shared expense and remaps its temporary ID', async () => {
       expect(opts.body.id).toBe(77);
       return { id: 77, description: opts.body.description, amount: 300, paidBy: user, splitType: 'EQUAL' };
     }
-    if (method === 'GET' && path === '/upsert/entries') {
-      return { content: [], totalElements: 0, totalPages: 0 };
+    if (method === 'GET' && path === '/upsert/ledger/snapshot') {
+      return page();
     }
     throw new Error(`Unexpected ${method} ${path}`);
   });
@@ -245,8 +248,8 @@ it('filters cached dates in the user local timezone', async () => {
     createdAt: '2026-11-30T18:30:00Z',
   };
   transport.mockImplementation(async (_owner, method, path) => {
-    if (method === 'GET' && path === '/upsert/entries') {
-      return { content: [salary], totalElements: 1, totalPages: 1 };
+    if (method === 'GET' && path === '/upsert/ledger/snapshot') {
+      return page(salary);
     }
     throw new Error(`Unexpected ${method} ${path}`);
   });
@@ -263,4 +266,163 @@ it('filters cached dates in the user local timezone', async () => {
     startDate: '2026-12-01', endDate: '2026-12-31',
   });
   expect(utc.content).toEqual([]);
+});
+
+it('freezes an attempted group create through response loss, dependent edits/delete and restart', async () => {
+  const { ledger, transport, db, restart, setOwner } = setup();
+  let original;
+  transport.mockImplementation(async (_owner, method, _path, opts) => {
+    if (method === 'POST') {
+      original = JSON.stringify(opts);
+      expect(db().prepare('SELECT state FROM ledger_operations WHERE key=?').get(opts.headers['X-Idempotency-Key']).state).toBe('attempted');
+      throw new Error('Committed, response lost');
+    }
+    return page();
+  });
+  const draft = await ledger.enqueueGroup(user, 'create', 5, { description: 'Dinner', amount: '30.00', expenseDate: '2026-12-04T23:58:00+05:30' });
+  await vi.waitFor(() => expect(original).toBeTruthy());
+  await vi.waitFor(async () => expect((await ledger.status(user)).phase).toBe('waiting'));
+  await ledger.enqueueGroup(user, 'update', 5, { id: draft.id, description: 'Dinner edited' });
+  await ledger.enqueueGroup(user, 'delete', 5, { id: draft.id });
+  expect((await ledger.projectGroup(user, 5, { content: [], totalElements: 0 })).content).toEqual([]);
+  expect((await ledger.status(user)).pending).toBe(3);
+  setOwner(null);
+  const reopened = restart();
+  setOwner(user);
+  const sent = [];
+  transport.mockImplementation(async (_owner, method, path, opts) => {
+    if (method === 'POST') {
+      expect(JSON.stringify(opts)).toBe(original);
+      return { id: 77, revision: 0, ...opts.body };
+    }
+    if (method === 'PUT' || method === 'DELETE') {
+      expect(path).toBe('/upsert/groups/5/expenses/77');
+      expect(opts.headers['X-Expense-Revision']).toBe(method === 'PUT' ? '0' : '1');
+      sent.push(opts.headers['X-Idempotency-Key']);
+      return { id: 77, revision: 1, description: 'Dinner edited' };
+    }
+    return page();
+  });
+  reopened.kick();
+  await vi.waitFor(async () => expect((await reopened.status(user)).pending).toBe(0));
+  expect(new Set(sent).size).toBe(2);
+  setOwner(null);
+  reopened.kick();
+});
+
+it('retries the identical personal request after interrupted local acknowledgement', async () => {
+  const { ledger, transport, sqlite, db } = setup();
+  const write = sqlite.write;
+  let fail = true;
+  sqlite.write = async (batch) => {
+    if (fail && batch.statements.some(({ statement }) => statement.includes("state='acknowledged'"))) {
+      fail = false;
+      throw new Error('Process killed before local commit');
+    }
+    return write(batch);
+  };
+  const requests = [];
+  const createdAt = '2026-12-04T18:28:00Z';
+  transport.mockImplementation(async (_owner, method, _path, opts) => {
+    if (method === 'POST') {
+      requests.push(JSON.stringify(opts));
+      return { ...testEntry, id: 50, createdAt: opts.body.createdAt, updatedAt: version };
+    }
+    return page({ ...testEntry, id: 50, createdAt, updatedAt: version });
+  });
+  await ledger.enqueue(user, 'create', { ...testEntry, createdAt });
+  await vi.waitFor(() => expect(requests).toHaveLength(1));
+  await vi.waitFor(async () => expect((await ledger.status(user)).phase).toBe('waiting'));
+  expect((await ledger.read(user, entriesPath)).content[0].createdAt).toBe(createdAt);
+  expect(db().prepare('SELECT state FROM ledger_operations').get().state).toBe('attempted');
+  ledger.kick();
+  await vi.waitFor(async () => expect((await ledger.status(user)).pending).toBe(0));
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toBe(requests[0]);
+});
+
+it('does not let a stale or torn snapshot undo an acknowledged delete', async () => {
+  const { ledger, transport } = setup();
+  const first = { ...testEntry, id: 10, createdAt: '2026-12-04T18:28:00Z', updatedAt: version };
+  transport.mockResolvedValue(page(first));
+  ledger.kick();
+  await vi.waitFor(async () => expect((await ledger.status(user)).phase).toBe('ready'));
+  transport.mockImplementation(async (_owner, method) => method === 'DELETE'
+    ? { deleted: true } : { ...page(first), snapshot: 'stale' });
+  await ledger.enqueue(user, 'delete', first);
+  await vi.waitFor(async () => expect((await ledger.status(user)).phase).toBe('waiting'));
+  expect((await ledger.read(user, entriesPath)).content).toEqual([]);
+});
+
+it('never reuses temporary IDs, including colliding UUID prefixes', async () => {
+  const { ledger } = setup();
+  const uuid = vi.spyOn(crypto, 'randomUUID');
+  uuid.mockReturnValueOnce('12345678-1234-4000-a000-000000000001');
+  uuid.mockReturnValueOnce('12345678-1234-4000-a000-000000000002');
+  const first = await ledger.enqueue(user, 'create', testEntry);
+  const second = await ledger.enqueueGroup(user, 'create', 5, { description: 'Group' });
+  expect(first.id).not.toBe(second.id);
+  await ledger.enqueue(user, 'delete', first);
+  const third = await ledger.enqueue(user, 'create', testEntry);
+  expect(third.id).toBeLessThan(second.id);
+  uuid.mockRestore();
+});
+
+it('migrates old pending rows without wiping keys or retrofitting headers', async () => {
+  const { ledger, db, restart, setOwner, transport } = setup();
+  await ledger.status(user);
+  const body = JSON.stringify({ ...testEntry, id: 50, createdAt: '2026-12-01T10:00:00Z' });
+  db().prepare('INSERT INTO ledger_pending(owner,key,kind,target,body,version) VALUES (?,?,?,?,?,?)')
+    .run(user, 'varavu-offline:update:legacy', 'update', 50, body, version);
+  db().prepare('INSERT INTO group_pending(owner,group_id,key,kind,target,body) VALUES (?,?,?,?,?,?)')
+    .run(user, 5, 'varavu-group:create:legacy', 'group-create', -123, JSON.stringify({ description: 'Possibly compacted' }));
+  setOwner(null);
+  const reopened = restart();
+  setOwner(user);
+  await reopened.status(user);
+  expect(db().prepare('SELECT state,protocol FROM ledger_operations WHERE key=?').get('varavu-offline:update:legacy'))
+    .toMatchObject({ state: 'attempted', protocol: 0 });
+  expect((await reopened.status(user)).failure.message).toContain('legacy shared expense');
+  transport.mockImplementation(async (_owner, method, _path, opts) => {
+    if (method === 'PUT') {
+      expect(opts.headers).toEqual({ 'X-Idempotency-Key': 'varavu-offline:update:legacy' });
+      return { ...testEntry, id: 50, updatedAt: version };
+    }
+    if (method === 'POST') throw new Error('Legacy group must not replay');
+    return page();
+  });
+  reopened.kick();
+  await vi.waitFor(async () => expect((await reopened.status(user)).pending).toBe(1));
+  setOwner(null);
+  reopened.kick();
+});
+
+it('hides dependent drafts after a version conflict', async () => {
+  const { ledger, transport } = setup();
+  const first = { ...testEntry, id: 10, createdAt: '2026-12-04T10:00:00Z', updatedAt: version };
+  transport.mockResolvedValue(page(first));
+  ledger.kick();
+  await vi.waitFor(async () => expect((await ledger.status(user)).phase).toBe('ready'));
+  let reject;
+  transport.mockImplementation(async (_owner, method) => {
+    if (method === 'PUT') await new Promise((_, fail) => { reject = fail; });
+    return page(first);
+  });
+  await ledger.enqueue(user, 'update', { ...first, name: 'First draft' });
+  await vi.waitFor(() => expect(reject).toBeTruthy());
+  await ledger.enqueue(user, 'update', { ...first, name: 'Dependent draft' });
+  reject(Object.assign(new Error('Changed on the server'), { rejected: true }));
+  await vi.waitFor(async () => expect((await ledger.status(user)).failure).toBeTruthy());
+  expect((await ledger.read(user, entriesPath)).content.map(({ name }) => name)).toEqual(['Coffee']);
+  expect((await ledger.status(user)).pending).toBe(2);
+});
+
+it('uses half-open local ranges and exact decimal offline totals', async () => {
+  const { ledger } = setup();
+  for (const [amount, createdAt] of [['0.10', '2026-12-04T23:58:00+05:30'], ['0.20', '2026-12-04T18:29:59.999999Z'], ['5.00', '2026-12-04T18:30:00Z']]) {
+    await ledger.enqueue(user, 'create', { ...testEntry, amount, createdAt });
+  }
+  const params = { startDate: '2026-12-04', endDate: '2026-12-04', tzOffsetMinutes: 330 };
+  expect((await ledger.read(user, entriesPath, params)).totalElements).toBe(2);
+  expect(await ledger.summary(user, params, 'INR')).toMatchObject({ totalExpense: '0.30', netBalance: '-0.30', totalCount: 2 });
 });

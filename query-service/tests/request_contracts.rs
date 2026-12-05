@@ -58,7 +58,25 @@ fn analytics_dates_apply_the_local_timezone_offset() {
     ]);
     let (start, end) = dates(&params, true).unwrap();
     assert_eq!(start.unwrap().to_string(), "2026-11-27 18:30:00");
-    assert_eq!(end.unwrap().to_string(), "2026-11-28 18:29:59");
+    assert_eq!(end.unwrap().to_string(), "2026-11-28 18:30:00");
     let (start, _) = dates(&params, false).unwrap();
     assert_eq!(start.unwrap().to_string(), "2026-11-28 00:00:00");
+}
+
+#[test]
+fn explicit_boundaries_support_dst_and_do_not_double_shift() {
+    let params = Params::from([
+        ("startUtc".into(), "2026-03-08T00:00:00-05:00".into()),
+        ("endUtc".into(), "2026-03-09T00:00:00-04:00".into()),
+        ("tzOffsetMinutes".into(), "-300".into()),
+    ]);
+    let (start, end) = dates(&params, true).unwrap();
+    assert_eq!((end.unwrap() - start.unwrap()).num_hours(), 23);
+    let params = Params::from([("endDate".into(), "2026-12-04T23:59:59.999999Z".into())]);
+    assert_eq!(
+        dates(&params, true).unwrap().1.unwrap().to_string(),
+        "2026-12-05 00:00:00"
+    );
+    let params = Params::from([("startDate".into(), "garbage".into())]);
+    assert!(dates(&params, true).is_err());
 }

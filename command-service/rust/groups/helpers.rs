@@ -66,6 +66,7 @@ pub(crate) fn expense_json(e: &ExpenseRow) -> Value {
     json!({
         "id": e.id,
         "groupId": e.group_id,
+        "revision": e.revision,
         "description": e.description,
         "amount": money(e.amount),
         "amountDecimal": format!("{:.2}", e.amount),

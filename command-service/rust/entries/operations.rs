@@ -403,7 +403,7 @@ async fn delete_in_transaction(
 ) -> Result<()> {
     let existing = sqlx::query_as::<_, EntryRow>(&format!(
         "SELECT {ENTRY_COLS} FROM finance.transaction_entries \
-         WHERE id=$1 AND deleted_at IS NULL FOR UPDATE"
+         WHERE id=$1 FOR UPDATE"
     ))
     .bind(id)
     .fetch_optional(&mut **tx)
@@ -413,6 +413,9 @@ async fn delete_in_transaction(
         return Err(forbidden(
             "User is not authorized to delete this transaction",
         ));
+    }
+    if existing.deleted_at.is_some() {
+        return Ok(());
     }
     check_version(&existing, version)?;
     require_personal_entry(tx, &existing).await?;

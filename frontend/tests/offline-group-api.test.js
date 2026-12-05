@@ -1,11 +1,12 @@
 // @vitest-environment node
 import { DatabaseSync } from 'node:sqlite';
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 
 const owner = 'user-42';
 const groupPath = '/upsert/groups/5/expenses';
 let api;
 let Auth;
+let mobileLedgerStatus;
 const network = { onLine: true };
 
 const storage = new Map();
@@ -64,11 +65,12 @@ beforeAll(async () => {
   const mod = await import('../js/utils/api.js');
   api = mod.api;
   Auth = mod.Auth;
+  mobileLedgerStatus = mod.mobileLedgerStatus;
 });
 
 function signIn() {
   storage.clear();
-  Auth.save({ token: 'tok', userId: owner, email: 'a@b.test', name: 'Test' });
+  Auth.save({ token: `x.${Buffer.from(JSON.stringify({ userId: owner })).toString('base64url')}.x`, userId: owner, email: 'a@b.test', name: 'Test' });
 }
 
 it('queues group create, edit and delete instead of throwing Failed to fetch', async () => {
@@ -113,15 +115,18 @@ it('queues group create, edit and delete instead of throwing Failed to fetch', a
   expect(afterCancel.content.map((row) => row.description)).not.toContain('Dinner edited');
 });
 
-it('keeps a non-transient server rejection as an error', async () => {
+it('durably queues first and retains a definitive server rejection for review', async () => {
   signIn();
   network.onLine = true;
-  global.fetch = async () => ({
-    status: 403,
-    ok: false,
-    text: async () => JSON.stringify({ error: 'Forbidden', message: 'Not a member' }),
+  global.fetch = async (_url, opts) => ({
+    status: opts.method === 'POST' ? 403 : 200,
+    ok: opts.method !== 'POST',
+    text: async () => JSON.stringify(opts.method === 'POST'
+      ? { error: 'Forbidden', message: 'Not a member' }
+      : { outboxProtocol: 1, snapshot: 'stable', content: [], next: null }),
   });
-  await expect(api.post(groupPath,
-    { description: 'Nope', amount: 10, paidBy: owner, splitType: 'EQUAL' }))
-    .rejects.toThrow('Not a member');
+  const queued = await api.post(groupPath,
+    { description: 'Nope', amount: 10, paidBy: owner, splitType: 'EQUAL' });
+  expect(queued.pendingSync).toBe(true);
+  await vi.waitFor(async () => expect((await mobileLedgerStatus()).failure).toMatchObject({ message: 'Not a member' }));
 });

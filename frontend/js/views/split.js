@@ -1,3 +1,4 @@
+import { localDate, transactionTime } from '../utils/ledger-time.js';
 import { api, Auth, toast } from '../utils/api.js';
 import {
   esc, escAttr, safeImageUrl, emptyState, formatMoney, formatDate, formatCategory, dateTooltip,
@@ -11,6 +12,17 @@ import { groupSpending } from './group-spending.js';
 import { openSplitwiseImport } from './splitwise-import.js';
 
 let currentGroupId = null;
+let ledgerRefreshTimer;
+window.addEventListener('mobile-ledger-change', ({ detail }) => {
+  if (!detail?.entriesChanged || !currentGroupId || !document.querySelector('#sp-group-menu-btn')) return;
+  clearTimeout(ledgerRefreshTimer);
+  const owner = Auth.getUserId();
+  ledgerRefreshTimer = setTimeout(() => {
+    if (owner === Auth.getUserId() && document.querySelector('#sp-group-menu-btn')) {
+      loadGroupDetail(currentGroupId, owner, { preserveView: true });
+    }
+  }, 150);
+});
 let splitMode = 'groups';
 let groupListRequest = 0;
 let groupDetailRequest = 0;
@@ -591,6 +603,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             ${spentTotal != null ? `<span>${formatMoney(spentTotal, currency)} spent in total</span>` : ''}
           </div>
           <div class="group-balance-preview">${sideHero}</div>
+          ${expensesResult.pendingChanges ? '<p class="meta" role="status">Balances are last confirmed by the server and exclude pending changes.</p>' : ''}
           <div class="split-header-actions">
             <button type="button" class="btn btn-primary" id="sp-add-expense" ${eligibleMembers.length ? '' : 'disabled'}>${icon('plus', 'sm')} Add expense</button>
             ${iAmAdmin ? `<button type="button" class="btn btn-secondary" id="sp-add-member">${icon('user-plus', 'sm')} Add members</button>` : ''}
@@ -840,7 +853,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         new Date(b.expenseDate || b.createdAt || 0) - new Date(a.expenseDate || a.createdAt || 0));
       const groups = new Map();
       for (const e of sorted) {
-        const day = String(e.expenseDate || e.createdAt || '').slice(0, 10) || 'unknown';
+        const day = e.expenseDate || e.createdAt ? localDate(e.expenseDate || e.createdAt) : 'unknown';
         if (!groups.has(day)) groups.set(day, []);
         groups.get(day).push(e);
       }
@@ -1573,7 +1586,9 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
     return;
   }
   const defaultDate = initialData && (initialData.expenseDate || initialData.createdAt)
-    ? esc(String(initialData.expenseDate || initialData.createdAt).split('T')[0]) : '';
+    ? localDate(initialData.expenseDate || initialData.createdAt) : localDate();
+  let capturedDate;
+  let capturedTime;
   const defaultReceipt = initialData && initialData.receiptUrl ? escAttr(initialData.receiptUrl) : '';
   const hasReceipt = !!defaultReceipt;
   const payerOptions = [...members].sort((a, b) =>
@@ -1659,7 +1674,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
       const category = fieldValue('ae-cat') || 'OTHERS';
       if (isEdit && otherFieldValues(form) === initialFields) {
         if (category !== defaultCategory) {
-          const result = await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, { expenseCategory: category });
+          const result = await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, { expenseCategory: category, ...(initialData.revision != null ? { revision: initialData.revision } : {}) });
           toast(result?.pendingSync ? 'Saved on this device; syncs when online' : 'Saved', 'success');
           refreshAfterSave();
         }
@@ -1682,19 +1697,13 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
         receiptUrl: fieldValue('ae-receipt-url') || null,
       };
 
-      let timeStr = '00:00:00';
-      let isoDate = null;
-      if (expenseDate && (!isEdit || expenseDate !== defaultDate)) {
-        const today = new Date();
-        const todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
-        if (expenseDate === todayStr) {
-          timeStr = String(today.getHours()).padStart(2, '0') + ':' +
-                    String(today.getMinutes()).padStart(2, '0') + ':' +
-                    String(today.getSeconds()).padStart(2, '0');
-        }
-        isoDate = new Date(`${expenseDate}T${timeStr}`).toISOString();
+      if (capturedDate !== expenseDate) {
+        capturedTime = transactionTime(expenseDate || defaultDate,
+          initialData?.expenseDate || initialData?.createdAt, new Date(), !!initialData?.receiptId);
+        capturedDate = expenseDate;
       }
-      if (isoDate) payload.expenseDate = isoDate;
+      payload.expenseDate = capturedTime;
+      if (isEdit && initialData.revision != null) payload.revision = initialData.revision;
 
       const participants = members.filter(m => included.has(String(m.userId)));
       if (!participants.length) throw new Error('Select at least one member to split with.');

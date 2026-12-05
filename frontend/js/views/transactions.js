@@ -1,3 +1,4 @@
+import { instant, localDate, transactionTime } from '../utils/ledger-time.js';
 import { destroyOverlayPickers, showOverlay } from '../utils/overlays.js';
 import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
@@ -52,9 +53,7 @@ function updateScrollFooter(userId) {
 }
 
 function isoDay(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'unknown';
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  try { return localDate(iso); } catch { return 'unknown'; }
 }
 
 function txCategory(t) {
@@ -395,8 +394,9 @@ export async function renderTransactions(container) {
         setTimeout(() => {
           let isoDate = null;
           if (pendingScan.date) {
-            const d = new Date(pendingScan.date);
-            if (!isNaN(d.getTime())) isoDate = d.toISOString();
+            isoDate = /^\d{4}-\d{2}-\d{2}$/.test(pendingScan.date)
+              ? transactionTime(pendingScan.date, null, new Date(), true)
+              : instant(pendingScan.date).toISOString();
           }
           showModal(userId, {
             name: pendingScan.name,
@@ -559,7 +559,11 @@ function showBatchModal(userId, transactions, onSuccess, receiptId) {
       const payload = transactions.map((t, idx) => {
         let isoDate = null;
         const parsedDate = document.getElementById(`b-date-${idx}`).value;
-        if (parsedDate) { const d = new Date(parsedDate); if (!isNaN(d.getTime())) isoDate = d.toISOString(); }
+        if (parsedDate) {
+          // Imports historically treat date-only values as UTC business dates.
+          // Keep that policy and reject malformed input instead of using now().
+          isoDate = instant(parsedDate.length === 10 ? `${parsedDate}T00:00:00Z` : parsedDate).toISOString();
+        }
         return {
           userId,
           name: document.getElementById(`b-name-${idx}`).value,
@@ -870,6 +874,9 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   const receiptId = existing?.receiptId || null;
   const createKey = receiptId ? `ocr-confirm:${receiptId}` : crypto.randomUUID();
   const isEdit = !!(existing && existing.id);
+  const initialDate = localDate(existing?.createdAt || new Date());
+  let capturedDate;
+  let capturedTime;
   const hasReceipt = !!(existing?.receiptUrl);
 
   openModal(isEdit ? 'Edit transaction' : 'Add transaction', `
@@ -885,7 +892,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
             <option value="INCOME" ${existing?.type === 'INCOME' ? 'selected' : ''}>Income</option>
           </select>
         </div>
-        <div class="form-group"><label for="m-date">Date</label><input class="form-input" id="m-date" type="date" value="${existing?.createdAt ? existing.createdAt.split('T')[0] : new Date().toISOString().split('T')[0]}"></div>
+        <div class="form-group"><label for="m-date">Date</label><input class="form-input" id="m-date" type="date" value="${initialDate}"></div>
       </div>
       <div class="form-group">
         <label for="m-kind">Treatment</label>
@@ -948,6 +955,10 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
       const recurring = document.getElementById('m-recurring').checked;
       const amount = parseFloat(document.getElementById('m-amount').value);
       const dateVal = document.getElementById('m-date').value;
+      if (capturedDate !== dateVal) {
+        capturedTime = transactionTime(dateVal, existing?.createdAt, new Date(), !!receiptId);
+        capturedDate = dateVal;
+      }
 
       const submitBtn = document.querySelector('#txn-form button[type="submit"]');
       const fileInput = document.getElementById('m-receipt-file');
@@ -969,19 +980,6 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
         submitBtn.textContent = originalText;
       }
 
-      let timeStr = '00:00:00';
-      let isoDate = null;
-      if (dateVal) {
-        const today = new Date();
-        const todayStr = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
-        if (!receiptId && dateVal === todayStr) {
-          timeStr = String(today.getHours()).padStart(2, '0') + ':' +
-                    String(today.getMinutes()).padStart(2, '0') + ':' +
-                    String(today.getSeconds()).padStart(2, '0');
-        }
-        isoDate = new Date(`${dateVal}T${timeStr}`).toISOString();
-      }
-
       const payload = {
         userId,
         name: document.getElementById('m-name').value,
@@ -996,7 +994,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
         subcategory: document.getElementById('m-subcategory').value.trim() || null,
         recurring,
         recurringPeriod: recurring ? document.getElementById('m-recurring-period').value : null,
-        createdAt: isoDate,
+        createdAt: capturedTime,
         receiptUrl: document.getElementById('m-receipt-url').value || null
       };
 

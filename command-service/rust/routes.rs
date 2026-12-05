@@ -61,8 +61,8 @@ fn offline_headers<'a>(
     let version = h.get("x-entry-version").and_then(|v| v.to_str().ok());
     match (key, version) {
         (None, None) => Ok((None, None)),
-        // The Android queue omits the version so replay follows arrival order;
-        // online keys may omit it too. A supplied version must still belong to
+        // Legacy Android queues and online clients may omit the version. New
+        // mobile operations supply it. A supplied version must still belong to
         // this operation so a stale key cannot be replayed across kinds.
         (Some(key), None) => Ok((Some(key), None)),
         (Some(key), Some(version)) if key.starts_with(prefix) => Ok((Some(key), Some(version))),

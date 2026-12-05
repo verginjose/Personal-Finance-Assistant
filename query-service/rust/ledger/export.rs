@@ -35,6 +35,7 @@ fn csv_line(row: &Value) -> String {
             let value = match &row[key] {
                 Value::Null if key == "transaction_kind" => "STANDARD".into(),
                 Value::Null => String::new(),
+                Value::String(s) if key == "created_at" && !s.ends_with('Z') => format!("{s}Z"),
                 Value::String(s) => s.clone(),
                 v => v.to_string(),
             };

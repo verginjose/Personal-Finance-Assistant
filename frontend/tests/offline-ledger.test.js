@@ -426,3 +426,12 @@ it('uses half-open local ranges and exact decimal offline totals', async () => {
   expect((await ledger.read(user, entriesPath, params)).totalElements).toBe(2);
   expect(await ledger.summary(user, params, 'INR')).toMatchObject({ totalExpense: '0.30', netBalance: '-0.30', totalCount: 2 });
 });
+
+it('enforces local identity uniqueness in SQLite and retains reservations after cancellation', async () => {
+  const { ledger, db } = setup();
+  const first = await ledger.enqueue(user, 'create', testEntry);
+  await ledger.enqueue(user, 'delete', first);
+  expect(db().prepare('SELECT id FROM ledger_local_ids WHERE owner=?').get(user).id).toBe(first.id);
+  expect(() => db().prepare('INSERT INTO ledger_local_ids(owner,key,id) VALUES (?,?,?)').run(user,'collision',first.id)).toThrow();
+  expect(() => db().prepare('INSERT INTO ledger_local_ids(owner,key,id) VALUES (?,?,?)').run('another-account','independent',first.id)).not.toThrow();
+});

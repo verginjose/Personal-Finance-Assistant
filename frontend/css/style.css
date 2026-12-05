@@ -115,6 +115,15 @@
   color-scheme: light;
 }
 
+/* Android PWAs and some embedded WebViews paint edge-to-edge but report a
+   zero safe-area inset in standalone/fullscreen mode. Keep a usable minimum
+   so the sticky header clears the status bar instead of colliding with it. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  :root {
+    --app-safe-top: max(env(safe-area-inset-top, 0px), 24px);
+  }
+}
+
 :root[data-theme="dark"] {
   /* Theme colors: dark */
   --bg: #141A22;
@@ -1792,6 +1801,10 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .expense-row-main { flex: 1; min-width: 0; }
 .expense-row-title { font-size: 0.875rem; font-weight: 500; color: var(--text); }
 .expense-row-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--fs-sm); color: var(--text-2); margin-top: 2px; }
+/* The category sits right after the payer, separated by a middot so it reads
+   as one phrase ("Arjun paid · Others") and never wraps on its own. */
+.expense-row-cat { white-space: nowrap; }
+.expense-row-cat::before { content: "·"; margin-right: 4px; color: var(--text-2); }
 .expense-row-amount { text-align: right; white-space: nowrap; }
 .expense-row-total { font-size: 0.875rem; font-weight: 500; color: var(--text); display: block; }
 .expense-row-share { font-size: 0.75rem; color: var(--text-2); display: block; margin-top: 1px; }
@@ -3123,8 +3136,12 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   .tabs::-webkit-scrollbar { display: none; }
   .tab { flex: 0 0 auto; }
   .dashboard-heading { flex-wrap: wrap; gap: var(--s2); }
-  .dashboard-heading .btn, .split-header-actions .btn { min-height: 44px; }
-  .split-header-actions .btn { flex: 1 1 auto; }
+  .dashboard-heading .btn, .split-header-actions .btn { min-height: 48px; }
+  /* Keep the two summary actions side by side on a 360px phone without
+     clipping; the row gap lets them wrap cleanly if the label is long. */
+  .split-header-actions { gap: var(--s2); }
+  .split-header-actions .btn { flex: 1 1 0; min-width: 0; justify-content: center; }
+  .split-meta-line { row-gap: 4px; }
   html:has(.group-header-top) { scroll-padding-top: calc(var(--mobile-header-h) + 53px); }
   #view-root:has(.group-header-top) { padding-top: 0; }
   .group-header { display: contents; }
@@ -3181,15 +3198,31 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   .balance-person-row { flex-wrap: wrap; row-gap: 6px; }
   .balance-person-name { white-space: normal; flex: 1 1 auto; }
   .balance-person-row > .btn { margin-left: auto; padding: 6px 12px; font-size: var(--fs-sm); }
-  .expense-row-title, .payment-row .expense-row-title {
+  .payment-row .expense-row-title {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
     white-space: normal;
   }
-  .expense-row { align-items: flex-start; }
-  .expense-row-amount { flex-shrink: 0; }
+  /* A three-column icon | content | amount grid stops the payer, split chip
+     and category from pushing each other onto ragged extra lines. */
+  .expense-row {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    column-gap: 12px;
+    align-items: start;
+  }
+  .expense-row-main { min-width: 0; }
+  .expense-row:not(.payment-row) .expense-row-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .expense-row-meta { column-gap: 8px; row-gap: 4px; align-items: center; }
+  .expense-row-amount { flex-shrink: 0; min-width: 0; font-variant-numeric: tabular-nums; }
+  .expense-row-total, .expense-row-share { white-space: nowrap; }
 
   /* Bill scanner form. */
   .ocr-form .form-input, .ocr-form .form-select, .ocr-form .form-textarea { min-height: 48px; font-size: 1rem; }
@@ -3211,6 +3244,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 }
 
 @media (max-width: 360px) {
+  .split-header-actions .btn { font-size: 0.875rem; padding-inline: 8px; }
   .statement-amounts { grid-template-columns: minmax(0, 1fr); }
   .statement-amount + .statement-amount {
     border-inline-start: 0;

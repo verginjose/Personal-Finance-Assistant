@@ -26,6 +26,10 @@ pub async fn forecast(a: &App, id: Uuid, g: i64) -> Result<Value> {
     if goal["user_id"].as_str() != Some(&id.to_string()) {
         return Err(Error(StatusCode::FORBIDDEN, "Not authorized".into()));
     }
+    project_goal(&goal, g, Utc::now().date_naive())
+}
+
+pub(super) fn project_goal(goal: &Value, g: i64, today: NaiveDate) -> Result<Value> {
     let target = decimal(&goal["target_amount"]).unwrap_or_default();
     let saved = decimal(&goal["saved_amount"]).unwrap_or_default();
     let mut out = json!({"goalId":g,"goalName":goal["name"],"targetAmount":money(target),"savedAmount":money(saved),"monthlyVelocity":null,"requiredMonthly":null,"onTrack":null,"estimatedMonthsRemaining":null,"estimatedCompletionDate":null,"message":null});
@@ -39,10 +43,11 @@ pub async fn forecast(a: &App, id: Uuid, g: i64) -> Result<Value> {
         out["monthlyVelocity"] = json!(0);
         return Ok(out);
     }
-    let today = Utc::now().date_naive();
-    let created =
-        NaiveDate::parse_from_str(&goal["created_at"].as_str().unwrap_or("")[..10], "%Y-%m-%d")
-            .map_err(|_| bad("Invalid goal creation date"))?;
+    let created = goal["created_at"]
+        .as_str()
+        .and_then(|timestamp| timestamp.get(..10))
+        .and_then(|date| NaiveDate::parse_from_str(date, "%Y-%m-%d").ok())
+        .ok_or_else(|| bad("Invalid goal creation date"))?;
     let active = months_between(created, today).max(1);
     let velocity = (saved / Decimal::from(active))
         .round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero);

@@ -1,109 +1,196 @@
-use super::{forecast, goals, trends};
+use super::{budgets, forecasts::project_goal, goals};
 use crate::app::App;
-use crate::config::env;
 use crate::error::Result;
-use crate::ledger;
+use crate::ledger::{decimal, summary};
 use crate::request::Params;
 use chrono::Utc;
-use ledger::decimal;
-use rust_decimal::{Decimal, prelude::ToPrimitive};
+use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
 use uuid::Uuid;
+
+const CACHE_TTL: Duration = Duration::from_secs(3600);
+const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
+static REFRESH_LOCKS: LazyLock<[Mutex<()>; 32]> =
+    LazyLock::new(|| std::array::from_fn(|_| Mutex::new(())));
+
 async fn generate_insights(a: &App, id: Uuid, p: &Params) -> Result<Value> {
-    let totals = ledger::summary(a, id, p).await?;
+    let totals = summary(a, id, p).await?;
+    let currency = totals["currency"].as_str().unwrap_or_default();
+    let current_budgets = budgets(a, id).await?;
+    let active_goals = goals(a, id).await?;
+    Ok(build_insights(
+        &totals,
+        currency,
+        &current_budgets,
+        &active_goals,
+    ))
+}
+
+fn build_insights(totals: &Value, currency: &str, budgets: &Value, goals: &[Value]) -> Value {
     let income = decimal(&totals["totalIncome"]).unwrap_or_default();
     let expense = decimal(&totals["totalExpense"]).unwrap_or_default();
-    let net = income - expense;
-    let goal_list = goals(a, id).await?;
-    let mut forecasts = Vec::new();
-    for g in goal_list.iter().take(100) {
-        if !g["completed"].as_bool().unwrap_or(false) {
-            forecasts.push(forecast(a, id, g["id"].as_i64().unwrap_or(0)).await?);
-        }
+    let count = totals["totalCount"].as_u64().unwrap_or_default();
+    let mut items = Vec::new();
+    if expense > income {
+        items.push(json!({"title":"Spending exceeds income","message":format!("Net spending exceeded income in {currency} for the selected dates."),"type":"WARNING","priority":1}));
     }
-    let trends = trends(a, id).await?;
-    let key = env("GROQ_API_KEY", "");
-    if !key.is_empty() {
-        let prompt = format!(
-            "Write precise personal-finance insights as JSON with insights (title,message,type WARNING/TIP/ACHIEVEMENT/INFO,priority 1-5) and summary. Cite only the supplied data; no currency figures in prose, hype or emojis. Totals: {totals}. Goal forecasts: {}. Budget trends: {trends}.",
-            json!(forecasts)
-        );
-        let response=a.http.post(env("GROQ_URL","https://api.groq.com/openai/v1/chat/completions")).bearer_auth(key).json(&json!({"model":env("GROQ_MODEL","llama-3.3-70b-versatile"),"temperature":0.3,"response_format":{"type":"json_object"},"messages":[{"role":"user","content":prompt}]})).send().await;
-        if let Ok(response) = response
-            && let Ok(body) = response.json::<Value>().await
-            && let Some(content) = body["choices"][0]["message"]["content"].as_str()
-            && let Ok(mut v) = serde_json::from_str::<Value>(content)
-            && let Some(items) = v["insights"].as_array_mut()
+    if income > Decimal::ZERO {
+        let rate = ((income - expense) / income * Decimal::from(100)).round_dp(1);
+        items.push(json!({"title":"Savings rate","message":format!("Your savings rate for the selected dates was {rate}% in {currency}."),"type":"INFO","priority":2}));
+    }
+    for budget in budgets.as_array().into_iter().flatten() {
+        if budget["currency"] != currency {
+            continue;
+        }
+        let (title, priority) = match budget["status"].as_str() {
+            Some("EXCEEDED") => ("Budget limit reached", 1),
+            Some("WARNING") => ("Budget nearing its limit", 2),
+            _ => continue,
+        };
+        let category = budget["expenseCategory"]
+            .as_str()
+            .unwrap_or("Uncategorized");
+        let period = budget["period"]
+            .as_str()
+            .unwrap_or("current")
+            .to_ascii_lowercase();
+        items.push(json!({"title":title,"message":format!("{category} has reached at least {}% of its {period} budget in {currency}.", if priority == 1 {100} else {80}),"type":"WARNING","priority":priority}));
+    }
+    for goal in goals.iter().filter(|goal| goal["currency"] == currency) {
+        let name = goal["name"].as_str().unwrap_or("Savings goal");
+        let progress = decimal(&goal["progressPercentage"])
+            .unwrap_or_default()
+            .round_dp(1);
+        let forecast = json!({
+            "name": goal["name"], "currency": goal["currency"],
+            "target_amount": goal["targetAmount"], "saved_amount": goal["savedAmount"],
+            "created_at": goal["createdAt"], "deadline": goal["deadline"],
+        });
+        let projection = goal["id"]
+            .as_i64()
+            .and_then(|id| project_goal(&forecast, id, Utc::now().date_naive()).ok());
+        let behind = projection
+            .as_ref()
+            .is_some_and(|result| result["onTrack"] == false);
+        let mut message = format!("{progress}% of the savings target funded in {currency}.");
+        if let Some(text) = projection
+            .as_ref()
+            .and_then(|result| result["message"].as_str())
         {
-            for item in items.iter_mut() {
-                let kind = item["type"].as_str().unwrap_or("INFO").to_uppercase();
-                item["type"] = json!(if ["WARNING", "TIP", "ACHIEVEMENT", "INFO"]
-                    .contains(&kind.as_str())
-                {
-                    kind
-                } else {
-                    "INFO".into()
-                });
-                item["priority"] = json!(item["priority"].as_i64().unwrap_or(3).clamp(1, 5));
-                if item["title"].as_str().is_none_or(str::is_empty) {
-                    item["title"] = json!("Insight");
-                }
-                if !item["message"].is_string() {
-                    item["message"] = json!("");
-                }
-            }
-            items.sort_by_key(|v| v["priority"].as_i64().unwrap_or(3));
-            if !items.is_empty() {
-                v["generatedAt"] = json!(Utc::now().naive_utc().to_string().replace(' ', "T"));
-                return Ok(v);
-            }
+            message.push(' ');
+            message.push_str(text);
         }
+        items.push(json!({
+            "title":name,"message":message,"type":if behind {"WARNING"} else {"INFO"},
+            "priority":if behind {2} else {3}
+        }));
     }
-    let mut items = vec![];
-    if net < Decimal::ZERO {
-        items.push(json!({"title":"Spending exceeds income","message":"You've spent more than you earned overall. Consider reviewing your biggest expense categories.","type":"WARNING","priority":1}));
-    } else if income > Decimal::ZERO {
-        let rate = (net / income * Decimal::from(100)).to_f64().unwrap_or(0.);
-        items.push(json!({"title":if rate>=20.{"Great savings rate"}else{"Boost your savings"},"message":format!("Your overall savings rate is {rate:.1}%."),"type":if rate>=20.{"ACHIEVEMENT"}else{"TIP"},"priority":2}));
-    }
-    for f in forecasts.iter().take(2) {
-        let behind = f["onTrack"] == json!(false);
-        items.push(json!({"title":format!("{} {}",f["goalName"].as_str().unwrap_or("Goal"),if behind{"is behind"}else if f["monthlyVelocity"].is_null()||f["monthlyVelocity"]==json!(0){"has no momentum"}else{"is on track"}),"message":f["message"],"type":if behind{"WARNING"}else{"TIP"},"priority":if behind{1}else{3}}));
-    }
+    items.sort_by(|left, right| {
+        left["priority"]
+            .as_u64()
+            .cmp(&right["priority"].as_u64())
+            .then_with(|| left["title"].as_str().cmp(&right["title"].as_str()))
+            .then_with(|| left["message"].as_str().cmp(&right["message"].as_str()))
+    });
+    items.dedup();
+    items.truncate(8);
     if items.is_empty() {
-        items.push(json!({"title":"Start tracking","message":"Add income and expenses to see insights based on your activity.","type":"TIP","priority":3}));
+        items.push(json!({"title":"No spending or savings alerts","message":"Insights appear when your activity, budgets, or goals produce a measurable result.","type":"INFO","priority":3}));
     }
-    Ok(
-        json!({"insights":items,"summary":"Here is what your recent activity suggests.","generatedAt":Utc::now().naive_utc().to_string().replace(' ',"T")}),
-    )
+    let summary = if count == 0 {
+        format!("No reportable entries in {currency} for the selected dates.")
+    } else {
+        format!(
+            "{count} reportable entries in {currency} for the selected dates. Budgets and goals reflect current progress."
+        )
+    };
+    json!({"insights":items,"summary":summary,"generatedAt":Utc::now().naive_utc().to_string().replace(' ', "T")})
 }
+
 pub async fn insights(a: &App, id: Uuid, p: &Params) -> Result<Value> {
     use redis::AsyncCommands;
-    let generation: Option<String> = a
-        .redis
-        .clone()
-        .get(format!("finance:gen:user:{id}"))
-        .await
-        .unwrap_or(None);
-    let key = format!(
-        "{}:{}:{}:{}",
-        id,
-        generation.unwrap_or_default(),
-        p.get("startDate").map(String::as_str).unwrap_or("MIN"),
-        p.get("endDate").map(String::as_str).unwrap_or("MAX")
-    );
-    if p.get("refresh").map(String::as_str) != Some("true")
-        && let Some((at, value)) = a.advice.lock().await.get(&key)
-        && at.elapsed() < Duration::from_secs(3600)
+    let generation: redis::RedisResult<Option<String>> =
+        a.redis.clone().get(format!("finance:gen:user:{id}")).await;
+    let Ok(generation) = generation else {
+        return generate_insights(a, id, p).await;
+    };
+    let parameters: Vec<_> = ["startDate", "endDate", "currency", "tzOffsetMinutes"]
+        .map(|name| p.get(name))
+        .into_iter()
+        .collect();
+    let key = json!([id, generation, parameters]).to_string();
+    let ttl = if p.get("refresh").is_some_and(|value| value == "true") {
+        REFRESH_INTERVAL
+    } else {
+        CACHE_TTL
+    };
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    let _refresh = REFRESH_LOCKS[hasher.finish() as usize % REFRESH_LOCKS.len()]
+        .lock()
+        .await;
+    if let Some((at, value)) = a.advice.lock().await.get(&key)
+        && at.elapsed() < ttl
     {
         return Ok(value.clone());
     }
     let value = generate_insights(a, id, p).await?;
     let mut cache = a.advice.lock().await;
-    if cache.len() >= 256 {
-        cache.clear();
+    if cache.len() >= 256
+        && let Some(key) = cache
+            .iter()
+            .min_by_key(|(_, (at, _))| *at)
+            .map(|(key, _)| key.clone())
+    {
+        cache.remove(&key);
     }
-    cache.insert(key, (std::time::Instant::now(), value.clone()));
+    cache.insert(key, (Instant::now(), value.clone()));
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insights_use_report_currency_and_preserve_priorities() {
+        let totals = json!({"totalIncome":"100.00","totalExpense":"110.01","totalCount":4});
+        let budgets = json!([
+            {"currency":"USD","status":"EXCEEDED","expenseCategory":"Travel"},
+            {"currency":"INR","status":"WARNING","expenseCategory":"Food","period":"MONTHLY"},
+            {"currency":"INR","status":"EXCEEDED","expenseCategory":"Rent","period":"MONTHLY"}
+        ]);
+        let goals =
+            vec![json!({"currency":"INR","name":"Emergency fund","progressPercentage":"20.50"})];
+        let result = build_insights(&totals, "INR", &budgets, &goals);
+        let replay = build_insights(&totals, "INR", &budgets, &goals);
+        assert_eq!(result["insights"], replay["insights"]);
+        assert!(
+            result["summary"]
+                .as_str()
+                .unwrap()
+                .contains("4 reportable entries in INR")
+        );
+        let notes = result["insights"].as_array().unwrap();
+        assert_eq!(notes.len(), 5);
+        assert_eq!(notes[0]["priority"], 1);
+        assert!(!result.to_string().contains("Travel"));
+        assert!(result.to_string().contains("-10.0%"));
+    }
+
+    #[test]
+    fn empty_period_does_not_calculate_savings_rate() {
+        let result = build_insights(&json!({}), "INR", &json!([]), &[]);
+        assert!(
+            result["summary"]
+                .as_str()
+                .unwrap()
+                .starts_with("No reportable entries")
+        );
+        assert_eq!(result["insights"][0]["type"], "INFO");
+    }
 }

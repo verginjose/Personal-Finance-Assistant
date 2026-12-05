@@ -132,7 +132,7 @@ the service crash-loops after a deploy, check `logs --previous`.
 ### `query-service`
 
 Read model: analytics, aggregations, insights. Reads the Postgres **replica**,
-caches in Redis, calls the Groq LLM.
+caches in Redis and calculates financial insights locally.
 
 Because the gateway sends every `GET /api/upsert/**` and `/api/analytics/**`
 here, this service — not command-service — answers

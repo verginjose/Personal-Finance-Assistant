@@ -4,6 +4,7 @@ use super::accounts::find_email;
 use super::db;
 use super::models::User;
 use super::password::matches;
+use super::rate_limit::{AdmissionError, rate};
 use super::tokens::{
     bearer, cookie, identity, input_string, mint, refresh_ttl, session, session_response, validate,
     version,
@@ -114,11 +115,12 @@ pub(crate) async fn refresh(
     State(app): State<App>,
     headers: HeaderMap,
     body: Option<Json<Value>>,
-) -> Result<Response> {
+) -> std::result::Result<Response, AdmissionError> {
     let old = refresh_input(&headers, &body.map(|j| j.0).unwrap_or(Value::Null));
     if Uuid::parse_str(&old).is_err() {
-        return Err(Error::unauthorized());
+        return Err(Error::unauthorized().into());
     }
+    let mut admitted = false;
     for _ in 0..12 {
         let raw: Option<String> = app
             .redis
@@ -129,11 +131,15 @@ pub(crate) async fn refresh(
         if let Some(raw) = raw {
             let parts: Vec<_> = raw.split('|').collect();
             if parts.len() != 3 {
-                return Err(Error::unauthorized());
+                return Err(Error::unauthorized().into());
             }
             let user = find_email(&app, parts[1]).await?;
             if user.id.to_string() != parts[0] || !user.enabled || !user.account_non_locked {
-                return Err(Error::unauthorized());
+                return Err(Error::unauthorized().into());
+            }
+            if app.home_safe && !admitted {
+                rate(&app, &format!("home:refresh:{}", user.id), 10. / 60., 5.).await?;
+                admitted = true;
             }
             let sv = version(&app, user.id).await?;
             let token = mint(&app, &user, sv, false)?;
@@ -152,7 +158,7 @@ pub(crate) async fn refresh(
                 return Ok(session_response(session(&user, &token), &next));
             }
             if won < 0 {
-                return Err(Error::unauthorized());
+                return Err(Error::unauthorized().into());
             }
         }
         let grace: Option<String> = app
@@ -164,7 +170,7 @@ pub(crate) async fn refresh(
         if let Some(grace) = grace {
             let parts: Vec<_> = grace.split('|').collect();
             if parts.len() != 5 {
-                return Err(Error::unauthorized());
+                return Err(Error::unauthorized().into());
             }
             validate(&app, parts[0], false).await?;
             let live: bool = app
@@ -174,14 +180,17 @@ pub(crate) async fn refresh(
                 .await
                 .map_err(Error::internal)?;
             if !live {
-                return Err(Error::unauthorized());
+                return Err(Error::unauthorized().into());
             }
             let user = find_email(&app, parts[3]).await?;
+            if app.home_safe && !admitted {
+                rate(&app, &format!("home:refresh:{}", user.id), 10. / 60., 5.).await?;
+            }
             return Ok(session_response(session(&user, parts[0]), parts[1]));
         }
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
-    Err(Error::unauthorized())
+    Err(Error::unauthorized().into())
 }
 pub(crate) async fn logout(
     State(app): State<App>,

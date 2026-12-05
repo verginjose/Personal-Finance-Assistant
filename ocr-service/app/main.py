@@ -53,6 +53,7 @@ MINIO_SECURE   = os.getenv("MINIO_SECURE", "false").lower() == "true"
 # completion callbacks to command-service. Must match command-service.
 INTERNAL_API_TOKEN = os.getenv("INTERNAL_API_TOKEN", "")
 INTERNAL_TOKEN_HEADER = "X-Internal-Token"
+HOME_SAFE = os.getenv("PFA_HOME_SAFE", "false") == "true"
 
 # ── In-memory caches ─────────────────────────────────────────────────────────
 ocr_cache: TTLCache   = TTLCache(maxsize=500, ttl=86400)  # 24h
@@ -122,6 +123,21 @@ async def process_mq_message(message: aio_pika.abc.AbstractIncomingMessage):
                 raise RuntimeError(f"OCR job could not be delivered or parked: {reason}")
 
 
+async def wait_for_thermal_admission():
+    while True:
+        try:
+            response = await http_client.get(
+                f"{UPSERT_URL}/internal/ocr-admission",
+                headers={INTERNAL_TOKEN_HEADER: INTERNAL_API_TOKEN},
+                timeout=2.0,
+            )
+            if response.status_code == 204:
+                return
+        except httpx.HTTPError:
+            pass
+        await asyncio.sleep(5)
+
+
 async def start_rabbitmq_consumer():
     global mq_connection, dead_letter_exchange, mq_subscribed
     while True:
@@ -145,6 +161,10 @@ async def start_rabbitmq_consumer():
                 mq_subscribed = True
                 log.info("Started consuming from RabbitMQ queue 'ocr-jobs'")
                 async for message in queue_iter:
+                    # Keep one delivery unacknowledged while paused. Closing the
+                    # channel on shutdown returns that delivery to the broker.
+                    if HOME_SAFE:
+                        await wait_for_thermal_admission()
                     await process_mq_message(message)
         except Exception as e:
             log.error("RabbitMQ consumer failed (%s), retrying in 5s", type(e).__name__)
@@ -177,7 +197,7 @@ async def lifespan(app: FastAPI):
                   "completion callbacks will be rejected")
 
     ocr_engine = OCRRuntime()
-    if os.getenv("OCR_PRELOAD", "false").lower() == "true":
+    if not HOME_SAFE and os.getenv("OCR_PRELOAD", "false").lower() == "true":
         await asyncio.to_thread(ocr_engine.warmup)
 
     limits = httpx.Limits(max_keepalive_connections=20, max_connections=50)
@@ -477,6 +497,9 @@ async def ocr_text(
     Pass ?boxes=true to also
     get the per-line bounding boxes and confidences.
     """
+    if HOME_SAFE:
+        raise HTTPException(status_code=503, detail="Submit OCR through the receipt queue",
+                            headers={"Retry-After": "15"})
     if ocr_engine is None:
         raise HTTPException(status_code=503, detail="OCR engine is still loading")
 

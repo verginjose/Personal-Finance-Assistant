@@ -62,9 +62,9 @@ async function openDatabase() {
   await db.write([
     sql(`INSERT OR IGNORE INTO ledger_operations (owner,key,state,protocol)
          SELECT owner,key,'attempted',0 FROM ledger_pending`),
-    sql(`UPDATE group_pending SET error = COALESCE(error,
-         'Review this legacy shared expense against the server before discarding or reapplying; its original request may have committed.')
-         WHERE NOT EXISTS (SELECT 1 FROM ledger_operations o WHERE o.owner=group_pending.owner AND o.key=group_pending.key)`),
+    sql(`UPDATE group_pending SET error = COALESCE(error, ?)
+         WHERE NOT EXISTS (SELECT 1 FROM ledger_operations o WHERE o.owner=group_pending.owner AND o.key=group_pending.key)`,
+      'Review this legacy shared expense against the server before discarding or reapplying; its original request may have committed.'),
     sql(`INSERT OR IGNORE INTO ledger_operations (owner,key,state,protocol)
          SELECT owner,key,'attempted',0 FROM group_pending`),
   ]);

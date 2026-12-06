@@ -42,6 +42,7 @@ const mutations = [];
 const results = new Map();
 let snapshotVersion = 1;
 let nextId = 43;
+const sharedExpenses = new Map();
 
 function fixture(path) {
   if (path === '/api/auth/refresh') return { token: fixtureToken };
@@ -59,7 +60,8 @@ function fixture(path) {
   if (path.endsWith('/groups/5')) return group;
   if (path.endsWith('/members')) return [{ id: 1, userId, status: 'ACCEPTED', role: 'ADMIN', name: 'Fixture' }];
   if (path.endsWith('/balances')) return { memberBalances: [], simplifiedDebts: [] };
-  if (path.endsWith('/expenses') || path.endsWith('/activity')) return { content: [], totalPages: 1 };
+  if (path.endsWith('/expenses')) return { content: [...sharedExpenses.values()], totalElements: sharedExpenses.size, totalPages: 1 };
+  if (path.endsWith('/activity')) return { content: [], totalPages: 1 };
   if (path.endsWith('/category-pie-chart')) return chart;
   if (path.endsWith('/timeline-chart')) return chart;
   if (path.endsWith('/ai-insights')) return { insights: [] };
@@ -112,6 +114,31 @@ const server = createServer(async (request, response) => {
         budgets.push(value);
       }
       mutations.push({ kind: type });
+    } else if (pathname.includes('/groups/5/expenses') && request.method !== 'GET') {
+      const key = request.headers['x-idempotency-key'];
+      assert.match(key, /^varavu-group:/);
+      if (results.has(key)) value = results.get(key);
+      else if (request.method === 'DELETE') {
+        const id = Number(pathname.split('/').at(-1));
+        assert.equal(request.headers['x-expense-revision'], '2');
+        sharedExpenses.delete(id);
+        mutations.push({ kind: 'shared-delete' });
+        value = { message: 'Deleted' };
+      } else {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks).toString());
+        const id = body.id || 12;
+        if (request.method === 'PUT') assert.equal(request.headers['x-expense-revision'], '2');
+        value = { ...sharedExpenses.get(id), ...body, id, revision: 3 };
+        sharedExpenses.set(id, value);
+        mutations.push({ kind: request.method === 'POST' ? 'shared-create' : 'shared-edit' });
+      }
+      results.set(key, value);
+    } else if (pathname.endsWith('/budgets/80') && request.method === 'DELETE') {
+      budgets.length = 0;
+      mutations.push({ kind: 'budget-delete' });
+      value = '';
     } else if (/\/upsert\/(?:create|update|delete\/\d+)$/.test(pathname) && request.method !== 'GET') {
       const key = request.headers['x-idempotency-key'];
       if (results.has(key)) {
@@ -365,6 +392,10 @@ try {
         && [...expected.searchParams].every(([key, value]) => actual.searchParams.get(key) === value);
     });
   });
+  for (const id of [10, 11]) sharedExpenses.set(id, {
+    id, description: 'Confirmed shared expense', revision: 2, paidBy: userId,
+    currency: 'INR', amount: 100, expenseDate: today, splits: [],
+  });
   const passphrase = 'browser fixture passphrase';
   await page.locator('#offline-passphrase').fill(passphrase);
   await page.getByRole('button', { name: 'Enable', exact: true }).click();
@@ -418,7 +449,18 @@ try {
   });
   assert.equal(savedViews[0][0].name, group.name);
   assert.equal(savedViews[1].name, group.name);
-  assert.deepEqual(savedViews[2].content, []);
+  assert.equal(savedViews[2].content.length, 2);
+  const shared = await callOfflineApi(async api => {
+    const path = '/upsert/groups/5/expenses';
+    await api.put(path + '/10', { description: 'Offline shared edit', revision: 2 });
+    await api.delete(path + '/11', {}, { revision: 2 });
+    const draft = await api.post(path, { description: 'Offline shared create', amount: 42, currency: 'INR' });
+    const page = await api.get(path, { page: 0, size: 8 });
+    return { draft, page };
+  });
+  assert(shared.draft.id < 0 && shared.draft.pendingSync);
+  assert(!shared.page.content.some(row => row.id === 11));
+  assert(shared.page.content.some(row => row.description === 'Offline shared edit' && row.pendingSync));
   for (const savedChart of savedViews.slice(3)) assert.deepEqual(savedChart, chart);
   const created = await callOfflineApi(async api => {
     const { content } = await api.get('/upsert/entries', { size: 20 });
@@ -458,24 +500,30 @@ try {
   await page.context().setOffline(false);
   await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
   await Promise.all(downloads);
-  assert.deepEqual(mutations.map(item => item.kind), ['read', 'create_goal', 'contribute', 'create_budget', 'create', 'edit', 'delete']);
+  assert.deepEqual(mutations.map(item => item.kind), ['read', 'create_goal', 'contribute', 'create_budget', 'shared-edit', 'shared-delete', 'shared-create', 'create', 'edit', 'delete']);
   assert(!entries.has(42));
   assert.equal(goals[0].savedAmount, 2.3);
   assert.equal(budgets.length, 1);
   assert.equal([...entries.values()].filter(row => row.name === 'Offline groceries').length, 1);
   assert(inbox.readAt);
+  assert.equal(sharedExpenses.get(10).description, 'Offline shared edit');
+  assert.equal(sharedExpenses.get(12).description, 'Offline shared create');
+  assert(!sharedExpenses.has(11));
 
   await page.locator('a[data-view=goals]').first().click();
   await page.getByText('Offline savings', { exact: true }).waitFor();
   await page.context().setOffline(true);
   await callOfflineApi(async api => {
     const [goal] = await api.get('/upsert/goals');
+    await api.delete('/upsert/budgets/80');
+    if ((await api.get('/upsert/budgets')).length) throw new Error('Queued deletion is still visible.');
     return api.patch('/upsert/goals/' + goal.id + '/contribute', { amount: '1.20', currency: 'INR' });
   });
   goals.length = 0;
   await page.context().setOffline(false);
   const syncReview = page.locator('#planning-sync-review');
   await syncReview.getByText(/contribution to Offline savings/).waitFor();
+  assert.equal(budgets.length, 0);
   await page.getByText('No savings goals').waitFor();
   await syncReview.getByRole('button', { name: 'Remove from sync queue' }).click();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();

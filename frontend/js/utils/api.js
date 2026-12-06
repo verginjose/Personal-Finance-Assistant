@@ -4,6 +4,7 @@ import { reportBounds } from './ledger-time.js';
    ═══════════════════════════════════════════════════════════════════════════ */
 
 import { createOfflineLedger, deleteOfflineEntry } from './offline-ledger.js';
+import { createWebGroups } from './offline/web-groups.js';
 import { createWebLedger } from './offline/web-ledger.js';
 import { createOfflinePlanning } from './offline/planning.js';
 import { createNotificationReads } from './offline/notification-reads.js';
@@ -599,7 +600,7 @@ function snapshotKey(path, params) {
   return path + '?' + query;
 }
 
-async function readWebSnapshot(owner, path, params, cacheFallback, markFresh) {
+async function readWebSnapshot(owner, path, params, cacheFallback, markFresh, markCached) {
   const key = snapshotKey(path, params);
   try {
     if (navigator.onLine === false) throw Object.assign(new Error('Offline'), { transient: true });
@@ -619,6 +620,7 @@ async function readWebSnapshot(owner, path, params, cacheFallback, markFresh) {
     if (!cacheFallback || !error.transient) throw error;
     const value = await webReadStore.read(owner, key);
     if (value === undefined) throw new Error('This view has not been downloaded for offline use.');
+    markCached?.();
     window.dispatchEvent(new Event('web-offline-snapshot'));
     return value;
   }
@@ -660,9 +662,22 @@ async function replayTransport(owner, method, path, opts) {
 const webLedger = webReadStore && createWebLedger({
   store: webReadStore.state,
   transport: replayTransport,
-  onChange(owner, entriesChanged) {
+  onChange(owner, entriesChanged, goalChanged) {
     if (owner !== browserWriteOwner()) return;
     ledgerChange(entriesChanged);
+    broadcastChange(owner, 'ledger');
+    if (goalChanged) {
+      window.dispatchEvent(new Event('offline-planning-change'));
+      broadcastChange(owner, 'planning');
+    }
+  },
+});
+const webGroups = webReadStore && createWebGroups({
+  store: webReadStore.state,
+  transport: replayTransport,
+  onChange(owner) {
+    if (owner !== browserWriteOwner()) return;
+    ledgerChange(true);
     broadcastChange(owner, 'ledger');
   },
 });
@@ -703,6 +718,7 @@ async function runSharedSync() {
       () => locked('notifications', () => notificationReads.sync(owner)),
       () => locked('planning', () => planning.sync(owner)),
     ];
+    if (webGroups) tasks.push(() => locked('groups', () => webGroups.sync(owner)));
     if (webLedger) tasks.push(() => webLedger.sync(owner));
     let problem;
     for (const sync of tasks) {
@@ -723,12 +739,17 @@ async function runSharedSync() {
   }
 }
 
-export const mobileLedgerStatus = () => offlineLedger
-  ? offlineLedger.status(activeOfflineOwner())
-  : browserWriteOwner() ? webLedger.status(browserWriteOwner()) : null;
+export async function mobileLedgerStatus() {
+  if (offlineLedger) return offlineLedger.status(activeOfflineOwner());
+  const owner = browserWriteOwner();
+  if (!owner) return null;
+  const [ledger, groups] = await Promise.all([webLedger.status(owner), webGroups.status(owner)]);
+  return { ...ledger, pending: ledger.pending + groups.pending, failure: ledger.failure || groups.failure };
+}
 export const discardMobileLedgerChanges = (target, groupId = null) => offlineLedger
   ? offlineLedger.discard(activeOfflineOwner(), target, groupId)
-  : webLedger?.discard(browserWriteOwner(), target);
+  : groupId == null ? webLedger?.discard(browserWriteOwner(), target)
+    : webGroups?.discard(browserWriteOwner(), target, groupId);
 export const startMobileLedgerSync = () => {
   offlineLedger?.kick();
   scheduleSharedSync();
@@ -774,6 +795,15 @@ function groupWriteKey(kind, opts) {
   const key = headers['X-Idempotency-Key'] || `varavu-group:${kind}:${crypto.randomUUID()}`;
   headers['X-Idempotency-Key'] = key;
   return { headers, key };
+}
+
+function saveGroup(owner, kind, group, body, opts) {
+  const { key } = groupWriteKey(kind, opts);
+  if (offlineLedger) return offlineLedger.enqueueGroup(owner, kind, group, body, key);
+  return webGroups.enqueue(owner, kind, group, body, key).then(result => {
+    scheduleSharedSync();
+    return result;
+  });
 }
 
 if (offlineLedger || webReadStore) {
@@ -824,9 +854,27 @@ export const api = {
       return webLedger.read(browserOwner, path, params || {}, Auth.getDefaultCurrency()).then(value =>
         value ?? readWebSnapshot(browserOwner, path, params, cacheFallback));
     }
+    const groupPage = path.match(GROUP_EXPENSE_PAGE);
+    if (groupPage && browserWriteOwner() && (!params?.userId || params.userId === browserOwner)) {
+      const key = snapshotKey(path, params);
+      return webGroups.read(browserOwner, Number(groupPage[1]), key, params, async () => {
+        if (navigator.onLine === false) throw Object.assign(new Error('Offline'), { transient: true });
+        try {
+          return await replayTransport(browserOwner, 'GET', path, { params: { ...params, consistency: 'primary' } });
+        } catch (error) {
+          if ([403, 404].includes(error.status)) await webReadStore.remove(browserOwner, key);
+          throw error;
+        }
+      }, () => webReadStore.read(browserOwner, key), cacheFallback);
+    }
     if (webReadStore?.unlocked(browserOwner) && (!params?.userId || params.userId === browserOwner)
         && !params?.refresh && (WEB_CACHED_READ.test(path) || WEB_GROUP_READ.test(path))) {
-      return readWebSnapshot(browserOwner, path, params, cacheFallback);
+      let cached = false;
+      const read = readWebSnapshot(browserOwner, path, params, cacheFallback, undefined, () => { cached = true; });
+      if (browserWriteOwner() && /^\/upsert\/goals\/\d+\/transactions$/.test(path)) {
+        return read.then(page => cached ? webLedger.projectContributionHistory(browserOwner, page) : page);
+      }
+      return read;
     }
     const owner = activeOfflineOwner();
     const isLedger = path === '/upsert/entries' || path === '/upsert/search' || /^\/upsert\/entries\/-?\d+$/.test(path);
@@ -876,9 +924,8 @@ export const api = {
       return offlineLedger.enqueue(owner, 'create', body, opts?.receiptId);
     }
     const group = path.match(GROUP_EXPENSE_PAGE);
-    if (owner && group && body && !opts?.raw) {
-      const { key } = groupWriteKey('create', opts);
-      return offlineLedger.enqueueGroup(owner, 'create', Number(group[1]), body, key);
+    if ((owner || browserOwner) && group && body && !opts?.raw) {
+      return saveGroup(owner || browserOwner, 'create', Number(group[1]), body, opts);
     }
     return request('POST', path, { body, ...opts });
   },
@@ -892,9 +939,8 @@ export const api = {
       return offlineLedger.enqueue(owner, 'update', body);
     }
     const group = path.match(GROUP_EXPENSE_ONE);
-    if (owner && group && body && !opts?.raw) {
-      const { key } = groupWriteKey('update', opts);
-      return offlineLedger.enqueueGroup(owner, 'update', Number(group[1]), { ...body, id: Number(group[2]) }, key);
+    if ((owner || browserOwner) && group && body && !opts?.raw) {
+      return saveGroup(owner || browserOwner, 'update', Number(group[1]), { ...body, id: Number(group[2]) }, opts);
     }
     return request('PUT', path, { body, ...opts });
   },
@@ -917,6 +963,11 @@ export const api = {
     const owner = activeOfflineOwner();
     const id = path.match(/^\/upsert\/delete\/(-?\d+)$/)?.[1];
     const browserOwner = browserWriteOwner();
+    const planningItem = path.match(/^\/upsert\/(goals|budgets)\/(-?\d+)$/);
+    if ((owner || browserOwner) && planningItem && (!params?.userId || params.userId === (owner || browserOwner))) {
+      const type = planningItem[1] === 'goals' ? 'delete_goal' : 'delete_budget';
+      return savePlanning(owner || browserOwner, type, {}, Number(planningItem[2]));
+    }
     if (browserOwner && id && (!params?.userId || params.userId === browserOwner)) {
       return writeBrowserLedger(browserOwner, 'delete', { id: Number(id) }, entry,
         () => request('DELETE', path, { params }));
@@ -925,8 +976,8 @@ export const api = {
       return deleteOfflineEntry(offlineLedger, owner, id, entry);
     }
     const group = path.match(GROUP_EXPENSE_ONE);
-    if (owner && group) {
-      return offlineLedger.enqueueGroup(owner, 'delete', Number(group[1]), {
+    if ((owner || browserOwner) && group && (!params?.userId || params.userId === (owner || browserOwner))) {
+      return saveGroup(owner || browserOwner, 'delete', Number(group[1]), {
         id: Number(group[2]), description: entry?.description, revision: entry?.revision,
       });
     }

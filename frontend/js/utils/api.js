@@ -4,7 +4,7 @@ import { reportBounds } from './ledger-time.js';
    ═══════════════════════════════════════════════════════════════════════════ */
 
 import { createOfflineLedger, deleteOfflineEntry } from './offline-ledger.js';
-import { createWebGroups } from './offline/web-groups.js';
+import { createWebGroups, groupExpenseRequest } from './offline/web-groups.js';
 import { createWebLedger } from './offline/web-ledger.js';
 import { createOfflinePlanning } from './offline/planning.js';
 import { createNotificationReads } from './offline/notification-reads.js';
@@ -295,7 +295,7 @@ async function refreshTokens() {
         const err = new Error('Refresh failed');
         const denied = refreshRes.status === 401 || refreshRes.status === 403;
         // An HTML denial from a proxy or captive portal does not identify a revoked session.
-        err.fatal = denied && (!native || refreshRes.headers.get('Content-Type')?.includes('application/json'));
+        err.fatal = denied && refreshRes.headers?.get('Content-Type')?.includes('application/json');
         throw err;
       }
       const data = await refreshRes.json();
@@ -416,7 +416,7 @@ document.addEventListener('visibilitychange', () => {
 
 scheduleProactiveRefresh();
 
-async function request(method, path, { body, params, headers = {}, raw = false, syncOwner, cachedRead = false } = {}) {
+async function request(method, path, { body, params, headers = {}, raw = false, syncOwner, cachedRead = false, timeout } = {}) {
   if (path === '/auth/login' && webLogout) await webLogout;
   const url = new URL(API_BASE + path, apiOrigin() || location.origin);
   if (params) Object.entries(params).forEach(([k, v]) => { if (v != null) url.searchParams.set(k, v); });
@@ -440,7 +440,7 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
 
     const userId = Auth.getUserId();
     if (userId && !native) opts.headers['X-User-Id'] = userId;
-    return timedOptions(opts, cachedRead ? 5_000 : (syncOwner || (native && !(body instanceof FormData))) ? 15_000 : 0);
+    return timedOptions(opts, timeout ?? (cachedRead ? 5_000 : (syncOwner || (native && !(body instanceof FormData))) ? 15_000 : 0));
   };
 
   const revision = sessionRevision;
@@ -484,6 +484,9 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
   }
 
   if (res.status === 401 && !isAuthRequest) {
+    if (!res.headers?.get('Content-Type')?.includes('application/json')) {
+      throw Object.assign(new Error('Could not reach the server. Please try again.'), { transient: true });
+    }
     if (revision !== sessionRevision) throw new Error('The active session changed.');
     Auth.clear();
     window.dispatchEvent(new Event('auth-expired'));
@@ -505,7 +508,8 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
     error.status = res.status;
     const retryAfter = res.headers?.get('Retry-After');
     if (retryAfter) error.retryAfterMs = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Math.max(0, Date.parse(retryAfter) - Date.now());
-    error.transient = res.status >= 500 || [408, 429].includes(res.status);
+    const proxyDenial = [401, 403].includes(res.status) && res.headers?.get('Content-Type')?.includes('text/html');
+    error.transient = res.status >= 500 || [408, 429].includes(res.status) || proxyDenial;
     error.rejected = [400, 403, 404, 409, 422].includes(res.status) && !!data?.error;
     throw error;
   }
@@ -616,7 +620,7 @@ async function readWebSnapshot(owner, path, params, cacheFallback, markFresh, ma
     }
     return value;
   } catch (error) {
-    if ([403, 404].includes(error.status)) await webReadStore.remove(owner, key);
+    if (!error.transient && [403, 404].includes(error.status)) await webReadStore.remove(owner, key);
     if (!cacheFallback || !error.transient) throw error;
     const value = await webReadStore.read(owner, key);
     if (value === undefined) throw new Error('This view has not been downloaded for offline use.');
@@ -656,6 +660,7 @@ async function replayTransport(owner, method, path, opts) {
   if (owner !== (activeOfflineOwner() || browserWriteOwner())) throw new Error('The active account changed.');
   await ensureSession();
   if (owner !== (activeOfflineOwner() || browserWriteOwner())) throw new Error('The active account changed.');
+  if (!Auth.getToken()) throw Object.assign(new Error('Could not reach the server.'), { transient: true });
   return request(method, path, { ...opts, syncOwner: owner, cachedRead: method === 'GET' });
 }
 
@@ -697,7 +702,7 @@ const notificationReads = createNotificationReads({
   onChange: () => window.dispatchEvent(new Event('offline-notification-change')),
 });
 
-let syncTimer, synchronizing = false, requested = false, nextAllowed = 0;
+let syncTimer, synchronizing = false, requested = false, nextAllowed = 0, failures = 0;
 function scheduleSharedSync(delay = 0) {
   clearTimeout(syncTimer);
   if (navigator.onLine === false || document.visibilityState === 'hidden') return;
@@ -729,11 +734,13 @@ async function runSharedSync() {
     }
     if (problem) throw problem;
     nextAllowed = 0;
+    failures = 0;
   } catch (error) {
-    nextAllowed = Date.now() + Math.max(5_000, error.retryAfterMs || 0);
+    const delay = Math.min(60_000, 5_000 * 2 ** Math.min(failures++, 4));
+    nextAllowed = Date.now() + Math.max(delay, error.retryAfterMs || 0);
   } finally {
     synchronizing = false;
-    const delay = requested ? 0 : 60_000;
+    const delay = requested || failures ? 0 : 60_000;
     requested = false;
     scheduleSharedSync(delay);
   }
@@ -797,13 +804,59 @@ function groupWriteKey(kind, opts) {
   return { headers, key };
 }
 
-function saveGroup(owner, kind, group, body, opts) {
+function saveGroup(owner, kind, group, body, opts, attempted) {
   const { key } = groupWriteKey(kind, opts);
   if (offlineLedger) return offlineLedger.enqueueGroup(owner, kind, group, body, key);
-  return webGroups.enqueue(owner, kind, group, body, key).then(result => {
+  return webGroups.enqueue(owner, kind, group, body, key, attempted).then(result => {
     scheduleSharedSync();
     return result;
   });
+}
+
+let unlockRequest;
+async function writeGroup(kind, group, body, opts, onlineWrite) {
+  const owner = activeOfflineOwner() || browserWriteOwner();
+  if (owner) return saveGroup(owner, kind, group, body, opts);
+
+  const account = webOwner();
+  if (navigator.locks && await webOfflineConfigured() && account) {
+    if (browserWriteOwner() === account) return saveGroup(account, kind, group, body, opts);
+    let attempted;
+    const { headers, key } = groupWriteKey(kind, opts);
+    const keyed = { ...opts, headers };
+    if (navigator.onLine !== false) {
+      const { id, ...fields } = body;
+      attempted = groupExpenseRequest(account, { kind, group, target: id, body: fields, key });
+      try {
+        const result = await request(attempted.method, attempted.path, { ...attempted.options, timeout: 15_000 });
+        if (!result || typeof result !== 'object') {
+          throw Object.assign(new Error('The server did not confirm the shared expense.'), { transient: true });
+        }
+        return result;
+      } catch (error) {
+        if (!error.transient) throw error;
+      }
+    }
+    if (webOwner() !== account) throw new Error('The active account changed.');
+    if (!browserWriteOwner()) {
+      unlockRequest ||= new Promise(resolve => {
+        const handled = !window.dispatchEvent(new CustomEvent('web-offline-unlock-request', {
+          cancelable: true, detail: { finish: resolve },
+        }));
+        if (!handled) resolve(false);
+      }).finally(() => { unlockRequest = null; });
+      if (!(await unlockRequest)) throw new Error('Unlock offline storage to save this change.');
+    }
+    if (browserWriteOwner() !== account) throw new Error('The active account changed.');
+    return saveGroup(account, kind, group, body, keyed, attempted);
+  }
+
+  try {
+    return await onlineWrite();
+  } catch (error) {
+    if (!error.transient) throw error;
+    throw new Error('Could not reach the server. Enable offline storage while connected to save changes on this device.');
+  }
 }
 
 if (offlineLedger || webReadStore) {
@@ -862,7 +915,7 @@ export const api = {
         try {
           return await replayTransport(browserOwner, 'GET', path, { params: { ...params, consistency: 'primary' } });
         } catch (error) {
-          if ([403, 404].includes(error.status)) await webReadStore.remove(browserOwner, key);
+          if (!error.transient && [403, 404].includes(error.status)) await webReadStore.remove(browserOwner, key);
           throw error;
         }
       }, () => webReadStore.read(browserOwner, key), cacheFallback);
@@ -924,8 +977,8 @@ export const api = {
       return offlineLedger.enqueue(owner, 'create', body, opts?.receiptId);
     }
     const group = path.match(GROUP_EXPENSE_PAGE);
-    if ((owner || browserOwner) && group && body && !opts?.raw) {
-      return saveGroup(owner || browserOwner, 'create', Number(group[1]), body, opts);
+    if (group && body && !opts?.raw) {
+      return writeGroup('create', Number(group[1]), body, opts, () => request('POST', path, { body, ...opts }));
     }
     return request('POST', path, { body, ...opts });
   },
@@ -939,8 +992,9 @@ export const api = {
       return offlineLedger.enqueue(owner, 'update', body);
     }
     const group = path.match(GROUP_EXPENSE_ONE);
-    if ((owner || browserOwner) && group && body && !opts?.raw) {
-      return saveGroup(owner || browserOwner, 'update', Number(group[1]), { ...body, id: Number(group[2]) }, opts);
+    if (group && body && !opts?.raw) {
+      return writeGroup('update', Number(group[1]), { ...body, id: Number(group[2]) }, opts,
+        () => request('PUT', path, { body, ...opts }));
     }
     return request('PUT', path, { body, ...opts });
   },
@@ -976,10 +1030,10 @@ export const api = {
       return deleteOfflineEntry(offlineLedger, owner, id, entry);
     }
     const group = path.match(GROUP_EXPENSE_ONE);
-    if ((owner || browserOwner) && group && (!params?.userId || params.userId === (owner || browserOwner))) {
-      return saveGroup(owner || browserOwner, 'delete', Number(group[1]), {
+    if (group && (!params?.userId || params.userId === Auth.getUserId())) {
+      return writeGroup('delete', Number(group[1]), {
         id: Number(group[2]), description: entry?.description, revision: entry?.revision,
-      });
+      }, undefined, () => request('DELETE', path, { params }));
     }
     return request('DELETE', path, { params });
   },

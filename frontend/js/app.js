@@ -230,7 +230,7 @@ async function refreshWebVaultStatus() {
   catch { webVaultConfigured = false; }
 }
 
-function offlineForm(root, configured, { modal = false } = {}) {
+function offlineForm(root, configured, { modal = false, onUnlocked } = {}) {
   root.innerHTML = `
     <form class="web-offline-form">
       ${modal ? '' : '<h1>Unlock offline storage</h1>'}
@@ -257,8 +257,11 @@ function offlineForm(root, configured, { modal = false } = {}) {
     try {
       await openWebOffline(input.value, configured);
       webVaultConfigured = true;
-      closeOverlays();
-      renderShell();
+      if (onUnlocked) onUnlocked();
+      else {
+        closeOverlays();
+        renderShell();
+      }
     } catch (error) {
       form.querySelector('[role="alert"]').textContent = error.message;
     } finally {
@@ -366,7 +369,7 @@ function renderShell() {
             ${icon('bell')}<span class="notif-badge" data-notif-badge hidden></span>
           </button>
         </header>
-        ${(isNativeMobile() || webLedgerEnabled()) ? `<div class="offline-ledger-status" id="mobile-ledger-status" hidden>
+        ${(isNativeMobile() || webVaultConfigured) ? `<div class="offline-ledger-status" id="mobile-ledger-status" hidden>
           <span role="status" id="mobile-ledger-message"></span>
           <button class="btn btn-ghost btn-sm" type="button" id="mobile-ledger-review" hidden>Review</button>
         </div>` : ''}
@@ -423,6 +426,7 @@ async function updateMobileLedgerStatus() {
   const label = document.getElementById('mobile-ledger-message');
   const review = document.getElementById('mobile-ledger-review');
   if (!banner || !label || !review) return;
+  if (!isNativeMobile() && !webLedgerEnabled()) { banner.hidden = true; return; }
   const owner = Auth.getUserId();
   const state = await mobileLedgerStatus().catch(() => null);
   if (!label.isConnected || owner !== Auth.getUserId()) return;
@@ -757,6 +761,26 @@ window.addEventListener('auth-change', async () => {
   renderShell();
 });
 window.addEventListener('auth-expired', () => renderShell());
+window.addEventListener('web-offline-unlock-request', event => {
+  event.preventDefault();
+  const { finish } = event.detail;
+  const { overlay, close } = openModal('Unlock offline storage to save',
+    '<div data-offline-form></div>');
+  overlay.addEventListener('overlay-close', () => finish(false), { once: true });
+  offlineForm(overlay.querySelector('[data-offline-form]'), true, {
+    modal: true,
+    onUnlocked() {
+      finish(true);
+      close();
+      const menuItem = document.getElementById('user-menu-offline');
+      if (menuItem) menuItem.textContent = 'Lock offline storage';
+      startMobileLedgerSync();
+      downloadOfflineData();
+      updateMobileLedgerStatus();
+    },
+  });
+  overlay.querySelector('input').focus();
+});
 window.addEventListener('web-offline-lock', () => renderShell());
 window.addEventListener('web-offline-storage-error', () => toast('Could not save this view for offline use.', 'error'));
 window.addEventListener('web-offline-snapshot', () => toast('Showing a saved offline view.', 'info'));

@@ -4,6 +4,17 @@ const empty = () => ({ pending: [], pages: {}, nextId: -1, epoch: 0 });
 const expensePath = group => `/upsert/groups/${group}/expenses`;
 const sameExpense = (left, right) => left.group === right.group && left.target === right.target;
 
+export function groupExpenseRequest(owner, { kind, group, target, body, key }) {
+  const headers = { 'X-Idempotency-Key': key };
+  if (body.revision != null) headers['X-Expense-Revision'] = String(body.revision);
+  const creating = kind === 'create';
+  const path = expensePath(group) + (creating ? '' : '/' + target);
+  const method = { create: 'POST', update: 'PUT', delete: 'DELETE' }[kind];
+  const options = kind === 'delete' ? { headers, params: { userId: owner } }
+    : { headers, body: creating ? body : { ...body, id: target } };
+  return { method, path, options };
+}
+
 function applyChange(page, op, firstPage, confirmed) {
   const content = page.content.slice();
   const index = content.findIndex(entry => entry.id === op.target);
@@ -50,7 +61,7 @@ export function createWebGroups({ store, transport, onChange }) {
         return { state };
       });
     } catch (error) {
-      if ([403, 404].includes(error.status)) {
+      if (!error.transient && [403, 404].includes(error.status)) {
         await access(owner, state => {
           state.epoch++;
           for (const [pageKey, saved] of Object.entries(state.pages)) {
@@ -87,7 +98,7 @@ export function createWebGroups({ store, transport, onChange }) {
       pendingChanges: pending.length > 0 };
   }
 
-  async function enqueue(owner, kind, group, input, key) {
+  async function enqueue(owner, kind, group, input, key, request) {
     const result = await access(owner, state => {
       const body = { ...input };
       let target = kind === 'create' ? state.nextId-- : Number(body.id);
@@ -95,14 +106,14 @@ export function createWebGroups({ store, transport, onChange }) {
       if (!Number.isSafeInteger(target) || target === 0) throw new Error('This shared expense is unavailable on this device.');
       if (kind === 'create') body.expenseDate ??= new Date().toISOString();
       if (body.expenseDate) instant(body.expenseDate);
-      if (kind !== 'create' && target > 0 && body.revision == null) {
+      if (!request && kind !== 'create' && target > 0 && body.revision == null) {
         const saved = Object.values(state.pages).filter(page => page.group === group)
           .flatMap(page => page.page.content).find(entry => entry.id === target);
         if (saved?.revision != null) body.revision = saved.revision;
       }
       const related = state.pending.filter(op => sameExpense(op, { group, target }));
       if (related.some(op => op.error)) throw new Error('Review the failed sync for this shared expense first.');
-      const draft = related.length === 1 && related[0].kind === 'create' && !related[0].request && !related[0].key.startsWith('ocr-')
+      const draft = !request && related.length === 1 && related[0].kind === 'create' && !related[0].request && !related[0].key.startsWith('ocr-')
         ? related[0] : null;
       if (draft && kind === 'delete') state.pending = state.pending.filter(op => op !== draft);
       else if (draft) draft.body = { ...draft.body, ...body };
@@ -116,7 +127,7 @@ export function createWebGroups({ store, transport, onChange }) {
         } else {
           if (target < 0 && !related.length && kind !== 'create') throw new Error('This shared expense has already changed. Reopen the group.');
           if (state.pending.length >= 200) throw new Error('Sync existing group changes before adding more.');
-          state.pending.push({ key, kind, group, target, body });
+          state.pending.push({ key, kind, group, target, body, request });
         }
       }
       return { state, value: { ...body, id: target, pendingSync: true } };
@@ -130,16 +141,7 @@ export function createWebGroups({ store, transport, onChange }) {
       const op = await access(owner, state => {
         const next = state.pending.find(candidate => !state.pending.some(failure => failure.error && sameExpense(candidate, failure)));
         if (!next) return { state };
-        if (!next.request) {
-          const headers = { 'X-Idempotency-Key': next.key };
-          if (next.body.revision != null) headers['X-Expense-Revision'] = String(next.body.revision);
-          const creating = next.kind === 'create';
-          const path = expensePath(next.group) + (creating ? '' : '/' + next.target);
-          const method = { create: 'POST', update: 'PUT', delete: 'DELETE' }[next.kind];
-          const options = next.kind === 'delete' ? { headers, params: { userId: owner } }
-            : { headers, body: creating ? next.body : { ...next.body, id: next.target } };
-          next.request = { method, path, options };
-        }
+        next.request ||= groupExpenseRequest(owner, next);
         return { state, value: next };
       });
       if (!op) return;

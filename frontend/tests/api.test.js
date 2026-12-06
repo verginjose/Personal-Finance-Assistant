@@ -142,6 +142,15 @@ describe('api client', () => {
     await expect(api.delete('/upsert/delete/99', { userId: 'user-42' })).rejects.toThrow('not found');
   });
 
+  it('keeps the account signed in when a proxy denies session refresh during an outage', async () => {
+    global.fetch.mockResolvedValueOnce({ status: 401, ok: false });
+    global.fetch.mockResolvedValueOnce({
+      status: 403, ok: false, headers: new Headers({ 'Content-Type': 'text/html' }),
+    });
+    await expect(api.get('/upsert/summary')).rejects.toMatchObject({ transient: true });
+    expect(Auth.isLoggedIn()).toBe(true);
+  });
+
   it('clears auth and dispatches event on 401', async () => {
     const handler = vi.fn();
     window.addEventListener('auth-expired', handler);
@@ -149,7 +158,9 @@ describe('api client', () => {
     global.fetch.mockResolvedValueOnce({ status: 401, ok: false, text: async () => '{}' });
     // The client retries via /auth/refresh when a refresh token is stored;
     // a failed refresh is what clears the session.
-    global.fetch.mockResolvedValueOnce({ status: 401, ok: false, text: async () => '{}' });
+    global.fetch.mockResolvedValueOnce({
+      status: 401, ok: false, headers: new Headers({ 'Content-Type': 'application/json' }), text: async () => '{}',
+    });
     await expect(api.get('/upsert/summary')).rejects.toThrow('Session expired');
     expect(Auth.isLoggedIn()).toBe(false);
     expect(handler).toHaveBeenCalled();

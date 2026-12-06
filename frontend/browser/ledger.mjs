@@ -83,7 +83,7 @@ const server = createServer(async (request, response) => {
     return;
   }
   if (pathname.startsWith('/api/')) {
-    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.setHeader('Content-Type', 'application/json');
     let value;
     if (pathname.endsWith('/ledger/snapshot')) {
       value = { outboxProtocol: 1, snapshot: String(snapshotVersion) };
@@ -101,6 +101,11 @@ const server = createServer(async (request, response) => {
         goals.push(value);
       } else if (type === 'contribute') {
         value = goals.find(row => row.id === goal);
+        if (!value) {
+          response.statusCode = 404;
+          response.end(JSON.stringify({ error: `Goal not found: ${goal}` }));
+          return;
+        }
         value.savedAmount += Number(body.amount);
       } else {
         value = { ...body, budgetId: 80, spentAmount: 0 };
@@ -426,6 +431,26 @@ try {
   assert.equal(budgets.length, 1);
   assert.equal([...entries.values()].filter(row => row.name === 'Offline groceries').length, 1);
   assert(inbox.readAt);
+
+  await page.locator('a[data-view=goals]').first().click();
+  await page.getByText('Offline savings', { exact: true }).waitFor();
+  await page.context().setOffline(true);
+  await callOfflineApi(async api => {
+    const [goal] = await api.get('/upsert/goals');
+    return api.patch('/upsert/goals/' + goal.id + '/contribute', { amount: '1.20', currency: 'INR' });
+  });
+  goals.length = 0;
+  await page.context().setOffline(false);
+  const syncReview = page.locator('#planning-sync-review');
+  await syncReview.getByText(/contribution to Offline savings/).waitFor();
+  await page.getByText('No savings goals').waitFor();
+  await syncReview.getByRole('button', { name: 'Remove from sync queue' }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  assert(await syncReview.isVisible());
+  await syncReview.getByRole('button', { name: 'Remove from sync queue' }).click();
+  await page.getByRole('button', { name: 'Remove from queue', exact: true }).click();
+  await syncReview.waitFor({ state: 'hidden' });
+
   await page.context().setOffline(true);
   await page.locator('a[data-view=dashboard]').first().click();
   const cachedPaths = await page.evaluate(async () => (await Promise.all(
@@ -454,7 +479,7 @@ try {
   await secondTab.close();
   await page.context().setOffline(false);
   assert.deepEqual(exceptions, []);
-  console.log('Browser checks passed for both themes, eight widths, overlays, ledger, groups, scanner, subscriptions, Home axe, and encrypted offline reload.');
+  console.log('Browser checks passed for both themes, eight widths, overlays, ledger, groups, scanner, subscriptions, Home axe, encrypted offline reload, and planning sync recovery.');
 } finally {
   await browser?.close();
   server.closeAllConnections();

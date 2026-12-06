@@ -85,6 +85,7 @@ export function createOfflinePlanning({ store, transport, onChange }) {
       const domain = field[type];
       const body = { ...input };
       let target;
+      let goalContext;
       if (type === 'contribute') {
         target = state.aliases[goalId] ?? goalId;
         const goal = project(state, domain).find(row => row.id === target);
@@ -92,12 +93,13 @@ export function createOfflinePlanning({ store, transport, onChange }) {
         if (body.currency && body.currency !== goal.currency) throw new Error('Use the goal currency.');
         if (money(goal.savedAmount) + amountOf(body.amount) > 999999999999n) throw new Error('This contribution is too large.');
         body.createdAt ||= capturedAt;
+        goalContext = { name: goal.name, currency: goal.currency };
       } else {
         amountOf(type === 'create_goal' ? body.targetAmount : body.budgetAmount);
         if (type === 'create_goal' && !body.name?.trim()) throw new Error('Enter a goal name.');
         target = state.nextId--;
       }
-      state.pending.push({ key: 'varavu-planning:' + crypto.randomUUID(), type, target, body, capturedAt });
+      state.pending.push({ key: 'varavu-planning:' + crypto.randomUUID(), type, target, body, capturedAt, goalContext });
       return { state, value: { pendingSync: true } };
     });
     onChange(owner);
@@ -138,7 +140,10 @@ export function createOfflinePlanning({ store, transport, onChange }) {
         if (!error.rejected) throw error;
         await use(owner, current => {
           const operation = current.pending.find(value => value.key === op.key);
-          if (operation) operation.error = error.message;
+          if (operation) {
+            operation.error = error.message;
+            operation.ambiguous = error.status === 409 && /expired|operation key/i.test(error.message);
+          }
           return { state: current };
         });
         onChange(owner);
@@ -160,5 +165,33 @@ export function createOfflinePlanning({ store, transport, onChange }) {
     }
   }
 
-  return { read, enqueue, sync };
+  function dependsOn(op, failure) {
+    return failure.type === 'create_goal' && op.type === 'contribute' && op.target === failure.target;
+  }
+
+  async function failures(owner) {
+    const state = await load(owner);
+    return state.pending.filter(op => op.error).map(op => {
+      const goal = op.goalContext || state.goals?.find(row => row.id === op.target);
+      return {
+        key: op.key, type: op.type, target: op.target, body: op.body, goal,
+        capturedAt: op.capturedAt, error: op.error,
+        ambiguous: op.ambiguous ?? /original result has expired|operation key is already in use/i.test(op.error),
+        dependents: state.pending.filter(value => dependsOn(value, op)).length,
+      };
+    });
+  }
+
+  async function discard(owner, key) {
+    await use(owner, state => {
+      const failure = state.pending.find(op => op.key === key && op.error);
+      if (failure) {
+        state.pending = state.pending.filter(op => op.key !== key && !dependsOn(op, failure));
+      }
+      return { state };
+    });
+    onChange(owner);
+  }
+
+  return { read, enqueue, sync, failures, discard };
 }

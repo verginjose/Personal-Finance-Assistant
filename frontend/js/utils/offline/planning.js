@@ -1,6 +1,7 @@
 const DOMAIN = 'planning';
 const empty = () => ({ goals: null, budgets: null, pending: [], receipts: { goals: {}, budgets: {} }, aliases: {}, nextId: -1, epochs: { goals: 0, budgets: 0 } });
-const field = { create_goal: 'goals', contribute: 'goals', create_budget: 'budgets' };
+const field = { create_goal: 'goals', contribute: 'goals', delete_goal: 'goals', create_budget: 'budgets', delete_budget: 'budgets' };
+const isDelete = type => type === 'delete_goal' || type === 'delete_budget';
 const money = (value) => {
   const text = String(value);
   if (!/^\d+(?:\.\d{1,2})?$/.test(text)) throw new Error('Enter an amount with at most two decimal places.');
@@ -28,7 +29,9 @@ function project(state, domain, fallback = []) {
     const pendingSync = !op.error;
     const syncError = op.error;
     const current = entities.get(target);
-    if (op.type === 'create_goal') {
+    if (isDelete(op.type)) {
+      if (!op.error) entities.delete(target);
+    } else if (op.type === 'create_goal') {
       entities.set(target, { ...body, id: target, createdAt: op.capturedAt, savedAmount: 0,
         progressPercentage: 0, completed: false, pendingSync, syncError });
     } else if (op.type === 'create_budget') {
@@ -94,6 +97,15 @@ export function createOfflinePlanning({ store, transport, onChange }) {
         if (money(goal.savedAmount) + amountOf(body.amount) > 999999999999n) throw new Error('This contribution is too large.');
         body.createdAt ||= capturedAt;
         goalContext = { name: goal.name, currency: goal.currency };
+      } else if (isDelete(type)) {
+        target = state.aliases[goalId] ?? goalId;
+        const id = domain === 'goals' ? 'id' : 'budgetId';
+        if (!project(state, domain).some(row => row[id] === target)) throw new Error('This item is unavailable for offline deletion.');
+        const create = state.pending.find(op => op.target === target && field[op.type] === domain);
+        if (target < 0 && create && !create.envelope && !create.error) {
+          state.pending = state.pending.filter(op => op.target !== target || field[op.type] !== domain);
+          return { state, value: { pendingSync: true } };
+        }
       } else {
         amountOf(type === 'create_goal' ? body.targetAmount : body.budgetAmount);
         if (type === 'create_goal' && !body.name?.trim()) throw new Error('Enter a goal name.');
@@ -109,9 +121,9 @@ export function createOfflinePlanning({ store, transport, onChange }) {
   async function sync(owner) {
     for (let i = 0; i < 10; i++) {
       const state = await load(owner);
-      const blocked = new Set(state.pending.filter(op => op.error).map(op => op.target));
+      const blocked = new Set(state.pending.filter(op => op.error).map(op => field[op.type] + ':' + op.target));
       const next = state.pending.find(op => !op.error
-        && (op.type !== 'contribute' || (op.target > 0 && !blocked.has(op.target))));
+        && ((op.type !== 'contribute' && !isDelete(op.type)) || (op.target > 0 && !blocked.has(field[op.type] + ':' + op.target))));
       if (!next) return;
       const op = await use(owner, current => {
         const value = current.pending.find(op => op.key === next.key);
@@ -128,11 +140,13 @@ export function createOfflinePlanning({ store, transport, onChange }) {
       let response;
       let id;
       try {
-        response = await transport(owner, 'POST', '/upsert/planning/replay', {
+        if (isDelete(op.type)) {
+          await transport(owner, 'DELETE', `/upsert/${domain}/${op.target}`, { params: { userId: owner } });
+        } else response = await transport(owner, 'POST', '/upsert/planning/replay', {
           headers: { 'X-Idempotency-Key': op.key }, body: op.envelope,
         });
         id = domain === 'goals' ? response?.id : response?.budgetId;
-        if (!Number.isSafeInteger(id) || id <= 0 || (op.type === 'contribute' && id !== op.target)) {
+        if (!isDelete(op.type) && (!Number.isSafeInteger(id) || id <= 0 || (op.type === 'contribute' && id !== op.target))) {
           throw new Error('The server did not confirm this planning change.');
         }
       } catch (error) {
@@ -151,12 +165,16 @@ export function createOfflinePlanning({ store, transport, onChange }) {
       }
       await use(owner, current => {
         current.pending = current.pending.filter(value => value.key !== op.key);
-        current.receipts[domain][id] = response;
+        if (isDelete(op.type)) {
+          const key = domain === 'goals' ? 'id' : 'budgetId';
+          current[domain] = (current[domain] || []).filter(row => row[key] !== op.target);
+          delete current.receipts[domain][op.target];
+        } else current.receipts[domain][id] = response;
         current.epochs[domain]++;
-        if (op.type === 'create_goal') {
+        if (op.type === 'create_goal' || op.type === 'create_budget') {
           current.aliases[op.target] = id;
           for (const value of current.pending) {
-            if (value.type === 'contribute' && value.target === op.target) value.target = id;
+            if (field[value.type] === domain && value.target === op.target) value.target = id;
           }
         }
         return { state: current };
@@ -166,7 +184,8 @@ export function createOfflinePlanning({ store, transport, onChange }) {
   }
 
   function dependsOn(op, failure) {
-    return failure.type === 'create_goal' && op.type === 'contribute' && op.target === failure.target;
+    return op.key !== failure.key && failure.type.startsWith('create_')
+      && field[op.type] === field[failure.type] && op.target === failure.target;
   }
 
   async function failures(owner) {

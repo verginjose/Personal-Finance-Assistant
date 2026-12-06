@@ -47,6 +47,13 @@ export function createWebLedger({ store, transport, onChange }) {
     return pageOf(entries, params);
   }
 
+  async function projectContributionHistory(owner, page) {
+    if (!Array.isArray(page?.content)) return page;
+    const state = await load(owner);
+    const deleted = new Set(state.pending.filter(op => op.kind === 'delete' && !op.error).map(op => op.target));
+    return { ...page, content: page.content.filter(entry => !deleted.has(entry.id)) };
+  }
+
   async function enqueue(owner, kind, input, base) {
     const result = await access(owner, state => {
       if (!state.complete) throw new Error('Connect to finish downloading your ledger before editing offline.');
@@ -158,7 +165,9 @@ export function createWebLedger({ store, transport, onChange }) {
           onChange(owner, true);
           continue;
         }
-        await access(owner, state => {
+        const goalChanged = await access(owner, state => {
+          const contributionDeleted = op.kind === 'delete'
+            && state.entries.some(entry => entry.id === op.target && entry.category === 'GOAL');
           state.pending = state.pending.filter(value => value.key !== op.key);
           state.entries = state.entries.filter(entry => entry.id !== op.target && entry.id !== confirmed?.id);
           if (op.kind !== 'delete') {
@@ -172,10 +181,10 @@ export function createWebLedger({ store, transport, onChange }) {
             }
           }
           state.snapshot = null;
-          return { state };
+          return { state, value: contributionDeleted };
         });
         acknowledged = true;
-        onChange(owner, true);
+        onChange(owner, true, goalChanged);
       }
       // A probe from before a replay cannot describe its committed result.
       const latest = acknowledged ? await transport(owner, 'GET', '/upsert/ledger/snapshot',
@@ -207,5 +216,5 @@ export function createWebLedger({ store, transport, onChange }) {
     onChange(owner, true);
   }
 
-  return { read, enqueue, sync, status, discard };
+  return { read, projectContributionHistory, enqueue, sync, status, discard };
 }

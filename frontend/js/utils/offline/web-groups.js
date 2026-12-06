@@ -1,0 +1,207 @@
+import { instant } from '../ledger-time.js';
+
+const empty = () => ({ pending: [], pages: {}, nextId: -1, epoch: 0 });
+const expensePath = group => `/upsert/groups/${group}/expenses`;
+const sameExpense = (left, right) => left.group === right.group && left.target === right.target;
+
+function applyChange(page, op, firstPage, confirmed) {
+  const content = page.content.slice();
+  const index = content.findIndex(entry => entry.id === op.target);
+  let count = page.totalElements ?? content.length;
+  if (op.kind === 'delete') {
+    if (index >= 0) {
+      content.splice(index, 1);
+      count--;
+    }
+  } else {
+    const entry = { ...content[index], ...op.body, id: op.target };
+    if (!confirmed) entry.pendingSync = true;
+    if (index >= 0) content[index] = entry;
+    else if (op.kind === 'create') {
+      count++;
+      if (firstPage) content.unshift(entry);
+    }
+    content.sort((a, b) => Date.parse(b.expenseDate || b.createdAt) - Date.parse(a.expenseDate || a.createdAt) || b.id - a.id);
+  }
+  return { ...page, content, totalElements: count };
+}
+
+export function createWebGroups({ store, transport, onChange }) {
+  const access = (owner, apply) => store(owner, 'shared-expenses', apply && (state => apply(state || empty())));
+  const load = async owner => (await access(owner)) || empty();
+
+  async function read(owner, group, key, params, fetchPage, readLegacy, cacheFallback) {
+    const previous = await load(owner);
+    let fallback;
+    try {
+      const page = await fetchPage();
+      if (!Array.isArray(page?.content)) throw new Error('The server did not provide a shared expense page.');
+      fallback = page;
+      await access(owner, state => {
+        if (previous.epoch === state.epoch) {
+          // Bound the encrypted page cache independently of pending changes.
+          delete state.pages[key];
+          if (JSON.stringify(page).length <= 24_000) {
+            state.pages[key] = { group, firstPage: Number(params?.page || 0) === 0, page };
+            const keys = Object.keys(state.pages);
+            if (keys.length > 200) delete state.pages[keys[0]];
+          }
+        }
+        return { state };
+      });
+    } catch (error) {
+      if ([403, 404].includes(error.status)) {
+        await access(owner, state => {
+          state.epoch++;
+          for (const [pageKey, saved] of Object.entries(state.pages)) {
+            if (saved.group === group) delete state.pages[pageKey];
+          }
+          return { state };
+        });
+      }
+      if (!error.transient || !cacheFallback) throw error;
+      if (!previous.pages[key]) {
+        fallback = await readLegacy();
+        if (fallback) {
+          await access(owner, state => {
+            if (previous.epoch === state.epoch && !state.pages[key] && Object.keys(state.pages).length < 200
+                && JSON.stringify(fallback).length <= 24_000) {
+              state.pages[key] = { group, firstPage: Number(params?.page || 0) === 0, page: fallback };
+            }
+            return { state };
+          });
+        }
+      }
+    }
+    const state = await load(owner);
+    let page = state.pages[key]?.page ?? fallback;
+    if (!page) throw new Error('This expense page has not been downloaded for offline use.');
+    const pending = state.pending.filter(op => op.group === group);
+    const blocked = pending.filter(op => op.error);
+    for (const op of pending) {
+      if (!blocked.some(failure => sameExpense(failure, op))) {
+        page = applyChange(page, op, Number(params?.page || 0) === 0, false);
+      }
+    }
+    return { ...page, totalPages: Math.ceil((page.totalElements ?? page.content.length) / Number(params?.size || page.size || 20)),
+      pendingChanges: pending.length > 0 };
+  }
+
+  async function enqueue(owner, kind, group, input, key) {
+    const result = await access(owner, state => {
+      const body = { ...input };
+      let target = kind === 'create' ? state.nextId-- : Number(body.id);
+      delete body.id;
+      if (!Number.isSafeInteger(target) || target === 0) throw new Error('This shared expense is unavailable on this device.');
+      if (kind === 'create') body.expenseDate ??= new Date().toISOString();
+      if (body.expenseDate) instant(body.expenseDate);
+      if (kind !== 'create' && target > 0 && body.revision == null) {
+        const saved = Object.values(state.pages).filter(page => page.group === group)
+          .flatMap(page => page.page.content).find(entry => entry.id === target);
+        if (saved?.revision != null) body.revision = saved.revision;
+      }
+      const related = state.pending.filter(op => sameExpense(op, { group, target }));
+      if (related.some(op => op.error)) throw new Error('Review the failed sync for this shared expense first.');
+      const draft = related.length === 1 && related[0].kind === 'create' && !related[0].request && !related[0].key.startsWith('ocr-')
+        ? related[0] : null;
+      if (draft && kind === 'delete') state.pending = state.pending.filter(op => op !== draft);
+      else if (draft) draft.body = { ...draft.body, ...body };
+      else {
+        const duplicate = state.pending.find(op => op.key === key);
+        if (duplicate) {
+          if (duplicate.group !== group || duplicate.kind !== kind || JSON.stringify(duplicate.body) !== JSON.stringify(body)) {
+            throw new Error('This operation already has a pending confirmation.');
+          }
+          target = duplicate.target;
+        } else {
+          if (target < 0 && !related.length && kind !== 'create') throw new Error('This shared expense has already changed. Reopen the group.');
+          if (state.pending.length >= 200) throw new Error('Sync existing group changes before adding more.');
+          state.pending.push({ key, kind, group, target, body });
+        }
+      }
+      return { state, value: { ...body, id: target, pendingSync: true } };
+    });
+    onChange(owner);
+    return result;
+  }
+
+  async function sync(owner) {
+    for (let count = 0; count < 10; count++) {
+      const op = await access(owner, state => {
+        const next = state.pending.find(candidate => !state.pending.some(failure => failure.error && sameExpense(candidate, failure)));
+        if (!next) return { state };
+        if (!next.request) {
+          const headers = { 'X-Idempotency-Key': next.key };
+          if (next.body.revision != null) headers['X-Expense-Revision'] = String(next.body.revision);
+          const creating = next.kind === 'create';
+          const path = expensePath(next.group) + (creating ? '' : '/' + next.target);
+          const method = { create: 'POST', update: 'PUT', delete: 'DELETE' }[next.kind];
+          const options = next.kind === 'delete' ? { headers, params: { userId: owner } }
+            : { headers, body: creating ? next.body : { ...next.body, id: next.target } };
+          next.request = { method, path, options };
+        }
+        return { state, value: next };
+      });
+      if (!op) return;
+      let response;
+      try {
+        response = await transport(owner, op.request.method, op.request.path, op.request.options);
+        if (op.kind !== 'delete' && (!Number.isSafeInteger(response?.id) || response.id <= 0
+            || (op.kind === 'update' && response.id !== op.target))) {
+          throw new Error('The server did not confirm this shared expense.');
+        }
+      } catch (error) {
+        if (!error.rejected) throw error;
+        await access(owner, state => {
+          const current = state.pending.find(item => item.key === op.key);
+          if (current) {
+            current.error = error.message;
+            current.ambiguous = error.status === 409 && /expired|operation key/i.test(error.message);
+          }
+          return { state };
+        });
+        onChange(owner);
+        continue;
+      }
+      await access(owner, state => {
+        state.epoch++;
+        state.pending = state.pending.filter(item => item.key !== op.key);
+        const dependent = state.pending.find(item => sameExpense(item, op));
+        if (dependent && response?.revision != null) dependent.body.revision = response.revision;
+        if (op.kind === 'create') {
+          for (const item of state.pending.filter(item => sameExpense(item, op))) item.target = response.id;
+        }
+        const confirmed = { ...op, target: response?.id ?? op.target, body: response };
+        for (const saved of Object.values(state.pages)) {
+          if (saved.group === op.group) saved.page = applyChange(saved.page, confirmed, saved.firstPage, true);
+        }
+        return { state };
+      });
+      onChange(owner);
+    }
+  }
+
+  async function status(owner) {
+    const state = await load(owner);
+    const failed = state.pending.find(op => op.error);
+    return { pending: state.pending.length, failure: failed && {
+      target: failed.target, groupId: failed.group, message: failed.error, ambiguous: failed.ambiguous,
+      name: failed.body.description,
+      drafts: state.pending.filter(op => sameExpense(op, failed)).map(op => ({ kind: op.kind, draft: op.body })),
+      confirmed: Object.values(state.pages).filter(saved => saved.group === failed.group)
+        .flatMap(saved => saved.page.content).find(entry => entry.id === failed.target),
+    } };
+  }
+
+  async function discard(owner, target, group) {
+    await access(owner, state => {
+      if (state.pending.some(op => sameExpense(op, { target, group }) && op.error && !op.ambiguous)) {
+        state.pending = state.pending.filter(op => !sameExpense(op, { target, group }));
+      }
+      return { state };
+    });
+    onChange(owner);
+  }
+
+  return { read, enqueue, sync, status, discard };
+}

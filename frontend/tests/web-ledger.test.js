@@ -52,3 +52,37 @@ it('replays an immutable create after a lost acknowledgement and uses the canoni
   expect(await reopened.read(owner, '/upsert/entries/' + saved.id, {}, 'INR')).toMatchObject({ id: 23, name: 'Coffee and milk' });
   expect(commits).toBe(1);
 });
+
+it('hides a queued contribution deletion from cached history and refreshes goals after acknowledgement', async () => {
+  vi.stubGlobal('navigator', { locks: { request: async (_name, _opts, run) => run({}) } });
+  const owner = 'test-account';
+  const contribution = { id: 5, userId: owner, amount: 12, type: 'EXPENSE', category: 'GOAL' };
+  const history = { content: [contribution] };
+  let state;
+  let deleted = false;
+  const onChange = vi.fn();
+  const ledger = createWebLedger({
+    store: async (_owner, _domain, apply) => {
+      if (!apply) return structuredClone(state);
+      const result = apply(structuredClone(state));
+      state = structuredClone(result.state);
+      return structuredClone(result.value);
+    },
+    transport: async (_owner, method, path) => {
+      if (method === 'GET') return {
+        outboxProtocol: 1, snapshot: deleted ? '2' : '1', content: deleted ? [] : [contribution], next: null,
+      };
+      expect(method).toBe('DELETE');
+      expect(path).toBe('/upsert/delete/5');
+      deleted = true;
+      return { message: 'Entry deleted successfully' };
+    },
+    onChange,
+  });
+  await ledger.sync(owner);
+  await ledger.enqueue(owner, 'delete', contribution);
+  expect(await ledger.projectContributionHistory(owner, history)).toEqual({ content: [] });
+  await ledger.sync(owner);
+  expect(onChange).toHaveBeenCalledWith(owner, true, true);
+  expect(await ledger.status(owner)).toMatchObject({ pending: 0 });
+});

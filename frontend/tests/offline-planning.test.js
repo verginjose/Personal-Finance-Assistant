@@ -23,6 +23,28 @@ function setup() {
 }
 
 describe('planning sync recovery', () => {
+  it('discards unsent goals locally and retries a confirmed goal deletion on reconnect', async () => {
+    const { planning, transport } = setup();
+    const offline = async () => { throw Object.assign(new Error('Offline'), { transient: true }); };
+    await planning.read(owner, 'goals', async () => [goal]);
+    await planning.enqueue(owner, 'create_goal', { ...goal, name: 'Draft' });
+    const draft = (await planning.read(owner, 'goals', offline)).find(row => row.id < 0);
+    await planning.enqueue(owner, 'contribute', { amount: 2 }, draft.id);
+    await planning.enqueue(owner, 'delete_goal', {}, draft.id);
+    expect(await planning.read(owner, 'goals', offline)).toEqual([goal]);
+
+    await planning.enqueue(owner, 'delete_goal', {}, goal.id);
+    expect(await planning.read(owner, 'goals', offline)).toEqual([]);
+    transport.mockRejectedValueOnce(new Error('Response lost')).mockResolvedValueOnce('');
+    await expect(planning.sync(owner)).rejects.toThrow('Response lost');
+    expect(await planning.read(owner, 'goals', offline)).toEqual([]);
+    await planning.sync(owner);
+    expect(transport.mock.calls).toEqual(Array(2).fill([
+      owner, 'DELETE', '/upsert/goals/7', { params: { userId: owner } },
+    ]));
+    expect(await planning.read(owner, 'goals', offline)).toEqual([]);
+  });
+
   it('keeps a rejected contribution visible after refreshing a deleted goal', async () => {
     const { planning, transport } = setup();
     await planning.read(owner, 'goals', async () => [goal]);

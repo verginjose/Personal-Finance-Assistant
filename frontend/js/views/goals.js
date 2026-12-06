@@ -40,6 +40,8 @@ export async function renderGoals(container) {
 function planningChangeLabel({ type, body, goal, target }) {
   if (type === 'create_goal') return `New goal: ${body.name}`;
   if (type === 'create_budget') return `New budget: ${formatCategory(body.expenseCategory)}`;
+  if (type === 'delete_goal') return `Delete goal #${target}`;
+  if (type === 'delete_budget') return `Delete budget #${target}`;
   const amount = formatMoney(body.amount, goal?.currency || body.currency);
   return `${amount} contribution to ${goal?.name || `goal #${target}`}`;
 }
@@ -228,7 +230,7 @@ function goalCard(g, forecast) {
         <div class="goal-card-actions">
           ${!g.completed && !g.syncError ? `<button class="btn btn-secondary btn-sm" id="add-money-${g.id}">Add money</button>` : ''}
           <button class="btn btn-ghost btn-sm" id="view-goal-${g.id}">Details</button>
-          ${g.id > 0 ? `<span class="overflow-wrap">
+          ${!g.syncError ? `<span class="overflow-wrap">
             <button id="goal-menu-${g.id}" class="btn btn-ghost btn-icon btn-sm" aria-label="More actions for ${escAttr(g.name)}" aria-haspopup="menu">${icon('more-vertical', 'sm')}</button>
             <div class="overflow-menu" id="goal-actions-${g.id}" role="menu" hidden>
               <button id="del-goal-${g.id}" role="menuitem">Delete goal</button>
@@ -303,11 +305,12 @@ function periodEnd(b) {
 }
 
 function budgetCard(b) {
-  if (b.pendingSync || b.syncError) return `<article class="budget-card">
+  if (b.pendingSync || b.syncError) return `<article class="budget-card" id="budget-card-${b.budgetId}">
     <div class="goal-title">${esc(formatCategory(b.expenseCategory))}</div>
     <div class="budget-period">${formatMoney(b.budgetAmount, b.currency)} · ${esc(titleCase(b.period))}</div>
     <div class="budget-figures">${b.syncError ? `<span role="alert">${esc(b.syncError)}</span>`
       : '<span>Pending sync. Spending will appear after confirmation.</span>'}</div>
+    ${!b.syncError ? `<button class="btn btn-ghost btn-sm" id="del-budget-${b.budgetId}">Delete budget</button>` : ''}
   </article>`;
   const pct = Math.min(Number(b.utilizationPercentage) || 0, 100);
   const color = budgetStatusColor(b.status);
@@ -355,8 +358,8 @@ async function deleteGoal(id, uid, cardElement) {
   if (!(await confirmModal('Delete goal', 'This goal and its contribution history will be removed. This cannot be undone.', 'Delete'))) return;
   if (cardElement) cardElement.style.opacity = '0.4';
   try {
-    await api.delete(`/upsert/goals/${id}`, { userId: uid });
-    toast('Goal deleted', 'success');
+    const result = await api.delete(`/upsert/goals/${id}`, { userId: uid });
+    toast(result?.pendingSync ? 'Deletion pending sync' : 'Goal deleted', 'success');
     if (cardElement) cardElement.remove();
     loadGoals(uid);
   } catch (e) {
@@ -369,8 +372,8 @@ async function deleteBudget(id, uid, cardElement) {
   if (!(await confirmModal('Delete budget', 'This budget will be removed. Transactions are not affected.', 'Delete'))) return;
   if (cardElement) cardElement.style.opacity = '0.4';
   try {
-    await api.delete(`/upsert/budgets/${id}`, { userId: uid });
-    toast('Budget deleted', 'success');
+    const result = await api.delete(`/upsert/budgets/${id}`, { userId: uid });
+    toast(result?.pendingSync ? 'Deletion pending sync' : 'Budget deleted', 'success');
     if (cardElement) cardElement.remove();
     loadBudgets(uid);
   } catch (e) {
@@ -528,8 +531,8 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
     if (!accepted || !overlay.isConnected) return;
     button.disabled = true;
     try {
-      await api.delete(`/upsert/delete/${button.dataset.deleteContribution}`, { userId: uid });
-      toast('Contribution deleted', 'success');
+      const result = await api.delete(`/upsert/delete/${button.dataset.deleteContribution}`, { userId: uid });
+      toast(result?.pendingSync ? 'Contribution deletion pending sync' : 'Contribution deleted', 'success');
       if (overlay.isConnected) {
         close();
         viewGoalDetails(goal, uid, true);

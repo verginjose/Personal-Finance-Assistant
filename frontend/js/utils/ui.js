@@ -761,7 +761,7 @@ function dedupeInsights(insights) {
 
 function aiInsightHtml(ins) {
   const cfg = aiTypeConfig(ins.type);
-  const action = ins.type === 'WARNING'
+  const action = ins.type === 'WARNING' && ins.title !== 'Spending exceeds income'
     ? { target: 'goals', label: 'Review goals and budgets' }
     : ins.type === 'ACHIEVEMENT'
       ? { target: 'goals', label: 'Open goals' }
@@ -862,7 +862,7 @@ export function renderAiData(prefix, ai, onRefresh, { scopeLabel = '' } = {}) {
       elSummary.textContent = scopeLabel ? `Based on ${scopeLabel}` : '';
       elSummary.hidden = !scopeLabel;
     } else {
-      elSummary.textContent = 'Nothing unusual this week.';
+      elSummary.textContent = 'No notes for the selected period.';
       elSummary.hidden = false;
     }
   }

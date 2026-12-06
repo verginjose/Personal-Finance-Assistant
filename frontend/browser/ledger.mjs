@@ -161,6 +161,8 @@ try {
   const exceptions = [];
   page.on('pageerror', err => exceptions.push(err.message));
   await page.addInitScript(id => {
+    // A browser permission prompt can leave this pending until the user responds.
+    Object.defineProperty(navigator.storage, 'persist', { value: () => new Promise(() => {}) });
     if (sessionStorage.getItem('fixture-session')) return;
     sessionStorage.setItem('fixture-session', '1');
     localStorage.setItem('pfa_userId', id);

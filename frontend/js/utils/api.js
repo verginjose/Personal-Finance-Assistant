@@ -572,8 +572,8 @@ export async function openWebOffline(passphrase, configured) {
   } else {
     const estimate = await navigator.storage?.estimate?.();
     if (estimate?.quota && estimate.usage >= estimate.quota) throw new Error('Offline storage is full.');
-    // Persistence is requested during the explicit form submission.
-    await navigator.storage?.persist?.().catch(() => false);
+    // Firefox can leave the persistence request pending while its permission prompt is open.
+    navigator.storage?.persist?.().catch(() => false);
     await prepareWebOfflineShell();
     await webReadStore.enable(owner, passphrase, async () => {
       const verifiedAt = await verifyWebOwner(owner);

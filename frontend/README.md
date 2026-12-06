@@ -3,7 +3,7 @@
 
 The image build publishes app assets under `/static/<content-version>/`. The
 version covers HTML, JS modules, CSS, and bundled images, so dependency changes
-also change the entry URLs. HTML is never cached. Versioned assets are cached
+also change the entry URLs. The HTTP response for HTML requests revalidates. The opt-in service worker keeps a matching public shell for offline navigation. Versioned assets are cached
 for one year with `immutable`; legacy URLs revalidate using ETags. Static text
 responses support gzip; API/SSE responses keep compression disabled.
 
@@ -13,3 +13,29 @@ Member enrichment uses `GET /upsert/groups/members?groupIds=...` in batches of
 requires accepted membership in every group; member reads share one replica
 wait budget. Delayed responses cannot overwrite a later view. Notification
 badges use the unread count already included in the inbox response.
+
+## Offline browser preview
+
+Use **Enable offline storage** in the account menu on a private device after
+signing in. Set a separate passphrase and visit the views you want to save.
+Ledger pages and details, searches, summaries, goals, budgets, subscriptions
+and selected analytics reports retain exact previously visited query results.
+An offline reload prompts for the passphrase. The app labels saved results
+and requires a fresh online identity check after seven days from the last
+verification. The vault locks after 15 minutes without input or on sign-out.
+
+The service worker stores only the versioned public app shell. IndexedDB keeps
+encrypted snapshots and a passphrase-wrapped vault key. The profile and
+current session still use the existing browser identity preferences. The
+browser can evict its storage, and third-party UI assets still require a
+network when absent from the normal browser cache. After the initial personal ledger download, browsers with Web Locks can
+create, edit and delete personal transactions offline. Pending changes appear
+in the ledger and sync when the browser reconnects with the vault unlocked.
+Single notifications can be marked as read offline. Group edits, receipt
+uploads, imports, clear-all and bulk mark-as-read still require a connection. Offline sign-out immediately locks local snapshots.
+A failed logout request leaves server revocation unconfirmed.
+
+Disable rollout by removing the account-menu entry and keeping compatible vault
+handling for existing users. Preserve IndexedDB when rolling back. Service
+workers already installed by users require a compatible replacement worker to
+retire their cached shell.

@@ -3,6 +3,7 @@ import { closeOverlays, hasOpenOverlay, showOverlay } from './utils/overlays.js'
    app.js — Router + application shell
    ═══════════════════════════════════════════════════════════════════════════ */
 import {
+  signOut, webLedgerEnabled, webOfflineAvailable, webOfflineConfigured, webOfflineUnlocked, openWebOffline, lockWebOffline,
   Auth, SseManager, api, toast, requestNotificationPermission, ensureSession,
   isNativeMobile, isFriendRequestNotification, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
 } from './utils/api.js';
@@ -136,7 +137,8 @@ function openNotificationsPanel() {
     mark.disabled = true;
     if (open) open.disabled = true;
     try {
-      await api.post(`/upsert/notifications/${encodeURIComponent(item.id)}/read`, null);
+      const result = await api.post(`/upsert/notifications/${encodeURIComponent(item.id)}/read`, null);
+      if (result?.pendingSync && navigator.onLine === false) toast('Read status saved on this device.', 'info');
       const current = NOTIF.items.find(n => n.id === item.id);
       if ((!current || !current.readAt) && !item.readAt) NOTIF.unread = Math.max(0, NOTIF.unread - 1);
       const timestamp = current?.readAt || new Date().toISOString();
@@ -221,6 +223,51 @@ function viewFromPath() {
   return VIEW_BY_PATH[path] || 'dashboard';
 }
 
+let webVaultConfigured = false;
+
+async function refreshWebVaultStatus() {
+  try { webVaultConfigured = webOfflineAvailable() && await webOfflineConfigured(); }
+  catch { webVaultConfigured = false; }
+}
+
+function offlineForm(root, configured, { modal = false } = {}) {
+  root.innerHTML = `
+    <form class="web-offline-form">
+      ${modal ? '' : '<h1>Unlock offline storage</h1>'}
+      <p>${configured
+        ? 'Enter your offline passphrase to open previously downloaded views.'
+        : 'On a private device, choose a separate passphrase. Visited views are encrypted while offline storage is unlocked. The browser may clear stored data.'}</p>
+      <label for="offline-passphrase">Offline passphrase</label>
+      <input id="offline-passphrase" type="password" required
+        autocomplete="${configured ? 'current-password' : 'new-password'}"
+        ${configured ? '' : 'minlength="12"'} />
+      <button class="btn btn-primary" type="submit">${configured ? 'Unlock' : 'Enable'}</button>
+      <p role="alert"></p>
+      ${modal ? '' : '<button class="btn btn-ghost" type="button" data-offline-signout>Sign out</button>'}
+    </form>`;
+  const form = root.querySelector('form');
+  form.querySelector('[data-offline-signout]')?.addEventListener('click', async () => {
+    if (!(await signOut())) toast('Signed out on this device. Server sign-out could not be confirmed.', 'info');
+  });
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('button');
+    const input = form.querySelector('input');
+    button.disabled = true;
+    try {
+      await openWebOffline(input.value, configured);
+      webVaultConfigured = true;
+      closeOverlays();
+      renderShell();
+    } catch (error) {
+      form.querySelector('[role="alert"]').textContent = error.message;
+    } finally {
+      input.value = '';
+      button.disabled = false;
+    }
+  };
+}
+
 function renderShell() {
   const root = document.getElementById('app');
 
@@ -233,6 +280,13 @@ function renderShell() {
     NOTIF.announced = false;
     root.innerHTML = '<div id="view-root"></div>';
     renderAuth(document.getElementById('view-root'));
+    return;
+  }
+
+  if (webVaultConfigured && !Auth.getToken() && !webOfflineUnlocked()) {
+    window.dispatchEvent(new Event('view-unmount'));
+    closeOverlays();
+    offlineForm(root, true);
     return;
   }
 
@@ -296,6 +350,7 @@ function renderShell() {
                 <button type="button" class="segmented-item" data-theme-pref="light" role="menuitemradio">Light</button>
               </div>
             </div>
+            ${webOfflineAvailable() ? `<button type="button" class="user-menu-item" role="menuitem" id="user-menu-offline">${webOfflineUnlocked() ? 'Lock offline storage' : webVaultConfigured ? 'Unlock offline storage' : 'Enable offline storage'}</button>` : ''}
             <button type="button" class="user-menu-item" role="menuitem" id="user-menu-signout">${icon('log-out', 'sm')} Sign out</button>
           </div>
         </div>
@@ -311,7 +366,7 @@ function renderShell() {
             ${icon('bell')}<span class="notif-badge" data-notif-badge hidden></span>
           </button>
         </header>
-        ${isNativeMobile() ? `<div class="offline-ledger-status" id="mobile-ledger-status" hidden>
+        ${(isNativeMobile() || webLedgerEnabled()) ? `<div class="offline-ledger-status" id="mobile-ledger-status" hidden>
           <span role="status" id="mobile-ledger-message"></span>
           <button class="btn btn-ghost btn-sm" type="button" id="mobile-ledger-review" hidden>Review</button>
         </div>` : ''}
@@ -378,7 +433,8 @@ async function updateMobileLedgerStatus() {
     return;
   }
   const message = state.failure ? 'Change sync needs attention'
-    : state.pending ? `${state.pending} pending ${state.pending === 1 ? 'change' : 'changes'}` : '';
+    : state.pending ? `${state.pending} pending ${state.pending === 1 ? 'change' : 'changes'}`
+    : state.complete === false ? 'Connect to download your ledger for offline editing.' : '';
   if (label.textContent !== message) label.textContent = message;
   banner.hidden = !message;
   review.hidden = !state.failure;
@@ -392,9 +448,10 @@ async function updateMobileLedgerStatus() {
       <p>Keep these drafts while you review the server ledger. To reapply a conflict, note the values you want, discard these changes, then edit the confirmed transaction. Expired or legacy operations may already have committed: reconcile them before creating a replacement.</p>
       <div class="modal-actions">
         <button class="btn btn-secondary" type="button" data-modal-cancel>Keep changes</button>
-        <button class="btn btn-danger" type="button" data-discard>Discard changes</button>
+        ${failure.ambiguous ? '' : '<button class="btn btn-danger" type="button" data-discard>Discard changes</button>'}
       </div>`);
     const discard = overlay.querySelector('[data-discard]');
+    if (!discard) return;
     discard.onclick = async () => {
       if (owner !== Auth.getUserId()) return close();
       discard.disabled = true;
@@ -410,6 +467,7 @@ async function updateMobileLedgerStatus() {
 }
 
 window.addEventListener('mobile-ledger-change', updateMobileLedgerStatus);
+window.addEventListener('offline-notification-change', refreshNotifications);
 
 function wireShell() {
   document.getElementById('sidebar-bell')?.addEventListener('click', openNotificationsPanel);
@@ -501,15 +559,24 @@ function wireUserMenu() {
     if (!menu.hidden) { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
   });
 
+  document.getElementById('user-menu-offline')?.addEventListener('click', () => {
+    closeUserMenu();
+    if (webOfflineUnlocked()) {
+      lockWebOffline();
+    } else {
+      const { overlay } = openModal(
+        webVaultConfigured ? 'Unlock offline storage' : 'Enable offline storage',
+        '<div data-offline-form></div>',
+      );
+      offlineForm(overlay.querySelector('[data-offline-form]'), webVaultConfigured, { modal: true });
+      overlay.querySelector('input').focus();
+    }
+  });
+
   document.getElementById('user-menu-signout').onclick = async () => {
     closeUserMenu();
-    try {
-      // The refresh credential is an HttpOnly cookie; the server clears it.
-      await api.post('/auth/logout', {});
-    } catch { /* ignore */ }
-    Auth.clear();
-    toast('Signed out', 'info');
-    window.dispatchEvent(new Event('auth-change'));
+    const confirmed = await signOut();
+    toast(confirmed ? 'Signed out' : 'Signed out on this device. Server sign-out could not be confirmed.', 'info');
   };
 }
 
@@ -684,11 +751,15 @@ window.addEventListener('popstate', () => {
   updateNavActive(currentView);
   renderView();
 });
-window.addEventListener('auth-change', () => {
+window.addEventListener('auth-change', async () => {
+  await refreshWebVaultStatus();
   currentView = viewFromPath();
   renderShell();
 });
 window.addEventListener('auth-expired', () => renderShell());
+window.addEventListener('web-offline-lock', () => renderShell());
+window.addEventListener('web-offline-storage-error', () => toast('Could not save this view for offline use.', 'error'));
+window.addEventListener('web-offline-snapshot', () => toast('Showing a saved offline view.', 'info'));
 
 document.addEventListener('DOMContentLoaded', async () => {
   applyTheme();
@@ -698,7 +769,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     renderShell();
     ensureSession();
   } else {
-    await ensureSession();
+    await Promise.all([ensureSession(), refreshWebVaultStatus()]);
     renderShell();
   }
   if (Auth.isLoggedIn() && !VIEW_BY_PATH[location.pathname.replace(/\/+$/, '') || '/']) {

@@ -7,6 +7,7 @@ const groupPath = '/upsert/groups/5/expenses';
 let api;
 let Auth;
 let mobileLedgerStatus;
+let startMobileLedgerSync;
 const network = { onLine: true };
 
 const storage = new Map();
@@ -66,6 +67,7 @@ beforeAll(async () => {
   api = mod.api;
   Auth = mod.Auth;
   mobileLedgerStatus = mod.mobileLedgerStatus;
+  startMobileLedgerSync = mod.startMobileLedgerSync;
 });
 
 function signIn() {
@@ -129,4 +131,38 @@ it('durably queues first and retains a definitive server rejection for review', 
     { description: 'Nope', amount: 10, paidBy: owner, splitType: 'EQUAL' });
   expect(queued.pendingSync).toBe(true);
   await vi.waitFor(async () => expect((await mobileLedgerStatus()).failure).toMatchObject({ message: 'Not a member' }));
+});
+
+
+it('saves a notification read in Android offline storage and replays the exact observed ID on reconnect', async () => {
+  signIn();
+  const path = '/upsert/notifications';
+  const params = { page: 0, size: 25 };
+  const items = [{ id: 91, readAt: null }, { id: 92, readAt: null }];
+  let marked = 0;
+  global.fetch = async (url, opts = {}) => {
+    const parsed = new URL(String(url));
+    const pathname = parsed.pathname.replace(/^\/api/, '');
+    if (pathname === path) {
+      return { status: 200, ok: true, text: async () => JSON.stringify({ items, unread: Number(!marked) + 1 }) };
+    }
+    if (pathname === path + '/91/read' && opts.method === 'POST') {
+      marked++;
+      items[0].readAt ||= '2026-12-06T12:00:00Z';
+      return { status: 200, ok: true, text: async () => JSON.stringify({ message: 'Notification marked read' }) };
+    }
+    throw new Error('Unexpected request ' + pathname);
+  };
+  network.onLine = true;
+  expect((await api.get(path, params)).unread).toBe(2);
+  network.onLine = false;
+  expect(await api.post(path + '/91/read', null)).toEqual({ pendingSync: true });
+  expect((await api.get(path, params))).toMatchObject({
+    unread: 1, items: [{ id: 91, readAt: expect.any(String) }, { id: 92, readAt: null }],
+  });
+  expect(marked).toBe(0);
+  network.onLine = true;
+  startMobileLedgerSync();
+  await vi.waitFor(() => expect(marked).toBe(1));
+  expect((await api.get(path, params)).unread).toBe(1);
 });

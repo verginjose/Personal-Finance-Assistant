@@ -43,6 +43,9 @@ const schema = `
     owner TEXT NOT NULL, request TEXT NOT NULL, body TEXT NOT NULL, saved_at INTEGER NOT NULL,
     PRIMARY KEY (owner, request)
   );
+  CREATE TABLE IF NOT EXISTS offline_state (
+    owner TEXT NOT NULL, domain TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (owner, domain)
+  );
   CREATE INDEX IF NOT EXISTS cached_reads_owner_time ON cached_reads (owner, saved_at);
 `;
 
@@ -89,7 +92,7 @@ const queueRows = (db, owner) => db.query('SELECT p.*,o.state,o.request,o.protoc
 const groupQueueRows = (db, owner) => db.query('SELECT p.*,o.state,o.request,o.protocol FROM group_pending p JOIN ledger_operations o ON o.owner=p.owner AND o.key=p.key WHERE p.owner = ? ORDER BY p.seq', [owner]);
 const GROUP_KINDS = { create: 'group-create', update: 'group-update', delete: 'group-delete' };
 
-function project(rows, pending) {
+export function project(rows, pending) {
   const entries = new Map(rows.map(({ id, body }) => [id, storedEntry(body)]));
   const blocked = new Set();
   for (const op of pending) {
@@ -111,7 +114,7 @@ function project(rows, pending) {
   return entries;
 }
 
-function pageOf(entries, params) {
+export function pageOf(entries, params) {
   const type = params.type ?? params.transactionType;
   const category = params.category ?? params.categoryName;
   const offset = Number(params.tzOffsetMinutes || 0) * 60_000;
@@ -333,9 +336,19 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       // A delete keeps only a label so the sync-review dialog can name the
       // transaction that failed; the body is ignored by projection and push.
       const label = current?.name || input.name || input.description;
-      const body = kind === 'delete'
-        ? (label ? { name: label } : null)
-        : { ...input, userId: owner, createdAt: input.createdAt ?? current?.createdAt ?? new Date().toISOString() };
+      let body;
+      if (kind === 'delete') {
+        body = label ? { name: label } : null;
+      } else if (kind === 'amount') {
+        const amount = String(input.amount);
+        if (!/^[0-9]+(?:\.[0-9]{1,2})?$/.test(amount)
+            || Number(amount) <= 0 || Number(amount) > 9_999_999_999.99) {
+          throw new Error('Enter a positive amount up to 9,999,999,999.99 with at most two decimal places.');
+        }
+        body = { amount };
+      } else {
+        body = { ...input, userId: owner, createdAt: input.createdAt ?? current?.createdAt ?? new Date().toISOString() };
+      }
       if (body?.originalTransactionId < 0) {
         const original = await alias(db, owner, Number(body.originalTransactionId));
         if (!original) throw new Error('Wait for the original transaction to sync before linking a refund or reimbursement.');
@@ -358,7 +371,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       if (create && !create.key.startsWith('ocr-') && !original.recurring
           && (!original.transactionKind || original.transactionKind === 'STANDARD')
           && original.category !== 'GOAL' && !original.receiptUrl
-          && related.length === 1 && (kind === 'delete' || (!body.recurring
+          && related.length === 1 && (kind === 'delete' || kind === 'amount' || (!body.recurring
             && (!body.transactionKind || body.transactionKind === 'STANDARD')
             && body.category !== 'GOAL' && !body.receiptUrl))) {
         if (kind === 'delete') {
@@ -376,6 +389,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         'INSERT INTO ledger_pending (owner, key, kind, target, body, version) VALUES (?, ?, ?, ?, ?, ?)',
         owner, key, kind, target, body ? JSON.stringify(body) : null, version,
       )]);
+      if (kind === 'amount') return project(rows, [...related, { target, kind, body: JSON.stringify(body) }]).get(target);
       return body ? { ...body, id: target, pendingSync: true } : { pendingSync: true };
     });
     onChange(owner, true);
@@ -463,6 +477,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         'INSERT INTO group_pending (owner, group_id, key, kind, target, body) VALUES (?, ?, ?, ?, ?, ?)',
         owner, group, key, GROUP_KINDS[kind], target, body ? JSON.stringify(body) : null,
       )]);
+      if (kind === 'amount') return project(rows, [...related, { target, kind, body: JSON.stringify(body) }]).get(target);
       return body ? { ...body, id: target, pendingSync: true } : { pendingSync: true };
     });
     onChange(owner, true);
@@ -536,7 +551,12 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
   function requestFor(owner, op) {
     const headers = { 'X-Idempotency-Key': op.key };
-    if (op.protocol === 1 && ['update', 'delete'].includes(op.kind)) headers['X-Entry-Version'] = op.version;
+    if (op.protocol === 1 && ['update', 'delete', 'amount'].includes(op.kind)) headers['X-Entry-Version'] = op.version;
+    if (op.kind === 'amount') return {
+      method: 'PATCH',
+      path: `/upsert/entries/${op.target}/amount`,
+      options: { headers, params: { userId: owner }, body: storedEntry(op.body) },
+    };
     const group = op.kind.startsWith('group-');
     const revision = op.body && storedEntry(op.body).revision;
     if (group && op.protocol === 1 && revision != null) headers['X-Expense-Revision'] = String(revision);
@@ -574,12 +594,21 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
           && (!Number.isSafeInteger(response?.id) || response.id <= 0 || response.userId !== owner)) {
         throw new Error('The server did not confirm the transaction.');
       }
+      if (op.kind === 'amount' && (response?.id !== op.target || response?.userId !== owner
+          || typeof response.offlineAppliedVersion !== 'string')) {
+        throw new Error('The server did not confirm the amount edit.');
+      }
       if (op.kind === 'group-create'
           && (!Number.isSafeInteger(response?.id) || response.id <= 0)) {
         throw new Error('The server did not confirm the shared expense.');
       }
     } catch (error) {
       if (!error.rejected || !op) throw error;
+      if (op.kind === 'amount' && error.status === 400
+          && error.message === 'Offline ledger keys cannot be used for this operation') {
+        // Query may have upgraded before Command. Preserve the immutable request.
+        return 'deferred';
+      }
       const ambiguous = error.status === 409 && /original result has expired|operation key/i.test(error.message);
       await local((db) => db.write([sql('UPDATE ledger_operations SET state=? WHERE owner=? AND key=?', ambiguous ? 'attempted' : 'failed', owner, op.key), sql(
         op.kind.startsWith('group-')
@@ -764,11 +793,14 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     try {
       const queue = await local((db) => queueRows(db, owner));
       const groups = await local((db) => groupQueueRows(db, owner));
+      let amountPatch = false;
+      let deferred = false;
       if (queue.length || groups.length) {
         // Backend-first rollout: do not send v2 requests to a backend which
         // still deletes group deduplication records or lacks consistent reads.
         const capability = await transport(owner, 'GET', '/upsert/ledger/snapshot', { params: { userId: owner, probe: true } });
         if (capability?.outboxProtocol !== 1) throw new Error('Server upgrade required for safe replay.');
+        amountPatch = capability.amountPatchProtocol === 1;
       }
       const blocked = new Set(queue.filter(({ error }) => error).map(({ target }) => target));
       for (const { seq } of queue) {
@@ -776,7 +808,9 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         // The preceding create may have resolved this operation's temporary ID.
         const [op] = await local((db) => queueRows(db, owner).then((rows) => rows.filter((op) => op.seq === seq)));
         if (!op || op.error || blocked.has(op.target)) continue;
-        if (!await push(owner, op)) blocked.add(op.target);
+        const result = op.kind === 'amount' && !amountPatch ? 'deferred' : await push(owner, op);
+        if (result !== true) blocked.add(op.target);
+        if (result === 'deferred') deferred = true;
       }
       const groupQueue = await local((db) => groupQueueRows(db, owner));
       const blockedGroups = new Set(groupQueue.filter(({ error }) => error)
@@ -788,7 +822,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         if (!await push(owner, op)) blockedGroups.add(`${op.group_id}:${op.target}`);
       }
       changed = await pull(owner);
-      phase = 'ready';
+      phase = deferred ? 'waiting' : 'ready';
       retryDelay = 5_000;
     } catch {
       phase = 'waiting';
@@ -812,7 +846,21 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     schedule(0);
   }
 
-  return { read, summary, readThrough, enqueue, enqueueGroup, projectGroup, status, discard, kick };
+  async function state(owner, domain, apply) {
+    return local(async (db) => {
+      assertOwner(owner);
+      const [row] = await db.query('SELECT body FROM offline_state WHERE owner=? AND domain=?', [owner, domain]);
+      const value = row ? storedEntry(row.body) : null;
+      assertOwner(owner);
+      if (!apply) return value;
+      const result = apply(value);
+      await db.write([sql('INSERT OR REPLACE INTO offline_state (owner,domain,body) VALUES (?,?,?)',
+        owner, domain, JSON.stringify(result.state))]);
+      return result.value;
+    });
+  }
+
+  return { read, summary, readThrough, enqueue, enqueueGroup, projectGroup, status, discard, kick, state };
 }
 
 /** Queue a delete from the encrypted cache when its caller has only the ID. */

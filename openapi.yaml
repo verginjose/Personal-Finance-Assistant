@@ -19,6 +19,7 @@ paths:
         token, outboxProtocol=1 and next (last ID when another page is needed).
         Supply the same snapshot token on every continuation. A 409 requires
         restarting the entire download without changing the confirmed cache.
+        Probes advertise amountPatchProtocol=1 for versioned Android amount edits.
         This is a full reconciliation endpoint, not a delta/change cursor.
       security:
         - bearerAuth: []
@@ -42,6 +43,49 @@ paths:
           description: A primary snapshot page, or a probe result
         '409':
           description: Database changed between pages; restart full reconciliation
+  /upsert/notifications:
+    patch:
+      summary: Apply a notification action to an explicitly observed set
+      description: |
+        The inbox advertises observedMutationProtocol=1 when this operation is
+        available. Only listed notifications owned by the authenticated account
+        may change. Notifications received later are outside the request.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^varavu-notifications:.+', maxLength: 120}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, ids]
+              properties:
+                action: {type: string, enum: [read, clear]}
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: {type: integer, format: int64, minimum: 1}
+      responses:
+        '200':
+          description: Number of affected notifications, or the original result for an identical replay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [affected]
+                properties:
+                  affected: {type: integer, minimum: 0}
+        '400':
+          description: Invalid action, ID set, or operation key
+        '409':
+          description: Operation key conflict or the original result has expired
   /auth/login:
     post:
       summary: User login

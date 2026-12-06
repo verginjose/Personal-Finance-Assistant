@@ -16,7 +16,7 @@ pub(super) async fn snapshot(a: &App, user: Uuid, params: &Params) -> Result<Val
         let token: String = sqlx::query_scalar("SELECT pg_current_snapshot()::text")
             .fetch_one(&a.primary)
             .await?;
-        return Ok(json!({"outboxProtocol":1,"snapshot":token}));
+        return Ok(json!({"outboxProtocol":1,"amountPatchProtocol":1,"snapshot":token}));
     }
     let after = integer(params, "after", 0)?;
     if after < 0 {

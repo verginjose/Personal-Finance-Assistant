@@ -37,9 +37,9 @@ class LedgerTests(unittest.TestCase):
             timeout=15,
         ).strip()
 
-    def request(self, method, path, actor, data=None, base=BASE, headers=None):
+    def request(self, method, path, actor, data=None, base=BASE, headers=None, prefix="/upsert"):
         request = Request(
-            base + "/upsert" + path,
+            base + prefix + path,
             method=method,
             headers={"X-User-Id": actor, "Content-Type": "application/json", **(headers or {})},
             data=json.dumps(data).encode() if data is not None else None,
@@ -99,6 +99,62 @@ class LedgerTests(unittest.TestCase):
             self.sql(f"SELECT * FROM finance.transaction_entries WHERE user_id IN ({actors}) ORDER BY id"),
             self.sql(f"SELECT id,entity_id,event_type FROM finance.outbox_events WHERE user_id IN ({actors}) ORDER BY id"),
         )
+
+    def test_offline_amount_patch_checks_version_and_replays_original_ack(self):
+        actor = str(uuid.uuid4())
+        status, entry = self.request("POST", "/create", actor, {
+            "userId": actor, "name": "Synthetic amount edit", "amount": "13.00",
+            "currency": "INR", "type": "EXPENSE", "category": "GROCERIES",
+        }, headers={"X-Idempotency-Key": f"varavu-offline:create:{uuid.uuid4()}"})
+        self.assertEqual(status, 201)
+        path = f"/entries/{entry['id']}/amount?userId={actor}"
+        key = {"X-Idempotency-Key": f"varavu-offline:amount:{uuid.uuid4()}"}
+        body = {"amount": "13.25"}
+        self.assertEqual(self.request("PATCH", path, actor, body, headers=key)[0], 400)
+        headers = {**key, "X-Entry-Version": entry["offlineAppliedVersion"]}
+        status, result = self.request("PATCH", path, actor, body, headers=headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["amount"], 13.25)
+        self.assertEqual(result["name"], entry["name"])
+        self.assertEqual(self.request("PATCH", path, actor, body, headers=headers), (status, result))
+        stale = {**headers, "X-Idempotency-Key": f"varavu-offline:amount:{uuid.uuid4()}"}
+        self.assertEqual(self.request("PATCH", path, actor, {"amount": "99"}, headers=stale)[0], 409)
+
+    def test_observed_notification_mutation_is_scoped_and_replayable(self):
+        actor, other = [str(uuid.uuid4()) for _ in range(2)]
+
+        def notification(owner):
+            return int(self.sql(
+                "INSERT INTO finance.notifications (user_id,message)"
+                f" VALUES ('{owner}','Synthetic notification') RETURNING id"
+            ))
+
+        def mutate(action, ids, suffix):
+            return self.request(
+                "PATCH", "/notifications", actor, {"action": action, "ids": ids},
+                headers={"X-Idempotency-Key": f"varavu-notifications:{actor}:{suffix}"},
+                prefix="",
+            )
+
+        observed, foreign, later = notification(actor), notification(other), notification(actor)
+        status, inbox = self.request("GET", "/notifications", actor, prefix="")
+        self.assertEqual((status, inbox["observedMutationProtocol"]), (200, 1))
+        self.assertEqual(mutate("read", [observed, foreign], "read"), (200, {"affected": 1}))
+        self.assertEqual(mutate("read", [foreign, observed], "read"), (200, {"affected": 1}))
+        self.assertEqual(mutate("read", [later], "read")[0], 409)
+        unread = self.sql(
+            f"SELECT id FROM finance.notifications WHERE id IN ({observed},{foreign},{later})"
+            " AND read_at IS NULL ORDER BY id"
+        )
+        self.assertEqual(unread.splitlines(), [str(foreign), str(later)])
+
+        self.assertEqual(mutate("clear", [observed, foreign], "clear"), (200, {"affected": 1}))
+        self.assertEqual(mutate("clear", [observed, foreign], "clear"), (200, {"affected": 1}))
+        self.assertEqual(mutate("clear", [later], "clear")[0], 409)
+        remaining = self.sql(
+            f"SELECT id FROM finance.notifications WHERE id IN ({observed},{foreign},{later}) ORDER BY id"
+        )
+        self.assertEqual(remaining.splitlines(), [str(foreign), str(later)])
 
     def test_group_projection_is_read_only_from_personal_ledger(self):
         group, users = self.group()

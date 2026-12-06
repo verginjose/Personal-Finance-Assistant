@@ -1,4 +1,4 @@
-import { api, Auth, toast } from '../utils/api.js';
+import { signOut, api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
   esc, escAttr, safeImageUrl, pageHeader, openModal, currencyOptionHtml, formatMoney,
@@ -195,13 +195,8 @@ export async function renderProfile(container) {
   };
 
   document.getElementById('p-logout').onclick = async () => {
-    try {
-      // The refresh credential is an HttpOnly cookie; the server clears it.
-      await api.post('/auth/logout', {});
-    } catch { /* sign out locally regardless */ }
-    Auth.clear();
-    toast('Signed out', 'info');
-    window.dispatchEvent(new Event('auth-change'));
+    const confirmed = await signOut();
+    toast(confirmed ? 'Signed out' : 'Signed out on this device. Server sign-out could not be confirmed.', 'info');
   };
 
   /* Profile picture */

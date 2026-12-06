@@ -1,16 +1,24 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, mkdir } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import axe from 'axe-core';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const source = fileURLToPath(new URL('../', import.meta.url));
+const root = await mkdtemp(join(tmpdir(), 'varavu-browser-'));
+for (const name of ['index.html', 'service-worker.js', 'manifest.webmanifest', 'js', 'css', 'assets']) {
+  await cp(join(source, name), join(root, name), { recursive: true });
+}
+execFileSync('sh', [join(source, 'build-assets.sh'), root]);
 const captureDirectory = process.env.VARAVU_SCREENSHOTS;
 if (captureDirectory) await mkdir(captureDirectory, { recursive: true });
 
 const userId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const fixtureToken = 'fixture.' + Buffer.from(JSON.stringify({ userId })).toString('base64url') + '.token';
 const today = new Date().toISOString().slice(0, 10);
 const entry = {
   id: 41, userId, name: 'Groceries and household supplies', amount: 420.25, currency: 'INR',
@@ -23,17 +31,25 @@ const summary = { totalIncome: '9999999999.99', totalExpense: '420.25', netBalan
   totalCount: 3, byCurrency: [{ currency: 'USD', totalIncome: 1000, totalExpense: 2, netBalance: 998 }] };
 let detailRequests = 0;
 
+const personal = { ...entry, id: 42, groupName: null, groupId: null, receiptUrl: null,
+  name: 'International reimbursement', currency: 'USD', type: 'INCOME', amount: 12999.25,
+  category: 'OTHERS', updatedAt: '2026-12-04T12:30:00Z' };
+const entries = new Map([[entry.id, entry], [personal.id, personal]]);
+const inbox = { id: 5, message: 'Offline read fixture', createdAt: today, readAt: null };
+const mutations = [];
+const results = new Map();
+let snapshotVersion = 1;
+let nextId = 43;
+
 function fixture(path) {
-  if (path === '/api/auth/refresh') return { token: 'fixture-token' };
+  if (path === '/api/auth/refresh') return { token: fixtureToken };
   if (path === '/api/auth/me') return { userId, username: 'Fixture', email: 'fixture@example.test', defaultCurrency: 'INR' };
   if (path.endsWith('/stream-ticket')) return { ticket: 'fixture-ticket' };
-  if (path.endsWith('/notifications')) return { items: [], unread: 0 };
+  if (path.endsWith('/notifications')) return { items: [{ ...inbox }], unread: Number(!inbox.readAt) };
   if (path.endsWith('/summary')) return summary;
   if (path.endsWith('/entries/41')) { detailRequests++; return entry; }
   if (path.endsWith('/entries')) {
-    return { content: [entry, { ...entry, id: 42, groupName: null, groupId: null, receiptUrl: null,
-      name: 'International reimbursement', currency: 'USD', type: 'INCOME', amount: 12999.25 }],
-    totalElements: 2, totalPages: 1 };
+    return { content: [...entries.values()], totalElements: entries.size, totalPages: 1 };
   }
   if (path.endsWith('/groups')) return [group];
   if (path.endsWith('/goals')) return [];
@@ -51,9 +67,9 @@ function fixture(path) {
   return [];
 }
 
-const mime = { '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.html': 'text/html' };
+const mime = { '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.html': 'text/html', '.webmanifest': 'application/manifest+json' };
 const server = createServer(async (request, response) => {
-  const { pathname } = new URL(request.url, 'http://127.0.0.1');
+  const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1');
   if (pathname.endsWith('/notifications/stream')) {
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     response.write('event: ping\ndata: ok\n\n');
@@ -66,15 +82,50 @@ const server = createServer(async (request, response) => {
   }
   if (pathname.startsWith('/api/')) {
     response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify(fixture(pathname)));
+    let value;
+    if (pathname.endsWith('/ledger/snapshot')) {
+      value = { outboxProtocol: 1, snapshot: String(snapshotVersion) };
+      if (!searchParams.has('probe')) Object.assign(value, { content: [...entries.values()], next: null });
+    } else if (pathname.endsWith('/notifications/5/read')) {
+      inbox.readAt ||= new Date().toISOString();
+      mutations.push({ kind: 'read' });
+      value = { message: 'Notification marked read' };
+    } else if (/\/upsert\/(?:create|update|delete\/\d+)$/.test(pathname) && request.method !== 'GET') {
+      const key = request.headers['x-idempotency-key'];
+      if (results.has(key)) {
+        value = results.get(key);
+      } else {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+        snapshotVersion++;
+        if (request.method === 'DELETE') {
+          const id = Number(pathname.split('/').at(-1));
+          entries.delete(id);
+          mutations.push({ kind: 'delete', id });
+          value = { message: 'Entry deleted successfully' };
+        } else {
+          const id = body.id ?? nextId++;
+          const updatedAt = new Date().toISOString();
+          const confirmed = { ...entries.get(id), ...body, id, updatedAt };
+          entries.set(id, confirmed);
+          value = { ...confirmed, offlineAppliedVersion: updatedAt };
+          mutations.push({ kind: request.method === 'POST' ? 'create' : 'edit', id });
+        }
+        results.set(key, value);
+      }
+    } else value = fixture(pathname);
+    response.end(JSON.stringify(value));
     return;
   }
-  const local = pathname.match(/^\/(?:js|css|assets)\/[a-z0-9_./-]+$/i) && !pathname.includes('..')
-    ? pathname.slice(1) : 'index.html';
+  const asset = /^\/(?:static|js|css|assets)\/[a-z0-9_./-]+$/i.test(pathname) && !pathname.includes('..');
+  const pwa = ['/service-worker.js', '/manifest.webmanifest'].includes(pathname);
+  const local = asset || pwa ? pathname.slice(1) : 'index.html';
   try {
+    const bytes = await readFile(join(root, local));
     response.writeHead(200, { 'Content-Type': mime[extname(local)] || 'application/octet-stream' });
-    response.end(await readFile(join(root, local)));
-  } catch { response.end(); }
+    response.end(bytes);
+  } catch { response.writeHead(404).end(); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}`;
@@ -82,7 +133,8 @@ let browser;
 
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'light', reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light', reducedMotion: 'reduce' });
+  const page = await context.newPage();
   page.setDefaultTimeout(12000);
   const exceptions = [];
   page.on('pageerror', err => exceptions.push(err.message));
@@ -272,10 +324,109 @@ try {
   await page.evaluate(axe.source);
   const results = await page.evaluate(() => window.axe.run('#view-root', { runOnly: ['wcag2a', 'wcag2aa'] }));
   assert.deepEqual(results.violations.map(violation => ({ id: violation.id, targets: violation.nodes.map(n => n.target) })), []);
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.locator('#sidebar-user').click();
+  await page.locator('#user-menu-offline').click();
+  const passphrase = 'browser fixture passphrase';
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Enable', exact: true }).click();
+  await page.locator('#offline-passphrase').waitFor({ state: 'detached' });
+  await page.locator('#d-recent .ledger-detail').first().waitFor();
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  const callOfflineApi = (test) => page.evaluate(async source => {
+    const main = document.querySelector('script[type=module]').src;
+    const { api } = await import(main.replace(/app\.js.*$/, 'utils/api.js'));
+    return (new Function('api', 'return (' + source + ')(api)'))(api);
+  }, test.toString());
+  await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
+  const atRest = await page.evaluate(async () => {
+    const open = indexedDB.open('varavu-offline');
+    const db = await new Promise((resolve, reject) => {
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const request = db.transaction('reads').objectStore('reads').getAll();
+    const result = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
+    db.close();
+    return result.map(({ data, iv }) => ({ bytes: [...new Uint8Array(data)], nonce: [...iv] }));
+  });
+  assert(atRest.length > 0);
+  assert(atRest.every(record => record.nonce.length === 12));
+  assert(!atRest.some(record => Buffer.from(record.bytes).includes('Groceries and household supplies')));
+
+  await page.context().setOffline(true);
+  await open('/dashboard', '#offline-passphrase');
+  await page.locator('#offline-passphrase').fill('a wrong passphrase');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByText('Could not unlock offline storage. Check your passphrase.').waitFor();
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.locator('#d-recent .ledger-detail').first().waitFor();
+  await page.locator('#sidebar-bell').click();
+  await page.getByRole('button', { name: 'Mark as read', exact: true }).click();
+  await page.getByText('Read status saved on this device.').waitFor();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  const created = await callOfflineApi(async api => {
+    const { content } = await api.get('/upsert/entries', { size: 20 });
+    const existing = content.find(row => row.id === 42);
+    const draft = await api.post('/upsert/create', {
+      userId: existing.userId, name: 'Offline groceries', amount: 12.25, currency: 'USD',
+      category: 'GROCERIES', type: 'EXPENSE',
+    });
+    await api.put('/upsert/update', { ...existing, name: 'Edited offline' });
+    await api.delete('/upsert/delete/' + existing.id, { userId: existing.userId }, existing);
+    return draft;
+  });
+  assert(created.pendingSync && created.id < 0);
+  assert.equal(mutations.length, 0);
+  await open('/transactions', '#offline-passphrase');
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByText('Offline groceries', { exact: true }).first().waitFor();
+  assert.equal(await page.getByText('International reimbursement', { exact: true }).count(), 0);
+  await page.locator('#sidebar-bell').click();
+  await page.getByText('Offline read fixture').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Mark as read', exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await page.context().setOffline(false);
+  await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
+  assert.deepEqual(mutations.map(item => item.kind), ['read', 'create', 'edit', 'delete']);
+  assert(!entries.has(42));
+  assert.equal([...entries.values()].filter(row => row.name === 'Offline groceries').length, 1);
+  assert(inbox.readAt);
+  await page.context().setOffline(true);
+  await page.locator('a[data-view=dashboard]').first().click();
+  const cachedPaths = await page.evaluate(async () => (await Promise.all(
+    (await caches.keys()).map(async name => (await (await caches.open(name)).keys()).map(key => new URL(key.url).pathname)),
+  )).flat());
+  assert(!cachedPaths.some(path => path.startsWith('/api/')));
+  await page.locator('#sidebar-user').click();
+  await page.locator('#user-menu-offline').click();
+  await page.locator('#mobile-ledger-status').waitFor({ state: 'detached' });
+  await page.locator('#sidebar-user').click();
+  await page.locator('#user-menu-offline').click();
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.locator('#d-recent .ledger-detail').first().waitFor();
+
+  const secondTab = await page.context().newPage();
+  await secondTab.goto(url + '/dashboard', { waitUntil: 'domcontentloaded' });
+  await secondTab.locator('#offline-passphrase').fill(passphrase);
+  await secondTab.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await secondTab.locator('#d-recent .ledger-detail').first().waitFor();
+  await page.locator('#sidebar-user').click();
+  await page.locator('#user-menu-signout').click();
+  await page.getByText('Signed out on this device. Server sign-out could not be confirmed.').waitFor();
+  await secondTab.locator('#d-recent').waitFor({ state: 'detached' });
+  assert.equal(await secondTab.locator('#offline-passphrase').count(), 0);
+  await secondTab.close();
+  await page.context().setOffline(false);
   assert.deepEqual(exceptions, []);
-  console.log('Browser checks passed for both themes, eight widths, overlays, ledger, groups, scanner, subscriptions, and Home axe.');
+  console.log('Browser checks passed for both themes, eight widths, overlays, ledger, groups, scanner, subscriptions, Home axe, and encrypted offline reload.');
 } finally {
   await browser?.close();
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
+  await rm(root, { recursive: true, force: true });
 }

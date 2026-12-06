@@ -3287,3 +3287,19 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 }
 
 .offline-ledger-status[hidden], .offline-ledger-status button[hidden] { display: none; }
+
+.web-offline-form {
+  display: grid;
+  gap: 0.75rem;
+  width: min(100%, 28rem);
+}
+
+#app > .web-offline-form {
+  margin: 8vh auto;
+  padding: 1rem;
+}
+
+.web-offline-form input {
+  width: 100%;
+  padding: 0.625rem;
+}

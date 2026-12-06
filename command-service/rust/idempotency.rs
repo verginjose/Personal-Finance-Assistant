@@ -49,6 +49,7 @@ pub(crate) async fn claim(
          VALUES ($1,$2,now(),$3,$4, now() + CASE WHEN starts_with($2, 'varavu-offline:')
                 OR starts_with($2, 'ocr-confirm:') OR starts_with($2, 'ocr-batch:')
                 OR starts_with($2, 'varavu-group:') OR starts_with($3, 'group.expense.')
+                OR $3 = 'notification.observed'
                 THEN interval '30 days' ELSE interval '24 hours' END) ON CONFLICT (user_id,idempotency_key) DO NOTHING",
     )
     .bind(user)

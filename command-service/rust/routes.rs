@@ -158,10 +158,19 @@ async fn patch_amount(
     JsonBody(body): JsonBody<PatchAmount>,
 ) -> Result<Response> {
     let uid = query_user(&h, &q)?;
-    Ok(
-        Json(entries::patch_amount(&a, id, uid, body.amount, idempotency::online_key(&h)?).await?)
-            .into_response(),
-    )
+    let (key, version) =
+        if idempotency::key(&h)?.is_some_and(|key| key.starts_with("varavu-offline:amount:")) {
+            let (key, version) = offline_headers(&h, "varavu-offline:amount:")?;
+            if version.is_none() {
+                return Err(crate::bad(
+                    "An offline amount edit requires an entry version",
+                ));
+            }
+            (key, version)
+        } else {
+            (idempotency::online_key(&h)?, None)
+        };
+    Ok(Json(entries::patch_amount(&a, id, uid, body.amount, key, version).await?).into_response())
 }
 
 async fn delete_entry(

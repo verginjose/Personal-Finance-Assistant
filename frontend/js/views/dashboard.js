@@ -182,19 +182,19 @@ export async function renderDashboard(container) {
     lastTopCategory = null;
     loadSummary();
     loadComposition();
-    loadInsights();
   });
 
   container.querySelectorAll('[data-nav]').forEach(btn => {
     btn.onclick = () => window.navigateTo(btn.dataset.nav);
   });
 
-  const loadSummary = () => {
+  const loadSummary = (refresh = false) => {
     const revision = periodRevision;
     const range = periodRange(currentPeriod);
     const prev = previousRange(currentPeriod);
 
-    getTotals({ ...range, force: true })
+    const totals = getTotals({ ...range, force: true });
+    totals
       .then(summary => {
         if (!isCurrentPeriod(revision)) return;
         if (!prev) { renderFigures(summary, null); return; }
@@ -205,6 +205,7 @@ export async function renderDashboard(container) {
       .catch(() => { if (isCurrentPeriod(revision)) renderFigures(null, null); });
 
     loadRecentTransactions(userId);
+    return loadInsights(totals, range, refresh);
   };
 
   // The top expense category lets the statement say "most of it went to X"
@@ -235,23 +236,36 @@ export async function renderDashboard(container) {
     }).catch(() => { /* the sentence simply omits the category */ });
   };
 
+  let notesRequest = 0;
+  const refreshAdvisor = () => loadSummary(true);
+  const loadInsights = async (totals, range, refresh) => {
+    const revision = periodRevision;
+    const request = ++notesRequest;
+    const button = container.querySelector('#d-ai-refresh');
+    button.disabled = refresh;
+    const [summary, planning] = await Promise.allSettled([
+      totals,
+      api.get('/analytics/ai-insights', {
+        userId, ...range, tzOffsetMinutes: -new Date().getTimezoneOffset(),
+        ...(refresh ? { refresh: true } : {}),
+      }),
+    ]);
+    if (!isCurrentPeriod(revision) || request !== notesRequest) return;
+    button.disabled = false;
+
+    const figures = summary.value;
+    const advice = planning.value;
+    const notes = dashboardNotes(figures, advice);
+    renderAiData('d', notes, refreshAdvisor, { scopeLabel: periodScopeLabel(currentPeriod) });
+    if (refresh) {
+      const updated = figures?.available || advice;
+      toast(updated ? 'Notes refreshed' : 'Could not refresh notes', updated ? 'success' : 'error');
+    }
+  };
+
   loadSummary();
   summaryReload = loadSummary;
   loadComposition();
-
-  // Notes can take seconds; never block the rest of the page on them.
-  const loadInsights = () => {
-    const revision = periodRevision;
-    const range = periodRange(currentPeriod);
-    api.get('/analytics/ai-insights', { userId, ...range })
-      .then((ai) => {
-        if (isCurrentPeriod(revision)) renderAiData('d', ai, refreshAdvisor, { scopeLabel: periodScopeLabel(currentPeriod) });
-      })
-      .catch((e) => {
-        if (isCurrentPeriod(revision)) renderAiData('d', { error: e.message }, refreshAdvisor, { scopeLabel: periodScopeLabel(currentPeriod) });
-      });
-  };
-  loadInsights();
 
   try {
     const subscriptions = await api.get('/upsert/subscriptions', {
@@ -521,19 +535,34 @@ function renderComingUp(subs) {
   section.hidden = false;
 }
 
-async function refreshAdvisor() {
-  const btn = document.getElementById('d-ai-refresh');
-  if (btn) btn.disabled = true;
-  try {
-    const range = periodRange(currentPeriod);
-    const ai = await api.get('/analytics/ai-insights', { userId: Auth.getUserId(), refresh: true, ...range });
-    renderAiData('d', ai, refreshAdvisor, { scopeLabel: periodScopeLabel(currentPeriod) });
-    toast('Notes refreshed', 'success');
-  } catch (err) {
-    renderAiData('d', { error: err.message }, refreshAdvisor, { scopeLabel: periodScopeLabel(currentPeriod) });
-    toast('Could not refresh notes: ' + err.message, 'error');
-  } finally {
-    const current = document.getElementById('d-ai-refresh');
-    if (current) current.disabled = false;
+function dashboardNotes(totals, advice) {
+  if (!totals?.available && !advice) return null;
+
+  // Server totals can lag the ledger used by the dashboard. Keep planning
+  // notes and calculate period notes from the same figures as the balance.
+  const insights = (advice?.insights || []).filter(note =>
+    !note.message?.startsWith('Net spending exceeded income in ') &&
+    !note.message?.startsWith('Your savings rate for the selected dates was ') &&
+    note.title !== 'No spending or savings alerts');
+
+  if (totals?.available) {
+    if (totals.expense > totals.income) {
+      insights.unshift({
+        title: 'Spending exceeds income',
+        message: `Net spending exceeded income in ${totals.currency} for the selected dates.`,
+        type: 'WARNING',
+        priority: 1,
+      });
+    }
+    if (totals.income > 0) {
+      const rate = ((totals.net / totals.income) * 100).toFixed(1);
+      insights.push({
+        title: 'Savings rate',
+        message: `Your savings rate was ${rate}% in ${totals.currency} for the selected dates.`,
+        type: 'INFO',
+        priority: 2,
+      });
+    }
   }
+  return { insights, generatedAt: new Date().toISOString() };
 }

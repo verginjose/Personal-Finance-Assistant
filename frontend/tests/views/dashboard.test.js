@@ -90,6 +90,38 @@ describe('renderDashboard', () => {
     });
   });
 
+  it('uses the overview totals for spending notes on load and refresh', async () => {
+    let income = 143000;
+    global.fetch.mockImplementation(async url => {
+      const { pathname } = new URL(url);
+      if (pathname.endsWith('/upsert/summary')) {
+        return jsonResponse({ totalIncome: income, totalExpense: 7813, netBalance: income - 7813 });
+      }
+      if (pathname.endsWith('/analytics/ai-insights')) {
+        return jsonResponse({ insights: [
+          { title: 'Spending exceeds income', message: 'Net spending exceeded income in INR for the selected dates.', type: 'WARNING' },
+          { title: 'Budget nearing its limit', message: 'Food is at 80% of its budget.', type: 'WARNING' },
+        ] });
+      }
+      return jsonResponse([]);
+    });
+
+    await renderDashboard(container);
+    const notes = container.querySelector('#d-ai-insights-list');
+    await vi.waitFor(() => expect(notes.textContent).toContain('94.5%'));
+    expect(notes.textContent).not.toContain('Spending exceeds income');
+    expect(notes.textContent).toContain('Budget nearing its limit');
+
+    income = 2000;
+    container.querySelector('#d-ai-refresh').click();
+    await vi.waitFor(() => expect(notes.textContent).toContain('Spending exceeds income'));
+    const spendingNote = [...notes.children].find(note => note.textContent.includes('Spending exceeds income'));
+    expect(spendingNote.querySelector('button').dataset.navTo).toBe('analytics');
+    const refreshed = global.fetch.mock.calls.map(([url]) => new URL(url))
+      .find(url => url.pathname.endsWith('/analytics/ai-insights') && url.searchParams.get('refresh') === 'true');
+    expect(refreshed.searchParams.get('tzOffsetMinutes')).toBe(String(-new Date().getTimezoneOffset()));
+  });
+
   it('does not hold the page for slow AI insights', async () => {
     mockDashboardApis({ aiDelay: 250 });
     await renderDashboard(container);

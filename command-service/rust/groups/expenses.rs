@@ -63,6 +63,7 @@ async fn insert_expense_row(
 }
 
 pub(crate) struct ExpenseOutcome {
+    pub(super) expense_id: i64,
     pub(crate) json: Value,
     pub(crate) evict_users: Vec<Uuid>,
     pub(crate) affected: Vec<Uuid>,
@@ -240,6 +241,7 @@ pub(super) async fn add_expense_core(
         })
         .collect();
     Ok(ExpenseOutcome {
+        expense_id: expense.id,
         json: expense_with_splits(&expense, &splits, user),
         evict_users,
         affected,
@@ -603,6 +605,7 @@ pub(crate) async fn delete_expense(
     {
         return Err(bad("Cannot delete an expense with recorded settlements"));
     }
+    super::splitwise::release_imported_row(&mut tx, group_id, expense_id).await?;
     let mut evict_users = delete_personal_transactions(&mut tx, expense_id).await?;
     sqlx::query("DELETE FROM groups.expense_splits WHERE shared_expense_id=$1")
         .bind(expense_id)

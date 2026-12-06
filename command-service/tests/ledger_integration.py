@@ -650,6 +650,45 @@ class LedgerTests(unittest.TestCase):
         ), f"{sender}|{recipient}|10.00")
 
 
+    def test_splitwise_delete_releases_only_one_matching_row(self):
+        group, users = self.group()
+        owner = users[0]
+        path = f"/groups/{group}"
+        repeated = "2026-06-01,Synthetic dinner,Dining out,30.50,INR,10.00,-10.00\n"
+        distinct = "2026-06-02,Synthetic taxi,Taxi,12.00,INR,6.00,-6.00\n"
+        csv = "Date,Description,Category,Cost,Currency,Alex,Sam\n" + repeated * 2 + distinct
+        body = {"csv": csv, "memberIds": users}
+
+        def import_csv():
+            return self.request(
+                "POST", f"{path}/splitwise/import", owner, body,
+                headers={"X-Idempotency-Key": str(uuid.uuid4())},
+            )
+
+        self.assertEqual(import_csv(), (200, {"alreadyImported": False, "imported": 3, "skipped": 0}))
+        id_to_delete = self.sql(
+            f"SELECT min(id) FROM groups.shared_expenses WHERE group_id={group}"
+        )
+        delete_key = {"X-Idempotency-Key": str(uuid.uuid4())}
+        for _ in range(2):
+            removed = self.request("DELETE", f"{path}/expenses/{id_to_delete}", owner, headers=delete_key)
+            self.assertEqual(removed[0], 200, removed)
+        status, preview = self.request("POST", f"{path}/splitwise/preview", owner, {"csv": csv})
+        self.assertEqual(status, 200, preview)
+        self.assertEqual(preview["newRows"], 1)
+        self.assertEqual(import_csv(), (200, {"alreadyImported": False, "imported": 1, "skipped": 2}))
+        self.assertEqual(import_csv(), (200, {"alreadyImported": True, "imported": 0, "skipped": 3}))
+
+        taxi = self.sql(
+            f"SELECT id FROM groups.shared_expenses WHERE group_id={group} AND description='Synthetic taxi'"
+        )
+        removed = self.request(
+            "DELETE", f"{path}/expenses/{taxi}", owner,
+            headers={"X-Idempotency-Key": str(uuid.uuid4())},
+        )
+        self.assertEqual(removed[0], 200, removed)
+        self.assertEqual(import_csv(), (200, {"alreadyImported": False, "imported": 1, "skipped": 2}))
+
     def test_splitwise_reimport_adds_only_new_rows(self):
         group, users = self.group()
         owner = users[0]

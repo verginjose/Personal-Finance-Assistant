@@ -429,6 +429,37 @@ async fn remember_imported_rows(
     Ok(())
 }
 
+pub(super) async fn release_imported_row(
+    tx: &mut Transaction<'_, Postgres>,
+    group_id: i64,
+    expense_id: i64,
+) -> Result<()> {
+    // The caller holds the same group lock as import. A tracked expense
+    // releases one occurrence even when the export contains identical rows.
+    sqlx::query(
+        "DELETE FROM groups.splitwise_import_rows AS imported
+         USING groups.shared_expenses AS expense
+         WHERE expense.id=$2 AND expense.group_id=$1 AND imported.group_id=$1
+           AND imported.fingerprint=expense.splitwise_fingerprint AND imported.occurrences=1",
+    )
+    .bind(group_id)
+    .bind(expense_id)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(
+        "UPDATE groups.splitwise_import_rows AS imported
+         SET occurrences=occurrences-1
+         FROM groups.shared_expenses AS expense
+         WHERE expense.id=$2 AND expense.group_id=$1 AND imported.group_id=$1
+           AND imported.fingerprint=expense.splitwise_fingerprint AND imported.occurrences>1",
+    )
+    .bind(group_id)
+    .bind(expense_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 pub(crate) async fn preview(
     State(app): State<App>,
     headers: HeaderMap,
@@ -522,17 +553,28 @@ pub(crate) async fn import(
         .trim_start_matches('\u{feff}')
         .replace("\r\n", "\n");
     let checksum = format!("{:x}", Sha256::digest(contents.as_bytes()));
-    let inserted = sqlx::query(
-        "INSERT INTO groups.splitwise_imports (group_id, file_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING"
+    let uses_row_dedupe = sqlx::query_scalar::<_, bool>(
+        "INSERT INTO groups.splitwise_imports AS imports (group_id, file_hash, uses_row_dedupe)
+         VALUES ($1,$2,true)
+         ON CONFLICT (group_id,file_hash) DO UPDATE SET uses_row_dedupe=imports.uses_row_dedupe
+         RETURNING uses_row_dedupe",
     )
     .bind(group_id)
-    .bind(checksum)
-    .execute(&mut *tx)
+    .bind(&checksum)
+    .fetch_one(&mut *tx)
     .await?;
-    if inserted.rows_affected() == 0 {
-        // The same file was imported before. Remember its rows too, so a later
-        // export which happens to include them still de-duplicates correctly.
+    if !uses_row_dedupe {
+        // Older file receipts can predate row counts. Seed their counts on
+        // replay, then use row deduplication for subsequent imports.
         remember_imported_rows(&mut tx, group_id, &csv).await?;
+        sqlx::query(
+            "UPDATE groups.splitwise_imports SET uses_row_dedupe=true
+             WHERE group_id=$1 AND file_hash=$2",
+        )
+        .bind(group_id)
+        .bind(&checksum)
+        .execute(&mut *tx)
+        .await?;
         let response = json!({
             "alreadyImported": true,
             "imported": 0,
@@ -562,6 +604,11 @@ pub(crate) async fn import(
             ExpenseSource::SplitwiseImport,
         )
         .await?;
+        sqlx::query("UPDATE groups.shared_expenses SET splitwise_fingerprint=$2 WHERE id=$1")
+            .bind(outcome.expense_id)
+            .bind(&row.fingerprint)
+            .execute(&mut *tx)
+            .await?;
         evict.extend(outcome.evict_users);
         imported += 1;
     }

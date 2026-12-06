@@ -134,3 +134,8 @@ Individual notifications can be marked as read offline after opening the inbox
 online. The local badge updates immediately and the device retries the same
 notification ID on reconnect. Marking all as read and clearing the inbox
 continue to require a connection.
+
+Goal creation, goal contributions, and budget creation work offline on Android.
+Pending changes appear in Goals, and a contribution creates its linked ledger
+entry after the server confirms it. A contribution to a local goal waits for
+the goal to sync first.

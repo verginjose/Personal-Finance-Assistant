@@ -42,7 +42,7 @@ async function loadGoals(uid) {
     const goals = await api.get('/upsert/goals', { userId: uid });
     const active = goals.filter(g => !g.completed);
     const forecasts = await Promise.allSettled(
-      active.map(g => g.deadline
+      active.map(g => g.deadline && g.id > 0 && !g.pendingSync
         ? api.get(`/analytics/goals/${g.id}/forecast`, { userId: uid }).catch(() => null)
         : Promise.resolve(null))
     );
@@ -165,20 +165,21 @@ function goalCard(g, forecast) {
           <div class="goal-title">${esc(g.name)}</div>
           <div class="goal-meta-line">
             <span>${formatMoney(remaining, g.currency)} left</span>
+            ${g.syncError ? `<span role="alert">${esc(g.syncError)}</span>` : g.pendingSync ? '<span>Pending sync</span>' : ''}
             ${deadlineFact ? `<span>${esc(deadlineFact)}</span>` : ''}
             ${behind && !g.completed ? `<span style="color:var(--warn)">behind the pace you set</span>` : ''}
             ${g.completed ? `<span style="color:var(--pos)">completed</span>` : ''}
           </div>
         </div>
         <div class="goal-card-actions">
-          ${!g.completed ? `<button class="btn btn-secondary btn-sm" id="add-money-${g.id}">Add money</button>` : ''}
+          ${!g.completed && !g.syncError ? `<button class="btn btn-secondary btn-sm" id="add-money-${g.id}">Add money</button>` : ''}
           <button class="btn btn-ghost btn-sm" id="view-goal-${g.id}">Details</button>
-          <span class="overflow-wrap">
+          ${g.id > 0 ? `<span class="overflow-wrap">
             <button id="goal-menu-${g.id}" class="btn btn-ghost btn-icon btn-sm" aria-label="More actions for ${escAttr(g.name)}" aria-haspopup="menu">${icon('more-vertical', 'sm')}</button>
             <div class="overflow-menu" id="goal-actions-${g.id}" role="menu" hidden>
               <button id="del-goal-${g.id}" role="menuitem">Delete goal</button>
             </div>
-          </span>
+          </span>` : ''}
         </div>
       </div>
 
@@ -248,6 +249,12 @@ function periodEnd(b) {
 }
 
 function budgetCard(b) {
+  if (b.pendingSync || b.syncError) return `<article class="budget-card">
+    <div class="goal-title">${esc(formatCategory(b.expenseCategory))}</div>
+    <div class="budget-period">${formatMoney(b.budgetAmount, b.currency)} · ${esc(titleCase(b.period))}</div>
+    <div class="budget-figures">${b.syncError ? `<span role="alert">${esc(b.syncError)}</span>`
+      : '<span>Pending sync. Spending will appear after confirmation.</span>'}</div>
+  </article>`;
   const pct = Math.min(Number(b.utilizationPercentage) || 0, 100);
   const color = budgetStatusColor(b.status);
   const remaining = Number(b.budgetAmount) - Number(b.spentAmount);
@@ -356,8 +363,8 @@ function addContribution(goal, uid, onDone) {
         createdAt: isoDate,
         currency: goal.currency,
       };
-      await api.patch(`/upsert/goals/${goal.id}/contribute?userId=${uid}`, payload);
-      toast('Added to goal', 'success');
+      const result = await api.patch(`/upsert/goals/${goal.id}/contribute?userId=${uid}`, payload);
+      toast(result?.pendingSync ? 'Contribution saved on this device' : 'Added to goal', 'success');
       if (onDone) onDone();
       else { viewGoalDetails(goal, uid, true); loadGoals(uid); }
     }
@@ -384,7 +391,7 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
 
     <div class="section-header" style="margin-bottom:var(--s2)">
       <h3 style="font-size:0.875rem">Contributions</h3>
-      ${!goal.completed ? '<button class="btn btn-secondary btn-sm" id="btn-add-contrib">Add money</button>' : ''}
+      ${!goal.completed && !goal.syncError ? '<button class="btn btn-secondary btn-sm" id="btn-add-contrib">Add money</button>' : ''}
     </div>
 
     <div id="goal-txns-list" style="max-height:300px;overflow-y:auto"></div>
@@ -536,7 +543,7 @@ function bindEvents(uid) {
           ${modalActions('Cancel', 'Create goal')}
         </form>`, {
         onSubmit: async () => {
-          await api.post('/upsert/goals', {
+          const result = await api.post('/upsert/goals', {
             userId: uid,
             name: document.getElementById('g-name').value,
             targetAmount: parseFloat(document.getElementById('g-target').value),
@@ -545,7 +552,7 @@ function bindEvents(uid) {
             deadline: document.getElementById('g-deadline').value || null,
             priority: document.getElementById('g-priority').value,
           });
-          toast('Goal created', 'success');
+          toast(result?.pendingSync ? 'Goal saved on this device' : 'Goal created', 'success');
           loadGoals(uid);
         }
       });
@@ -601,8 +608,8 @@ function bindEvents(uid) {
             payload.customStartDate = document.getElementById('b-start').value || null;
             payload.customEndDate = document.getElementById('b-end').value || null;
           }
-          await api.post('/upsert/budgets', payload);
-          toast('Budget created', 'success');
+          const result = await api.post('/upsert/budgets', payload);
+          toast(result?.pendingSync ? 'Budget saved on this device' : 'Budget created', 'success');
           loadBudgets(uid);
         }
       });
@@ -630,3 +637,11 @@ function bindEvents(uid) {
     };
   }
 }
+
+
+window.addEventListener('offline-planning-change', () => {
+  const owner = Auth.getUserId();
+  if (!owner || !document.getElementById('goals-list')) return;
+  loadGoals(owner);
+  loadBudgets(owner);
+});

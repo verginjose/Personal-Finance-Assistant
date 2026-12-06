@@ -39,3 +39,8 @@ Disable rollout by removing the account-menu entry and keeping compatible vault
 handling for existing users. Preserve IndexedDB when rolling back. Service
 workers already installed by users require a compatible replacement worker to
 retire their cached shell.
+
+With offline storage unlocked, you can also create goals, record contributions,
+and create budgets. A contribution to a goal that was created offline waits
+for the server to assign that goal an ID. Pending budgets show their limit
+while spending and utilization wait for confirmation.

@@ -43,6 +43,38 @@ paths:
           description: A primary snapshot page, or a probe result
         '409':
           description: Database changed between pages; restart full reconciliation
+  /upsert/planning/replay:
+    post:
+      summary: Replay an offline goal or budget operation
+      description: |
+        The typed request creates a goal, contributes to an existing goal,
+        or creates a budget. Retrying the same operation key returns its
+        original result. Goal contributions create one linked ledger entry.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^varavu-planning:[0-9a-f-]{36}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, body]
+              properties:
+                type: {type: string, enum: [create_goal, contribute, create_budget]}
+                goal: {type: integer, format: int64, minimum: 1, description: Required for contribution}
+                body: {type: object, description: The matching goal, contribution, or budget form payload}
+      responses:
+        '200':
+          description: Updated goal with the contribution committed
+        '201':
+          description: Confirmed goal or budget
+        '409':
+          description: Archived goal, duplicate budget, or operation key conflict
   /upsert/notifications:
     patch:
       summary: Apply a notification action to an explicitly observed set

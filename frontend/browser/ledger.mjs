@@ -354,7 +354,7 @@ try {
   await page.getByRole('button', { name: 'Enable', exact: true }).click();
   await page.locator('#offline-passphrase').waitFor({ state: 'detached' });
   await page.locator('#d-recent .ledger-detail').first().waitFor();
-  await page.evaluate(() => navigator.serviceWorker.ready);
+  assert(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated'));
   const callOfflineApi = (test) => page.evaluate(async source => {
     const main = document.querySelector('script[type=module]').src;
     const { api } = await import(main.replace(/app\.js.*$/, 'utils/api.js'));

@@ -542,18 +542,39 @@ async function verifyWebOwner(owner) {
   }
 }
 
+async function prepareWebOfflineShell() {
+  const workers = navigator.serviceWorker;
+  let timer;
+  try {
+    await Promise.race([
+      workers.register('/service-worker.js', { updateViaCache: 'none' }).then(() => workers.ready),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Offline app installation timed out.')), 20_000);
+      }),
+    ]);
+  } catch {
+    throw new Error('Could not download the offline app. Stay connected and try again.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function openWebOffline(passphrase, configured) {
   if (!webOfflineAvailable()) throw new Error('Offline storage is unavailable in this browser.');
   const owner = webOwner();
   if (!owner) throw new Error('Sign in online first.');
   if (configured) {
-    await webReadStore.unlock(owner, passphrase, () => verifyWebOwner(owner));
+    await webReadStore.unlock(owner, passphrase, async () => {
+      const verifiedAt = await verifyWebOwner(owner);
+      if (verifiedAt && !navigator.serviceWorker.controller) await prepareWebOfflineShell();
+      return verifiedAt;
+    });
   } else {
     const estimate = await navigator.storage?.estimate?.();
     if (estimate?.quota && estimate.usage >= estimate.quota) throw new Error('Offline storage is full.');
     // Persistence is requested during the explicit form submission.
     await navigator.storage?.persist?.().catch(() => false);
-    await navigator.serviceWorker.register('/service-worker.js', { updateViaCache: 'none' });
+    await prepareWebOfflineShell();
     await webReadStore.enable(owner, passphrase, async () => {
       const verifiedAt = await verifyWebOwner(owner);
       if (!verifiedAt) throw new Error('Sign in online to enable offline storage.');

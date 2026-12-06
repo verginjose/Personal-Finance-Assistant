@@ -36,7 +36,12 @@ export function openSplitwiseImport(groupId, members, onImported) {
         const result = await api.post(`${path}/import`, { csv, memberIds }, {
           headers: { 'X-Idempotency-Key': operationKey },
         });
-        toast(result.alreadyImported ? 'This file was already imported into the group.' : `Imported ${result.imported} entries.`, 'success');
+        const skipped = result.skipped || 0;
+        if (result.alreadyImported) {
+          toast(`No new Splitwise rows to import${skipped ? ` (${skipped} already present)` : ''}.`, 'info');
+        } else {
+          toast(`Imported ${result.imported} ${result.imported === 1 ? 'entry' : 'entries'}${skipped ? `, skipped ${skipped} already present` : ''}.`, 'success');
+        }
         onImported();
       } catch (err) {
         status.textContent = err.message;
@@ -56,9 +61,12 @@ export function openSplitwiseImport(groupId, members, onImported) {
 
   function showPreview(data) {
     const { participants, expenses, payments, totals, uncategorizedLabels } = data;
+    // Older Command versions do not report incremental counts.
+    const newRows = data.newRows ?? expenses + payments;
+    const alreadyImportedRows = data.alreadyImportedRows ?? 0;
     const used = new Set();
     preview.innerHTML = `
-      <p class="sw-import-summary"><strong>${expenses} expense${expenses === 1 ? '' : 's'}</strong> · <strong>${payments} payment${payments === 1 ? '' : 's'}</strong></p>
+      <p class="sw-import-summary"><strong>${expenses} expense${expenses === 1 ? '' : 's'}</strong> · <strong>${payments} payment${payments === 1 ? '' : 's'}</strong> · <strong>${newRows} new</strong>${alreadyImportedRows ? ` · ${alreadyImportedRows} already imported` : ''}</p>
       <ul class="sw-import-totals">
         ${totals.map(total => `<li>${esc(total.currency)} · ${formatMoney(total.expenses, total.currency)} spent · ${formatMoney(total.payments, total.currency)} settled</li>`).join('')}
       </ul>
@@ -79,7 +87,7 @@ export function openSplitwiseImport(groupId, members, onImported) {
         </div>`;
       }).join('')}
       <p id="sw-mapping-status" class="meta" role="status"></p>
-      <p class="meta">The CSV gives each member’s balance change. Varavu reconstructs exact shares assuming one payer per expense. The same file can be retried safely. A different export may overlap with existing history.</p>`;
+      <p class="meta">The CSV gives each member’s balance change. Varavu reconstructs exact shares assuming one payer per expense. Re-importing a newer export is safe: rows already present are skipped. Expenses edited or deleted in Splitwise after an import are not changed here.</p>`;
     updateMapping();
   }
 

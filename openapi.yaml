@@ -952,6 +952,7 @@ paths:
   /upsert/groups/{groupId}/splitwise/import:
     post:
       summary: Import an authorized Splitwise statement
+      description: Rows already imported for this group are skipped, so a later export may repeat the group's whole history. Expenses edited or deleted in Splitwise after an import are not reconciled.
       parameters:
         - $ref: '#/components/parameters/OperationKey'
         - name: groupId
@@ -977,6 +978,22 @@ paths:
       responses:
         '200':
           description: Import result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alreadyImported, imported, skipped]
+                properties:
+                  alreadyImported:
+                    type: boolean
+                    description: True when every row in the file was already present.
+                  imported:
+                    type: integer
+                    minimum: 0
+                  skipped:
+                    type: integer
+                    minimum: 0
+                    description: Rows already imported into this group and left untouched.
         '409':
           description: The operation key conflicts
   /upsert/groups/{groupId}/settle:

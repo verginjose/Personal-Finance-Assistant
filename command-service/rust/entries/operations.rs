@@ -278,21 +278,28 @@ pub async fn patch_amount(
     user: Uuid,
     amount: Value,
     key: Option<&str>,
+    version: Option<&str>,
 ) -> Result<Value> {
     let new_amount = parse_amount(&amount)?;
     if new_amount <= Decimal::ZERO {
         return Err(bad("Amount must be greater than zero"));
     }
     let mut tx = a.db.begin().await?;
-    if let Some(response) = idempotency::claim(
-        &mut tx,
-        user,
-        key,
-        "entry.patch_amount",
-        &(id, new_amount.to_string()),
-    )
-    .await?
-    {
+    let fingerprint = (id, new_amount.to_string());
+    // Preserve the fingerprint used for existing online keys.
+    let previous = if let Some(version) = version {
+        idempotency::claim(
+            &mut tx,
+            user,
+            key,
+            "entry.patch_amount",
+            &(fingerprint, version),
+        )
+        .await?
+    } else {
+        idempotency::claim(&mut tx, user, key, "entry.patch_amount", &fingerprint).await?
+    };
+    if let Some(response) = previous {
         tx.commit().await?;
         cache::evict_users(a, &[user]).await;
         return Ok(response);
@@ -306,6 +313,7 @@ pub async fn patch_amount(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(|| not_found(&format!("Transaction entry with ID {id} not found")))?;
+    check_version(&existing, version)?;
     require_personal_entry(&mut tx, &existing).await?;
     require_no_recoveries(&mut tx, user, &existing).await?;
     validate_patched(&mut tx, user, &existing, new_amount).await?;
@@ -323,7 +331,7 @@ pub async fn patch_amount(
     if diff != Decimal::ZERO {
         adjust_allocation(&mut tx, user, id, diff, true).await?;
     }
-    let response = entry_response(&row);
+    let response = mutation_response(&row, key);
     idempotency::finish(&mut tx, user, key, &response).await?;
     outbox(&mut tx, user, "PATCH", id).await?;
     tx.commit().await?;

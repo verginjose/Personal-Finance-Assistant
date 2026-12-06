@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 
 function build(change = false) {
   const dir = mkdtempSync(join(tmpdir(), 'pfa-assets-'));
-  for (const file of ['index.html', 'js', 'css', 'assets']) cpSync(resolve(file), join(dir, file), { recursive: true });
+  for (const file of ['index.html', 'service-worker.js', 'manifest.webmanifest', 'js', 'css', 'assets']) cpSync(resolve(file), join(dir, file), { recursive: true });
   if (change) writeFileSync(join(dir, 'js/utils/api.js'), readFileSync(join(dir, 'js/utils/api.js')) + '\n// changed dependency\n');
   execFileSync('sh', [resolve('build-assets.sh'), dir]);
   return dir;
@@ -23,6 +23,9 @@ describe('asset publication', () => {
       const prefix = html.match(/\/static\/[a-f0-9]{20}/)[0];
       expect(html).toContain(`${prefix}/css/style.css`);
       expect(html).toContain(`${prefix}/assets/varavu-mark.png`);
+      const worker = readFileSync(join(dir, 'service-worker.js'), 'utf8');
+      expect(worker).toContain(`'${prefix}/js/utils/offline/web-store.js'`);
+      expect(html).toContain(`<meta name="varavu-build" content="${prefix.split('/').at(-1)}">`);
       const app = readFileSync(join(dir, prefix, 'js/app.js'), 'utf8');
       expect(app).toContain(`${prefix}/assets/varavu-mark.png`);
       expect(app).toContain("from './utils/api.js'");

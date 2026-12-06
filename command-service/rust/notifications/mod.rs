@@ -14,7 +14,9 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route(
             "/notifications",
-            rt::get(inbox::inbox).delete(inbox::clear_all),
+            rt::get(inbox::inbox)
+                .delete(inbox::clear_all)
+                .patch(inbox::mutate_observed),
         )
         .route(
             "/notifications/stream",

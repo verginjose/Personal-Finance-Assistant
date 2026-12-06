@@ -4,6 +4,7 @@ import { reportBounds } from './ledger-time.js';
    ═══════════════════════════════════════════════════════════════════════════ */
 
 import { createOfflineLedger, deleteOfflineEntry } from './offline-ledger.js';
+import { createWebReadStore } from './offline/web-store.js';
 import { nativeNotificationPayload } from './native-notifications.js';
 
 // Only the bundled Android origin uses cross-origin requests. Keep the
@@ -28,6 +29,8 @@ const API_BASE = '/api';
  * credential, so it is safe for scripts to see.
  */
 const SESSION_FLAG = 'pfa_session';
+const WEB_LOGOUT_PENDING = 'pfa_logout_pending';
+let webLogout;
 let accessToken = null;
 let sessionRevision = 0;
 
@@ -46,6 +49,7 @@ export const Auth = {
 
   save(data) {
     if (this.getUserId() !== String(data.userId)) {
+      webReadStore?.lock();
       SseManager.disconnect();
       clearNativeNotifications();
     }
@@ -55,16 +59,22 @@ export const Auth = {
     localStorage.setItem('pfa_email',   data.email);
     localStorage.setItem('pfa_name',    data.name || data.username || '');
     if (data.defaultCurrency) this.setDefaultCurrency(data.defaultCurrency);
+    if (!isNativeMobile()) localStorage.removeItem(WEB_LOGOUT_PENDING);
     try { localStorage.setItem(SESSION_FLAG, '1'); } catch { /* storage unavailable */ }
     scheduleProactiveRefresh();
     offlineLedger?.kick();
   },
 
-  clear() {
+  clearInMemory() {
     SseManager.disconnect();
     clearNativeNotifications();
     sessionRevision++;
     accessToken = null;
+    webReadStore?.lock();
+  },
+
+  clear() {
+    this.clearInMemory();
     ['pfa_token','pfa_refresh','pfa_userId','pfa_email','pfa_name','pfa_defaultCurrency', SESSION_FLAG]
       .forEach(k => localStorage.removeItem(k));
   }
@@ -262,6 +272,9 @@ function showSystemNotification(data) {
  * automatically (same-origin), and the new access token is kept in memory.
  */
 async function refreshTokens() {
+  if (!isNativeMobile() && localStorage.getItem(WEB_LOGOUT_PENDING)) {
+    throw Object.assign(new Error('Sign in to restore the session.'), { fatal: true });
+  }
   if (!isRefreshing) {
     isRefreshing = true;
     const revision = sessionRevision;
@@ -272,7 +285,7 @@ async function refreshTokens() {
       credentials: isNativeMobile() ? 'include' : 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
-    }, native ? 10_000 : 0)).then(async (refreshRes) => {
+    }, 10_000)).then(async (refreshRes) => {
       if (revision !== sessionRevision) throw new Error('The active session changed.');
       if (!refreshRes.ok) {
         const err = new Error('Refresh failed');
@@ -284,7 +297,7 @@ async function refreshTokens() {
       const data = await refreshRes.json();
       if (!data || !data.token) throw new Error('Refresh returned no token');
       if (revision !== sessionRevision) throw new Error('The active session changed.');
-      if (native && (!owner || tokenClaims(data.token)?.userId !== owner)) {
+      if ((native || webReadStore && owner) && (!owner || tokenClaims(data.token)?.userId !== owner)) {
         const err = new Error('The session belongs to a different account.');
         err.fatal = true;
         throw err;
@@ -320,6 +333,7 @@ async function refreshTokens() {
  * enough to re-establish the session.
  */
 export async function ensureSession({ force = false } = {}) {
+  if (!isNativeMobile() && localStorage.getItem(WEB_LOGOUT_PENDING)) return;
   if (Auth.getToken() || (!force && !Auth.hasSession())) return;
   try { await refreshTokens(); } catch { /* auth-expired handles the UI */ }
 }
@@ -341,12 +355,40 @@ export function scheduleProactiveRefresh() {
   }, Math.min(delay, 24 * 60 * 60_000));
 }
 
+export async function signOut() {
+  if (isNativeMobile()) {
+    try { await request('POST', '/auth/logout', { body: {} }); } catch { /* clear local session */ }
+    Auth.clear();
+    window.dispatchEvent(new Event('auth-change'));
+    return true;
+  }
+  const token = Auth.getToken();
+  webLogout = token && navigator.onLine !== false && fetch('/api/auth/logout', timedOptions({
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: '{}',
+  }, 5_000)).then(response => response.ok).catch(() => false);
+  // Prevent silent refresh of the cookie after an explicit local sign-out.
+  localStorage.setItem(WEB_LOGOUT_PENDING, '1');
+  Auth.clear();
+  window.dispatchEvent(new Event('auth-change'));
+  return !!(await webLogout);
+}
+
 // Another tab signing in or out changes the shared session flag. Follow it:
 // reuse the cookie session, or drop the in-memory token.
 window.addEventListener('storage', (e) => {
+  if (webReadStore && (e.key === 'pfa_userId' || (e.key === SESSION_FLAG && e.newValue === null))) {
+    Auth.clearInMemory();
+    ensureSession().finally(() => window.dispatchEvent(new Event('auth-change')));
+    return;
+  }
   if (e.key !== SESSION_FLAG) return;
   if (e.newValue === '1') {
-    ensureSession();
+    ensureSession().then(() => {
+      if (webReadStore) window.dispatchEvent(new Event('auth-change'));
+    });
   } else if (e.newValue === null) {
     // Another tab cleared the flag (a failed refresh or a logout), but the
     // HttpOnly cookie is the real credential and may still be valid. Try it
@@ -371,6 +413,7 @@ document.addEventListener('visibilitychange', () => {
 scheduleProactiveRefresh();
 
 async function request(method, path, { body, params, headers = {}, raw = false, syncOwner, cachedRead = false } = {}) {
+  if (path === '/auth/login' && webLogout) await webLogout;
   const url = new URL(API_BASE + path, apiOrigin() || location.origin);
   if (params) Object.entries(params).forEach(([k, v]) => { if (v != null) url.searchParams.set(k, v); });
 
@@ -465,6 +508,86 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
   return data;
 }
 
+const webOwner = () => Auth.hasSession() ? Auth.getUserId() : null;
+const webReadStore = !isNativeMobile() && globalThis.indexedDB && globalThis.crypto?.subtle
+  ? createWebReadStore({
+      currentOwner: webOwner,
+      onLock: () => queueMicrotask(() => window.dispatchEvent(new Event('web-offline-lock'))),
+    })
+  : null;
+const WEB_CACHED_READ = /^(?:\/upsert\/(?:entries(?:\/\d+)?|search|summary|subscriptions|budgets|goals(?:\/\d+\/transactions)?)|\/analytics\/(?:category-pie-chart|timeline-chart|goals\/\d+\/forecast))$/;
+
+export const webOfflineAvailable = () => !!webReadStore && 'serviceWorker' in navigator;
+export const webOfflineUnlocked = () => webReadStore?.unlocked(webOwner()) ?? false;
+export const webOfflineConfigured = async () => !!webOwner() && !!(await webReadStore?.hasVault(webOwner()));
+export const lockWebOffline = () => webReadStore?.lock();
+
+async function verifyWebOwner(owner) {
+  if (navigator.onLine === false) return null;
+  await ensureSession();
+  if (!Auth.getToken()) return null;
+  try {
+    await request('GET', '/auth/me', { syncOwner: owner, cachedRead: true });
+    return Date.now();
+  } catch (error) {
+    if (error.transient) return null;
+    throw error;
+  }
+}
+
+export async function openWebOffline(passphrase, configured) {
+  if (!webOfflineAvailable()) throw new Error('Offline storage is unavailable in this browser.');
+  const owner = webOwner();
+  if (!owner) throw new Error('Sign in online first.');
+  if (configured) {
+    await webReadStore.unlock(owner, passphrase, () => verifyWebOwner(owner));
+  } else {
+    const estimate = await navigator.storage?.estimate?.();
+    if (estimate?.quota && estimate.usage >= estimate.quota) throw new Error('Offline storage is full.');
+    // Persistence is requested during the explicit form submission.
+    await navigator.storage?.persist?.().catch(() => false);
+    await navigator.serviceWorker.register('/service-worker.js', { updateViaCache: 'none' });
+    await webReadStore.enable(owner, passphrase, async () => {
+      const verifiedAt = await verifyWebOwner(owner);
+      if (!verifiedAt) throw new Error('Sign in online to enable offline storage.');
+      return verifiedAt;
+    });
+  }
+}
+
+for (const event of ['pointerdown', 'keydown']) {
+  window.addEventListener(event, () => {
+    if (webOfflineUnlocked()) webReadStore.touch();
+  }, { passive: true });
+}
+
+async function readWebSnapshot(owner, path, params, cacheFallback) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params || {})) {
+    if (key !== 'userId' && value != null) query.set(key, value);
+  }
+  query.sort();
+  const key = path + '?' + query;
+  try {
+    if (navigator.onLine === false) throw Object.assign(new Error('Offline'), { transient: true });
+    await ensureSession();
+    if (!Auth.getToken()) throw Object.assign(new Error('Cannot reach the server.'), { transient: true });
+    const value = await request('GET', path, { params, syncOwner: owner, cachedRead: true });
+    if (owner !== webOwner()) throw new Error('The active account changed.');
+    try { await webReadStore.save(owner, key, value); } catch {
+      window.dispatchEvent(new Event('web-offline-storage-error'));
+    }
+    return value;
+  } catch (error) {
+    if ([403, 404].includes(error.status)) await webReadStore.remove(owner, key);
+    if (!cacheFallback || !error.transient) throw error;
+    const value = await webReadStore.read(owner, key);
+    if (value === undefined) throw new Error('This view has not been downloaded for offline use.');
+    window.dispatchEvent(new Event('web-offline-snapshot'));
+    return value;
+  }
+}
+
 const activeOfflineOwner = () => isNativeMobile() && Auth.hasSession() ? Auth.getUserId() : null;
 const offlineLedger = isNativeMobile() ? createOfflineLedger({
   currentOwner: activeOfflineOwner,
@@ -506,6 +629,11 @@ if (offlineLedger) {
 export const api = {
   get: (path, params, { cacheFallback = true } = {}) => {
     params = reportBounds(params);
+    const browserOwner = webOwner();
+    if (webReadStore?.unlocked(browserOwner) && (!params?.userId || params.userId === browserOwner)
+        && !params?.refresh && WEB_CACHED_READ.test(path)) {
+      return readWebSnapshot(browserOwner, path, params, cacheFallback);
+    }
     const owner = activeOfflineOwner();
     const isLedger = path === '/upsert/entries' || path === '/upsert/search' || /^\/upsert\/entries\/-?\d+$/.test(path);
     const sameAccount = owner && (!params?.userId || params.userId === owner);
@@ -561,7 +689,14 @@ export const api = {
     }
     return request('PUT', path, { body, ...opts });
   },
-  patch: (path, body, params) => request('PATCH', path, { body, params }),
+  patch: (path, body, params) => {
+    const owner = activeOfflineOwner();
+    const id = path.match(/^\/upsert\/entries\/(-?\d+)\/amount$/)?.[1];
+    if (owner && id && body && (!params?.userId || params.userId === owner)) {
+      return offlineLedger.enqueue(owner, 'amount', { ...body, id: Number(id) });
+    }
+    return request('PATCH', path, { body, params });
+  },
   delete: (path, params, entry) => {
     const owner = activeOfflineOwner();
     const id = path.match(/^\/upsert\/delete\/(-?\d+)$/)?.[1];

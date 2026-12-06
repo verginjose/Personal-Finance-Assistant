@@ -1,16 +1,24 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile, mkdir } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import axe from 'axe-core';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const source = fileURLToPath(new URL('../', import.meta.url));
+const root = await mkdtemp(join(tmpdir(), 'varavu-browser-'));
+for (const name of ['index.html', 'service-worker.js', 'manifest.webmanifest', 'js', 'css', 'assets']) {
+  await cp(join(source, name), join(root, name), { recursive: true });
+}
+execFileSync('sh', [join(source, 'build-assets.sh'), root]);
 const captureDirectory = process.env.VARAVU_SCREENSHOTS;
 if (captureDirectory) await mkdir(captureDirectory, { recursive: true });
 
 const userId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const fixtureToken = 'fixture.' + Buffer.from(JSON.stringify({ userId })).toString('base64url') + '.token';
 const today = new Date().toISOString().slice(0, 10);
 const entry = {
   id: 41, userId, name: 'Groceries and household supplies', amount: 420.25, currency: 'INR',
@@ -24,7 +32,7 @@ const summary = { totalIncome: '9999999999.99', totalExpense: '420.25', netBalan
 let detailRequests = 0;
 
 function fixture(path) {
-  if (path === '/api/auth/refresh') return { token: 'fixture-token' };
+  if (path === '/api/auth/refresh') return { token: fixtureToken };
   if (path === '/api/auth/me') return { userId, username: 'Fixture', email: 'fixture@example.test', defaultCurrency: 'INR' };
   if (path.endsWith('/stream-ticket')) return { ticket: 'fixture-ticket' };
   if (path.endsWith('/notifications')) return { items: [], unread: 0 };
@@ -51,7 +59,7 @@ function fixture(path) {
   return [];
 }
 
-const mime = { '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.html': 'text/html' };
+const mime = { '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.html': 'text/html', '.webmanifest': 'application/manifest+json' };
 const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, 'http://127.0.0.1');
   if (pathname.endsWith('/notifications/stream')) {
@@ -69,12 +77,14 @@ const server = createServer(async (request, response) => {
     response.end(JSON.stringify(fixture(pathname)));
     return;
   }
-  const local = pathname.match(/^\/(?:js|css|assets)\/[a-z0-9_./-]+$/i) && !pathname.includes('..')
-    ? pathname.slice(1) : 'index.html';
+  const asset = /^\/(?:static|js|css|assets)\/[a-z0-9_./-]+$/i.test(pathname) && !pathname.includes('..');
+  const pwa = ['/service-worker.js', '/manifest.webmanifest'].includes(pathname);
+  const local = asset || pwa ? pathname.slice(1) : 'index.html';
   try {
+    const bytes = await readFile(join(root, local));
     response.writeHead(200, { 'Content-Type': mime[extname(local)] || 'application/octet-stream' });
-    response.end(await readFile(join(root, local)));
-  } catch { response.end(); }
+    response.end(bytes);
+  } catch { response.writeHead(404).end(); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const url = `http://127.0.0.1:${server.address().port}`;
@@ -82,7 +92,8 @@ let browser;
 
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'light', reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light', reducedMotion: 'reduce' });
+  const page = await context.newPage();
   page.setDefaultTimeout(12000);
   const exceptions = [];
   page.on('pageerror', err => exceptions.push(err.message));
@@ -272,10 +283,67 @@ try {
   await page.evaluate(axe.source);
   const results = await page.evaluate(() => window.axe.run('#view-root', { runOnly: ['wcag2a', 'wcag2aa'] }));
   assert.deepEqual(results.violations.map(violation => ({ id: violation.id, targets: violation.nodes.map(n => n.target) })), []);
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.locator('#sidebar-user').click();
+  await page.locator('#user-menu-offline').click();
+  const passphrase = 'browser fixture passphrase';
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Enable', exact: true }).click();
+  await page.locator('#offline-passphrase').waitFor({ state: 'detached' });
+  await page.locator('#d-recent .ledger-detail').first().waitFor();
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  const atRest = await page.evaluate(async () => {
+    const open = indexedDB.open('varavu-offline');
+    const db = await new Promise((resolve, reject) => {
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error);
+    });
+    const request = db.transaction('reads').objectStore('reads').getAll();
+    const result = await new Promise(resolve => { request.onsuccess = () => resolve(request.result); });
+    db.close();
+    return result.map(({ data, iv }) => ({ bytes: [...new Uint8Array(data)], nonce: [...iv] }));
+  });
+  assert(atRest.length > 0);
+  assert(atRest.every(record => record.nonce.length === 12));
+  assert(!atRest.some(record => Buffer.from(record.bytes).includes('Groceries and household supplies')));
+
+  await page.context().setOffline(true);
+  await open('/dashboard', '#offline-passphrase');
+  await page.locator('#offline-passphrase').fill('a wrong passphrase');
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByText('Could not unlock offline storage. Check your passphrase.').waitFor();
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.locator('#d-recent .ledger-detail').first().waitFor();
+  const cachedPaths = await page.evaluate(async () => (await Promise.all(
+    (await caches.keys()).map(async name => (await (await caches.open(name)).keys()).map(key => new URL(key.url).pathname)),
+  )).flat());
+  assert(!cachedPaths.some(path => path.startsWith('/api/')));
+  await page.locator('#sidebar-user').click();
+  await page.locator('#user-menu-offline').click();
+  await page.locator('#offline-passphrase').waitFor();
+  assert.equal(await page.locator('#d-recent').count(), 0);
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.locator('#d-recent .ledger-detail').first().waitFor();
+
+  const secondTab = await page.context().newPage();
+  await secondTab.goto(url + '/dashboard', { waitUntil: 'domcontentloaded' });
+  await secondTab.locator('#offline-passphrase').fill(passphrase);
+  await secondTab.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await secondTab.locator('#d-recent .ledger-detail').first().waitFor();
+  await page.locator('#sidebar-user').click();
+  await page.locator('#user-menu-signout').click();
+  await page.getByText('Signed out on this device. Server sign-out could not be confirmed.').waitFor();
+  await secondTab.locator('#d-recent').waitFor({ state: 'detached' });
+  assert.equal(await secondTab.locator('#offline-passphrase').count(), 0);
+  await secondTab.close();
+  await page.context().setOffline(false);
   assert.deepEqual(exceptions, []);
-  console.log('Browser checks passed for both themes, eight widths, overlays, ledger, groups, scanner, subscriptions, and Home axe.');
+  console.log('Browser checks passed for both themes, eight widths, overlays, ledger, groups, scanner, subscriptions, Home axe, and encrypted offline reload.');
 } finally {
   await browser?.close();
   server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
+  await rm(root, { recursive: true, force: true });
 }

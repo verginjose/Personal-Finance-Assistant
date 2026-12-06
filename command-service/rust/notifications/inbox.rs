@@ -1,5 +1,5 @@
 use super::user_header;
-use crate::{App, Params, Result, ts};
+use crate::{App, JsonBody, Params, Result, bad, idempotency, ts};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -126,6 +126,7 @@ pub(super) async fn inbox(
         "unread": unread,
         "page": page,
         "totalPages": total_pages,
+        "observedMutationProtocol": 1,
     })))
 }
 
@@ -179,4 +180,92 @@ pub(super) async fn clear_all(State(a): State<App>, h: HeaderMap) -> Result<Json
     Ok(Json(
         json!({"message":"Notifications cleared","removed":removed}),
     ))
+}
+
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ObservedAction {
+    Read,
+    Clear,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ObservedMutation {
+    action: ObservedAction,
+    ids: Vec<i64>,
+}
+
+impl ObservedMutation {
+    fn normalize(&mut self) -> Result<()> {
+        if self.ids.is_empty() || self.ids.len() > 100 || self.ids.iter().any(|&id| id <= 0) {
+            return Err(bad("Supply 1 to 100 positive notification IDs"));
+        }
+        self.ids.sort_unstable();
+        self.ids.dedup();
+        Ok(())
+    }
+}
+
+pub(super) async fn mutate_observed(
+    State(a): State<App>,
+    h: HeaderMap,
+    JsonBody(mut body): JsonBody<ObservedMutation>,
+) -> Result<Json<Value>> {
+    let user = user_header(&h)?;
+    let key = idempotency::online_key(&h)?
+        .filter(|key| key.starts_with("varavu-notifications:"))
+        .ok_or_else(|| bad("A notification operation key is required"))?;
+    body.normalize()?;
+    let mut tx = a.db.begin().await?;
+    if let Some(response) =
+        idempotency::claim(&mut tx, user, Some(key), "notification.observed", &body).await?
+    {
+        tx.commit().await?;
+        return Ok(Json(response));
+    }
+    let statement = match body.action {
+        ObservedAction::Read => {
+            "UPDATE finance.notifications SET read_at=now()
+             WHERE user_id=$1 AND id=ANY($2) AND read_at IS NULL"
+        }
+        ObservedAction::Clear => {
+            "DELETE FROM finance.notifications WHERE user_id=$1 AND id=ANY($2)"
+        }
+    };
+    let affected = sqlx::query(statement)
+        .bind(user)
+        .bind(&body.ids)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    let response = json!({ "affected": affected });
+    idempotency::finish(&mut tx, user, Some(key), &response).await?;
+    tx.commit().await?;
+    Ok(Json(response))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_an_explicit_notification_set() {
+        let mut body: ObservedMutation =
+            serde_json::from_value(json!({"action":"read","ids":[8,2,8]})).unwrap();
+        body.normalize().unwrap();
+        assert_eq!(body.ids, [2, 8]);
+    }
+
+    #[test]
+    fn rejects_missing_invalid_and_oversized_targets() {
+        assert!(serde_json::from_value::<ObservedMutation>(json!({"action":"clear"})).is_err());
+        for ids in [vec![], vec![0], vec![-1], vec![1; 101]] {
+            let mut body = ObservedMutation {
+                action: ObservedAction::Clear,
+                ids,
+            };
+            assert!(body.normalize().is_err());
+        }
+    }
 }

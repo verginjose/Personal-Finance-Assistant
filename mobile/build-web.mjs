@@ -17,6 +17,7 @@ for (const name of ['index.html', 'js', 'css', 'assets']) {
 // to the actual API origin.
 const index = path.join(output, 'index.html');
 let html = await readFile(index, 'utf8');
+html = html.replace(/^[ \t]*<link rel="manifest"[^>]*>\n/m, '');
 // Bundle the existing pinned script bytes and check their SRI digests. The
 // native bridge must not be exposed to arbitrary executable CDN resources.
 const vendor = path.join(output, 'vendor');

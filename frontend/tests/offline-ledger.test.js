@@ -38,8 +38,9 @@ function setup() {
   };
   vi.stubGlobal('window', { Capacitor: { Plugins: { VaravuLedger: sqlite } } });
   const transport = vi.fn();
+  let amountPatchProtocol = 1;
   const makeLedger = () => createOfflineLedger({ transport: (...args) => args[3]?.params?.probe
-    ? Promise.resolve({ outboxProtocol: 1, snapshot: 'stable' }) : transport(...args), currentOwner: () => owner, onChange: () => {} });
+    ? Promise.resolve({ outboxProtocol: 1, snapshot: 'stable', amountPatchProtocol }) : transport(...args), currentOwner: () => owner, onChange: () => {} });
   const ledger = makeLedger();
   cleanup = () => {
     owner = null;
@@ -50,6 +51,7 @@ function setup() {
   };
   return {
     transport, ledger,
+    setAmountPatchProtocol: (value) => { amountPatchProtocol = value; },
     db: () => db,
     sqlite,
     setOwner: (id) => { owner = id; },
@@ -438,4 +440,31 @@ it('enforces local identity uniqueness in SQLite and retains reservations after 
   expect(db().prepare('SELECT id FROM ledger_local_ids WHERE owner=?').get(user).id).toBe(first.id);
   expect(() => db().prepare('INSERT INTO ledger_local_ids(owner,key,id) VALUES (?,?,?)').run(user,'collision',first.id)).toThrow();
   expect(() => db().prepare('INSERT INTO ledger_local_ids(owner,key,id) VALUES (?,?,?)').run('another-account','independent',first.id)).not.toThrow();
+});
+
+it('holds a queued amount edit until the capability is available and replays its original patch', async () => {
+  const { ledger, transport, setAmountPatchProtocol } = setup();
+  const original = { ...testEntry, id: 24, updatedAt: version };
+  transport.mockResolvedValue(page(original));
+  ledger.kick();
+  await vi.waitFor(async () => expect((await ledger.status(user)).phase).toBe('ready'));
+  setAmountPatchProtocol(undefined);
+  const local = await ledger.enqueue(user, 'amount', { id: original.id, amount: '13.25' });
+  expect(local).toMatchObject({ id: original.id, name: original.name, amount: '13.25', pendingSync: true });
+  await vi.waitFor(async () => expect((await ledger.status(user)).phase).toBe('waiting'));
+  expect(transport.mock.calls.some(([, method]) => method === 'PATCH')).toBe(false);
+
+  setAmountPatchProtocol(1);
+  const updated = { ...original, amount: 13.25, updatedAt: '2026-12-04T12:30:00Z' };
+  transport.mockImplementation(async (_, method) => method === 'PATCH'
+    ? { ...updated, offlineAppliedVersion: updated.updatedAt } : page(updated));
+  ledger.kick();
+  await vi.waitFor(async () => expect((await ledger.status(user)).pending).toBe(0));
+  const [, , path, options] = transport.mock.calls.find(([, method]) => method === 'PATCH');
+  expect(path).toBe('/upsert/entries/24/amount');
+  expect(options.body).toEqual({ amount: '13.25' });
+  expect(options.headers).toMatchObject({
+    'X-Entry-Version': version,
+    'X-Idempotency-Key': expect.stringMatching(/^varavu-offline:amount:/),
+  });
 });

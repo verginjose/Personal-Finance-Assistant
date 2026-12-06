@@ -1,5 +1,5 @@
 use super::{
-    expenses::add_expense_core,
+    expenses::{ExpenseSource, add_expense_core},
     helpers::{actor, lock_group, members, require_admin},
     models::{ExpenseRequest, SplitDetail},
 };
@@ -251,7 +251,13 @@ fn parse_row(
     // their own share is the cost less their credit. Other shares are debits.
     let mut shares: Vec<Decimal> = balances
         .iter()
-        .map(|balance| (-balance).max(Decimal::ZERO))
+        .map(|balance| {
+            if *balance < Decimal::ZERO {
+                -*balance
+            } else {
+                Decimal::ZERO
+            }
+        })
         .collect();
     shares[payer] = cost - credit;
     let fingerprint = row_fingerprint(
@@ -548,8 +554,14 @@ pub(crate) async fn import(
             skipped += 1;
             continue;
         }
-        let outcome =
-            add_expense_core(&mut tx, group_id, &row.expense(&input.member_ids), user).await?;
+        let outcome = add_expense_core(
+            &mut tx,
+            group_id,
+            &row.expense(&input.member_ids),
+            user,
+            ExpenseSource::SplitwiseImport,
+        )
+        .await?;
         evict.extend(outcome.evict_users);
         imported += 1;
     }
@@ -581,28 +593,33 @@ mod tests {
     #[test]
     fn reconstructs_expenses_and_payments_without_importing_the_balance_footer() {
         let csv = parse_csv(concat!(
-            "\u{feff}Date,Description,Category,Cost,Currency,Alice,Bob\r\n",
-            "2026-06-01,\"Dinner, for two\",Dining out,30.50,USD,10.00,-10.00\r\n",
-            "2026-06-02,Bob paid Alice,Payment,10.00,USD,-10.00,10.00\r\n",
-            "\r\n2026-06-03,Total balance, , ,USD,0.00,0.00\r\n",
+            "\u{feff}Date,Description,Category,Cost,Currency,Alice,Bob,Casey\r\n",
+            "2026-06-01,\"Dinner, for two\",Dining out,30.50,USD,10.00,-10.00,0.00\r\n",
+            "2026-06-02,Bob paid Alice,Payment,10.00,USD,-10.00,10.00,0.00\r\n",
+            "\r\n2026-06-03,Total balance, , ,USD,0.00,0.00,0.00\r\n",
         ))
         .unwrap();
-        let members = [Uuid::from_u128(1), Uuid::from_u128(2)];
+        let members = [Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3)];
         assert_eq!(csv.rows.len(), 2);
-        assert_eq!(csv.participants, ["Alice", "Bob"]);
+        assert_eq!(csv.participants, ["Alice", "Bob", "Casey"]);
         let expense = csv.rows[0].expense(&members);
         assert_eq!(expense.paid_by, Some(members[0]));
         assert_eq!(expense.expense_category.as_deref(), Some("RESTAURANTS"));
         let shares = expense.split_details.unwrap();
         assert_eq!(shares[0].value, Some(json!("20.50")));
         assert_eq!(shares[1].value, Some(json!("10.00")));
+        assert_eq!(shares[2].value, Some(json!("0")));
         let payment = csv.rows[1].expense(&members);
         assert_eq!(payment.paid_by, Some(members[1]));
         assert_eq!(payment.split_type.as_deref(), Some("SETTLEMENT"));
-        assert_eq!(
-            payment.split_details.unwrap()[0].value,
-            Some(json!("10.00"))
-        );
+        let shares = payment.split_details.unwrap();
+        assert_eq!(shares[0].value, Some(json!("10.00")));
+        for share in &shares[1..] {
+            assert_eq!(
+                crate::format::parse_amount(share.value.as_ref().unwrap()).unwrap(),
+                Decimal::ZERO
+            );
+        }
     }
 
     #[test]

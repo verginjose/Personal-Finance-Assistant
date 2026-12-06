@@ -1,5 +1,5 @@
 use super::balance::{balances, minimize_debts};
-use super::expenses::{ExpenseOutcome, add_expense_core, apply_outcome};
+use super::expenses::{ExpenseOutcome, ExpenseSource, add_expense_core, apply_outcome};
 use super::helpers::{Notice, actor, lock_group, q_uuid, require_accepted_member};
 use super::models::{ExpenseRequest, SplitDetail};
 use crate::{App, Params, Result, bad, idempotency};
@@ -68,7 +68,7 @@ pub(crate) async fn settle_debt_core(
         }]),
         receipt_url: None,
     };
-    let mut outcome = add_expense_core(tx, group_id, &body, actor).await?;
+    let mut outcome = add_expense_core(tx, group_id, &body, actor, ExpenseSource::Manual).await?;
     let target = if from == actor { to } else { from };
     outcome.notices.push(Notice::new(
         target,

@@ -623,6 +623,33 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.sql(f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"), "1")
 
 
+    def test_splitwise_admin_can_import_payment_between_other_members(self):
+        group, users = self.group(size=3)
+        admin, sender, recipient = users
+        path = f"/groups/{group}"
+        counterparties = urlencode({"fromUserId": sender, "toUserId": recipient})
+        manual = self.request(
+            "POST", f"{path}/settle?{counterparties}", admin,
+            headers={"X-Idempotency-Key": str(uuid.uuid4())},
+        )
+        self.assertEqual(manual[0], 403, manual)
+
+        csv = ("Date,Description,Category,Cost,Currency,Alex,Sam,Casey\n"
+               "2026-06-01,Synthetic payment,Payment,10.00,INR,0.00,10.00,-10.00\n")
+        body = {"csv": csv, "memberIds": users}
+        status, result = self.request(
+            "POST", f"{path}/splitwise/import", admin, body,
+            headers={"X-Idempotency-Key": str(uuid.uuid4())},
+        )
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result["imported"], 1)
+        self.assertEqual(self.sql(
+            "SELECT e.paid_by, s.user_id, s.amount FROM groups.shared_expenses e "
+            "JOIN groups.expense_splits s ON s.shared_expense_id=e.id "
+            f"WHERE e.group_id={group} AND s.amount>0"
+        ), f"{sender}|{recipient}|10.00")
+
+
     def test_splitwise_reimport_adds_only_new_rows(self):
         group, users = self.group()
         owner = users[0]

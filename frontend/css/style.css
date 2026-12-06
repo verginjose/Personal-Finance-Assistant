@@ -2913,6 +2913,13 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
     text-decoration: none;
     font-size: var(--fs-base);
   }
+  button.more-menu-item {
+    border: 0;
+    background: transparent;
+    font-family: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
   .more-menu-item:hover { background: var(--hover); }
 
   .page-header { margin-bottom: var(--s4); flex-wrap: wrap; align-items: flex-start; }

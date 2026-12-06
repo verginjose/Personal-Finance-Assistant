@@ -96,12 +96,7 @@ async fn replay(
     h: HeaderMap,
     JsonBody(intent): JsonBody<Replay>,
 ) -> Result<Response> {
-    let key = idempotency::online_key(&h)?
-        .filter(|key| {
-            key.strip_prefix("varavu-planning:")
-                .is_some_and(|id| Uuid::parse_str(id).is_ok())
-        })
-        .ok_or_else(|| bad("A planning operation key is required"))?;
+    let key = planning_key(&h)?.ok_or_else(|| bad("A planning operation key is required"))?;
     let user = actor(&h)?;
     match intent {
         Replay::CreateGoal { body } => {
@@ -115,5 +110,44 @@ async fn replay(
             same_user(&h, body.user_id)?;
             budgets::create(&a, user, body, Some(key)).await
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::planning_key;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    fn headers(key: Option<&str>) -> HeaderMap {
+        let mut map = HeaderMap::new();
+        if let Some(key) = key {
+            map.insert("x-idempotency-key", HeaderValue::from_str(key).unwrap());
+        }
+        map
+    }
+
+    #[test]
+    fn accepts_a_planning_key() {
+        let key = "varavu-planning:11111111-1111-4111-8111-111111111111";
+        assert_eq!(planning_key(&headers(Some(key))).unwrap(), Some(key));
+    }
+
+    #[test]
+    fn ignores_absent_or_unrelated_keys() {
+        assert_eq!(planning_key(&headers(None)).unwrap(), None);
+        assert_eq!(
+            planning_key(&headers(Some("legacy-online-key"))).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn rejects_a_malformed_planning_key() {
+        assert!(planning_key(&headers(Some("varavu-planning:not-a-uuid"))).is_err());
+    }
+
+    #[test]
+    fn rejects_offline_ledger_keys() {
+        assert!(planning_key(&headers(Some("varavu-offline:create:abc"))).is_err());
     }
 }

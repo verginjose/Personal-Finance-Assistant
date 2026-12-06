@@ -58,7 +58,9 @@ export function createWebLedger({ store, transport, onChange }) {
     return { ...page, content: page.content.filter(entry => !deleted.has(entry.id)) };
   }
 
-  async function enqueue(owner, kind, input, base, { key: suppliedKey, version: suppliedVersion, request } = {}) {
+  async function enqueue(owner, kind, input, base, {
+    key: suppliedKey, version: suppliedVersion, request, exact = false,
+  } = {}) {
     const result = await access(owner, state => {
       if (!state.complete) throw new Error('Connect to finish downloading your ledger before editing offline.');
       if (state.pending.length >= 500) throw new Error('Reconnect to sync your pending transaction changes.');
@@ -71,14 +73,20 @@ export function createWebLedger({ store, transport, onChange }) {
       if (current?.groupId || current?.groupName) throw new Error('Edit this transaction from its group.');
       let body;
       if (kind !== 'delete') {
-        body = safeEntry({ ...input, userId: owner, createdAt: input.createdAt ?? current?.createdAt ?? new Date().toISOString() });
-        instant(body.createdAt);
+        // `exact` keeps the recovered body identical to the request that just
+        // failed, so the queued replay matches its idempotency fingerprint.
+        body = exact
+          ? { ...input }
+          : safeEntry({ ...input, userId: owner, createdAt: input.createdAt ?? current?.createdAt ?? new Date().toISOString() });
         delete body.id;
         delete body.updatedAt;
         delete body.pendingSync;
-        if (body.originalTransactionId < 0) {
-          body.originalTransactionId = state.aliases[body.originalTransactionId];
-          if (!body.originalTransactionId) throw new Error('Wait for the original transaction to sync before linking a refund.');
+        if (!exact) {
+          instant(body.createdAt);
+          if (body.originalTransactionId < 0) {
+            body.originalTransactionId = state.aliases[body.originalTransactionId];
+            if (!body.originalTransactionId) throw new Error('Wait for the original transaction to sync before linking a refund.');
+          }
         }
       }
       const draft = related.find(op => op.kind === 'create' && !op.request);

@@ -850,7 +850,9 @@ async function writeThroughVault({ onlineWrite, writeUnlocked, queueWrite, keyPr
   if (unlocked) return writeUnlocked(unlocked);
 
   const account = webOwner();
-  if (navigator.locks && account && await webOfflineConfigured()) {
+  const configured = navigator.locks && account
+    ? await webOfflineConfigured().catch(() => false) : false;
+  if (configured) {
     const key = fixedKey || (keyPrefix ? keyPrefix + crypto.randomUUID() : undefined);
     if (navigator.onLine !== false && !skipOnline) {
       try {
@@ -877,7 +879,9 @@ async function writeGroup(kind, group, body, opts, onlineWrite) {
   if (owner) return saveGroup(owner, kind, group, body, opts);
 
   const account = webOwner();
-  if (navigator.locks && await webOfflineConfigured() && account) {
+  const configured = navigator.locks && account
+    ? await webOfflineConfigured().catch(() => false) : false;
+  if (configured) {
     if (browserWriteOwner() === account) return saveGroup(account, kind, group, body, opts);
     let attempted;
     const { headers, key } = groupWriteKey(kind, opts);
@@ -1048,7 +1052,7 @@ export const api = {
         key: providedKey,
         writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'create', body, null,
           () => request('POST', path, { body, ...opts })),
-        queueWrite: (queued, key) => queueWebLedger(queued, 'create', body, null, { key }),
+        queueWrite: (queued, key) => queueWebLedger(queued, 'create', body, null, { key, exact: true }),
         onlineWrite: key => request('POST', path, {
           body, ...opts,
           headers: { ...(opts?.headers || {}), ...(key ? { 'X-Idempotency-Key': key } : {}) },
@@ -1068,13 +1072,15 @@ export const api = {
     const owner = activeOfflineOwner();
     const account = webOwner();
     if (!owner && account && path === '/upsert/update' && body?.userId === account && !opts?.raw) {
+      const skipOnline = Number(body?.id) < 0;
       return writeThroughVault({
         keyPrefix: 'varavu-offline:update:',
         key: opts?.headers?.['X-Idempotency-Key'],
-        skipOnline: Number(body?.id) < 0,
+        skipOnline,
         writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'update', body, body,
           () => request('PUT', path, { body, ...opts })),
-        queueWrite: (queued, key) => queueWebLedger(queued, 'update', body, body, { key, version: null }),
+        queueWrite: (queued, key) => queueWebLedger(queued, 'update', body, body,
+          { key, version: null, exact: !skipOnline }),
         onlineWrite: key => request('PUT', path, {
           body, ...opts,
           headers: { ...(opts?.headers || {}), ...(key ? { 'X-Idempotency-Key': key } : {}) },

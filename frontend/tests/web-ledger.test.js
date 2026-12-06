@@ -44,6 +44,42 @@ it('replays a recovered update with its supplied key and no version header', asy
   expect(await ledger.status(owner)).toMatchObject({ pending: 0 });
 });
 
+it('replays the recovered body unchanged so its idempotency fingerprint matches', async () => {
+  vi.stubGlobal('navigator', { locks: { request: async (_name, _opts, run) => run({}) } });
+  const owner = 'test-account';
+  let state;
+  const saved = { id: 9, userId: owner, name: 'Old', amount: 10, updatedAt: '2026-12-01T00:00:00Z' };
+  let putOptions;
+  const transport = vi.fn(async (_owner, method, _path, options) => {
+    if (method === 'GET') return { outboxProtocol: 1, snapshot: '1', content: [saved], next: null };
+    putOptions = options;
+    return { ...saved, name: 'Edited during outage', offlineAppliedVersion: '2026-12-02T00:00:00Z' };
+  });
+  const ledger = createWebLedger({
+    store: async (_owner, _domain, apply) => {
+      if (!apply) return structuredClone(state);
+      const result = apply(structuredClone(state));
+      state = structuredClone(result.state);
+      return structuredClone(result.value);
+    },
+    transport,
+    onChange() {},
+  });
+  await ledger.sync(owner);
+  const recovered = {
+    id: 9, userId: owner, name: 'Edited during outage', amount: 10,
+    createdAt: '2026-12-01T00:00:00Z', receiptUrl: '/api/storage/receipts/kept.jpg',
+    updatedAt: '2026-12-01T00:00:00Z', pendingSync: false,
+  };
+  await ledger.enqueue(owner, 'update', recovered, undefined,
+    { key: 'varavu-offline:update:fixed', version: null, exact: true });
+  await ledger.sync(owner);
+  expect(putOptions.body).toEqual({
+    id: 9, userId: owner, name: 'Edited during outage', amount: 10,
+    createdAt: '2026-12-01T00:00:00Z', receiptUrl: '/api/storage/receipts/kept.jpg',
+  });
+});
+
 it('replays an immutable create after a lost acknowledgement and uses the canonical ID for dependent edits', async () => {
   vi.stubGlobal('navigator', { locks: { request: async (_name, _opts, run) => run({}) } });
   const owner = 'test-account';

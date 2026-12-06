@@ -601,6 +601,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: '#/components/parameters/OperationKey'
       requestBody:
         required: true
         content:
@@ -659,11 +660,13 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: amount
-          in: query
-          required: true
-          schema:
-            type: number
+        - $ref: '#/components/parameters/OperationKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ContributionRequest'
       responses:
         '200':
           description: Updated goal
@@ -693,7 +696,7 @@ paths:
             type: string
             format: uuid
       responses:
-        '204':
+        '200':
           description: Goal deleted
   /upsert/budgets:
     post:
@@ -705,6 +708,7 @@ paths:
           schema:
             type: string
             format: uuid
+        - $ref: '#/components/parameters/OperationKey'
       requestBody:
         required: true
         content:
@@ -764,7 +768,7 @@ paths:
             type: string
             format: uuid
       responses:
-        '204':
+        '200':
           description: Budget deleted
   /upsert/groups:
     post:
@@ -1353,7 +1357,7 @@ components:
     OperationKey:
       name: X-Idempotency-Key
       in: header
-      description: Replays the original outcome for the same user, operation, resource and request. A conflicting request or unavailable historical outcome returns 409. Online results are available for 24 hours. Offline ledger and OCR confirmation results are available for 30 days.
+      description: Replays the original outcome for the same user, operation, resource and request. A conflicting request or unavailable historical outcome returns 409. Online results are available for 24 hours. Offline ledger, planning and OCR confirmation results are available for 30 days.
       schema:
         type: string
         minLength: 1
@@ -1577,6 +1581,26 @@ components:
       enum: [SALARY, COMMISSION, CAPITAL_GAINS, FREELANCE, BUSINESS, INVESTMENTS, RENTAL_INCOME, DIVIDENDS, INTEREST, BONUS, PENSION, GOVT_BENEFITS, CASHBACK_REWARDS, GIFTS_RECEIVED, TAX_REFUND, SIDE_HUSTLE, OTHER_INCOME]
     SavingsGoalRequest:
       type: object
+    ContributionRequest:
+      type: object
+      required: [amount]
+      properties:
+        amount:
+          description: Positive decimal amount with at most two decimal places and ten integer digits.
+          oneOf:
+            - type: number
+              minimum: 0.01
+              maximum: 9999999999.99
+              multipleOf: 0.01
+            - type: string
+              pattern: '^[0-9]+(\.[0-9]{1,2})?$'
+        description:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        currency:
+          type: string
     SavingsGoalResponse:
       type: object
     CategoryBudgetRequest:

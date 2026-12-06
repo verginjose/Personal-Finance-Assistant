@@ -387,7 +387,7 @@ async fn imported_occurrences(
     if fingerprints.is_empty() {
         return Ok(HashMap::new());
     }
-    let rows = sqlx::query_as::<_, (String, i64)>(
+    let rows = sqlx::query_as::<_, (String, i32)>(
         "SELECT fingerprint, occurrences FROM groups.splitwise_import_rows
          WHERE group_id=$1 AND fingerprint = ANY($2)",
     )
@@ -416,7 +416,7 @@ async fn remember_imported_rows(
         )
         .bind(group_id)
         .bind(fingerprint)
-        .bind(occurrences as i64)
+        .bind(occurrences as i32)
         .execute(&mut **tx)
         .await?;
     }

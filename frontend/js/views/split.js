@@ -1675,7 +1675,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
       if (isEdit && otherFieldValues(form) === initialFields) {
         if (category !== defaultCategory) {
           const result = await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, { expenseCategory: category, ...(initialData.revision != null ? { revision: initialData.revision } : {}) });
-          toast(result?.pendingSync ? 'Saved on this device; syncs when online' : 'Saved', 'success');
+          toast(result?.pendingSync ? 'Saved on this device. Syncs when the server is reachable.' : 'Saved', 'success');
           refreshAfterSave();
         }
         return;
@@ -1742,12 +1742,12 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
       if (isEdit) {
         payload.id = initialData.id;
         const result = await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, payload);
-        toast(result?.pendingSync ? 'Saved on this device; syncs when online' : 'Saved', 'success');
+        toast(result?.pendingSync ? 'Saved on this device. Syncs when the server is reachable.' : 'Saved', 'success');
       } else {
         const result = await api.post(`/upsert/groups/${groupId}/expenses`, payload, {
           headers: { 'X-Idempotency-Key': key },
         });
-        toast(result?.pendingSync ? 'Expense saved on this device; syncs when online' : 'Expense added', 'success');
+        toast(result?.pendingSync ? 'Expense saved on this device. Syncs when the server is reachable.' : 'Expense added', 'success');
       }
       refreshAfterSave();
     }

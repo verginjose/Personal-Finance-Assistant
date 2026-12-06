@@ -43,6 +43,7 @@ const results = new Map();
 let snapshotVersion = 1;
 let nextId = 43;
 const sharedExpenses = new Map();
+let apiUnavailable = false;
 
 function fixture(path) {
   if (path === '/api/auth/refresh') return { token: fixtureToken };
@@ -82,6 +83,11 @@ const server = createServer(async (request, response) => {
   if (pathname.includes('/receipts/')) {
     response.writeHead(200, { 'Content-Type': 'image/png' });
     response.end(await readFile(join(root, 'assets/varavu-mark.png')));
+    return;
+  }
+  if (pathname.startsWith('/api/') && apiUnavailable) {
+    response.writeHead(503, { 'Content-Type': 'text/html' });
+    response.end('Temporarily unavailable');
     return;
   }
   if (pathname.startsWith('/api/')) {
@@ -129,8 +135,8 @@ const server = createServer(async (request, response) => {
         for await (const chunk of request) chunks.push(chunk);
         const body = JSON.parse(Buffer.concat(chunks).toString());
         const id = body.id || 12;
-        if (request.method === 'PUT') assert.equal(request.headers['x-expense-revision'], '2');
-        value = { ...sharedExpenses.get(id), ...body, id, revision: 3 };
+        if (request.method === 'PUT') assert.equal(request.headers['x-expense-revision'], String(sharedExpenses.get(id).revision));
+        value = { ...sharedExpenses.get(id), ...body, id, revision: (sharedExpenses.get(id)?.revision || 0) + 1 };
         sharedExpenses.set(id, value);
         mutations.push({ kind: request.method === 'POST' ? 'shared-create' : 'shared-edit' });
       }
@@ -510,6 +516,29 @@ try {
   assert.equal(sharedExpenses.get(12).description, 'Offline shared create');
   assert(!sharedExpenses.has(11));
 
+  // Reloading while connected keeps the offline vault locked until requested.
+  // Simulate an API outage while the browser and the app shell stay online.
+  await open('/split?group=5', '.expense-row');
+  await page.getByText('Offline shared edit', { exact: true }).click();
+  await page.locator('#m-edit-exp-btn').click();
+  const editName = page.locator('#ae-desc');
+  await editName.fill('Saved during API outage');
+  apiUnavailable = true;
+  assert(await page.evaluate(() => navigator.onLine));
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await page.getByRole('heading', { name: 'Unlock offline storage to save' }).waitFor();
+  const failedWrite = page.waitForResponse(response => response.url().endsWith('/groups/5/expenses/10')
+    && response.request().method() === 'PUT' && response.status() === 503);
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByText('Saved on this device. Syncs when the server is reachable.', { exact: true }).waitFor();
+  await page.getByText('Saved during API outage', { exact: true }).waitFor();
+  await failedWrite;
+  assert.equal(sharedExpenses.get(10).description, 'Offline shared edit');
+  apiUnavailable = false;
+  await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
+  assert.equal(sharedExpenses.get(10).description, 'Saved during API outage');
+
   await page.locator('a[data-view=goals]').first().click();
   await page.getByText('Offline savings', { exact: true }).waitFor();
   await page.context().setOffline(true);
@@ -540,7 +569,7 @@ try {
   assert(!cachedPaths.some(path => path.startsWith('/api/')));
   await page.locator('#sidebar-user').click();
   await page.locator('#user-menu-offline').click();
-  await page.locator('#mobile-ledger-status').waitFor({ state: 'detached' });
+  await page.locator('#mobile-ledger-status').waitFor({ state: 'hidden' });
   await page.locator('#sidebar-user').click();
   await page.locator('#user-menu-offline').click();
   await page.locator('#offline-passphrase').fill(passphrase);

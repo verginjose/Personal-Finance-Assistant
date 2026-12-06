@@ -5,7 +5,7 @@ import { reportBounds } from './ledger-time.js';
 
 import { createOfflineLedger, deleteOfflineEntry } from './offline-ledger.js';
 import { createWebGroups, groupExpenseRequest } from './offline/web-groups.js';
-import { createWebLedger, ledgerRequest } from './offline/web-ledger.js';
+import { createWebLedger } from './offline/web-ledger.js';
 import { createOfflinePlanning } from './offline/planning.js';
 import { createNotificationReads } from './offline/notification-reads.js';
 import { createWebReadStore } from './offline/web-store.js';

@@ -4,6 +4,7 @@ import { closeOverlays, hasOpenOverlay, showOverlay } from './utils/overlays.js'
    ═══════════════════════════════════════════════════════════════════════════ */
 import {
   signOut, webLedgerEnabled, webOfflineAvailable, webOfflineConfigured, webOfflineUnlocked, openWebOffline, lockWebOffline,
+  webOfflineShellAvailable, webOfflineUnavailableReason,
   Auth, SseManager, api, toast, requestNotificationPermission, ensureSession,
   isNativeMobile, isFriendRequestNotification, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
 } from './utils/api.js';
@@ -11,7 +12,7 @@ import { icon } from './utils/icons.js';
 import { downloadOfflineData } from './utils/offline-download.js';
 import { renderAuth }          from './views/auth.js';
 import {
-  esc, avatar, applyTheme, getThemePreference, setThemePreference,
+  esc, escAttr, avatar, applyTheme, getThemePreference, setThemePreference,
   openModal, displayName, confirmModal,
 } from './utils/ui.js';
 import { openDashboardTransaction, renderDashboard }     from './views/dashboard.js';
@@ -257,6 +258,9 @@ function offlineForm(root, configured, { modal = false, onUnlocked } = {}) {
     try {
       await openWebOffline(input.value, configured);
       webVaultConfigured = true;
+      if (!configured && !webOfflineShellAvailable()) {
+        toast('Offline storage is on. This browser cannot install the offline app; saved data and queued changes work while Varavu stays open.', 'info', { duration: 12000 });
+      }
       if (onUnlocked) onUnlocked();
       else {
         closeOverlays();
@@ -353,7 +357,9 @@ function renderShell() {
                 <button type="button" class="segmented-item" data-theme-pref="light" role="menuitemradio">Light</button>
               </div>
             </div>
-            ${webOfflineAvailable() ? `<button type="button" class="user-menu-item" role="menuitem" id="user-menu-offline">${webOfflineUnlocked() ? 'Lock offline storage' : webVaultConfigured ? 'Unlock offline storage' : 'Enable offline storage'}</button>` : ''}
+            ${isNativeMobile() ? '' : webOfflineAvailable()
+              ? `<button type="button" class="user-menu-item" role="menuitem" id="user-menu-offline">${webOfflineUnlocked() ? 'Lock offline storage' : webVaultConfigured ? 'Unlock offline storage' : 'Enable offline storage'}</button>`
+              : `<button type="button" class="user-menu-item" role="menuitem" id="user-menu-offline-unavailable" title="${escAttr(webOfflineUnavailableReason())}">Offline storage unavailable</button>`}
             <button type="button" class="user-menu-item" role="menuitem" id="user-menu-signout">${icon('log-out', 'sm')} Sign out</button>
           </div>
         </div>
@@ -575,6 +581,11 @@ function wireUserMenu() {
       offlineForm(overlay.querySelector('[data-offline-form]'), webVaultConfigured, { modal: true });
       overlay.querySelector('input').focus();
     }
+  });
+
+  document.getElementById('user-menu-offline-unavailable')?.addEventListener('click', () => {
+    closeUserMenu();
+    toast(webOfflineUnavailableReason(), 'info', { duration: 12000 });
   });
 
   document.getElementById('user-menu-signout').onclick = async () => {

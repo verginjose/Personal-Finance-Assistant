@@ -529,7 +529,19 @@ const webReadStore = !isNativeMobile() && globalThis.indexedDB && globalThis.cry
 const WEB_CACHED_READ = /^(?:\/upsert\/(?:entries(?:\/\d+)?|search|summary|subscriptions|budgets|goals(?:\/\d+\/transactions)?)|\/analytics\/(?:category-pie-chart|timeline-chart|goals\/\d+\/forecast))$/;
 const WEB_GROUP_READ = /^\/upsert\/groups(?:\/(?:members|shared-people|\d+(?:\/(?:members|balances|expenses|activity))?))?$/;
 
-export const webOfflineAvailable = () => !!webReadStore && 'serviceWorker' in navigator;
+export const webOfflineShellAvailable = () => 'serviceWorker' in navigator;
+export const webOfflineSupported = () => !!webReadStore && !!navigator.locks;
+export const webOfflineAvailable = webOfflineSupported;
+export function webOfflineUnavailableReason() {
+  if (isNativeMobile()) return 'Offline storage is provided by the Android app.';
+  if (globalThis.isSecureContext === false) {
+    return 'Offline storage needs HTTPS. Open Varavu at https://verginjose.cloud, not a local HTTP address.';
+  }
+  if (!globalThis.indexedDB) return 'This browser does not support IndexedDB.';
+  if (!globalThis.crypto?.subtle) return 'This browser does not support Web Crypto.';
+  if (!navigator.locks) return 'This browser does not support Web Locks.';
+  return 'Offline storage is unavailable in this browser.';
+}
 const browserWriteOwner = () => navigator.locks && webOfflineUnlocked() ? webOwner() : null;
 export const webOfflineUnlocked = () => webReadStore?.unlocked(webOwner()) ?? false;
 export const webOfflineConfigured = async () => !!webOwner() && !!(await webReadStore?.hasVault(webOwner()));
@@ -549,6 +561,7 @@ async function verifyWebOwner(owner) {
 }
 
 async function prepareWebOfflineShell() {
+  if (!webOfflineShellAvailable()) return false;
   const workers = navigator.serviceWorker;
   let timer;
   try {
@@ -563,16 +576,19 @@ async function prepareWebOfflineShell() {
   } finally {
     clearTimeout(timer);
   }
+  return true;
 }
 
 export async function openWebOffline(passphrase, configured) {
-  if (!webOfflineAvailable()) throw new Error('Offline storage is unavailable in this browser.');
+  if (!webOfflineAvailable()) throw new Error(webOfflineUnavailableReason());
   const owner = webOwner();
   if (!owner) throw new Error('Sign in online first.');
   if (configured) {
     await webReadStore.unlock(owner, passphrase, async () => {
       const verifiedAt = await verifyWebOwner(owner);
-      if (verifiedAt && !navigator.serviceWorker.controller) await prepareWebOfflineShell();
+      if (verifiedAt && webOfflineShellAvailable() && !navigator.serviceWorker.controller) {
+        await prepareWebOfflineShell();
+      }
       return verifiedAt;
     });
   } else {

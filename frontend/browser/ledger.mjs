@@ -34,7 +34,9 @@ let detailRequests = 0;
 const personal = { ...entry, id: 42, groupName: null, groupId: null, receiptUrl: null,
   name: 'International reimbursement', currency: 'USD', type: 'INCOME', amount: 12999.25,
   category: 'OTHERS', updatedAt: '2026-12-04T12:30:00Z' };
-const entries = new Map([[entry.id, entry], [personal.id, personal]]);
+const outageEntry = { ...personal, id: 44, name: 'Outage edit target', createdAt: today,
+  updatedAt: '2026-12-04T13:00:00Z' };
+const entries = new Map([[entry.id, entry], [personal.id, personal], [outageEntry.id, outageEntry]]);
 const inbox = { id: 5, message: 'Offline read fixture', createdAt: today, readAt: null };
 const goals = [];
 const budgets = [];
@@ -52,6 +54,8 @@ function fixture(path) {
   if (path.endsWith('/notifications')) return { items: [{ ...inbox }], unread: Number(!inbox.readAt) };
   if (path.endsWith('/summary')) return summary;
   if (path.endsWith('/entries/41')) { detailRequests++; return entry; }
+  const detail = path.match(/\/entries\/(\d+)$/);
+  if (detail) return entries.get(Number(detail[1])) ?? [];
   if (path.endsWith('/entries')) {
     return { content: [...entries.values()], totalElements: entries.size, totalPages: 1 };
   }
@@ -539,6 +543,72 @@ try {
   await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
   assert.equal(sharedExpenses.get(10).description, 'Saved during API outage');
 
+  // A personal transaction edit recovers the same way: the online attempt is
+  // lost to the outage, the vault unlocks, and the queued edit replays.
+  await open('/transactions', '.txn-row');
+  await page.getByText('Outage edit target', { exact: true }).first().click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.locator('#m-name').waitFor();
+  await page.locator('#m-name').fill('Edited during API outage');
+  apiUnavailable = true;
+  const failedPersonal = page.waitForResponse(response => response.url().endsWith('/upsert/update')
+    && response.request().method() === 'PUT' && response.status() === 503);
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await page.getByRole('heading', { name: 'Unlock offline storage to save' }).waitFor();
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByText('Saved on this device', { exact: true }).waitFor();
+  await failedPersonal;
+  apiUnavailable = false;
+  await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
+  for (let i = 0; i < 80 && entries.get(44).name !== 'Edited during API outage'; i++) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.equal(entries.get(44).name, 'Edited during API outage');
+
+  // Deletes use the same recovery path and replay without needing a stale version.
+  await open('/transactions', '.txn-row');
+  await page.getByText('Edited during API outage', { exact: true }).first().click();
+  await page.locator('#m-del-btn').click();
+  apiUnavailable = true;
+  const failedDelete = page.waitForResponse(response => response.url().includes('/upsert/delete/44')
+    && response.request().method() === 'DELETE' && response.status() === 503);
+  await page.getByRole('dialog', { name: 'Delete transaction' })
+    .getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('heading', { name: 'Unlock offline storage to save' }).waitFor();
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByText('Deletion pending sync', { exact: true }).waitFor();
+  await failedDelete;
+  apiUnavailable = false;
+  await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
+  for (let i = 0; i < 80 && entries.has(44); i++) await new Promise(resolve => setTimeout(resolve, 250));
+  assert(!entries.has(44));
+
+  // Goal contributions prompt and queue through the same recovery path.
+  const contributionTarget = goals.find(row => row.id === 70);
+  const savedBefore = contributionTarget.savedAmount;
+  await open('/goals', '#add-money-70');
+  await page.locator('#add-money-70').click();
+  await page.locator('#c-amount').fill('3.30');
+  apiUnavailable = true;
+  const failedContribution = page.waitForResponse(response => response.url().includes('/upsert/goals/70/contribute')
+    && response.request().method() === 'PATCH' && response.status() === 503);
+  await page.locator('#contrib-form button[type="submit"]').click();
+  await page.getByRole('heading', { name: 'Unlock offline storage to save' }).waitFor();
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByText('Contribution saved on this device', { exact: true }).waitFor();
+  await failedContribution;
+  apiUnavailable = false;
+  await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
+  for (let i = 0; i < 80 && contributionTarget.savedAmount === savedBefore; i++) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.equal(contributionTarget.savedAmount, savedBefore + 3.3);
+  await page.keyboard.press('Escape');
+  await page.locator('.modal-overlay').waitFor({ state: 'hidden' });
+
   await page.locator('a[data-view=goals]').first().click();
   await page.getByText('Offline savings', { exact: true }).waitFor();
   await page.context().setOffline(true);
@@ -589,7 +659,7 @@ try {
   await secondTab.close();
   await page.context().setOffline(false);
   assert.deepEqual(exceptions, []);
-  console.log('Browser checks passed for both themes, eight widths, overlays, ledger, groups, scanner, subscriptions, Home axe, encrypted offline reload, and planning sync recovery.');
+  console.log('Browser checks passed for both themes, eight widths, overlays, ledger, groups, scanner, subscriptions, Home axe, encrypted offline reload, planning sync recovery, and unlock-and-queue recovery for shared, personal and planning writes and deletes.');
 } finally {
   await browser?.close();
   server.closeAllConnections();

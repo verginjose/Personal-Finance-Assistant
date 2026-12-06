@@ -79,6 +79,19 @@ describe('planning sync recovery', () => {
     expect(transport.mock.calls.map(([, , , options]) => options.body.type)).toEqual(['create_goal', 'create_budget']);
   });
 
+  it('replays a recovered goal creation with the supplied operation key', async () => {
+    const { planning, transport } = setup();
+    const key = 'varavu-planning:11111111-1111-4111-8111-111111111111';
+    transport.mockResolvedValueOnce({ id: 9, name: 'Draft', currency: 'INR', targetAmount: 10, savedAmount: 0 });
+    await planning.enqueue(owner, 'create_goal',
+      { name: 'Draft', targetAmount: '10.00', currency: 'INR' }, undefined, { key });
+    await planning.sync(owner);
+    expect(transport.mock.calls[0][3]).toMatchObject({
+      headers: { 'X-Idempotency-Key': key },
+      body: { type: 'create_goal', body: { name: 'Draft' } },
+    });
+  });
+
   it('keeps later contributions queued until the rejected contribution is dismissed', async () => {
     const { planning, transport } = setup();
     await planning.read(owner, 'goals', async () => [goal]);

@@ -1,8 +1,48 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
-import { createWebLedger } from '../js/utils/offline/web-ledger.js';
+import { createWebLedger, ledgerRequest } from '../js/utils/offline/web-ledger.js';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('builds a recovered update request without a version it cannot trust', () => {
+  expect(ledgerRequest('owner', {
+    kind: 'update', target: 5, key: 'varavu-offline:update:fixed',
+    body: { id: 5, name: 'Edited during outage' }, version: null,
+  })).toEqual([
+    'PUT', '/upsert/update',
+    { headers: { 'X-Idempotency-Key': 'varavu-offline:update:fixed' }, body: { id: 5, name: 'Edited during outage' } },
+  ]);
+});
+
+it('replays a recovered update with its supplied key and no version header', async () => {
+  vi.stubGlobal('navigator', { locks: { request: async (_name, _opts, run) => run({}) } });
+  const owner = 'test-account';
+  let state;
+  const saved = { id: 9, userId: owner, name: 'Old', amount: 10, updatedAt: '2026-12-01T00:00:00Z' };
+  const transport = vi.fn(async (_owner, method, _path, options) => {
+    if (method === 'GET') return { outboxProtocol: 1, snapshot: '1', content: [saved], next: null };
+    expect(options.headers['X-Idempotency-Key']).toBe('varavu-offline:update:fixed');
+    expect(options.headers['X-Entry-Version']).toBeUndefined();
+    expect(options.body).toMatchObject({ id: 9, name: 'Edited during outage' });
+    return { ...saved, name: 'Edited during outage', offlineAppliedVersion: '2026-12-02T00:00:00Z' };
+  });
+  const ledger = createWebLedger({
+    store: async (_owner, _domain, apply) => {
+      if (!apply) return structuredClone(state);
+      const result = apply(structuredClone(state));
+      state = structuredClone(result.state);
+      return structuredClone(result.value);
+    },
+    transport,
+    onChange() {},
+  });
+  await ledger.sync(owner);
+  await ledger.enqueue(owner, 'update', { ...saved, name: 'Edited during outage' }, undefined,
+    { key: 'varavu-offline:update:fixed', version: null });
+  await ledger.sync(owner);
+  expect(transport.mock.calls.filter(([, method]) => method === 'PUT')).toHaveLength(1);
+  expect(await ledger.status(owner)).toMatchObject({ pending: 0 });
+});
 
 it('replays an immutable create after a lost acknowledgement and uses the canonical ID for dependent edits', async () => {
   vi.stubGlobal('navigator', { locks: { request: async (_name, _opts, run) => run({}) } });

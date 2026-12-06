@@ -5,7 +5,7 @@ import { reportBounds } from './ledger-time.js';
 
 import { createOfflineLedger, deleteOfflineEntry } from './offline-ledger.js';
 import { createWebGroups, groupExpenseRequest } from './offline/web-groups.js';
-import { createWebLedger } from './offline/web-ledger.js';
+import { createWebLedger, ledgerRequest } from './offline/web-ledger.js';
 import { createOfflinePlanning } from './offline/planning.js';
 import { createNotificationReads } from './offline/notification-reads.js';
 import { createWebReadStore } from './offline/web-store.js';
@@ -786,8 +786,15 @@ async function writeBrowserLedger(owner, kind, body, base, onlineWrite) {
   return result;
 }
 
-function savePlanning(owner, type, body, goal) {
-  return planning.enqueue(owner, type, body, goal).then(result => {
+function savePlanning(owner, type, body, goal, options) {
+  return planning.enqueue(owner, type, body, goal, options).then(result => {
+    scheduleSharedSync();
+    return result;
+  });
+}
+
+function queueWebLedger(owner, kind, body, base, options) {
+  return webLedger.enqueue(owner, kind, body, base, options).then(result => {
     scheduleSharedSync();
     return result;
   });
@@ -814,6 +821,57 @@ function saveGroup(owner, kind, group, body, opts, attempted) {
 }
 
 let unlockRequest;
+async function unlockOfflineStorage(account) {
+  if (webOwner() !== account) throw new Error('The active account changed.');
+  if (!browserWriteOwner()) {
+    unlockRequest ||= new Promise(resolve => {
+      const handled = !window.dispatchEvent(new CustomEvent('web-offline-unlock-request', {
+        cancelable: true, detail: { finish: resolve },
+      }));
+      if (!handled) resolve(false);
+    }).finally(() => { unlockRequest = null; });
+    if (!(await unlockRequest)) throw new Error('Unlock offline storage to save this change.');
+  }
+  if (browserWriteOwner() !== account) throw new Error('The active account changed.');
+}
+
+const OFFLINE_WRITE_UNAVAILABLE =
+  'Could not reach the server. Enable offline storage while connected to save changes on this device.';
+
+/**
+ * Run a write through the encrypted vault when it is unlocked. When it is
+ * configured but locked, try the network first; a transient failure (outage,
+ * lost connection or a proxy denial) prompts for the passphrase and then queues
+ * the operation instead of discarding the edit. Creates pass `keyPrefix` so the
+ * network attempt and the queued replay share one idempotency key.
+ */
+async function writeThroughVault({ onlineWrite, writeUnlocked, queueWrite, keyPrefix, key: fixedKey, skipOnline }) {
+  const unlocked = activeOfflineOwner() || browserWriteOwner();
+  if (unlocked) return writeUnlocked(unlocked);
+
+  const account = webOwner();
+  if (navigator.locks && account && await webOfflineConfigured()) {
+    const key = fixedKey || (keyPrefix ? keyPrefix + crypto.randomUUID() : undefined);
+    if (navigator.onLine !== false && !skipOnline) {
+      try {
+        return await onlineWrite(key);
+      } catch (error) {
+        if (!error.transient) throw error;
+      }
+    }
+    if (webOwner() !== account) throw new Error('The active account changed.');
+    await unlockOfflineStorage(account);
+    return queueWrite(account, key);
+  }
+
+  try {
+    return await onlineWrite();
+  } catch (error) {
+    if (!error.transient) throw error;
+    throw new Error(OFFLINE_WRITE_UNAVAILABLE);
+  }
+}
+
 async function writeGroup(kind, group, body, opts, onlineWrite) {
   const owner = activeOfflineOwner() || browserWriteOwner();
   if (owner) return saveGroup(owner, kind, group, body, opts);
@@ -838,16 +896,7 @@ async function writeGroup(kind, group, body, opts, onlineWrite) {
       }
     }
     if (webOwner() !== account) throw new Error('The active account changed.');
-    if (!browserWriteOwner()) {
-      unlockRequest ||= new Promise(resolve => {
-        const handled = !window.dispatchEvent(new CustomEvent('web-offline-unlock-request', {
-          cancelable: true, detail: { finish: resolve },
-        }));
-        if (!handled) resolve(false);
-      }).finally(() => { unlockRequest = null; });
-      if (!(await unlockRequest)) throw new Error('Unlock offline storage to save this change.');
-    }
-    if (browserWriteOwner() !== account) throw new Error('The active account changed.');
+    await unlockOfflineStorage(account);
     return saveGroup(account, kind, group, body, keyed, attempted);
   }
 
@@ -855,7 +904,7 @@ async function writeGroup(kind, group, body, opts, onlineWrite) {
     return await onlineWrite();
   } catch (error) {
     if (!error.transient) throw error;
-    throw new Error('Could not reach the server. Enable offline storage while connected to save changes on this device.');
+    throw new Error(OFFLINE_WRITE_UNAVAILABLE);
   }
 }
 
@@ -957,21 +1006,54 @@ export const api = {
     }
     if (!activeOfflineOwner() && GROUP_EXPENSE_PAGE.test(path) && body && body.expenseDate == null) body = { ...body, expenseDate: new Date().toISOString() };
     const owner = activeOfflineOwner();
-    const browserOwner = browserWriteOwner();
-    if ((owner || browserOwner) && body?.userId === (owner || browserOwner) && !opts?.raw) {
-      if (path === '/upsert/goals') return savePlanning(owner || browserOwner, 'create_goal', body);
-      if (path === '/upsert/budgets') return savePlanning(owner || browserOwner, 'create_budget', body);
+    const account = webOwner();
+    if (owner && body?.userId === owner && !opts?.raw) {
+      if (path === '/upsert/goals') return savePlanning(owner, 'create_goal', body);
+      if (path === '/upsert/budgets') return savePlanning(owner, 'create_budget', body);
+    }
+    if (!owner && account && body?.userId === account && !opts?.raw) {
+      if (path === '/upsert/goals' || path === '/upsert/budgets') {
+        const type = path === '/upsert/goals' ? 'create_goal' : 'create_budget';
+        return writeThroughVault({
+          keyPrefix: 'varavu-planning:',
+          writeUnlocked: unlocked => savePlanning(unlocked, type, body),
+          queueWrite: (queued, key) => savePlanning(queued, type, body, undefined, { key }),
+          onlineWrite: key => request('POST', path, {
+            body, ...opts,
+            headers: { ...(opts?.headers || {}), ...(key ? { 'X-Idempotency-Key': key } : {}) },
+          }),
+        });
+      }
     }
     const notification = path.match(/^\/upsert\/notifications\/(\d+)\/read$/);
-    if (notification && (owner || browserOwner) && !opts?.raw) {
-      return notificationReads.mark(owner || browserOwner, Number(notification[1])).then(result => {
-        scheduleSharedSync();
-        broadcastChange(owner || browserOwner, 'notifications');
-        return result;
-      });
+    if (notification && !opts?.raw) {
+      const notificationOwner = owner || account;
+      if (notificationOwner) {
+        const mark = markOwner => notificationReads.mark(markOwner, Number(notification[1])).then(result => {
+          scheduleSharedSync();
+          broadcastChange(markOwner, 'notifications');
+          return result;
+        });
+        return writeThroughVault({
+          writeUnlocked: mark,
+          queueWrite: mark,
+          onlineWrite: () => request('POST', path, { body, ...opts }),
+        });
+      }
     }
-    if (browserOwner && path === '/upsert/create' && body?.userId === browserOwner && !opts?.raw && !opts?.receiptId) {
-      return writeBrowserLedger(browserOwner, 'create', body, null, () => request('POST', path, { body, ...opts }));
+    if (!owner && account && path === '/upsert/create' && body?.userId === account && !opts?.raw && !opts?.receiptId) {
+      const providedKey = opts?.headers?.['X-Idempotency-Key'];
+      return writeThroughVault({
+        keyPrefix: 'varavu-offline:create:',
+        key: providedKey,
+        writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'create', body, null,
+          () => request('POST', path, { body, ...opts })),
+        queueWrite: (queued, key) => queueWebLedger(queued, 'create', body, null, { key }),
+        onlineWrite: key => request('POST', path, {
+          body, ...opts,
+          headers: { ...(opts?.headers || {}), ...(key ? { 'X-Idempotency-Key': key } : {}) },
+        }),
+      });
     }
     if (owner && path === '/upsert/create' && body?.userId === owner && !opts?.raw) {
       return offlineLedger.enqueue(owner, 'create', body, opts?.receiptId);
@@ -983,11 +1065,22 @@ export const api = {
     return request('POST', path, { body, ...opts });
   },
   put: (path, body, opts) => {
-    const browserOwner = browserWriteOwner();
-    if (browserOwner && path === '/upsert/update' && body?.userId === browserOwner && !opts?.raw) {
-      return writeBrowserLedger(browserOwner, 'update', body, body, () => request('PUT', path, { body, ...opts }));
-    }
     const owner = activeOfflineOwner();
+    const account = webOwner();
+    if (!owner && account && path === '/upsert/update' && body?.userId === account && !opts?.raw) {
+      return writeThroughVault({
+        keyPrefix: 'varavu-offline:update:',
+        key: opts?.headers?.['X-Idempotency-Key'],
+        skipOnline: Number(body?.id) < 0,
+        writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'update', body, body,
+          () => request('PUT', path, { body, ...opts })),
+        queueWrite: (queued, key) => queueWebLedger(queued, 'update', body, body, { key, version: null }),
+        onlineWrite: key => request('PUT', path, {
+          body, ...opts,
+          headers: { ...(opts?.headers || {}), ...(key ? { 'X-Idempotency-Key': key } : {}) },
+        }),
+      });
+    }
     if (owner && path === '/upsert/update' && body?.userId === owner && !opts?.raw) {
       return offlineLedger.enqueue(owner, 'update', body);
     }
@@ -1000,12 +1093,22 @@ export const api = {
   },
   patch: (path, body, params) => {
     const owner = activeOfflineOwner();
-    const planningOwner = owner || browserWriteOwner();
+    const account = webOwner();
     const [pathname, query] = path.split('?');
     const goal = pathname.match(/^\/upsert\/goals\/(-?\d+)\/contribute$/);
     const requestedOwner = params?.userId ?? new URLSearchParams(query).get('userId');
-    if (planningOwner && goal && body && (!requestedOwner || planningOwner === requestedOwner)) {
-      return savePlanning(planningOwner, 'contribute', body, Number(goal[1]));
+    if (goal && body && (!requestedOwner || requestedOwner === (owner || account))) {
+      const save = (target, key) => savePlanning(target, 'contribute', body, Number(goal[1]), key ? { key } : undefined);
+      return writeThroughVault({
+        keyPrefix: 'varavu-planning:',
+        skipOnline: Number(goal[1]) < 0,
+        writeUnlocked: save,
+        queueWrite: save,
+        onlineWrite: key => request('PATCH', path, {
+          body, params,
+          headers: key ? { 'X-Idempotency-Key': key } : {},
+        }),
+      });
     }
     const id = path.match(/^\/upsert\/entries\/(-?\d+)\/amount$/)?.[1];
     if (owner && id && body && (!params?.userId || params.userId === owner)) {
@@ -1015,16 +1118,31 @@ export const api = {
   },
   delete: (path, params, entry) => {
     const owner = activeOfflineOwner();
+    const account = webOwner();
     const id = path.match(/^\/upsert\/delete\/(-?\d+)$/)?.[1];
-    const browserOwner = browserWriteOwner();
     const planningItem = path.match(/^\/upsert\/(goals|budgets)\/(-?\d+)$/);
-    if ((owner || browserOwner) && planningItem && (!params?.userId || params.userId === (owner || browserOwner))) {
+    if (planningItem && (!params?.userId || params.userId === (owner || account))) {
       const type = planningItem[1] === 'goals' ? 'delete_goal' : 'delete_budget';
-      return savePlanning(owner || browserOwner, type, {}, Number(planningItem[2]));
+      const target = Number(planningItem[2]);
+      return writeThroughVault({
+        skipOnline: target < 0,
+        writeUnlocked: unlocked => savePlanning(unlocked, type, {}, target),
+        queueWrite: queued => savePlanning(queued, type, {}, target),
+        onlineWrite: () => request('DELETE', path, { params }),
+      });
     }
-    if (browserOwner && id && (!params?.userId || params.userId === browserOwner)) {
-      return writeBrowserLedger(browserOwner, 'delete', { id: Number(id) }, entry,
-        () => request('DELETE', path, { params }));
+    if (!owner && account && id && (!params?.userId || params.userId === account)) {
+      const remove = { id: Number(id) };
+      return writeThroughVault({
+        keyPrefix: 'varavu-offline:delete:',
+        skipOnline: Number(entry?.id ?? id) < 0,
+        writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'delete', remove, entry,
+          () => request('DELETE', path, { params })),
+        queueWrite: (queued, key) => queueWebLedger(queued, 'delete', remove, entry, { key, version: null }),
+        onlineWrite: key => request('DELETE', path, {
+          params, headers: key ? { 'X-Idempotency-Key': key } : {},
+        }),
+      });
     }
     if (owner && id && (!params?.userId || params.userId === owner)) {
       return deleteOfflineEntry(offlineLedger, owner, id, entry);

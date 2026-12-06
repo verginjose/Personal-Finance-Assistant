@@ -32,6 +32,22 @@ pub fn routes() -> Router<App> {
         )
 }
 
+/// Optional key for a direct planning write. The web client uses the same
+/// `varavu-planning:<uuid>` key whether it posts online or queues a replay, so
+/// a lost response cannot duplicate a goal, budget or contribution.
+fn planning_key(h: &HeaderMap) -> Result<Option<&str>> {
+    match idempotency::online_key(h)? {
+        Some(key) => match key.strip_prefix("varavu-planning:") {
+            Some(id) if Uuid::parse_str(id).is_ok() => Ok(Some(key)),
+            Some(_) => Err(bad("Invalid planning operation key")),
+            // Older clients may send an unrelated key to these routes. They
+            // ignored it before, so keep doing that rather than rejecting them.
+            None => Ok(None),
+        },
+        None => Ok(None),
+    }
+}
+
 fn actor(h: &HeaderMap) -> Result<Uuid> {
     let raw = h
         .get("x-user-id")

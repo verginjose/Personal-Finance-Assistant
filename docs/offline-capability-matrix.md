@@ -61,7 +61,7 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | GET | `/upsert/subscriptions` | Planning pages | Cached | Encrypted snapshot | Latest visited query, no pending projection |
 | GET | `/upsert/summary` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
 | PATCH | `/upsert/entries/{id}/amount` | Command API | Durable | Online | Strict entry version and immutable amount patch |
-| PATCH | `/upsert/goals/{id}/contribute` | Goal contribution | Online | Online | Exact increment and cap validation; needs a durable replay contract |
+| PATCH | `/upsert/goals/{id}/contribute` | Goal contribution | Durable | Durable | Transactional exact increment with goal alias and operation journal |
 | PATCH | `/upsert/notifications` | Observed notification action | Client pending | Client pending | Owner-scoped ID set and atomic journal, requires protocol 1 |
 | POST | `/auth/change-password` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
 | POST | `/auth/login` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
@@ -74,11 +74,12 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | POST | `/bill/process/{id}` | Scanner and batch OCR | Online | Online | Remote admission and GPU work; durable file intent pending |
 | POST | `/profile/upload` | Transaction, group and avatar uploads | Online | Online | Encrypted attachment staging and upload dedup pending |
 | POST | `/receipt/upload/{id}` | Transaction, group and avatar uploads | Online | Online | Encrypted attachment staging and upload dedup pending |
-| POST | `/upsert/budgets` | Planning forms | Online | Online | Goal creation and unique budget identity |
+| POST | `/upsert/budgets` | Planning forms | Durable | Durable | Transactional creation with intent keys and budget identity |
 | POST | `/upsert/create` | Transaction editor and OCR confirmation | Durable | Durable after ledger download | Existing operation key and temporary ID alias |
 | POST | `/upsert/create/bulk` | Transaction CSV review and Command API | Online | Online | Atomic Command validation and operation key |
 | POST | `/upsert/delete/bulk` | Transaction CSV review and Command API | Online | Online | Atomic Command validation and operation key |
-| POST | `/upsert/goals` | Planning forms | Online | Online | Goal creation and unique budget identity |
+| POST | `/upsert/planning/replay` | Planning queue | Durable | Durable | Owner-scoped typed replay with an atomic operation journal |
+| POST | `/upsert/goals` | Planning forms | Durable | Durable | Transactional creation with intent keys and budget identity |
 | POST | `/upsert/groups` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
 | POST | `/upsert/groups/friends` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
 | POST | `/upsert/groups/{group_id}/expenses` | Group expense editor | Durable | Online | Idempotency, member validation, split rules and fanout |

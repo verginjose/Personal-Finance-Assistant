@@ -36,6 +36,8 @@ const personal = { ...entry, id: 42, groupName: null, groupId: null, receiptUrl:
   category: 'OTHERS', updatedAt: '2026-12-04T12:30:00Z' };
 const entries = new Map([[entry.id, entry], [personal.id, personal]]);
 const inbox = { id: 5, message: 'Offline read fixture', createdAt: today, readAt: null };
+const goals = [];
+const budgets = [];
 const mutations = [];
 const results = new Map();
 let snapshotVersion = 1;
@@ -52,8 +54,8 @@ function fixture(path) {
     return { content: [...entries.values()], totalElements: entries.size, totalPages: 1 };
   }
   if (path.endsWith('/groups')) return [group];
-  if (path.endsWith('/goals')) return [];
-  if (path.endsWith('/budgets')) return [];
+  if (path.endsWith('/goals')) return goals;
+  if (path.endsWith('/budgets')) return budgets;
   if (path.endsWith('/groups/5')) return group;
   if (path.endsWith('/members')) return [{ id: 1, userId, status: 'ACCEPTED', role: 'ADMIN', name: 'Fixture' }];
   if (path.endsWith('/balances')) return { memberBalances: [], simplifiedDebts: [] };
@@ -90,6 +92,21 @@ const server = createServer(async (request, response) => {
       inbox.readAt ||= new Date().toISOString();
       mutations.push({ kind: 'read' });
       value = { message: 'Notification marked read' };
+    } else if (pathname.endsWith('/planning/replay')) {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const { type, body, goal } = JSON.parse(Buffer.concat(chunks).toString());
+      if (type === 'create_goal') {
+        value = { ...body, id: 70, savedAmount: 0, progressPercentage: 0 };
+        goals.push(value);
+      } else if (type === 'contribute') {
+        value = goals.find(row => row.id === goal);
+        value.savedAmount += Number(body.amount);
+      } else {
+        value = { ...body, budgetId: 80, spentAmount: 0 };
+        budgets.push(value);
+      }
+      mutations.push({ kind: type });
     } else if (/\/upsert\/(?:create|update|delete\/\d+)$/.test(pathname) && request.method !== 'GET') {
       const key = request.headers['x-idempotency-key'];
       if (results.has(key)) {
@@ -378,12 +395,24 @@ try {
     return draft;
   });
   assert(created.pendingSync && created.id < 0);
+  await callOfflineApi(async api => {
+    const { userId } = (await api.get('/upsert/entries', { size: 20 })).content[0];
+    await api.post('/upsert/goals', { userId, name: 'Offline savings', targetAmount: '100.00', currency: 'INR' });
+    const [draftGoal] = await api.get('/upsert/goals', { userId });
+    await api.patch('/upsert/goals/' + draftGoal.id + '/contribute?userId=' + userId, { amount: '2.30', currency: 'INR' });
+    await api.post('/upsert/budgets', { userId, expenseCategory: 'GROCERIES', budgetAmount: '10.00', currency: 'INR' });
+  });
   assert.equal(mutations.length, 0);
   await open('/transactions', '#offline-passphrase');
   await page.locator('#offline-passphrase').fill(passphrase);
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await page.getByText('Offline groceries', { exact: true }).first().waitFor();
   assert.equal(await page.getByText('International reimbursement', { exact: true }).count(), 0);
+  const planning = await callOfflineApi(async api => ({
+    goals: await api.get('/upsert/goals'), budgets: await api.get('/upsert/budgets'),
+  }));
+  assert.equal(planning.goals[0].savedAmount, 2.3);
+  assert(planning.goals[0].pendingSync && planning.budgets[0].pendingSync);
   await page.locator('#sidebar-bell').click();
   await page.getByText('Offline read fixture').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Mark as read', exact: true }).count(), 0);
@@ -391,8 +420,10 @@ try {
 
   await page.context().setOffline(false);
   await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
-  assert.deepEqual(mutations.map(item => item.kind), ['read', 'create', 'edit', 'delete']);
+  assert.deepEqual(mutations.map(item => item.kind), ['read', 'create_goal', 'contribute', 'create_budget', 'create', 'edit', 'delete']);
   assert(!entries.has(42));
+  assert.equal(goals[0].savedAmount, 2.3);
+  assert.equal(budgets.length, 1);
   assert.equal([...entries.values()].filter(row => row.name === 'Offline groceries').length, 1);
   assert(inbox.readAt);
   await page.context().setOffline(true);

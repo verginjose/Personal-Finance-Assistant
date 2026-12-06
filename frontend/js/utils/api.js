@@ -5,6 +5,7 @@ import { reportBounds } from './ledger-time.js';
 
 import { createOfflineLedger, deleteOfflineEntry } from './offline-ledger.js';
 import { createWebLedger } from './offline/web-ledger.js';
+import { createOfflinePlanning } from './offline/planning.js';
 import { createNotificationReads } from './offline/notification-reads.js';
 import { createWebReadStore } from './offline/web-store.js';
 import { nativeNotificationPayload } from './native-notifications.js';
@@ -623,6 +624,7 @@ const broadcastChange = (owner, kind) => broadcast?.postMessage({ owner, kind })
 if (broadcast) broadcast.onmessage = ({ data }) => {
   if (data.owner !== browserWriteOwner()) return;
   if (data.kind === 'ledger') ledgerChange(true);
+  if (data.kind === 'planning') window.dispatchEvent(new Event('offline-planning-change'));
   if (data.kind === 'notifications') window.dispatchEvent(new Event('offline-notification-change'));
 };
 
@@ -642,8 +644,18 @@ const webLedger = webReadStore && createWebLedger({
     broadcastChange(owner, 'ledger');
   },
 });
+const offlineState = (owner, domain, apply) => (offlineLedger || webReadStore).state(owner, domain, apply);
+const planning = createOfflinePlanning({
+  store: offlineState,
+  transport: replayTransport,
+  onChange(owner) {
+    if (owner !== (activeOfflineOwner() || browserWriteOwner())) return;
+    window.dispatchEvent(new Event('offline-planning-change'));
+    broadcastChange(owner, 'planning');
+  },
+});
 const notificationReads = createNotificationReads({
-  store: (owner, domain, apply) => (offlineLedger || webReadStore).state(owner, domain, apply),
+  store: offlineState,
   transport: replayTransport,
   onChange: () => window.dispatchEvent(new Event('offline-notification-change')),
 });
@@ -663,14 +675,21 @@ async function runSharedSync() {
   if (!owner) return;
   synchronizing = true;
   try {
-    if (offlineLedger) {
-      await notificationReads.sync(owner);
-    } else {
-      await navigator.locks.request('varavu-notification-replay:' + owner, { ifAvailable: true }, async lock => {
-        if (lock) await notificationReads.sync(owner);
-      });
-      await webLedger.sync(owner);
+    const locked = (name, task) => offlineLedger ? task()
+      : navigator.locks.request(`varavu-${name}-replay:${owner}`, { ifAvailable: true }, lock => lock && task());
+    const tasks = [
+      () => locked('notifications', () => notificationReads.sync(owner)),
+      () => locked('planning', () => planning.sync(owner)),
+    ];
+    if (webLedger) tasks.push(() => webLedger.sync(owner));
+    let problem;
+    for (const sync of tasks) {
+      try { await sync(); } catch (error) {
+        if (error.status === 429 || error.retryAfterMs) throw error;
+        problem ||= error;
+      }
     }
+    if (problem) throw problem;
     nextAllowed = 0;
   } catch (error) {
     nextAllowed = Date.now() + Math.max(5_000, error.retryAfterMs || 0);
@@ -703,6 +722,13 @@ async function writeBrowserLedger(owner, kind, body, base, onlineWrite) {
   return result;
 }
 
+function savePlanning(owner, type, body, goal) {
+  return planning.enqueue(owner, type, body, goal).then(result => {
+    scheduleSharedSync();
+    return result;
+  });
+}
+
 const GROUP_EXPENSE_PAGE = /^\/upsert\/groups\/(\d+)\/expenses$/;
 const GROUP_EXPENSE_ONE = /^\/upsert\/groups\/(\d+)\/expenses\/(-?\d+)$/;
 
@@ -727,6 +753,23 @@ export const api = {
     params = reportBounds(params);
     const browserOwner = webOwner();
     const notificationsOwner = activeOfflineOwner() || browserWriteOwner();
+    if (notificationsOwner && (path === '/upsert/goals' || path === '/upsert/budgets')
+        && (!params?.userId || params.userId === notificationsOwner)) {
+      return planning.read(notificationsOwner, path.slice('/upsert/'.length), async () => {
+        if (navigator.onLine === false) throw Object.assign(new Error('Offline'), { transient: true });
+        await ensureSession();
+        if (!Auth.getToken()) throw Object.assign(new Error('Cannot reach the server.'), { transient: true });
+        return replayTransport(notificationsOwner, 'GET', path, {
+          params: { ...params, userId: notificationsOwner, consistency: 'primary' },
+        });
+      }, () => {
+        const key = snapshotKey(path, params);
+        if (!offlineLedger) return webReadStore.read(notificationsOwner, key);
+        return offlineLedger.readThrough(notificationsOwner, key, async () => {
+          throw Object.assign(new Error('Offline'), { transient: true });
+        }).catch(() => undefined);
+      });
+    }
     if (path === '/upsert/notifications' && notificationsOwner) {
       let fresh = false;
       const markFresh = () => { fresh = true; };
@@ -778,6 +821,10 @@ export const api = {
     if (!activeOfflineOwner() && GROUP_EXPENSE_PAGE.test(path) && body && body.expenseDate == null) body = { ...body, expenseDate: new Date().toISOString() };
     const owner = activeOfflineOwner();
     const browserOwner = browserWriteOwner();
+    if ((owner || browserOwner) && body?.userId === (owner || browserOwner) && !opts?.raw) {
+      if (path === '/upsert/goals') return savePlanning(owner || browserOwner, 'create_goal', body);
+      if (path === '/upsert/budgets') return savePlanning(owner || browserOwner, 'create_budget', body);
+    }
     const notification = path.match(/^\/upsert\/notifications\/(\d+)\/read$/);
     if (notification && (owner || browserOwner) && !opts?.raw) {
       return notificationReads.mark(owner || browserOwner, Number(notification[1])).then(result => {
@@ -817,6 +864,13 @@ export const api = {
   },
   patch: (path, body, params) => {
     const owner = activeOfflineOwner();
+    const planningOwner = owner || browserWriteOwner();
+    const [pathname, query] = path.split('?');
+    const goal = pathname.match(/^\/upsert\/goals\/(-?\d+)\/contribute$/);
+    const requestedOwner = params?.userId ?? new URLSearchParams(query).get('userId');
+    if (planningOwner && goal && body && (!requestedOwner || planningOwner === requestedOwner)) {
+      return savePlanning(planningOwner, 'contribute', body, Number(goal[1]));
+    }
     const id = path.match(/^\/upsert\/entries\/(-?\d+)\/amount$/)?.[1];
     if (owner && id && body && (!params?.userId || params.userId === owner)) {
       return offlineLedger.enqueue(owner, 'amount', { ...body, id: Number(id) });

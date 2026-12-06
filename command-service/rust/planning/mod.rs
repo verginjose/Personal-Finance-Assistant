@@ -1,8 +1,8 @@
 //! Goal, budget and subscription write routes, with shared request validation.
 
 use crate::format::parse_amount;
-use crate::{App, Params, Result, bad, forbidden};
-use axum::{Router, http::HeaderMap, routing as rt};
+use crate::{App, JsonBody, Params, Result, bad, forbidden, idempotency};
+use axum::{Router, extract::State, http::HeaderMap, response::Response, routing as rt};
 use uuid::Uuid;
 
 mod budgets;
@@ -13,6 +13,7 @@ const PERIODS: &[&str] = &["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
 
 pub fn routes() -> Router<App> {
     Router::new()
+        .route("/upsert/planning/replay", rt::post(replay))
         .route("/upsert/goals", rt::post(goals::create_goal))
         .route(
             "/upsert/goals/{id}/contribute",
@@ -57,4 +58,46 @@ fn query_user(h: &HeaderMap, q: &Params) -> Result<Uuid> {
         return Err(forbidden("User ID mismatch"));
     }
     Ok(uid)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Replay {
+    CreateGoal {
+        body: goals::GoalRequest,
+    },
+    Contribute {
+        goal: i64,
+        body: goals::ContributionRequest,
+    },
+    CreateBudget {
+        body: budgets::BudgetRequest,
+    },
+}
+
+async fn replay(
+    State(a): State<App>,
+    h: HeaderMap,
+    JsonBody(intent): JsonBody<Replay>,
+) -> Result<Response> {
+    let key = idempotency::online_key(&h)?
+        .filter(|key| {
+            key.strip_prefix("varavu-planning:")
+                .is_some_and(|id| Uuid::parse_str(id).is_ok())
+        })
+        .ok_or_else(|| bad("A planning operation key is required"))?;
+    let user = actor(&h)?;
+    match intent {
+        Replay::CreateGoal { body } => {
+            same_user(&h, body.user_id)?;
+            goals::create(&a, user, body, Some(key)).await
+        }
+        Replay::Contribute { goal, body } => {
+            goals::add_contribution(&a, user, goal, body, Some(key)).await
+        }
+        Replay::CreateBudget { body } => {
+            same_user(&h, body.user_id)?;
+            budgets::create(&a, user, body, Some(key)).await
+        }
+    }
 }

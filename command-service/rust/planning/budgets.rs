@@ -1,5 +1,5 @@
 use super::{parse_amount, query_user, same_user};
-use crate::{App, JsonBody, Params, Result, bad, forbidden, money, not_found};
+use crate::{App, JsonBody, Params, Result, bad, forbidden, idempotency, money, not_found};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -8,7 +8,7 @@ use axum::{
 };
 use chrono::{NaiveDate, NaiveDateTime, Utc};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -39,10 +39,10 @@ struct BudgetRow {
     created_at: NaiveDateTime,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct BudgetRequest {
-    user_id: Option<Uuid>,
+    pub(super) user_id: Option<Uuid>,
     expense_category: Option<String>,
     budget_amount: Option<Value>,
     period: Option<String>,
@@ -70,7 +70,7 @@ fn period_range(budget: &BudgetRow) -> (NaiveDateTime, NaiveDateTime) {
 }
 
 async fn spent_for(
-    a: &App,
+    db: impl sqlx::PgExecutor<'_>,
     user: Uuid,
     category: &str,
     currency: &str,
@@ -91,7 +91,7 @@ async fn spent_for(
         .bind(start)
         .bind(end)
         .bind(currency)
-        .fetch_one(&a.db)
+        .fetch_one(db)
         .await?)
 }
 
@@ -129,6 +129,15 @@ pub(super) async fn create_budget(
     JsonBody(body): JsonBody<BudgetRequest>,
 ) -> Result<Response> {
     let user = same_user(&h, body.user_id)?;
+    create(&a, user, body, None).await
+}
+
+pub(super) async fn create(
+    a: &App,
+    user: Uuid,
+    body: BudgetRequest,
+    key: Option<&str>,
+) -> Result<Response> {
     let category = body
         .expense_category
         .clone()
@@ -175,6 +184,30 @@ pub(super) async fn create_budget(
     } else {
         period
     };
+    let mut tx = a.db.begin().await?;
+    if let Some(previous) =
+        idempotency::claim(&mut tx, user, key, "planning.budget_create", &body).await?
+    {
+        tx.commit().await?;
+        return Ok((StatusCode::CREATED, Json(previous)).into_response());
+    }
+    // Serialize writes for the owner's budget identity, including legacy online callers.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("category-budget:{user}"))
+        .execute(&mut *tx)
+        .await?;
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM finance.category_budgets WHERE user_id=$1 AND active
+         AND expense_category=$2 AND currency=$3 AND period=$4
+         AND custom_start_date IS NOT DISTINCT FROM $5 AND custom_end_date IS NOT DISTINCT FROM $6)",
+    ).bind(user).bind(&category).bind(&currency).bind(&period).bind(custom_start).bind(custom_end)
+        .fetch_one(&mut *tx).await?;
+    if exists {
+        return Err(crate::Error(
+            StatusCode::CONFLICT,
+            "A budget already exists for this category, currency and period.".into(),
+        ));
+    }
     let row = sqlx::query_as::<_, BudgetRow>(&format!(
         "INSERT INTO finance.category_budgets \
          (user_id,expense_category,budget_amount,period,currency,active,carry_forward,\
@@ -189,12 +222,23 @@ pub(super) async fn create_budget(
     .bind(body.carry_forward.unwrap_or(false))
     .bind(custom_start)
     .bind(custom_end)
-    .fetch_one(&a.db)
+    .fetch_one(&mut *tx)
     .await?;
     let (start, end) = period_range(&row);
-    let spent = spent_for(&a, user, &row.expense_category, &row.currency, start, end).await?;
+    let spent = spent_for(
+        &mut *tx,
+        user,
+        &row.expense_category,
+        &row.currency,
+        start,
+        end,
+    )
+    .await?;
+    let response = budget_json(&row, spent);
+    idempotency::finish(&mut tx, user, key, &response).await?;
+    tx.commit().await?;
     tracing::info!(id = row.id, %user, "budget created");
-    Ok((StatusCode::CREATED, Json(budget_json(&row, spent))).into_response())
+    Ok((StatusCode::CREATED, Json(response)).into_response())
 }
 
 pub(super) async fn delete_budget(

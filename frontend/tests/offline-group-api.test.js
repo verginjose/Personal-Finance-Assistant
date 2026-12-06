@@ -166,3 +166,31 @@ it('saves a notification read in Android offline storage and replays the exact o
   await vi.waitFor(() => expect(marked).toBe(1));
   expect((await api.get(path, params)).unread).toBe(1);
 });
+
+it('queues goals, contributions to an unsynced goal, and budgets in Android offline storage', async () => {
+  signIn();
+  const results = [];
+  global.fetch = async (url, opts = {}) => {
+    const path = new URL(String(url)).pathname;
+    if (!path.endsWith('/planning/replay')) throw new Error('Unexpected request ' + path);
+    const intent = JSON.parse(opts.body);
+    results.push(intent);
+    const response = intent.type === 'create_budget' ? { ...intent.body, budgetId: 73, spentAmount: 0 }
+      : { ...intent.body, id: 744, savedAmount: intent.type === 'contribute' ? 1.25 : 0 };
+    return { status: 200, ok: true, text: async () => JSON.stringify(response) };
+  };
+  network.onLine = false;
+  expect(await api.post('/upsert/goals', { userId: owner, name: 'Rainy day', targetAmount: 500, currency: 'INR' }))
+    .toEqual({ pendingSync: true });
+  const [goal] = await api.get('/upsert/goals', { userId: owner });
+  expect(goal.id).toBeLessThan(0);
+  await api.patch(`/upsert/goals/${goal.id}/contribute?userId=${owner}`, { amount: 1.25, currency: 'INR' });
+  await api.post('/upsert/budgets', { userId: owner, expenseCategory: 'GROCERIES', budgetAmount: 500, currency: 'INR' });
+  expect(await api.get('/upsert/goals')).toMatchObject([{ id: goal.id, savedAmount: 1.25, pendingSync: true }]);
+  expect(await api.get('/upsert/budgets')).toMatchObject([{ budgetAmount: 500, spentAmount: null, pendingSync: true }]);
+  expect(results).toEqual([]);
+  network.onLine = true;
+  startMobileLedgerSync();
+  await vi.waitFor(() => expect(results.map(op => op.type)).toEqual(['create_goal', 'contribute', 'create_budget']));
+  expect(results[1].goal).toBe(744);
+});

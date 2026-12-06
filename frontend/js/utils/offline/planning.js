@@ -1,0 +1,164 @@
+const DOMAIN = 'planning';
+const empty = () => ({ goals: null, budgets: null, pending: [], receipts: { goals: {}, budgets: {} }, aliases: {}, nextId: -1, epochs: { goals: 0, budgets: 0 } });
+const field = { create_goal: 'goals', contribute: 'goals', create_budget: 'budgets' };
+const money = (value) => {
+  const text = String(value);
+  if (!/^\d+(?:\.\d{1,2})?$/.test(text)) throw new Error('Enter an amount with at most two decimal places.');
+  const [units, fraction = ''] = text.split('.');
+  return BigInt(units) * 100n + BigInt(fraction.padEnd(2, '0'));
+};
+const amountOf = value => {
+  const cents = money(value);
+  if (cents <= 0n || cents > 999999999999n) throw new Error('The amount is outside the supported range.');
+  return cents;
+};
+
+function project(state, domain, fallback = []) {
+  const id = domain === 'goals' ? 'id' : 'budgetId';
+  const entities = new Map((state[domain] || fallback).map(row => [row[id], { ...row }]));
+  for (const [target, row] of Object.entries(state.receipts[domain])) {
+    const key = Number(target);
+    if (!entities.has(key) || domain === 'budgets' || money(entities.get(key).savedAmount) < money(row.savedAmount)) {
+      entities.set(key, row);
+    }
+  }
+  for (const op of state.pending) {
+    if (field[op.type] !== domain) continue;
+    const { body, target } = op;
+    const pendingSync = !op.error;
+    const syncError = op.error;
+    const current = entities.get(target);
+    if (op.type === 'create_goal') {
+      entities.set(target, { ...body, id: target, createdAt: op.capturedAt, savedAmount: 0,
+        progressPercentage: 0, completed: false, pendingSync, syncError });
+    } else if (op.type === 'create_budget') {
+      entities.set(target, { ...body, budgetId: target, pendingSync, syncError, spentAmount: null });
+    } else if (current && !current.syncError) {
+      const cents = money(current.savedAmount) + (op.error ? 0n : money(body.amount));
+      const progressPercentage = Math.min(100, Number(cents) / Number(money(current.targetAmount)) * 100);
+      entities.set(target, { ...current, savedAmount: Number(cents) / 100, progressPercentage,
+        completed: progressPercentage >= 100, pendingSync, syncError });
+    }
+  }
+  return [...entities.values()];
+}
+
+export function createOfflinePlanning({ store, transport, onChange }) {
+  const use = (owner, fn) => store(owner, DOMAIN, fn && (value => fn(value || empty())));
+  const load = async owner => (await use(owner)) || empty();
+
+  async function read(owner, domain, fetchList, cachedList = async () => undefined) {
+    const before = await load(owner);
+    const unresolved = state => state.pending.some(op => field[op.type] === domain && op.envelope && !op.error);
+    if (unresolved(before)) return project(before, domain);
+    let fallback;
+    try {
+      const response = await fetchList();
+      if (!Array.isArray(response)) throw new Error('The server did not provide a planning list.');
+      fallback = response;
+    } catch (error) {
+      if (!error.transient) throw error;
+      if (before[domain]) return project(await load(owner), domain);
+      const cached = await cachedList();
+      return use(owner, state => {
+        if (!state[domain] && Array.isArray(cached)) state[domain] = cached;
+        if (!state[domain] && !state.pending.some(op => field[op.type] === domain) && !Object.keys(state.receipts[domain]).length) {
+          throw new Error('Open this page online to download its confirmed data.');
+        }
+        return { state, value: project(state, domain) };
+      });
+    }
+    return use(owner, state => {
+      if (state.epochs[domain] === before.epochs[domain]) {
+        state[domain] = fallback;
+        state.receipts[domain] = {};
+        state.epochs[domain]++;
+      }
+      return { state, value: project(state, domain, unresolved(state) ? [] : fallback) };
+    });
+  }
+
+  async function enqueue(owner, type, input, goalId) {
+    const capturedAt = new Date().toISOString();
+    const result = await use(owner, state => {
+      if (state.pending.length >= 200) throw new Error('Sync existing planning changes before adding more.');
+      const domain = field[type];
+      const body = { ...input };
+      let target;
+      if (type === 'contribute') {
+        target = state.aliases[goalId] ?? goalId;
+        const goal = project(state, domain).find(row => row.id === target);
+        if (!goal || goal.syncError) throw new Error('This goal is unavailable for offline contributions.');
+        if (body.currency && body.currency !== goal.currency) throw new Error('Use the goal currency.');
+        if (money(goal.savedAmount) + amountOf(body.amount) > 999999999999n) throw new Error('This contribution is too large.');
+        body.createdAt ||= capturedAt;
+      } else {
+        amountOf(type === 'create_goal' ? body.targetAmount : body.budgetAmount);
+        if (type === 'create_goal' && !body.name?.trim()) throw new Error('Enter a goal name.');
+        target = state.nextId--;
+      }
+      state.pending.push({ key: 'varavu-planning:' + crypto.randomUUID(), type, target, body, capturedAt });
+      return { state, value: { pendingSync: true } };
+    });
+    onChange(owner);
+    return result;
+  }
+
+  async function sync(owner) {
+    for (let i = 0; i < 10; i++) {
+      const state = await load(owner);
+      const blocked = new Set(state.pending.filter(op => op.error).map(op => op.target));
+      const next = state.pending.find(op => !op.error
+        && (op.type !== 'contribute' || (op.target > 0 && !blocked.has(op.target))));
+      if (!next) return;
+      const op = await use(owner, current => {
+        const value = current.pending.find(op => op.key === next.key);
+        if (!value) return { state: current };
+        if (!value.envelope) {
+          value.envelope = { type: value.type, body: value.body,
+            ...(value.type === 'contribute' ? { goal: value.target } : {}) };
+          current.epochs[field[value.type]]++;
+        }
+        return { state: current, value };
+      });
+      if (!op) continue;
+      const domain = field[op.type];
+      let response;
+      let id;
+      try {
+        response = await transport(owner, 'POST', '/upsert/planning/replay', {
+          headers: { 'X-Idempotency-Key': op.key }, body: op.envelope,
+        });
+        id = domain === 'goals' ? response?.id : response?.budgetId;
+        if (!Number.isSafeInteger(id) || id <= 0 || (op.type === 'contribute' && id !== op.target)) {
+          throw new Error('The server did not confirm this planning change.');
+        }
+      } catch (error) {
+        // Older Command versions don't serve this route. Keep the same intent.
+        if (!error.rejected) throw error;
+        await use(owner, current => {
+          const operation = current.pending.find(value => value.key === op.key);
+          if (operation) operation.error = error.message;
+          return { state: current };
+        });
+        onChange(owner);
+        continue;
+      }
+      await use(owner, current => {
+        current.pending = current.pending.filter(value => value.key !== op.key);
+        current.receipts[domain][id] = response;
+        current.epochs[domain]++;
+        if (op.type === 'create_goal') {
+          current.aliases[op.target] = id;
+          for (const value of current.pending) {
+            if (value.type === 'contribute' && value.target === op.target) value.target = id;
+          }
+        }
+        return { state: current };
+      });
+      onChange(owner);
+    }
+  }
+
+  return { read, enqueue, sync };
+}

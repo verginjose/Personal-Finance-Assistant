@@ -243,6 +243,7 @@ async fn maintenance(a: App) {
              AND NOT starts_with(idempotency_key, 'ocr-batch:')
              AND NOT starts_with(idempotency_key, 'varavu-group:')
              AND COALESCE(operation,'') <> 'notification.observed'
+             AND NOT starts_with(COALESCE(operation,''), 'planning.')
              AND NOT starts_with(COALESCE(operation,''), 'group.expense.')",
         )
         .execute(&a.db)
@@ -255,7 +256,7 @@ async fn maintenance(a: App) {
              WHERE expires_at <= now() AND (starts_with(idempotency_key, 'varavu-offline:')
                     OR starts_with(idempotency_key, 'ocr-confirm:') OR starts_with(idempotency_key, 'ocr-batch:')
                     OR starts_with(idempotency_key, 'varavu-group:') OR starts_with(COALESCE(operation,''), 'group.expense.')
-                    OR operation='notification.observed')
+                    OR operation='notification.observed' OR starts_with(COALESCE(operation,''), 'planning.'))
                AND (response IS NOT NULL OR transaction_id IS NOT NULL)",
         )
         .execute(&a.db)

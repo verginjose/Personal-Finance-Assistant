@@ -100,6 +100,41 @@ class LedgerTests(unittest.TestCase):
             self.sql(f"SELECT id,entity_id,event_type FROM finance.outbox_events WHERE user_id IN ({actors}) ORDER BY id"),
         )
 
+    def test_offline_planning_replays_without_duplicate_rows_or_contributions(self):
+        actor, other = [str(uuid.uuid4()) for _ in range(2)]
+
+        def replay(owner, key, body):
+            return self.request("POST", "/planning/replay", owner, body,
+                                headers={"X-Idempotency-Key": f"varavu-planning:{key}"})
+
+        create = {"type": "create_goal", "body": {
+            "userId": actor, "name": "Synthetic goal", "targetAmount": "500.00", "currency": "INR",
+        }}
+        key = uuid.uuid4()
+        status, goal = replay(actor, key, create)
+        self.assertEqual(status, 201)
+        self.assertEqual(replay(actor, key, create), (201, goal))
+        self.assertEqual(replay(other, uuid.uuid4(), create)[0], 403)
+        target = goal["id"]
+        contribute = {"type": "contribute", "goal": target, "body": {"amount": "20.25", "currency": "INR"}}
+        key = uuid.uuid4()
+        self.assertEqual(replay(other, uuid.uuid4(), contribute)[0], 403)
+        status, updated = replay(actor, key, contribute)
+        self.assertEqual((status, updated["savedAmount"]), (200, 20.25))
+        self.assertEqual(replay(actor, key, contribute), (200, updated))
+        self.assertEqual(replay(actor, key, {**contribute, "body": {"amount": "30"}})[0], 409)
+        self.assertEqual(self.sql(f"SELECT count(*) FROM finance.transaction_goal_allocations WHERE goal_id={target}"), "1")
+
+        budget = {"type": "create_budget", "body": {
+            "userId": actor, "expenseCategory": "GROCERIES", "budgetAmount": "1250.00",
+            "currency": "INR", "period": "MONTHLY",
+        }}
+        key = uuid.uuid4()
+        status, saved = replay(actor, key, budget)
+        self.assertEqual(status, 201)
+        self.assertEqual(replay(actor, key, budget), (201, saved))
+        self.assertEqual(replay(actor, uuid.uuid4(), budget)[0], 409)
+
     def test_offline_amount_patch_checks_version_and_replays_original_ack(self):
         actor = str(uuid.uuid4())
         status, entry = self.request("POST", "/create", actor, {

@@ -1,5 +1,7 @@
 use super::{parse_amount, query_user, same_user};
-use crate::{App, JsonBody, Params, Result, bad, cache, forbidden, money, not_found, ts};
+use crate::{
+    App, JsonBody, Params, Result, bad, cache, forbidden, idempotency, money, not_found, ts,
+};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -8,7 +10,7 @@ use axum::{
 };
 use chrono::{NaiveDate, NaiveDateTime};
 use rust_decimal::{Decimal, prelude::ToPrimitive};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -33,10 +35,10 @@ struct GoalRow {
     priority: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct GoalRequest {
-    user_id: Option<Uuid>,
+    pub(super) user_id: Option<Uuid>,
     name: Option<String>,
     target_amount: Option<Value>,
     currency: Option<String>,
@@ -45,7 +47,7 @@ pub(super) struct GoalRequest {
     priority: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ContributionRequest {
     amount: Option<Value>,
@@ -83,6 +85,15 @@ pub(super) async fn create_goal(
     JsonBody(body): JsonBody<GoalRequest>,
 ) -> Result<Response> {
     let user = same_user(&h, body.user_id)?;
+    create(&a, user, body, None).await
+}
+
+pub(super) async fn create(
+    a: &App,
+    user: Uuid,
+    body: GoalRequest,
+    key: Option<&str>,
+) -> Result<Response> {
     let name = body.name.clone().unwrap_or_default().trim().to_string();
     if name.is_empty() {
         return Err(bad("Name is required"));
@@ -100,6 +111,13 @@ pub(super) async fn create_goal(
     let priority = body.priority.clone().unwrap_or_else(|| "MEDIUM".into());
     if !PRIORITIES.contains(&priority.as_str()) {
         return Err(bad("Invalid priority"));
+    }
+    let mut tx = a.db.begin().await?;
+    if let Some(previous) =
+        idempotency::claim(&mut tx, user, key, "planning.goal_create", &body).await?
+    {
+        tx.commit().await?;
+        return Ok((StatusCode::CREATED, Json(previous)).into_response());
     }
     let row = sqlx::query_as::<_, GoalRow>(&format!(
         "INSERT INTO finance.savings_goals \
@@ -120,10 +138,13 @@ pub(super) async fn create_goal(
             .transpose()?,
     )
     .bind(&priority)
-    .fetch_one(&a.db)
+    .fetch_one(&mut *tx)
     .await?;
+    let response = goal_json(&row);
+    idempotency::finish(&mut tx, user, key, &response).await?;
+    tx.commit().await?;
     tracing::info!(id = row.id, %user, "goal created");
-    Ok((StatusCode::CREATED, Json(goal_json(&row))).into_response())
+    Ok((StatusCode::CREATED, Json(response)).into_response())
 }
 
 pub(super) async fn contribute(
@@ -134,6 +155,16 @@ pub(super) async fn contribute(
     JsonBody(body): JsonBody<ContributionRequest>,
 ) -> Result<Response> {
     let user = query_user(&h, &q)?;
+    add_contribution(&a, user, id, body, None).await
+}
+
+pub(super) async fn add_contribution(
+    a: &App,
+    user: Uuid,
+    id: i64,
+    body: ContributionRequest,
+    key: Option<&str>,
+) -> Result<Response> {
     let amount = parse_amount(
         body.amount
             .as_ref()
@@ -143,6 +174,19 @@ pub(super) async fn contribute(
         return Err(bad("Amount must be positive"));
     }
     let mut tx = a.db.begin().await?;
+    if let Some(previous) = idempotency::claim(
+        &mut tx,
+        user,
+        key,
+        "planning.goal_contribution",
+        &(id, &body),
+    )
+    .await?
+    {
+        tx.commit().await?;
+        cache::evict_users(a, &[user]).await;
+        return Ok(Json(previous).into_response());
+    }
     let goal = sqlx::query_as::<_, GoalRow>(&format!(
         "SELECT {GOAL_COLS} FROM finance.savings_goals WHERE id=$1 FOR UPDATE"
     ))
@@ -152,6 +196,12 @@ pub(super) async fn contribute(
     .ok_or_else(|| not_found(&format!("Goal not found: {id}")))?;
     if goal.user_id != user {
         return Err(forbidden("Not authorized"));
+    }
+    if !goal.active {
+        return Err(crate::Error(
+            StatusCode::CONFLICT,
+            "This goal was archived.".into(),
+        ));
     }
     let currency = body
         .currency
@@ -208,10 +258,12 @@ pub(super) async fn contribute(
     .bind(amount)
     .fetch_one(&mut *tx)
     .await?;
+    let response = goal_json(&updated);
+    idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
-    cache::evict_users(&a, &[user]).await;
+    cache::evict_users(a, &[user]).await;
     tracing::info!(goal = id, %user, "goal contribution");
-    Ok(Json(goal_json(&updated)).into_response())
+    Ok(Json(response).into_response())
 }
 
 pub(super) async fn delete_goal(

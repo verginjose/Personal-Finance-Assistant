@@ -713,6 +713,20 @@ export const startMobileLedgerSync = () => {
 };
 export const webLedgerEnabled = () => !!browserWriteOwner();
 
+export async function planningSyncFailures(owner) {
+  if (!owner || owner !== (activeOfflineOwner() || browserWriteOwner())) return [];
+  const failures = await planning.failures(owner);
+  return owner === (activeOfflineOwner() || browserWriteOwner()) ? failures : [];
+}
+
+export async function discardPlanningChange(owner, key) {
+  if (!owner || owner !== (activeOfflineOwner() || browserWriteOwner())) {
+    throw new Error('Unlock offline storage for this account.');
+  }
+  await planning.discard(owner, key);
+  scheduleSharedSync();
+}
+
 async function writeBrowserLedger(owner, kind, body, base, onlineWrite) {
   const state = await webLedger.status(owner);
   if (owner !== browserWriteOwner()) throw new Error('Offline storage locked.');

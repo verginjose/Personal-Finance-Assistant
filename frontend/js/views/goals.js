@@ -1,5 +1,5 @@
 import { localDate } from '../utils/ledger-time.js';
-import { api, Auth, toast } from '../utils/api.js';
+import { api, Auth, toast, planningSyncFailures, discardPlanningChange } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { renderScrollFooter } from '../utils/scroll.js';
 import {
@@ -12,6 +12,7 @@ export async function renderGoals(container) {
   const userId = Auth.getUserId();
   container.innerHTML = `
     ${pageHeader('Goals and budgets', '')}
+    <section id="planning-sync-review" aria-labelledby="planning-sync-title" hidden></section>
     <div class="goals-layout">
       <div class="goals-main">
         <section aria-labelledby="goals-title">
@@ -33,7 +34,60 @@ export async function renderGoals(container) {
     </div>`;
 
   bindEvents(userId);
-  await Promise.all([loadGoals(userId), loadBudgets(userId)]);
+  await Promise.all([loadGoals(userId), loadBudgets(userId), loadPlanningSyncReview(userId)]);
+}
+
+function planningChangeLabel({ type, body, goal, target }) {
+  if (type === 'create_goal') return `New goal: ${body.name}`;
+  if (type === 'create_budget') return `New budget: ${formatCategory(body.expenseCategory)}`;
+  const amount = formatMoney(body.amount, goal?.currency || body.currency);
+  return `${amount} contribution to ${goal?.name || `goal #${target}`}`;
+}
+
+let reviewRequest = 0;
+async function loadPlanningSyncReview(owner) {
+  const section = document.getElementById('planning-sync-review');
+  if (!section) return;
+  const request = ++reviewRequest;
+  let failures;
+  try {
+    failures = await planningSyncFailures(owner);
+  } catch (error) {
+    if (section.isConnected && request === reviewRequest && owner === Auth.getUserId()) {
+      section.hidden = false;
+      section.innerHTML = `<h2 id="planning-sync-title">Planning changes that need attention</h2>
+        <p class="form-error" role="alert">${esc(error.message)}</p>`;
+    }
+    return;
+  }
+  if (!section.isConnected || request !== reviewRequest || owner !== Auth.getUserId()) return;
+  section.hidden = !failures.length;
+  section.innerHTML = failures.length ? `
+    <h2 id="planning-sync-title">Planning changes that need attention</h2>
+    <div class="goal-list">${failures.map((failure, index) => `
+      <article class="goal-card">
+        <div class="goal-title">${esc(planningChangeLabel(failure))}</div>
+        <p><time datetime="${escAttr(failure.capturedAt)}">${esc(formatDate(failure.capturedAt))}</time> · ${esc(failure.error)}</p>
+        ${failure.ambiguous ? '<p>Check your synced goals and budgets before entering this change again.</p>' : ''}
+        <button class="btn btn-ghost btn-sm" type="button" data-planning-discard="${index}">Remove from sync queue</button>
+      </article>`).join('')}</div>` : '';
+  section.querySelectorAll('[data-planning-discard]').forEach(button => {
+    button.onclick = async () => {
+      const failure = failures[Number(button.dataset.planningDiscard)];
+      let message = failure.ambiguous
+        ? 'The server may already have applied this change. Removing it from the queue will keep any synced data.'
+        : 'This rejected change will be removed from the queue.';
+      if (failure.dependents) {
+        message += ` This also removes ${failure.dependents} queued ${failure.dependents === 1 ? 'contribution' : 'contributions'} to the goal.`;
+      }
+      if (!(await confirmModal('Remove planning change?', message, 'Remove from queue'))) return;
+      try {
+        await discardPlanningChange(owner, failure.key);
+      } catch (error) {
+        toast(error.message, 'error');
+      }
+    };
+  });
 }
 
 async function loadGoals(uid) {
@@ -644,4 +698,5 @@ window.addEventListener('offline-planning-change', () => {
   if (!owner || !document.getElementById('goals-list')) return;
   loadGoals(owner);
   loadBudgets(owner);
+  loadPlanningSyncReview(owner);
 });

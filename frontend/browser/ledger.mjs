@@ -161,6 +161,8 @@ try {
   const exceptions = [];
   page.on('pageerror', err => exceptions.push(err.message));
   await page.addInitScript(id => {
+    // A browser permission prompt can leave this pending until the user responds.
+    Object.defineProperty(navigator.storage, 'persist', { value: () => new Promise(() => {}) });
     if (sessionStorage.getItem('fixture-session')) return;
     sessionStorage.setItem('fixture-session', '1');
     localStorage.setItem('pfa_userId', id);
@@ -354,7 +356,7 @@ try {
   await page.getByRole('button', { name: 'Enable', exact: true }).click();
   await page.locator('#offline-passphrase').waitFor({ state: 'detached' });
   await page.locator('#d-recent .ledger-detail').first().waitFor();
-  await page.evaluate(() => navigator.serviceWorker.ready);
+  assert(await page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state === 'activated'));
   const callOfflineApi = (test) => page.evaluate(async source => {
     const main = document.querySelector('script[type=module]').src;
     const { api } = await import(main.replace(/app\.js.*$/, 'utils/api.js'));

@@ -24,6 +24,7 @@ self.addEventListener('activate', (event) => {
     for (const name of await caches.keys()) {
       if (name.startsWith(prefix) && name !== cacheName) await caches.delete(name);
     }
+    await self.clients.claim();
   })());
 });
 

@@ -129,7 +129,8 @@ pub(super) async fn create_budget(
     JsonBody(body): JsonBody<BudgetRequest>,
 ) -> Result<Response> {
     let user = same_user(&h, body.user_id)?;
-    create(&a, user, body, None).await
+    let key = super::planning_key(&h)?;
+    create(&a, user, body, key).await
 }
 
 pub(super) async fn create(

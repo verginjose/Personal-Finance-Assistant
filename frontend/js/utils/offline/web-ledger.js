@@ -11,12 +11,16 @@ const projected = state => project(
   state.pending.map(op => ({ ...op, body: JSON.stringify(op.body) })),
 );
 
+export function ledgerRequest(owner, { kind, body, target, key, version }) {
+  const headers = { 'X-Idempotency-Key': key };
+  if (kind === 'create') return ['POST', '/upsert/create', { headers, body }];
+  if (version != null) headers['X-Entry-Version'] = version;
+  if (kind === 'update') return ['PUT', '/upsert/update', { headers, body: { ...body, id: target } }];
+  return ['DELETE', '/upsert/delete/' + target, { headers, params: { userId: owner } }];
+}
+
 function requestFor(owner, op) {
-  const headers = { 'X-Idempotency-Key': op.key };
-  if (op.kind === 'create') return ['POST', '/upsert/create', { headers, body: op.body }];
-  headers['X-Entry-Version'] = op.version;
-  if (op.kind === 'update') return ['PUT', '/upsert/update', { headers, body: { ...op.body, id: op.target } }];
-  return ['DELETE', '/upsert/delete/' + op.target, { headers, params: { userId: owner } }];
+  return ledgerRequest(owner, op);
 }
 
 function safeEntry(entry) {
@@ -54,7 +58,7 @@ export function createWebLedger({ store, transport, onChange }) {
     return { ...page, content: page.content.filter(entry => !deleted.has(entry.id)) };
   }
 
-  async function enqueue(owner, kind, input, base) {
+  async function enqueue(owner, kind, input, base, { key: suppliedKey, version: suppliedVersion, request } = {}) {
     const result = await access(owner, state => {
       if (!state.complete) throw new Error('Connect to finish downloading your ledger before editing offline.');
       if (state.pending.length >= 500) throw new Error('Reconnect to sync your pending transaction changes.');
@@ -86,10 +90,14 @@ export function createWebLedger({ store, transport, onChange }) {
       } else if (compactable) {
         draft.body = { ...draft.body, ...body };
       } else {
-        const key = `varavu-offline:${kind}:${crypto.randomUUID()}`;
+        const key = suppliedKey || `varavu-offline:${kind}:${crypto.randomUUID()}`;
         const version = kind === 'create' ? 'none'
-          : Object.hasOwn(base || {}, 'updatedAt') && supplied > 0 ? versionOf(base) : versionOf(current);
-        state.pending.push({ key, kind, target, body, version, name: current?.name ?? body?.name });
+          : suppliedVersion !== undefined ? suppliedVersion
+            : Object.hasOwn(base || {}, 'updatedAt') && supplied > 0 ? versionOf(base) : versionOf(current);
+        state.pending.push({
+          key, kind, target, body, version, name: current?.name ?? body?.name,
+          ...(request ? { request } : {}),
+        });
       }
       return { state, value: kind === 'delete' ? { pendingSync: true }
         : { ...current, ...body, id: target, pendingSync: true } };

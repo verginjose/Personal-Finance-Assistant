@@ -81,7 +81,7 @@ export function createOfflinePlanning({ store, transport, onChange }) {
     });
   }
 
-  async function enqueue(owner, type, input, goalId) {
+  async function enqueue(owner, type, input, goalId, { key } = {}) {
     const capturedAt = new Date().toISOString();
     const result = await use(owner, state => {
       if (state.pending.length >= 200) throw new Error('Sync existing planning changes before adding more.');
@@ -111,7 +111,7 @@ export function createOfflinePlanning({ store, transport, onChange }) {
         if (type === 'create_goal' && !body.name?.trim()) throw new Error('Enter a goal name.');
         target = state.nextId--;
       }
-      state.pending.push({ key: 'varavu-planning:' + crypto.randomUUID(), type, target, body, capturedAt, goalContext });
+      state.pending.push({ key: key || 'varavu-planning:' + crypto.randomUUID(), type, target, body, capturedAt, goalContext });
       return { state, value: { pendingSync: true } };
     });
     onChange(owner);

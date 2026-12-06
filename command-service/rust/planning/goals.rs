@@ -85,7 +85,8 @@ pub(super) async fn create_goal(
     JsonBody(body): JsonBody<GoalRequest>,
 ) -> Result<Response> {
     let user = same_user(&h, body.user_id)?;
-    create(&a, user, body, None).await
+    let key = super::planning_key(&h)?;
+    create(&a, user, body, key).await
 }
 
 pub(super) async fn create(
@@ -155,7 +156,8 @@ pub(super) async fn contribute(
     JsonBody(body): JsonBody<ContributionRequest>,
 ) -> Result<Response> {
     let user = query_user(&h, &q)?;
-    add_contribution(&a, user, id, body, None).await
+    let key = super::planning_key(&h)?;
+    add_contribution(&a, user, id, body, key).await
 }
 
 pub(super) async fn add_contribution(

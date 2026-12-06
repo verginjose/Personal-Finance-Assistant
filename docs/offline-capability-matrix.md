@@ -18,7 +18,7 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | DELETE | `/upsert/delete/{id}` | Transactions and goal history | Durable | Durable after ledger download | Existing version and operation key |
 | DELETE | `/upsert/goals/{id}` | Planning deletion | Online | Online | Current state and ownership |
 | DELETE | `/upsert/groups/{group_id}` | Group deletion | Online | Online | Role, balances and lifecycle |
-| DELETE | `/upsert/groups/{group_id}/expenses/{expense_id}` | Group expense deletion | Durable | Online | Revision and personal projection cleanup |
+| DELETE | `/upsert/groups/{group_id}/expenses/{expense_id}` | Group expense deletion | Durable | Durable (encrypted) | Revision and personal projection cleanup |
 | DELETE | `/upsert/groups/{group_id}/members/{member_user_id}` | Remove member or leave | Online | Online | Role and access revocation |
 | DELETE | `/upsert/notifications` | Clear inbox | Online | Online | Existing unscoped action |
 | DELETE | `/upsert/subscriptions/{id}/deactivate` | Subscription deactivation | Online | Online | Lifecycle and scheduler authority |
@@ -82,7 +82,7 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | POST | `/upsert/goals` | Planning forms | Durable | Durable | Transactional creation with intent keys and budget identity |
 | POST | `/upsert/groups` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
 | POST | `/upsert/groups/friends` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
-| POST | `/upsert/groups/{group_id}/expenses` | Group expense editor | Durable | Online | Idempotency, member validation, split rules and fanout |
+| POST | `/upsert/groups/{group_id}/expenses` | Group expense editor | Durable | Durable (encrypted) | Idempotency, member validation, split rules and fanout |
 | POST | `/upsert/groups/{group_id}/members` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
 | POST | `/upsert/groups/{group_id}/members/{member_user_id}/accept` | Group and inbox actions | Online | Online | Current invitation and recipient |
 | POST | `/upsert/groups/{group_id}/members/{member_user_id}/reject` | Group and inbox actions | Online | Online | Current invitation and recipient |
@@ -94,7 +94,7 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | PUT | `/auth/profile` | Profile editor | Online | Online | Field validation and uploaded avatar dependency |
 | PUT | `/upsert/groups/{group_id}` | Group settings and archive | Online | Online | Role and lifecycle |
 | PUT | `/upsert/groups/{group_id}/archive` | Group settings and archive | Online | Online | Role and lifecycle |
-| PUT | `/upsert/groups/{group_id}/expenses/{expense_id}` | Group expense and category editor | Durable | Online | Revision, split rules and fanout |
+| PUT | `/upsert/groups/{group_id}/expenses/{expense_id}` | Group expense and category editor | Durable | Durable (encrypted) | Revision, split rules and fanout |
 | PUT | `/upsert/groups/{group_id}/members/{member_user_id}/admin` | Group administration | Online | Online | Current role |
 | PUT | `/upsert/subscriptions/{id}` | Subscription editor | Online | Online | Billing fields and scheduler authority |
 | PUT | `/upsert/update` | Transaction editor and category change | Durable | Durable after ledger download | Existing version and operation key |
@@ -151,5 +151,16 @@ requires a separate backend contract.
 Browser transaction editing requires a successful primary ledger download.
 The downloaded snapshot and pending intents are encrypted and updated
 transactionally. Browser tabs coordinate with Web Locks. Browsers without Web
-Locks retain read-only snapshot support. Offline receipt file uploads, bulk
-operations and shared expense edits remain outside the browser queue.
+Locks retain read-only snapshot support. Offline receipt file uploads and bulk
+operations remain outside the browser queue.
+
+When the encrypted vault is configured but locked, a browser write tries the
+network first. A transient failure (outage, lost connection or an HTML proxy
+denial) prompts for the passphrase and then queues the same edit instead of
+discarding it. Creates reuse one idempotency key across the online attempt and
+the queued replay; personal updates and deletes replay as absolute changes
+without a stale version, and planning deletes are soft, owner-scoped repeats.
+This covers personal transactions, goals, budgets, contributions, shared group
+expenses and single-notification reads. Read-all, clear-inbox, settlements,
+subscription lifecycle, group lifecycle, profile and credential changes still
+require remote authority and are not queued.

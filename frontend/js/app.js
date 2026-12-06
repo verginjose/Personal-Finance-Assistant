@@ -312,6 +312,9 @@ function renderShell() {
   let sidebarCollapsed = false;
   try { sidebarCollapsed = localStorage.getItem('pfa_sidebar_collapsed') === '1'; } catch { /* storage unavailable */ }
 
+  const offlineActionLabel = webOfflineUnlocked() ? 'Lock offline storage'
+    : webVaultConfigured ? 'Unlock offline storage' : 'Enable offline storage';
+
   root.innerHTML = `
     <div id="app-shell" class="${sidebarCollapsed ? 'sidebar-collapsed' : ''}">
       <aside class="sidebar" id="sidebar">
@@ -358,7 +361,7 @@ function renderShell() {
               </div>
             </div>
             ${isNativeMobile() ? '' : webOfflineAvailable()
-              ? `<button type="button" class="user-menu-item" role="menuitem" id="user-menu-offline">${webOfflineUnlocked() ? 'Lock offline storage' : webVaultConfigured ? 'Unlock offline storage' : 'Enable offline storage'}</button>`
+              ? `<button type="button" class="user-menu-item" role="menuitem" id="user-menu-offline"><span data-offline-action-label>${offlineActionLabel}</span></button>`
               : `<button type="button" class="user-menu-item" role="menuitem" id="user-menu-offline-unavailable" title="${escAttr(webOfflineUnavailableReason())}">Offline storage unavailable</button>`}
             <button type="button" class="user-menu-item" role="menuitem" id="user-menu-signout">${icon('log-out', 'sm')} Sign out</button>
           </div>
@@ -401,6 +404,9 @@ function renderShell() {
         <div class="more-menu-list">
           ${NAV_ITEMS.filter(n => MORE_VIEWS.includes(n.id)).map(n => `
             <a href="${n.path}" data-view="${n.id}" class="more-menu-item">${icon(n.icon)} ${esc(n.label)}</a>`).join('')}
+          ${isNativeMobile() ? '' : webOfflineAvailable()
+            ? `<button type="button" class="more-menu-item" id="more-menu-offline">${icon('download')} <span data-offline-action-label>${offlineActionLabel}</span></button>`
+            : `<button type="button" class="more-menu-item" id="more-menu-offline-unavailable">${icon('warning')} Offline storage unavailable</button>`}
         </div>
       </div>
     </div>`;
@@ -533,6 +539,14 @@ function wireShell() {
   };
   moreBtn.onclick = () => { if (moreLayer) moreLayer.dismiss(); else openMore(); };
   moreOverlay.onclick = () => moreLayer?.dismiss();
+  document.getElementById('more-menu-offline')?.addEventListener('click', () => {
+    moreLayer?.close();
+    openOfflineStorageAction();
+  });
+  document.getElementById('more-menu-offline-unavailable')?.addEventListener('click', () => {
+    moreLayer?.close();
+    showOfflineStorageUnavailable();
+  });
 }
 
 function wireUserMenu() {
@@ -571,21 +585,12 @@ function wireUserMenu() {
 
   document.getElementById('user-menu-offline')?.addEventListener('click', () => {
     closeUserMenu();
-    if (webOfflineUnlocked()) {
-      lockWebOffline();
-    } else {
-      const { overlay } = openModal(
-        webVaultConfigured ? 'Unlock offline storage' : 'Enable offline storage',
-        '<div data-offline-form></div>',
-      );
-      offlineForm(overlay.querySelector('[data-offline-form]'), webVaultConfigured, { modal: true });
-      overlay.querySelector('input').focus();
-    }
+    openOfflineStorageAction();
   });
 
   document.getElementById('user-menu-offline-unavailable')?.addEventListener('click', () => {
     closeUserMenu();
-    toast(webOfflineUnavailableReason(), 'info', { duration: 12000 });
+    showOfflineStorageUnavailable();
   });
 
   document.getElementById('user-menu-signout').onclick = async () => {
@@ -593,6 +598,23 @@ function wireUserMenu() {
     const confirmed = await signOut();
     toast(confirmed ? 'Signed out' : 'Signed out on this device. Server sign-out could not be confirmed.', 'info');
   };
+}
+
+function openOfflineStorageAction() {
+  if (webOfflineUnlocked()) {
+    lockWebOffline();
+  } else {
+    const { overlay } = openModal(
+      webVaultConfigured ? 'Unlock offline storage' : 'Enable offline storage',
+      '<div data-offline-form></div>',
+    );
+    offlineForm(overlay.querySelector('[data-offline-form]'), webVaultConfigured, { modal: true });
+    overlay.querySelector('input').focus();
+  }
+}
+
+function showOfflineStorageUnavailable() {
+  toast(webOfflineUnavailableReason(), 'info', { duration: 12000 });
 }
 
 function closeUserMenu() {
@@ -783,8 +805,9 @@ window.addEventListener('web-offline-unlock-request', event => {
     onUnlocked() {
       finish(true);
       close();
-      const menuItem = document.getElementById('user-menu-offline');
-      if (menuItem) menuItem.textContent = 'Lock offline storage';
+      document.querySelectorAll('[data-offline-action-label]').forEach(label => {
+        label.textContent = 'Lock offline storage';
+      });
       startMobileLedgerSync();
       downloadOfflineData();
       updateMobileLedgerStatus();

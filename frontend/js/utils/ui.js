@@ -439,6 +439,16 @@ export function formatDate(iso) {
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+/** 2 Nov 2026, 3:32 pm in the viewer's time zone. */
+export function formatServerDateTime(value) {
+  const timestamp = asServerInstant(value);
+  const date = asDate(timestamp);
+  if (!date || /^\d{4}-\d{2}-\d{2}$/.test(timestamp)) return formatDate(date);
+  return date.toLocaleString('en-IN', {
+    day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+}
+
 /** Mon 2 Nov */
 export function formatDay(iso) {
   const d = asDate(iso);

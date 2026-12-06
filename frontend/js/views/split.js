@@ -1,7 +1,7 @@
 import { localDate, transactionTime } from '../utils/ledger-time.js';
 import { api, Auth, toast } from '../utils/api.js';
 import {
-  esc, escAttr, safeImageUrl, emptyState, formatMoney, formatDate, formatCategory, dateTooltip,
+  esc, escAttr, safeImageUrl, emptyState, formatMoney, formatDate, formatServerDateTime, formatCategory, dateTooltip,
   openModal, confirmModal, modalActions, avatar, displayName, chip, displayAmountFor,
   skeletonRows, SPENDING_CATS, CURRENCY_OPTIONS, categoryOptions, currencyOptionHtml, categoryIconHtml,
   pictureLightbox,
@@ -1008,7 +1008,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             <span>${esc(a.message)}</span>
             ${a.activityType === 'SETTLEMENT_RECORDED' ? `<button class="btn btn-danger btn-sm revert-btn" data-id="${a.referenceId}">Revert</button>` : ''}
           </div>
-          <div class="activity-meta">${esc(formatDate(a.createdAt))} · ${esc(activityTypeLabel(a.activityType))}</div>
+          <div class="activity-meta">${esc(formatServerDateTime(a.createdAt))} · ${esc(activityTypeLabel(a.activityType))}</div>
         </div>`).join('') : '<p class="meta" style="padding:20px 0;text-align:center">No activity yet.</p>';
 
       container.querySelectorAll('.revert-btn').forEach(btn => {

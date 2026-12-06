@@ -9,6 +9,7 @@ import {
   formatCompact,
   formatCategory,
   formatDate,
+  formatServerDateTime,
   budgetStatusColor,
   pageHeader,
   emptyState,
@@ -191,5 +192,21 @@ describe('native currency totals', () => {
     ], 'USD');
     expect(totals).toBe(`USD ${formatMoney('1.05', 'USD')} · INR ${formatMoney('-0.30', 'INR')}`);
     expect(formatMoney('9999999999999999.01', 'INR')).toMatch(/\.01$/);
+  });
+});
+
+describe('formatServerDateTime', () => {
+  it('renders UTC activity timestamps in the viewer’s local time', () => {
+    const expected = new Date('2026-11-05T22:02:00Z').toLocaleString('en-IN', {
+      day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+    });
+    expect(formatServerDateTime('2026-11-05T22:02:00')).toBe(expected);
+    expect(formatServerDateTime('2026-11-06T03:32:00+05:30')).toBe(expected);
+  });
+
+  it('keeps calendar dates and missing times readable', () => {
+    expect(formatServerDateTime('2026-11-05')).toBe('5 Nov 2026');
+    expect(formatServerDateTime(null)).toBe('—');
+    expect(formatServerDateTime('invalid')).toBe('—');
   });
 });

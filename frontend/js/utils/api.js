@@ -522,6 +522,7 @@ const webReadStore = !isNativeMobile() && globalThis.indexedDB && globalThis.cry
     })
   : null;
 const WEB_CACHED_READ = /^(?:\/upsert\/(?:entries(?:\/\d+)?|search|summary|subscriptions|budgets|goals(?:\/\d+\/transactions)?)|\/analytics\/(?:category-pie-chart|timeline-chart|goals\/\d+\/forecast))$/;
+const WEB_GROUP_READ = /^\/upsert\/groups(?:\/(?:members|shared-people|\d+(?:\/(?:members|balances|expenses|activity))?))?$/;
 
 export const webOfflineAvailable = () => !!webReadStore && 'serviceWorker' in navigator;
 const browserWriteOwner = () => navigator.locks && webOfflineUnlocked() ? webOwner() : null;
@@ -824,7 +825,7 @@ export const api = {
         value ?? readWebSnapshot(browserOwner, path, params, cacheFallback));
     }
     if (webReadStore?.unlocked(browserOwner) && (!params?.userId || params.userId === browserOwner)
-        && !params?.refresh && WEB_CACHED_READ.test(path)) {
+        && !params?.refresh && (WEB_CACHED_READ.test(path) || WEB_GROUP_READ.test(path))) {
       return readWebSnapshot(browserOwner, path, params, cacheFallback);
     }
     const owner = activeOfflineOwner();

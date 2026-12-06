@@ -351,6 +351,20 @@ try {
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.locator('#sidebar-user').click();
   await page.locator('#user-menu-offline').click();
+  const offlineReads = [
+    '/upsert/groups/5/expenses',
+    '/analytics/timeline-chart?currency=INR',
+    '/analytics/category-pie-chart?currency=INR&transactionFilter=INCOME',
+    '/analytics/category-pie-chart?currency=INR&transactionFilter=EXPENSE',
+  ];
+  const downloads = offlineReads.map(read => {
+    const expected = new URL('/api' + read, url);
+    return page.waitForResponse(response => {
+      const actual = new URL(response.url());
+      return actual.pathname === expected.pathname && response.ok()
+        && [...expected.searchParams].every(([key, value]) => actual.searchParams.get(key) === value);
+    });
+  });
   const passphrase = 'browser fixture passphrase';
   await page.locator('#offline-passphrase').fill(passphrase);
   await page.getByRole('button', { name: 'Enable', exact: true }).click();
@@ -363,6 +377,7 @@ try {
     return (new Function('api', 'return (' + source + ')(api)'))(api);
   }, test.toString());
   await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
+  await Promise.all(downloads);
   const atRest = await page.evaluate(async () => {
     const open = indexedDB.open('varavu-offline');
     const db = await new Promise((resolve, reject) => {
@@ -390,6 +405,21 @@ try {
   await page.getByRole('button', { name: 'Mark as read', exact: true }).click();
   await page.getByText('Read status saved on this device.').waitFor();
   await page.getByRole('button', { name: 'Close', exact: true }).click();
+  const savedViews = await callOfflineApi(async api => {
+    const filters = { currency: 'INR', timelineType: 'YEARLY', tzOffsetMinutes: -new Date().getTimezoneOffset() };
+    return Promise.all([
+      api.get('/upsert/groups'),
+      api.get('/upsert/groups/5'),
+      api.get('/upsert/groups/5/expenses', { page: 0, size: 8 }),
+      api.get('/analytics/timeline-chart', filters),
+      api.get('/analytics/category-pie-chart', { ...filters, transactionFilter: 'INCOME' }),
+      api.get('/analytics/category-pie-chart', { ...filters, transactionFilter: 'EXPENSE' }),
+    ]);
+  });
+  assert.equal(savedViews[0][0].name, group.name);
+  assert.equal(savedViews[1].name, group.name);
+  assert.deepEqual(savedViews[2].content, []);
+  for (const savedChart of savedViews.slice(3)) assert.deepEqual(savedChart, chart);
   const created = await callOfflineApi(async api => {
     const { content } = await api.get('/upsert/entries', { size: 20 });
     const existing = content.find(row => row.id === 42);
@@ -427,6 +457,7 @@ try {
 
   await page.context().setOffline(false);
   await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
+  await Promise.all(downloads);
   assert.deepEqual(mutations.map(item => item.kind), ['read', 'create_goal', 'contribute', 'create_budget', 'create', 'edit', 'delete']);
   assert(!entries.has(42));
   assert.equal(goals[0].savedAmount, 2.3);

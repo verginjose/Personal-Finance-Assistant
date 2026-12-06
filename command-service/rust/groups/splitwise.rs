@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{Postgres, Transaction};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 const MAX_CSV_BYTES: usize = 512 * 1024;
@@ -49,6 +49,55 @@ struct ImportRow {
     currency: String,
     payer: usize,
     shares: Vec<Decimal>,
+    /// Stable identity for a CSV row, independent of the local member mapping
+    /// and of the participant column order.
+    fingerprint: String,
+}
+
+/// Hash the CSV's own view of a row: its date, description, raw category, cost,
+/// currency and each participant's balance change. Using participant names
+/// (sorted) instead of column positions lets a later export reorder columns
+/// without changing the identity. The CSV has no expense ID, so an edited row
+/// deliberately gets a new fingerprint.
+fn row_fingerprint(
+    date: NaiveDate,
+    description: &str,
+    category: &str,
+    cost: Decimal,
+    currency: &str,
+    participants: &[String],
+    balances: &[Decimal],
+) -> String {
+    let mut hasher = Sha256::new();
+    let fields = [
+        date.format("%Y-%m-%d").to_string(),
+        description.trim().to_string(),
+        category.trim().to_ascii_lowercase(),
+        cost.normalize().to_string(),
+        currency.trim().to_ascii_uppercase(),
+    ];
+    for field in fields {
+        hasher.update((field.len() as u64).to_le_bytes());
+        hasher.update(field.as_bytes());
+    }
+    let mut pairs: Vec<(String, String)> = participants
+        .iter()
+        .zip(balances)
+        .map(|(name, balance)| {
+            (
+                name.trim().to_ascii_lowercase(),
+                balance.normalize().to_string(),
+            )
+        })
+        .collect();
+    pairs.sort();
+    for (name, balance) in pairs {
+        hasher.update((name.len() as u64).to_le_bytes());
+        hasher.update(name.as_bytes());
+        hasher.update((balance.len() as u64).to_le_bytes());
+        hasher.update(balance.as_bytes());
+    }
+    format!("{:x}", hasher.finalize())
 }
 
 impl ImportRow {
@@ -154,6 +203,7 @@ fn decimal(value: &str) -> std::result::Result<Decimal, &'static str> {
 fn parse_row(
     record: &csv::StringRecord,
     category: &'static str,
+    participants: &[String],
 ) -> std::result::Result<ImportRow, &'static str> {
     let date = NaiveDate::parse_from_str(&record[0], "%Y-%m-%d").map_err(|_| "invalid date")?;
     let description = &record[1];
@@ -204,6 +254,15 @@ fn parse_row(
         .map(|balance| (-balance).max(Decimal::ZERO))
         .collect();
     shares[payer] = cost - credit;
+    let fingerprint = row_fingerprint(
+        date,
+        description,
+        &record[2],
+        cost,
+        &currency,
+        participants,
+        &balances,
+    );
     Ok(ImportRow {
         date,
         description: description.into(),
@@ -212,6 +271,7 @@ fn parse_row(
         currency,
         payer,
         shares,
+        fingerprint,
     })
 }
 
@@ -269,7 +329,8 @@ fn parse_csv(data: &str) -> Result<SplitwiseCsv> {
         });
         let line = record.position().map_or(0, csv::Position::line);
         rows.push(
-            parse_row(&record, category).map_err(|msg| bad(&format!("CSV line {line}: {msg}")))?,
+            parse_row(&record, category, &participants)
+                .map_err(|msg| bad(&format!("CSV line {line}: {msg}")))?,
         );
     }
     if rows.is_empty() {
@@ -291,6 +352,77 @@ async fn check_admin(tx: &mut Transaction<'_, Postgres>, group_id: i64, user: Uu
     Ok(())
 }
 
+fn row_fingerprints(csv: &SplitwiseCsv) -> Vec<String> {
+    csv.rows.iter().map(|row| row.fingerprint.clone()).collect()
+}
+
+/// The rows in an export that are not already represented in this group. The
+/// nth occurrence of a repeated identical row is new only when n exceeds the
+/// number already imported, so a weekly export can overlap freely.
+fn new_row_flags(csv: &SplitwiseCsv, imported: &HashMap<String, usize>) -> Vec<bool> {
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    csv.rows
+        .iter()
+        .map(|row| {
+            let count = seen.entry(row.fingerprint.as_str()).or_default();
+            *count += 1;
+            *count > imported.get(&row.fingerprint).copied().unwrap_or(0)
+        })
+        .collect()
+}
+
+fn row_occurrences(csv: &SplitwiseCsv) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for row in &csv.rows {
+        *counts.entry(row.fingerprint.clone()).or_insert(0) += 1;
+    }
+    counts
+}
+
+async fn imported_occurrences(
+    db: &mut sqlx::PgConnection,
+    group_id: i64,
+    fingerprints: &[String],
+) -> Result<HashMap<String, usize>> {
+    if fingerprints.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query_as::<_, (String, i64)>(
+        "SELECT fingerprint, occurrences FROM groups.splitwise_import_rows
+         WHERE group_id=$1 AND fingerprint = ANY($2)",
+    )
+    .bind(group_id)
+    .bind(fingerprints)
+    .fetch_all(&mut *db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(fingerprint, count)| (fingerprint, count.max(0) as usize))
+        .collect())
+}
+
+async fn remember_imported_rows(
+    tx: &mut Transaction<'_, Postgres>,
+    group_id: i64,
+    csv: &SplitwiseCsv,
+) -> Result<()> {
+    for (fingerprint, occurrences) in row_occurrences(csv) {
+        sqlx::query(
+            "INSERT INTO groups.splitwise_import_rows AS imported (group_id, fingerprint, occurrences)
+             VALUES ($1,$2,$3)
+             ON CONFLICT (group_id, fingerprint) DO UPDATE
+             SET occurrences = GREATEST(imported.occurrences, EXCLUDED.occurrences),
+                 imported_at = now()",
+        )
+        .bind(group_id)
+        .bind(fingerprint)
+        .bind(occurrences as i64)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn preview(
     State(app): State<App>,
     headers: HeaderMap,
@@ -303,6 +435,17 @@ pub(crate) async fn preview(
     tx.commit().await?;
 
     let csv = parse_csv(&input.csv)?;
+    let fingerprints = row_fingerprints(&csv);
+    let mut conn = app.db.acquire().await?;
+    let previous = imported_occurrences(&mut conn, group_id, &fingerprints).await?;
+    let flags = new_row_flags(&csv, &previous);
+    let new_rows = flags.iter().filter(|is_new| **is_new).count();
+    let new_payments = csv
+        .rows
+        .iter()
+        .zip(&flags)
+        .filter(|(row, is_new)| **is_new && row.is_payment())
+        .count();
     let mut totals: BTreeMap<&str, (Decimal, Decimal)> = BTreeMap::new();
     let mut payments = 0;
     for row in &csv.rows {
@@ -318,6 +461,10 @@ pub(crate) async fn preview(
         "participants": csv.participants,
         "expenses": csv.rows.len() - payments,
         "payments": payments,
+        "newRows": new_rows,
+        "newExpenses": new_rows - new_payments,
+        "newPayments": new_payments,
+        "alreadyImportedRows": csv.rows.len() - new_rows,
         "uncategorizedLabels": csv.unknown_categories,
         "totals": totals.into_iter().map(|(currency, (expenses, payments))| {
             json!({"currency":currency,"expenses":expenses.to_string(),"payments":payments.to_string()})
@@ -377,19 +524,41 @@ pub(crate) async fn import(
     .execute(&mut *tx)
     .await?;
     if inserted.rows_affected() == 0 {
-        let response = json!({"alreadyImported":true,"imported":0});
+        // The same file was imported before. Remember its rows too, so a later
+        // export which happens to include them still de-duplicates correctly.
+        remember_imported_rows(&mut tx, group_id, &csv).await?;
+        let response = json!({
+            "alreadyImported": true,
+            "imported": 0,
+            "skipped": csv.rows.len(),
+        });
         idempotency::finish(&mut tx, user, key, &response).await?;
         tx.commit().await?;
         return Ok(Json(response));
     }
 
+    let fingerprints = row_fingerprints(&csv);
+    let previous = imported_occurrences(&mut tx, group_id, &fingerprints).await?;
+    let flags = new_row_flags(&csv, &previous);
     let mut evict = HashSet::new();
-    for row in &csv.rows {
+    let mut imported = 0;
+    let mut skipped = 0;
+    for (row, is_new) in csv.rows.iter().zip(flags) {
+        if !is_new {
+            skipped += 1;
+            continue;
+        }
         let outcome =
             add_expense_core(&mut tx, group_id, &row.expense(&input.member_ids), user).await?;
         evict.extend(outcome.evict_users);
+        imported += 1;
     }
-    let response = json!({"alreadyImported":false,"imported":csv.rows.len()});
+    remember_imported_rows(&mut tx, group_id, &csv).await?;
+    let response = json!({
+        "alreadyImported": imported == 0,
+        "imported": imported,
+        "skipped": skipped,
+    });
     idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
     cache::evict_users(&app, &evict.into_iter().collect::<Vec<_>>()).await;
@@ -434,6 +603,59 @@ mod tests {
             payment.split_details.unwrap()[0].value,
             Some(json!("10.00"))
         );
+    }
+
+    #[test]
+    fn fingerprints_do_not_depend_on_participant_column_order() {
+        let first = parse_csv(
+            "Date,Description,Category,Cost,Currency,Alice,Bob\n\
+             2026-06-01,Dinner,Dining out,30.50,USD,10.00,-10.00\n",
+        )
+        .unwrap();
+        let reordered = parse_csv(
+            "Date,Description,Category,Cost,Currency,Bob,Alice\n\
+             2026-06-01,Dinner,Dining out,30.50,USD,-10.00,10.00\n",
+        )
+        .unwrap();
+        assert_eq!(first.rows[0].fingerprint, reordered.rows[0].fingerprint);
+    }
+
+    #[test]
+    fn fingerprints_change_when_the_row_changes() {
+        let original = parse_csv(
+            "Date,Description,Category,Cost,Currency,Alice,Bob\n\
+             2026-06-01,Dinner,Dining out,30.50,USD,10.00,-10.00\n",
+        )
+        .unwrap();
+        let edited = parse_csv(
+            "Date,Description,Category,Cost,Currency,Alice,Bob\n\
+             2026-06-01,Dinner,Dining out,41.00,USD,20.50,-20.50\n",
+        )
+        .unwrap();
+        assert_ne!(original.rows[0].fingerprint, edited.rows[0].fingerprint);
+    }
+
+    #[test]
+    fn an_export_only_adds_occurrences_beyond_what_was_imported() {
+        let csv = parse_csv(
+            "Date,Description,Category,Cost,Currency,Alice,Bob\n\
+             2026-06-01,Dinner,Dining out,30.50,USD,10.00,-10.00\n\
+             2026-06-01,Dinner,Dining out,30.50,USD,10.00,-10.00\n\
+             2026-06-02,Taxi,Transportation: other,12.00,USD,6.00,-6.00\n",
+        )
+        .unwrap();
+        let repeated = csv.rows[0].fingerprint.clone();
+        let unique = csv.rows[2].fingerprint.clone();
+        let mut imported = HashMap::new();
+        assert_eq!(new_row_flags(&csv, &imported), vec![true, true, true]);
+        imported.insert(repeated.clone(), 1);
+        assert_eq!(new_row_flags(&csv, &imported), vec![false, true, true]);
+        imported.insert(repeated.clone(), 2);
+        imported.insert(unique.clone(), 1);
+        assert_eq!(new_row_flags(&csv, &imported), vec![false, false, false]);
+        let counts = row_occurrences(&csv);
+        assert_eq!(counts[&repeated], 2);
+        assert_eq!(counts[&unique], 1);
     }
 
     #[test]

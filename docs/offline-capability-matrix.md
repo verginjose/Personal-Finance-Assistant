@@ -87,8 +87,8 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | POST | `/upsert/groups/{group_id}/members/{member_user_id}/accept` | Group and inbox actions | Online | Online | Current invitation and recipient |
 | POST | `/upsert/groups/{group_id}/members/{member_user_id}/reject` | Group and inbox actions | Online | Online | Current invitation and recipient |
 | POST | `/upsert/groups/{group_id}/settle` | Record settlement | Online | Online | Current debt, parties and exact amount |
-| POST | `/upsert/groups/{group_id}/splitwise/import` | Splitwise confirmation | Online | Online | Import key, membership, atomic batch |
-| POST | `/upsert/groups/{group_id}/splitwise/preview` | Splitwise preview | Online query | Online query | Canonical parsing and participant mapping |
+| POST | `/upsert/groups/{group_id}/splitwise/import` | Splitwise confirmation | Online | Online | Import key, membership, per-row dedupe, atomic batch |
+| POST | `/upsert/groups/{group_id}/splitwise/preview` | Splitwise preview | Online query | Online query | Canonical parsing, participant mapping and new-row counts |
 | POST | `/upsert/notifications/read-all` | Inbox actions | Online | Online | Existing per-ID and unscoped actions |
 | POST | `/upsert/notifications/{id}/read` | Inbox actions | Durable | Durable | Idempotent observed-ID read |
 | PUT | `/auth/profile` | Profile editor | Online | Online | Field validation and uploaded avatar dependency |

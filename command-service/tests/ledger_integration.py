@@ -617,10 +617,35 @@ class LedgerTests(unittest.TestCase):
         key = {"X-Idempotency-Key": str(uuid.uuid4())}
         path = f"/groups/{group}/splitwise/import"
         result = self.request("POST", path, owner, body, headers=key)
-        self.assertEqual(result, (200, {"alreadyImported": False, "imported": 1}))
+        self.assertEqual(result, (200, {"alreadyImported": False, "imported": 1, "skipped": 0}))
         self.assertEqual(self.request("POST", path, owner, body, headers=key), result)
         self.assertEqual(self.request("POST", path, owner, {**body, "memberIds": [peer, owner]}, headers=key)[0], 409)
         self.assertEqual(self.sql(f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"), "1")
+
+
+    def test_splitwise_reimport_adds_only_new_rows(self):
+        group, users = self.group()
+        owner = users[0]
+        path = f"/groups/{group}/splitwise/import"
+        body = {"memberIds": users}
+        first = ("Date,Description,Category,Cost,Currency,Alex,Sam\n"
+                 "2026-06-01,Synthetic dinner,Dining out,30.50,INR,10.00,-10.00\n"
+                 "2026-06-02,Synthetic taxi,Cab,12.00,INR,6.00,-6.00\n")
+        second = first + "2026-06-03,Synthetic coffee,Coffee and snacks,4.00,INR,2.00,-2.00\n"
+        result = self.request("POST", path, owner, {**body, "csv": first},
+                              headers={"X-Idempotency-Key": str(uuid.uuid4())})
+        self.assertEqual(result, (200, {"alreadyImported": False, "imported": 2, "skipped": 0}))
+        result = self.request("POST", path, owner, {**body, "csv": second},
+                              headers={"X-Idempotency-Key": str(uuid.uuid4())})
+        self.assertEqual(result, (200, {"alreadyImported": False, "imported": 1, "skipped": 2}))
+        repeated = self.request("POST", path, owner, {**body, "csv": second},
+                                headers={"X-Idempotency-Key": str(uuid.uuid4())})
+        self.assertEqual(repeated, (200, {"alreadyImported": True, "imported": 0, "skipped": 3}))
+        third = second + "\n2026-06-04,Total balance, , ,INR,0.00,0.00\n"
+        result = self.request("POST", path, owner, {**body, "csv": third},
+                              headers={"X-Idempotency-Key": str(uuid.uuid4())})
+        self.assertEqual(result, (200, {"alreadyImported": True, "imported": 0, "skipped": 3}))
+        self.assertEqual(self.sql(f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group}"), "3")
 
 
     def test_personal_amount_precision_and_currency_match_the_ledger_contract(self):

@@ -1,0 +1,54 @@
+// @vitest-environment node
+import { afterEach, expect, it, vi } from 'vitest';
+import { createWebLedger } from '../js/utils/offline/web-ledger.js';
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('replays an immutable create after a lost acknowledgement and uses the canonical ID for dependent edits', async () => {
+  vi.stubGlobal('navigator', { locks: { request: async (_name, _opts, run) => run({}) } });
+  const owner = 'test-account';
+  const entry = { userId: owner, name: 'Coffee', amount: 12, type: 'EXPENSE', currency: 'INR', category: 'GROCERIES' };
+  let state;
+  const store = async (_owner, _domain, apply) => {
+    if (!apply) return structuredClone(state);
+    const result = apply(structuredClone(state));
+    state = structuredClone(result.state);
+    return structuredClone(result.value);
+  };
+  const revision = '2026-12-06T10:00:00Z';
+  let snapshot = '1';
+  let rows = [];
+  let createEnvelope;
+  let commits = 0;
+  const transport = async (_owner, method, path, options) => {
+    if (method === 'GET') return { outboxProtocol: 1, snapshot, content: rows, next: null };
+    if (method === 'POST') {
+      if (!createEnvelope) {
+        createEnvelope = structuredClone(options);
+        commits++;
+        rows = [{ ...options.body, id: 23, updatedAt: revision }];
+        snapshot = '2';
+        throw new Error('Response lost after commit');
+      }
+      expect(options).toEqual(createEnvelope);
+      return { ...rows[0], offlineAppliedVersion: revision };
+    }
+    expect(path).toBe('/upsert/update');
+    expect(options.headers['X-Entry-Version']).toBe(revision);
+    expect(options.body).toMatchObject({ id: 23, name: 'Coffee and milk' });
+    rows = [{ ...options.body, updatedAt: '2026-12-06T11:00:00Z' }];
+    snapshot = '3';
+    return { ...rows[0], offlineAppliedVersion: rows[0].updatedAt };
+  };
+  const configure = () => createWebLedger({ store, transport, onChange() {} });
+  const ledger = configure();
+  await ledger.sync(owner);
+  const saved = await ledger.enqueue(owner, 'create', entry);
+  await expect(ledger.sync(owner)).rejects.toThrow('Response lost');
+  const reopened = configure();
+  await reopened.enqueue(owner, 'update', { ...saved, name: 'Coffee and milk' });
+  await reopened.sync(owner);
+  expect(await reopened.status(owner)).toMatchObject({ pending: 0, complete: true });
+  expect(await reopened.read(owner, '/upsert/entries/' + saved.id, {}, 'INR')).toMatchObject({ id: 23, name: 'Coffee and milk' });
+  expect(commits).toBe(1);
+});

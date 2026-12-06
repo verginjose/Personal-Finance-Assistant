@@ -10,13 +10,12 @@ Durable denotes the installed Android ledger queue, which is exercised by
 response. Encrypted snapshot denotes this branch's opt-in browser cache,
 exercised by `frontend/browser/ledger.mjs`. Online marks business work still
 pending for offline use. Online only marks operations that require remote
-authority or credentials even after rollout. No browser business queue is
-enabled. Command and Auth remain authoritative after reconnect.
+authority or credentials even after rollout. The browser personal ledger and single-notification read queues use encrypted IndexedDB. Command and Auth remain authoritative after reconnect.
 
 | Method | Path | View or caller | Android | Web | Projection, authority or dependency |
 | --- | --- | --- | --- | --- | --- |
 | DELETE | `/upsert/budgets/{id}` | Planning deletion | Online | Online | Current state and ownership |
-| DELETE | `/upsert/delete/{id}` | Transactions and goal history | Durable | Online | Existing version and operation key |
+| DELETE | `/upsert/delete/{id}` | Transactions and goal history | Durable | Durable after ledger download | Existing version and operation key |
 | DELETE | `/upsert/goals/{id}` | Planning deletion | Online | Online | Current state and ownership |
 | DELETE | `/upsert/groups/{group_id}` | Group deletion | Online | Online | Role, balances and lifecycle |
 | DELETE | `/upsert/groups/{group_id}/expenses/{expense_id}` | Group expense deletion | Durable | Online | Revision and personal projection cleanup |
@@ -53,7 +52,7 @@ enabled. Command and Auth remain authoritative after reconnect.
 | GET | `/upsert/groups/{group_id}/members` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
 | GET | `/upsert/groups/{group_id}/spending` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
 | GET | `/upsert/ledger/snapshot` | Ledger sync | Primary bootstrap | Online | Snapshot token and complete-page swap |
-| GET | `/upsert/notifications` | Inbox and badge | Cached | Online | Confirmed server snapshot |
+| GET | `/upsert/notifications` | Inbox and badge | Cached with read overlay | Encrypted snapshot with read overlay | Confirmed server snapshot |
 | GET | `/upsert/notifications/stream` | Notification delivery | Online only | Online only | SSE hint with short-lived ticket |
 | GET | `/upsert/notifications/unread-count` | Inbox and badge | Cached | Online | Confirmed server snapshot |
 | GET | `/upsert/recurring` | Transactions and analytics export | Online | Online | Query response or CSV stream |
@@ -76,7 +75,7 @@ enabled. Command and Auth remain authoritative after reconnect.
 | POST | `/profile/upload` | Transaction, group and avatar uploads | Online | Online | Encrypted attachment staging and upload dedup pending |
 | POST | `/receipt/upload/{id}` | Transaction, group and avatar uploads | Online | Online | Encrypted attachment staging and upload dedup pending |
 | POST | `/upsert/budgets` | Planning forms | Online | Online | Goal creation and unique budget identity |
-| POST | `/upsert/create` | Transaction editor and OCR confirmation | Durable | Online | Existing operation key and temporary ID alias |
+| POST | `/upsert/create` | Transaction editor and OCR confirmation | Durable | Durable after ledger download | Existing operation key and temporary ID alias |
 | POST | `/upsert/create/bulk` | Transaction CSV review and Command API | Online | Online | Atomic Command validation and operation key |
 | POST | `/upsert/delete/bulk` | Transaction CSV review and Command API | Online | Online | Atomic Command validation and operation key |
 | POST | `/upsert/goals` | Planning forms | Online | Online | Goal creation and unique budget identity |
@@ -90,14 +89,14 @@ enabled. Command and Auth remain authoritative after reconnect.
 | POST | `/upsert/groups/{group_id}/splitwise/import` | Splitwise confirmation | Online | Online | Import key, membership, atomic batch |
 | POST | `/upsert/groups/{group_id}/splitwise/preview` | Splitwise preview | Online query | Online query | Canonical parsing and participant mapping |
 | POST | `/upsert/notifications/read-all` | Inbox actions | Online | Online | Existing per-ID and unscoped actions |
-| POST | `/upsert/notifications/{id}/read` | Inbox actions | Online | Online | Existing per-ID and unscoped actions |
+| POST | `/upsert/notifications/{id}/read` | Inbox actions | Durable | Durable | Idempotent observed-ID read |
 | PUT | `/auth/profile` | Profile editor | Online | Online | Field validation and uploaded avatar dependency |
 | PUT | `/upsert/groups/{group_id}` | Group settings and archive | Online | Online | Role and lifecycle |
 | PUT | `/upsert/groups/{group_id}/archive` | Group settings and archive | Online | Online | Role and lifecycle |
 | PUT | `/upsert/groups/{group_id}/expenses/{expense_id}` | Group expense and category editor | Durable | Online | Revision, split rules and fanout |
 | PUT | `/upsert/groups/{group_id}/members/{member_user_id}/admin` | Group administration | Online | Online | Current role |
 | PUT | `/upsert/subscriptions/{id}` | Subscription editor | Online | Online | Billing fields and scheduler authority |
-| PUT | `/upsert/update` | Transaction editor and category change | Durable | Online | Existing version and operation key |
+| PUT | `/upsert/update` | Transaction editor and category change | Durable | Durable after ledger download | Existing version and operation key |
 
 The CI check compares explicit Rust registrations, Query dispatch and literal
 frontend API calls with this matrix. The dynamic transport cases below are
@@ -146,3 +145,10 @@ Android amount-only edits use the existing queue and revision chain. Deploy
 Command support before advertising `amountPatchProtocol: 1` from Query.
 Version conflicts use the existing sync review path. Client-time field merge
 requires a separate backend contract.
+
+
+Browser transaction editing requires a successful primary ledger download.
+The downloaded snapshot and pending intents are encrypted and updated
+transactionally. Browser tabs coordinate with Web Locks. Browsers without Web
+Locks retain read-only snapshot support. Offline receipt file uploads, bulk
+operations and shared expense edits remain outside the browser queue.

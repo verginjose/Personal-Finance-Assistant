@@ -2,6 +2,7 @@ const DB_NAME = 'varavu-offline';
 const MAX_OFFLINE_MS = 7 * 24 * 60 * 60_000;
 const IDLE_MS = 15 * 60_000;
 const CACHE_LIMIT = 500;
+const MAX_STATE_BYTES = 16 * 1024 * 1024;
 const MAX_SNAPSHOT_BYTES = 512 * 1024;
 const encode = value => new TextEncoder().encode(value);
 const decode = value => new TextDecoder().decode(value);
@@ -12,12 +13,15 @@ let database;
 function open() {
   if (!database) {
     database = new Promise((resolve, reject) => {
-      const request = indexedDB.open(DB_NAME, 1);
-      request.onupgradeneeded = () => {
+      const request = indexedDB.open(DB_NAME, 2);
+      request.onupgradeneeded = ({ oldVersion }) => {
         const db = request.result;
-        db.createObjectStore('vaults');
-        const reads = db.createObjectStore('reads');
-        reads.createIndex('ownerSaved', ['owner', 'savedAt']);
+        if (oldVersion < 1) {
+          db.createObjectStore('vaults');
+          const reads = db.createObjectStore('reads');
+          reads.createIndex('ownerSaved', ['owner', 'savedAt']);
+        }
+        db.createObjectStore('state');
       };
       request.onsuccess = () => {
         const db = request.result;
@@ -209,5 +213,27 @@ export function createWebReadStore({ currentOwner, onLock }) {
     await transaction('reads', 'readwrite', store => store.delete([owner, id]));
   }
 
-  return { hasVault: async owner => !!(await vault(owner)), enable, unlock, lock, unlocked, touch, read, save, remove };
+  async function state(owner, domain, apply) {
+    if (!unlocked(owner)) throw new Error('Unlock offline storage first.');
+    const session = active;
+    const valid = () => session === active && unlocked(owner);
+    const id = [owner, domain];
+    const aad = associatedData(owner, 'state', domain);
+    const access = async () => {
+      const envelope = await transaction('state', 'readonly', store => store.get(id));
+      const value = envelope ? JSON.parse(decode(await decrypt(session.key, envelope, aad))) : null;
+      if (!valid()) throw new Error('Offline storage locked.');
+      if (!apply) return value;
+      const result = apply(value);
+      const bytes = encode(JSON.stringify(result.state));
+      if (bytes.length > MAX_STATE_BYTES) throw new Error('The offline data limit was reached.');
+      const payload = await encrypt(session.key, bytes, aad);
+      if (!valid()) throw new Error('Offline storage locked.');
+      await transaction('state', 'readwrite', store => store.put(payload, id));
+      return result.value;
+    };
+    return apply ? navigator.locks.request(`varavu-storage:${owner}:${domain}`, access) : access();
+  }
+
+  return { hasVault: async owner => !!(await vault(owner)), enable, unlock, lock, unlocked, touch, read, save, remove, state };
 }

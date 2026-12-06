@@ -1,0 +1,211 @@
+import { pageOf, project } from '../offline-ledger.js';
+import { ledgerSummary } from '../ledger-summary.js';
+import { instant } from '../ledger-time.js';
+
+const DOMAIN = 'personal-ledger';
+const empty = () => ({ entries: [], pending: [], aliases: {}, nextId: -1, snapshot: null, complete: false });
+const versionOf = entry => entry.updatedAt ?? 'none';
+const detailPath = /^\/upsert\/entries\/(-?\d+)$/;
+const projected = state => project(
+  state.entries.map(entry => ({ id: entry.id, body: JSON.stringify(entry) })),
+  state.pending.map(op => ({ ...op, body: JSON.stringify(op.body) })),
+);
+
+function requestFor(owner, op) {
+  const headers = { 'X-Idempotency-Key': op.key };
+  if (op.kind === 'create') return ['POST', '/upsert/create', { headers, body: op.body }];
+  headers['X-Entry-Version'] = op.version;
+  if (op.kind === 'update') return ['PUT', '/upsert/update', { headers, body: { ...op.body, id: op.target } }];
+  return ['DELETE', '/upsert/delete/' + op.target, { headers, params: { userId: owner } }];
+}
+
+function safeEntry(entry) {
+  const receipt = entry.receiptUrl;
+  return receipt && !/^\/api\/storage\/receipts\/[A-Za-z0-9._/-]+$/.test(receipt)
+    ? { ...entry, receiptUrl: null } : entry;
+}
+
+export function createWebLedger({ store, transport, onChange }) {
+  const access = (owner, apply) => store(owner, DOMAIN, apply && (state => apply(state || empty())));
+  const load = async owner => (await access(owner)) || empty();
+
+  async function read(owner, path, params, currency) {
+    const state = await load(owner);
+    const entries = projected(state);
+    const match = path.match(detailPath);
+    if (match) {
+      const id = Number(match[1]);
+      if (entries.has(state.aliases[id] ?? id)) return entries.get(state.aliases[id] ?? id);
+      if (state.complete || id < 0) throw new Error('This transaction is unavailable on this device.');
+      return undefined;
+    }
+    if (!state.complete) return undefined;
+    if (path === '/upsert/summary') {
+      const { content } = pageOf(entries, { ...params, page: 0, size: Number.MAX_SAFE_INTEGER });
+      return ledgerSummary(content, params.currency || currency);
+    }
+    return pageOf(entries, params);
+  }
+
+  async function enqueue(owner, kind, input, base) {
+    const result = await access(owner, state => {
+      if (!state.complete) throw new Error('Connect to finish downloading your ledger before editing offline.');
+      if (state.pending.length >= 500) throw new Error('Reconnect to sync your pending transaction changes.');
+      const supplied = Number(input.id);
+      const target = kind === 'create' ? state.nextId-- : state.aliases[supplied] ?? supplied;
+      const related = state.pending.filter(op => op.target === target);
+      if (related.some(op => op.error)) throw new Error('Review the pending sync conflict for this transaction first.');
+      const current = projected(state).get(target);
+      if (kind !== 'create' && !current) throw new Error('This transaction is unavailable on this device.');
+      if (current?.groupId || current?.groupName) throw new Error('Edit this transaction from its group.');
+      let body;
+      if (kind !== 'delete') {
+        body = safeEntry({ ...input, userId: owner, createdAt: input.createdAt ?? current?.createdAt ?? new Date().toISOString() });
+        instant(body.createdAt);
+        delete body.id;
+        delete body.updatedAt;
+        delete body.pendingSync;
+        if (body.originalTransactionId < 0) {
+          body.originalTransactionId = state.aliases[body.originalTransactionId];
+          if (!body.originalTransactionId) throw new Error('Wait for the original transaction to sync before linking a refund.');
+        }
+      }
+      const draft = related.find(op => op.kind === 'create' && !op.request);
+      const compactable = draft && related.length === 1 && !draft.body.recurring && !draft.body.receiptUrl
+        && !draft.body.originalTransactionId && draft.body.category !== 'GOAL'
+        && !body?.recurring && !body?.receiptUrl && !body?.originalTransactionId && body?.category !== 'GOAL';
+      if (compactable && kind === 'delete') {
+        state.pending = state.pending.filter(op => op !== draft);
+      } else if (compactable) {
+        draft.body = { ...draft.body, ...body };
+      } else {
+        const key = `varavu-offline:${kind}:${crypto.randomUUID()}`;
+        const version = kind === 'create' ? 'none'
+          : Object.hasOwn(base || {}, 'updatedAt') && supplied > 0 ? versionOf(base) : versionOf(current);
+        state.pending.push({ key, kind, target, body, version, name: current?.name ?? body?.name });
+      }
+      return { state, value: kind === 'delete' ? { pendingSync: true }
+        : { ...current, ...body, id: target, pendingSync: true } };
+    });
+    onChange(owner, true);
+    return result;
+  }
+
+  async function pull(owner, probe) {
+    const saved = await load(owner);
+    if (saved.snapshot === probe.snapshot) return;
+    const entries = [];
+    let after = 0;
+    while (true) {
+      const page = await transport(owner, 'GET', '/upsert/ledger/snapshot', {
+        params: { userId: owner, after, snapshot: probe.snapshot },
+      });
+      if (page?.snapshot !== probe.snapshot || page.outboxProtocol !== 1 || !Array.isArray(page.content)) {
+        throw new Error('A consistent server ledger is unavailable.');
+      }
+      for (const row of page.content) {
+        if (!Number.isSafeInteger(row?.id) || row.id <= after || row.userId !== owner) {
+          throw new Error('Unexpected ledger record.');
+        }
+        after = row.id;
+        entries.push(safeEntry(row));
+        if (entries.length > 25_000) throw new Error('The browser offline ledger limit was reached.');
+      }
+      if (page.next == null) break;
+      if (!page.content.length || page.next !== after) throw new Error('Invalid ledger page.');
+    }
+    await access(owner, state => ({ state: { ...state, entries, snapshot: probe.snapshot, complete: true } }));
+    onChange(owner, true);
+  }
+
+  async function sync(owner) {
+    await navigator.locks.request('varavu-ledger-replay:' + owner, { ifAvailable: true }, async lock => {
+      if (!lock) return;
+      const probe = await transport(owner, 'GET', '/upsert/ledger/snapshot', { params: { userId: owner, probe: true } });
+      if (probe?.outboxProtocol !== 1 || typeof probe.snapshot !== 'string') throw new Error('Safe ledger replay is unavailable.');
+      let acknowledged = false;
+      for (let index = 0; index < 10; index++) {
+        const pending = (await load(owner)).pending;
+        const blocked = new Set(pending.filter(op => op.error).map(op => op.target));
+        const next = pending.find(op => !blocked.has(op.target));
+        if (!next) break;
+        const op = await access(owner, state => {
+          const current = state.pending.find(op => op.key === next.key);
+          if (!current || (current.target < 0 && current.kind !== 'create')) return { state };
+          current.request ||= requestFor(owner, current);
+          return { state, value: current };
+        });
+        if (!op) break;
+        let confirmed;
+        try {
+          confirmed = await transport(owner, ...op.request);
+          if (op.kind === 'delete' && confirmed?.message !== 'Entry deleted successfully') {
+            throw new Error('The server did not confirm the deletion.');
+          }
+          if (op.kind !== 'delete' && (confirmed?.userId !== owner || !Number.isSafeInteger(confirmed.id)
+              || confirmed.id <= 0 || (op.kind !== 'create' && confirmed.id !== op.target)
+              || typeof confirmed.offlineAppliedVersion !== 'string')) {
+            throw new Error('The server did not confirm this transaction change.');
+          }
+        } catch (error) {
+          if (!error.rejected) throw error;
+          await access(owner, state => {
+            const current = state.pending.find(value => value.key === op.key);
+            current.error = error.message;
+            current.ambiguous = error.status === 409 && /expired|operation key/i.test(error.message);
+            return { state };
+          });
+          onChange(owner, true);
+          continue;
+        }
+        await access(owner, state => {
+          state.pending = state.pending.filter(value => value.key !== op.key);
+          state.entries = state.entries.filter(entry => entry.id !== op.target && entry.id !== confirmed?.id);
+          if (op.kind !== 'delete') {
+            const { offlineAppliedVersion, ...entry } = confirmed;
+            state.entries.push(safeEntry(entry));
+            const dependent = state.pending.filter(value => value.target === op.target && !value.request);
+            if (dependent.length) dependent[0].version = offlineAppliedVersion;
+            if (op.kind === 'create') {
+              state.aliases[op.target] = entry.id;
+              for (const value of dependent) value.target = entry.id;
+            }
+          }
+          state.snapshot = null;
+          return { state };
+        });
+        acknowledged = true;
+        onChange(owner, true);
+      }
+      // A probe from before a replay cannot describe its committed result.
+      const latest = acknowledged ? await transport(owner, 'GET', '/upsert/ledger/snapshot',
+        { params: { userId: owner, probe: true } }) : probe;
+      if (latest?.outboxProtocol === 1 && typeof latest.snapshot === 'string') await pull(owner, latest);
+    });
+  }
+
+  async function status(owner) {
+    const state = await load(owner);
+    const failure = state.pending.find(op => op.error);
+    return {
+      pending: state.pending.length, complete: state.complete,
+      failure: failure && {
+        target: failure.target, name: failure.name, message: failure.error, ambiguous: failure.ambiguous,
+        confirmed: state.entries.find(entry => entry.id === failure.target),
+        drafts: state.pending.filter(op => op.target === failure.target).map(op => ({ kind: op.kind, draft: op.body })),
+      },
+    };
+  }
+
+  async function discard(owner, target) {
+    await access(owner, state => {
+      const failure = state.pending.find(op => op.target === target && op.error);
+      if (!failure || failure.ambiguous) throw new Error('Reconcile the operation with the server before discarding it.');
+      state.pending = state.pending.filter(op => op.target !== target);
+      return { state };
+    });
+    onChange(owner, true);
+  }
+
+  return { read, enqueue, sync, status, discard };
+}

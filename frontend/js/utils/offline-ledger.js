@@ -43,6 +43,9 @@ const schema = `
     owner TEXT NOT NULL, request TEXT NOT NULL, body TEXT NOT NULL, saved_at INTEGER NOT NULL,
     PRIMARY KEY (owner, request)
   );
+  CREATE TABLE IF NOT EXISTS offline_state (
+    owner TEXT NOT NULL, domain TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (owner, domain)
+  );
   CREATE INDEX IF NOT EXISTS cached_reads_owner_time ON cached_reads (owner, saved_at);
 `;
 
@@ -89,7 +92,7 @@ const queueRows = (db, owner) => db.query('SELECT p.*,o.state,o.request,o.protoc
 const groupQueueRows = (db, owner) => db.query('SELECT p.*,o.state,o.request,o.protocol FROM group_pending p JOIN ledger_operations o ON o.owner=p.owner AND o.key=p.key WHERE p.owner = ? ORDER BY p.seq', [owner]);
 const GROUP_KINDS = { create: 'group-create', update: 'group-update', delete: 'group-delete' };
 
-function project(rows, pending) {
+export function project(rows, pending) {
   const entries = new Map(rows.map(({ id, body }) => [id, storedEntry(body)]));
   const blocked = new Set();
   for (const op of pending) {
@@ -111,7 +114,7 @@ function project(rows, pending) {
   return entries;
 }
 
-function pageOf(entries, params) {
+export function pageOf(entries, params) {
   const type = params.type ?? params.transactionType;
   const category = params.category ?? params.categoryName;
   const offset = Number(params.tzOffsetMinutes || 0) * 60_000;
@@ -843,7 +846,21 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     schedule(0);
   }
 
-  return { read, summary, readThrough, enqueue, enqueueGroup, projectGroup, status, discard, kick };
+  async function state(owner, domain, apply) {
+    return local(async (db) => {
+      assertOwner(owner);
+      const [row] = await db.query('SELECT body FROM offline_state WHERE owner=? AND domain=?', [owner, domain]);
+      const value = row ? storedEntry(row.body) : null;
+      assertOwner(owner);
+      if (!apply) return value;
+      const result = apply(value);
+      await db.write([sql('INSERT OR REPLACE INTO offline_state (owner,domain,body) VALUES (?,?,?)',
+        owner, domain, JSON.stringify(result.state))]);
+      return result.value;
+    });
+  }
+
+  return { read, summary, readThrough, enqueue, enqueueGroup, projectGroup, status, discard, kick, state };
 }
 
 /** Queue a delete from the encrypted cache when its caller has only the ID. */

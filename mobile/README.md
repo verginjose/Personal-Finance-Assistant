@@ -129,3 +129,8 @@ An edit records the cached entry version and retries the same operation key.
 Replay waits for the server snapshot probe to advertise `amountPatchProtocol:
 1`. The server checks the version and financial invariants before committing.
 Older edit forms still use their existing full update path.
+
+Individual notifications can be marked as read offline after opening the inbox
+online. The local badge updates immediately and the device retries the same
+notification ID on reconnect. Marking all as read and clearing the inbox
+continue to require a connection.

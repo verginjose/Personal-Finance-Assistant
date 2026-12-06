@@ -28,9 +28,11 @@ The service worker stores only the versioned public app shell. IndexedDB keeps
 encrypted snapshots and a passphrase-wrapped vault key. The profile and
 current session still use the existing browser identity preferences. The
 browser can evict its storage, and third-party UI assets still require a
-network when absent from the normal browser cache. Browser business mutations,
-shared group views, receipts, directory lookups and full historical downloads
-are outside this preview. Offline sign-out immediately locks local snapshots.
+network when absent from the normal browser cache. After the initial personal ledger download, browsers with Web Locks can
+create, edit and delete personal transactions offline. Pending changes appear
+in the ledger and sync when the browser reconnects with the vault unlocked.
+Single notifications can be marked as read offline. Group edits, receipt
+uploads, imports, clear-all and bulk mark-as-read still require a connection. Offline sign-out immediately locks local snapshots.
 A failed logout request leaves server revocation unconfirmed.
 
 Disable rollout by removing the account-menu entry and keeping compatible vault

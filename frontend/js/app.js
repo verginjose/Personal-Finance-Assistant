@@ -3,7 +3,7 @@ import { closeOverlays, hasOpenOverlay, showOverlay } from './utils/overlays.js'
    app.js — Router + application shell
    ═══════════════════════════════════════════════════════════════════════════ */
 import {
-  signOut, webOfflineAvailable, webOfflineConfigured, webOfflineUnlocked, openWebOffline, lockWebOffline,
+  signOut, webLedgerEnabled, webOfflineAvailable, webOfflineConfigured, webOfflineUnlocked, openWebOffline, lockWebOffline,
   Auth, SseManager, api, toast, requestNotificationPermission, ensureSession,
   isNativeMobile, isFriendRequestNotification, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
 } from './utils/api.js';
@@ -137,7 +137,8 @@ function openNotificationsPanel() {
     mark.disabled = true;
     if (open) open.disabled = true;
     try {
-      await api.post(`/upsert/notifications/${encodeURIComponent(item.id)}/read`, null);
+      const result = await api.post(`/upsert/notifications/${encodeURIComponent(item.id)}/read`, null);
+      if (result?.pendingSync && navigator.onLine === false) toast('Read status saved on this device.', 'info');
       const current = NOTIF.items.find(n => n.id === item.id);
       if ((!current || !current.readAt) && !item.readAt) NOTIF.unread = Math.max(0, NOTIF.unread - 1);
       const timestamp = current?.readAt || new Date().toISOString();
@@ -365,7 +366,7 @@ function renderShell() {
             ${icon('bell')}<span class="notif-badge" data-notif-badge hidden></span>
           </button>
         </header>
-        ${isNativeMobile() ? `<div class="offline-ledger-status" id="mobile-ledger-status" hidden>
+        ${(isNativeMobile() || webLedgerEnabled()) ? `<div class="offline-ledger-status" id="mobile-ledger-status" hidden>
           <span role="status" id="mobile-ledger-message"></span>
           <button class="btn btn-ghost btn-sm" type="button" id="mobile-ledger-review" hidden>Review</button>
         </div>` : ''}
@@ -432,7 +433,8 @@ async function updateMobileLedgerStatus() {
     return;
   }
   const message = state.failure ? 'Change sync needs attention'
-    : state.pending ? `${state.pending} pending ${state.pending === 1 ? 'change' : 'changes'}` : '';
+    : state.pending ? `${state.pending} pending ${state.pending === 1 ? 'change' : 'changes'}`
+    : state.complete === false ? 'Connect to download your ledger for offline editing.' : '';
   if (label.textContent !== message) label.textContent = message;
   banner.hidden = !message;
   review.hidden = !state.failure;
@@ -446,9 +448,10 @@ async function updateMobileLedgerStatus() {
       <p>Keep these drafts while you review the server ledger. To reapply a conflict, note the values you want, discard these changes, then edit the confirmed transaction. Expired or legacy operations may already have committed: reconcile them before creating a replacement.</p>
       <div class="modal-actions">
         <button class="btn btn-secondary" type="button" data-modal-cancel>Keep changes</button>
-        <button class="btn btn-danger" type="button" data-discard>Discard changes</button>
+        ${failure.ambiguous ? '' : '<button class="btn btn-danger" type="button" data-discard>Discard changes</button>'}
       </div>`);
     const discard = overlay.querySelector('[data-discard]');
+    if (!discard) return;
     discard.onclick = async () => {
       if (owner !== Auth.getUserId()) return close();
       discard.disabled = true;
@@ -464,6 +467,7 @@ async function updateMobileLedgerStatus() {
 }
 
 window.addEventListener('mobile-ledger-change', updateMobileLedgerStatus);
+window.addEventListener('offline-notification-change', refreshNotifications);
 
 function wireShell() {
   document.getElementById('sidebar-bell')?.addEventListener('click', openNotificationsPanel);

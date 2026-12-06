@@ -4,6 +4,8 @@ import { reportBounds } from './ledger-time.js';
    ═══════════════════════════════════════════════════════════════════════════ */
 
 import { createOfflineLedger, deleteOfflineEntry } from './offline-ledger.js';
+import { createWebLedger } from './offline/web-ledger.js';
+import { createNotificationReads } from './offline/notification-reads.js';
 import { createWebReadStore } from './offline/web-store.js';
 import { nativeNotificationPayload } from './native-notifications.js';
 
@@ -424,6 +426,7 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
     if (syncOwner && (Auth.getUserId() !== syncOwner || tokenClaims(token)?.userId !== syncOwner)) {
       throw new Error('Sign in to sync this account.');
     }
+    if (cachedRead || syncOwner) opts.cache = 'no-store';
     if (token) opts.headers['Authorization'] = `Bearer ${token}`;
 
     if (body instanceof FormData) {
@@ -435,7 +438,7 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
 
     const userId = Auth.getUserId();
     if (userId && !native) opts.headers['X-User-Id'] = userId;
-    return timedOptions(opts, cachedRead ? 5_000 : native && (syncOwner || !(body instanceof FormData)) ? 15_000 : 0);
+    return timedOptions(opts, cachedRead ? 5_000 : (syncOwner || (native && !(body instanceof FormData))) ? 15_000 : 0);
   };
 
   const revision = sessionRevision;
@@ -498,6 +501,8 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
     }
     const error = new Error(msg);
     error.status = res.status;
+    const retryAfter = res.headers?.get('Retry-After');
+    if (retryAfter) error.retryAfterMs = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Math.max(0, Date.parse(retryAfter) - Date.now());
     error.transient = res.status >= 500 || [408, 429].includes(res.status);
     error.rejected = [400, 403, 404, 409, 422].includes(res.status) && !!data?.error;
     throw error;
@@ -518,6 +523,7 @@ const webReadStore = !isNativeMobile() && globalThis.indexedDB && globalThis.cry
 const WEB_CACHED_READ = /^(?:\/upsert\/(?:entries(?:\/\d+)?|search|summary|subscriptions|budgets|goals(?:\/\d+\/transactions)?)|\/analytics\/(?:category-pie-chart|timeline-chart|goals\/\d+\/forecast))$/;
 
 export const webOfflineAvailable = () => !!webReadStore && 'serviceWorker' in navigator;
+const browserWriteOwner = () => navigator.locks && webOfflineUnlocked() ? webOwner() : null;
 export const webOfflineUnlocked = () => webReadStore?.unlocked(webOwner()) ?? false;
 export const webOfflineConfigured = async () => !!webOwner() && !!(await webReadStore?.hasVault(webOwner()));
 export const lockWebOffline = () => webReadStore?.lock();
@@ -561,20 +567,27 @@ for (const event of ['pointerdown', 'keydown']) {
   }, { passive: true });
 }
 
-async function readWebSnapshot(owner, path, params, cacheFallback) {
+function snapshotKey(path, params) {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params || {})) {
     if (key !== 'userId' && value != null) query.set(key, value);
   }
   query.sort();
-  const key = path + '?' + query;
+  return path + '?' + query;
+}
+
+async function readWebSnapshot(owner, path, params, cacheFallback, markFresh) {
+  const key = snapshotKey(path, params);
   try {
     if (navigator.onLine === false) throw Object.assign(new Error('Offline'), { transient: true });
     await ensureSession();
     if (!Auth.getToken()) throw Object.assign(new Error('Cannot reach the server.'), { transient: true });
     const value = await request('GET', path, { params, syncOwner: owner, cachedRead: true });
     if (owner !== webOwner()) throw new Error('The active account changed.');
-    try { await webReadStore.save(owner, key, value); } catch {
+    try {
+      await webReadStore.save(owner, key, value);
+      markFresh?.();
+    } catch {
       window.dispatchEvent(new Event('web-offline-storage-error'));
     }
     return value;
@@ -602,10 +615,93 @@ const offlineLedger = isNativeMobile() ? createOfflineLedger({
   },
 }) : null;
 
-export const mobileLedgerStatus = () => offlineLedger?.status(activeOfflineOwner());
-export const discardMobileLedgerChanges = (target, groupId = null) =>
-  offlineLedger?.discard(activeOfflineOwner(), target, groupId);
-export const startMobileLedgerSync = () => offlineLedger?.kick();
+const ledgerChange = (entriesChanged) =>
+  window.dispatchEvent(new CustomEvent('mobile-ledger-change', { detail: { entriesChanged } }));
+const broadcast = !isNativeMobile() && typeof BroadcastChannel === 'function'
+  ? new BroadcastChannel('varavu-offline-changes') : null;
+const broadcastChange = (owner, kind) => broadcast?.postMessage({ owner, kind });
+if (broadcast) broadcast.onmessage = ({ data }) => {
+  if (data.owner !== browserWriteOwner()) return;
+  if (data.kind === 'ledger') ledgerChange(true);
+  if (data.kind === 'notifications') window.dispatchEvent(new Event('offline-notification-change'));
+};
+
+async function replayTransport(owner, method, path, opts) {
+  if (owner !== (activeOfflineOwner() || browserWriteOwner())) throw new Error('The active account changed.');
+  await ensureSession();
+  if (owner !== (activeOfflineOwner() || browserWriteOwner())) throw new Error('The active account changed.');
+  return request(method, path, { ...opts, syncOwner: owner, cachedRead: method === 'GET' });
+}
+
+const webLedger = webReadStore && createWebLedger({
+  store: webReadStore.state,
+  transport: replayTransport,
+  onChange(owner, entriesChanged) {
+    if (owner !== browserWriteOwner()) return;
+    ledgerChange(entriesChanged);
+    broadcastChange(owner, 'ledger');
+  },
+});
+const notificationReads = createNotificationReads({
+  store: (owner, domain, apply) => (offlineLedger || webReadStore).state(owner, domain, apply),
+  transport: replayTransport,
+  onChange: () => window.dispatchEvent(new Event('offline-notification-change')),
+});
+
+let syncTimer, synchronizing = false, requested = false, nextAllowed = 0;
+function scheduleSharedSync(delay = 0) {
+  clearTimeout(syncTimer);
+  if (navigator.onLine === false || document.visibilityState === 'hidden') return;
+  if (!activeOfflineOwner() && !browserWriteOwner()) return;
+  syncTimer = setTimeout(runSharedSync, Math.max(delay, nextAllowed - Date.now()));
+}
+
+async function runSharedSync() {
+  if (synchronizing) { requested = true; return; }
+  if (navigator.onLine === false || document.visibilityState === 'hidden') return;
+  const owner = activeOfflineOwner() || browserWriteOwner();
+  if (!owner) return;
+  synchronizing = true;
+  try {
+    if (offlineLedger) {
+      await notificationReads.sync(owner);
+    } else {
+      await navigator.locks.request('varavu-notification-replay:' + owner, { ifAvailable: true }, async lock => {
+        if (lock) await notificationReads.sync(owner);
+      });
+      await webLedger.sync(owner);
+    }
+    nextAllowed = 0;
+  } catch (error) {
+    nextAllowed = Date.now() + Math.max(5_000, error.retryAfterMs || 0);
+  } finally {
+    synchronizing = false;
+    const delay = requested ? 0 : 60_000;
+    requested = false;
+    scheduleSharedSync(delay);
+  }
+}
+
+export const mobileLedgerStatus = () => offlineLedger
+  ? offlineLedger.status(activeOfflineOwner())
+  : browserWriteOwner() ? webLedger.status(browserWriteOwner()) : null;
+export const discardMobileLedgerChanges = (target, groupId = null) => offlineLedger
+  ? offlineLedger.discard(activeOfflineOwner(), target, groupId)
+  : webLedger?.discard(browserWriteOwner(), target);
+export const startMobileLedgerSync = () => {
+  offlineLedger?.kick();
+  scheduleSharedSync();
+};
+export const webLedgerEnabled = () => !!browserWriteOwner();
+
+async function writeBrowserLedger(owner, kind, body, base, onlineWrite) {
+  const state = await webLedger.status(owner);
+  if (owner !== browserWriteOwner()) throw new Error('Offline storage locked.');
+  if (!state.complete && navigator.onLine !== false) return onlineWrite();
+  const result = await webLedger.enqueue(owner, kind, body, base);
+  scheduleSharedSync();
+  return result;
+}
 
 const GROUP_EXPENSE_PAGE = /^\/upsert\/groups\/(\d+)\/expenses$/;
 const GROUP_EXPENSE_ONE = /^\/upsert\/groups\/(\d+)\/expenses\/(-?\d+)$/;
@@ -618,7 +714,7 @@ function groupWriteKey(kind, opts) {
   return { headers, key };
 }
 
-if (offlineLedger) {
+if (offlineLedger || webReadStore) {
   window.addEventListener('online', startMobileLedgerSync);
   window.addEventListener('app-notification', startMobileLedgerSync);
   document.addEventListener('visibilitychange', () => {
@@ -630,6 +726,25 @@ export const api = {
   get: (path, params, { cacheFallback = true } = {}) => {
     params = reportBounds(params);
     const browserOwner = webOwner();
+    const notificationsOwner = activeOfflineOwner() || browserWriteOwner();
+    if (path === '/upsert/notifications' && notificationsOwner) {
+      let fresh = false;
+      const markFresh = () => { fresh = true; };
+      const inbox = offlineLedger
+        ? offlineLedger.readThrough(notificationsOwner, snapshotKey(path, params), async () => {
+            const value = await replayTransport(notificationsOwner, 'GET', path, { params });
+            markFresh();
+            return value;
+          }, { cacheFallback })
+        : readWebSnapshot(notificationsOwner, path, params, cacheFallback, markFresh);
+      return inbox.then(value => notificationReads.project(notificationsOwner, value, fresh));
+    }
+    const isPersonalRead = path === '/upsert/entries' || path === '/upsert/search' || path === '/upsert/summary'
+      || /^\/upsert\/entries\/-?\d+$/.test(path);
+    if (isPersonalRead && browserWriteOwner() && (!params?.userId || params.userId === browserOwner)) {
+      return webLedger.read(browserOwner, path, params || {}, Auth.getDefaultCurrency()).then(value =>
+        value ?? readWebSnapshot(browserOwner, path, params, cacheFallback));
+    }
     if (webReadStore?.unlocked(browserOwner) && (!params?.userId || params.userId === browserOwner)
         && !params?.refresh && WEB_CACHED_READ.test(path)) {
       return readWebSnapshot(browserOwner, path, params, cacheFallback);
@@ -641,12 +756,7 @@ export const api = {
     if (sameAccount && isLedger) return offlineLedger.read(owner, path, params);
     const canCache = /^(?:\/upsert\/(?:groups|goals|budgets|subscriptions|summary|notifications)(?:\/|$)|\/analytics\/|\/auth\/me$)/.test(path);
     if (sameAccount && canCache && !params?.refresh) {
-      const query = new URLSearchParams();
-      for (const [key, value] of Object.entries(params || {})) {
-        if (key !== 'userId' && value != null) query.set(key, value);
-      }
-      query.sort();
-      const read = offlineLedger.readThrough(owner, path + '?' + query, async () => {
+      const read = offlineLedger.readThrough(owner, snapshotKey(path, params), async () => {
         if (navigator.onLine === false) {
           throw Object.assign(new Error('No internet connection.'), { transient: true });
         }
@@ -667,6 +777,18 @@ export const api = {
     }
     if (!activeOfflineOwner() && GROUP_EXPENSE_PAGE.test(path) && body && body.expenseDate == null) body = { ...body, expenseDate: new Date().toISOString() };
     const owner = activeOfflineOwner();
+    const browserOwner = browserWriteOwner();
+    const notification = path.match(/^\/upsert\/notifications\/(\d+)\/read$/);
+    if (notification && (owner || browserOwner) && !opts?.raw) {
+      return notificationReads.mark(owner || browserOwner, Number(notification[1])).then(result => {
+        scheduleSharedSync();
+        broadcastChange(owner || browserOwner, 'notifications');
+        return result;
+      });
+    }
+    if (browserOwner && path === '/upsert/create' && body?.userId === browserOwner && !opts?.raw && !opts?.receiptId) {
+      return writeBrowserLedger(browserOwner, 'create', body, null, () => request('POST', path, { body, ...opts }));
+    }
     if (owner && path === '/upsert/create' && body?.userId === owner && !opts?.raw) {
       return offlineLedger.enqueue(owner, 'create', body, opts?.receiptId);
     }
@@ -678,6 +800,10 @@ export const api = {
     return request('POST', path, { body, ...opts });
   },
   put: (path, body, opts) => {
+    const browserOwner = browserWriteOwner();
+    if (browserOwner && path === '/upsert/update' && body?.userId === browserOwner && !opts?.raw) {
+      return writeBrowserLedger(browserOwner, 'update', body, body, () => request('PUT', path, { body, ...opts }));
+    }
     const owner = activeOfflineOwner();
     if (owner && path === '/upsert/update' && body?.userId === owner && !opts?.raw) {
       return offlineLedger.enqueue(owner, 'update', body);
@@ -700,6 +826,11 @@ export const api = {
   delete: (path, params, entry) => {
     const owner = activeOfflineOwner();
     const id = path.match(/^\/upsert\/delete\/(-?\d+)$/)?.[1];
+    const browserOwner = browserWriteOwner();
+    if (browserOwner && id && (!params?.userId || params.userId === browserOwner)) {
+      return writeBrowserLedger(browserOwner, 'delete', { id: Number(id) }, entry,
+        () => request('DELETE', path, { params }));
+    }
     if (owner && id && (!params?.userId || params.userId === owner)) {
       return deleteOfflineEntry(offlineLedger, owner, id, entry);
     }

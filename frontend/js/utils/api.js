@@ -1046,10 +1046,14 @@ export const api = {
       }
     }
     if (!owner && account && path === '/upsert/create' && body?.userId === account && !opts?.raw && !opts?.receiptId) {
+      // A queued create must use the offline key namespace: that is what makes
+      // the server return offlineAppliedVersion and lets the ledger acknowledge
+      // the replayed row. Normalize a caller's online key before either attempt.
       const providedKey = opts?.headers?.['X-Idempotency-Key'];
+      const key = providedKey?.startsWith('varavu-offline:create:')
+        ? providedKey : 'varavu-offline:create:' + (providedKey || crypto.randomUUID());
       return writeThroughVault({
-        keyPrefix: 'varavu-offline:create:',
-        key: providedKey,
+        key,
         writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'create', body, null,
           () => request('POST', path, { body, ...opts })),
         queueWrite: (queued, key) => queueWebLedger(queued, 'create', body, null, { key, exact: true }),

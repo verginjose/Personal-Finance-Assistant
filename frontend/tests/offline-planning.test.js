@@ -92,6 +92,18 @@ describe('planning sync recovery', () => {
     });
   });
 
+  it('replays a recovered contribution with its original null date', async () => {
+    const { planning, transport } = setup();
+    await planning.read(owner, 'goals', async () => [goal]);
+    transport.mockResolvedValueOnce({ ...goal, savedAmount: 2 });
+    await planning.enqueue(owner, 'contribute', { amount: 2, createdAt: null }, goal.id,
+      { key: 'varavu-planning:11111111-1111-4111-8111-111111111111' });
+    await planning.sync(owner);
+    expect(transport.mock.calls[0][3].body).toEqual({
+      type: 'contribute', goal: goal.id, body: { amount: 2, createdAt: null },
+    });
+  });
+
   it('keeps later contributions queued until the rejected contribution is dismissed', async () => {
     const { planning, transport } = setup();
     await planning.read(owner, 'goals', async () => [goal]);

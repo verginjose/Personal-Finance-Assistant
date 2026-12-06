@@ -168,7 +168,9 @@ const server = createServer(async (request, response) => {
           const updatedAt = new Date().toISOString();
           const confirmed = { ...entries.get(id), ...body, id, updatedAt };
           entries.set(id, confirmed);
-          value = { ...confirmed, offlineAppliedVersion: updatedAt };
+          // Match Command: only offline keys receive the replayable version.
+          value = key?.startsWith('varavu-offline:')
+            ? { ...confirmed, offlineAppliedVersion: updatedAt } : confirmed;
           mutations.push({ kind: request.method === 'POST' ? 'create' : 'edit', id });
         }
         results.set(key, value);
@@ -584,6 +586,31 @@ try {
   await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
   for (let i = 0; i < 80 && entries.has(44); i++) await new Promise(resolve => setTimeout(resolve, 250));
   assert(!entries.has(44));
+
+  // A recovered create must use the offline key namespace so the server returns
+  // offlineAppliedVersion and the queue can acknowledge the replayed row.
+  nextId = 90;
+  await open('/transactions', '#t-add');
+  await page.locator('#t-add').click();
+  await page.locator('#m-name').waitFor();
+  await page.locator('#m-name').fill('Created during API outage');
+  await page.locator('#m-amount').fill('17.50');
+  apiUnavailable = true;
+  const failedCreate = page.waitForResponse(response => response.url().endsWith('/upsert/create')
+    && response.request().method() === 'POST' && response.status() === 503);
+  await page.getByRole('dialog', { name: 'Add transaction' })
+    .getByRole('button', { name: 'Add transaction', exact: true }).click();
+  await page.getByRole('heading', { name: 'Unlock offline storage to save' }).waitFor();
+  await page.locator('#offline-passphrase').fill(passphrase);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByText('Saved on this device', { exact: true }).waitFor();
+  await failedCreate;
+  apiUnavailable = false;
+  await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
+  for (let i = 0; i < 80 && ![...entries.values()].some(row => row.name === 'Created during API outage'); i++) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.equal([...entries.values()].filter(row => row.name === 'Created during API outage').length, 1);
 
   // Goal contributions prompt and queue through the same recovery path.
   const contributionTarget = goals.find(row => row.id === 70);

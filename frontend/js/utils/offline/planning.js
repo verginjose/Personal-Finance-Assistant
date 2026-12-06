@@ -95,7 +95,8 @@ export function createOfflinePlanning({ store, transport, onChange }) {
         if (!goal || goal.syncError) throw new Error('This goal is unavailable for offline contributions.');
         if (body.currency && body.currency !== goal.currency) throw new Error('Use the goal currency.');
         if (money(goal.savedAmount) + amountOf(body.amount) > 999999999999n) throw new Error('This contribution is too large.');
-        body.createdAt ||= capturedAt;
+        // Keep createdAt exactly as the online request sent it. Rewriting a
+        // null date would change the replay's idempotency fingerprint.
         goalContext = { name: goal.name, currency: goal.currency };
       } else if (isDelete(type)) {
         target = state.aliases[goalId] ?? goalId;

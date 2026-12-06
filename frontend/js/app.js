@@ -236,7 +236,7 @@ function offlineForm(root, configured, { modal = false } = {}) {
       ${modal ? '' : '<h1>Unlock offline storage</h1>'}
       <p>${configured
         ? 'Enter your offline passphrase to open previously downloaded views.'
-        : 'On a private device, choose a separate passphrase. Visited views are encrypted while offline storage is unlocked. The browser may clear stored data.'}</p>
+        : 'On a private device, choose a separate passphrase. Personal transactions, groups, and default analytics download in the background while offline storage is unlocked. The browser may clear stored data.'}</p>
       <label for="offline-passphrase">Offline passphrase</label>
       <input id="offline-passphrase" type="password" required
         autocomplete="${configured ? 'current-password' : 'new-password'}"
@@ -399,7 +399,6 @@ function renderShell() {
   wireShell();
   updateMobileLedgerStatus();
   startMobileLedgerSync();
-  downloadOfflineData();
   updateNavActive(currentView);
   renderView();
   refreshNotifications();
@@ -412,11 +411,12 @@ function renderShell() {
         sidebarAvatar.innerHTML = avatar(me.name || name, 32, me.profilePicture);
       }
     }
-  }).catch(() => {});
+  }).catch(() => {}).finally(downloadOfflineData);
 }
 
 window.addEventListener('online', () => downloadOfflineData({ force: true }));
 window.addEventListener('mobile-ledger-change', () => downloadOfflineData());
+document.addEventListener('visibilitychange', () => downloadOfflineData());
 
 async function updateMobileLedgerStatus() {
   const banner = document.getElementById('mobile-ledger-status');

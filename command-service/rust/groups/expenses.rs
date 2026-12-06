@@ -69,11 +69,18 @@ pub(crate) struct ExpenseOutcome {
     pub(crate) notices: Vec<Notice>,
 }
 
-pub(crate) async fn add_expense_core(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExpenseSource {
+    Manual,
+    SplitwiseImport,
+}
+
+pub(super) async fn add_expense_core(
     tx: &mut Transaction<'_, Postgres>,
     group_id: i64,
     body: &ExpenseRequest,
     user: Uuid,
+    source: ExpenseSource,
 ) -> Result<ExpenseOutcome> {
     let g = lock_group(tx, group_id).await?;
     let actor_row = require_accepted_member(tx, group_id, user).await?;
@@ -166,7 +173,11 @@ pub(crate) async fn add_expense_core(
         if recipient.is_none() || recipients.next().is_some() {
             return Err(bad("Settlement requires one distinct recipient"));
         }
-        if user != paid_by && recipient.is_some_and(|split| split.user_id != user) {
+        // Splitwise import checks group admin access in the same transaction.
+        if source == ExpenseSource::Manual
+            && user != paid_by
+            && recipient.is_some_and(|split| split.user_id != user)
+        {
             return Err(forbidden("Only a settlement counterparty can record it"));
         }
     }
@@ -272,7 +283,7 @@ pub(crate) async fn add_expense(
         tx.commit().await?;
         return Ok((StatusCode::CREATED, Json(response)).into_response());
     }
-    let outcome = add_expense_core(&mut tx, group_id, &body, user).await?;
+    let outcome = add_expense_core(&mut tx, group_id, &body, user, ExpenseSource::Manual).await?;
     let json = outcome.json.clone();
     idempotency::finish(&mut tx, user, key, &json).await?;
     tx.commit().await?;

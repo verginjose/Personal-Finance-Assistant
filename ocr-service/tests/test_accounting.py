@@ -54,7 +54,8 @@ class AccountingTests(unittest.TestCase):
                  'Housekeeping service': 'DOMESTIC_HELP', 'Maid salary': 'DOMESTIC_HELP', 'Society maintenance': 'SOCIETY_MAINTENANCE',
                  'Bank charges': 'BANK_CHARGES', 'Card annual fee': 'CARD_FEES',
                  'Loan interest': 'LOAN_INTEREST', 'Adobe software subscription': 'SOFTWARE_SUBSCRIPTIONS',
-                 'Google One cloud storage': 'CLOUD_STORAGE', 'Professional membership dues': 'PROFESSIONAL_MEMBERSHIPS'}
+                 'Google One cloud storage': 'CLOUD_STORAGE', 'Professional membership dues': 'PROFESSIONAL_MEMBERSHIPS',
+                 'Rapido bike ride': 'BIKE_TAXI', 'Rapido auto': 'CAB_AND_AUTO', 'Namma Metro ticket': 'METRO', 'BMTC bus pass': 'PUBLIC_TRANSPORT'}
         for text, category in cases.items():
             with self.subTest(text=text):
                 doc, _, _ = parse_document(text + '\nTotal INR 150.00')
@@ -84,7 +85,8 @@ class AccountingTests(unittest.TestCase):
         csv = ('name,amount,type,category,currency,transactionKind,originalTransactionId,subcategory\n'
                'Refund,25,INCOME,GROCERIES,USD,REFUND,42,Weekly shop\n'
                'Interest,10,EXPENSE,LOAN_INTEREST,INR,STANDARD,,Car loan\n'
-               'Savings,100,EXPENSE,FIXED_DEPOSIT,INR,INVESTMENT,,\n')
+               'Savings,100,EXPENSE,FIXED_DEPOSIT,INR,INVESTMENT,,\n'
+               'Breakfast,60,EXPENSE,BREAKFAST,INR,STANDARD,,Idli\n')
         rows = parse_file_text(csv, is_csv=True, is_batch=True)
         self.assertEqual(rows[0]['transactionKind'], 'REFUND')
         self.assertEqual(rows[0]['originalTransactionId'], 42)
@@ -92,6 +94,8 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(rows[0]['currency'], 'USD')
         self.assertEqual(rows[0]['subcategory'], 'Weekly shop')
         self.assertEqual(rows[2]['transactionKind'], 'INVESTMENT')
+        self.assertEqual(rows[3]['category'], 'BREAKFAST')
+        self.assertEqual(rows[3]['subcategory'], 'Idli')
 
     def test_csv_incoming_movements_and_refunds_keep_detected_categories(self):
         rows = parse_file_text('name,amount,type,currency\nInvestment withdrawal,100,INCOME,INR\nPharmacy refund,25,INCOME,INR\n', is_csv=True, is_batch=True)

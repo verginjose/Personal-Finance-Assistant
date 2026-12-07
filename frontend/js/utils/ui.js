@@ -340,7 +340,7 @@ export function displayAmountFor(record, defaultCurrency = 'INR') {
 }
 
 /* ── Categories ─────────────────────────────────────────────────────────── */
-const CATEGORY_ACRONYMS = new Set(['OTT', 'EMI', 'SIP', 'GST', 'PDF', 'UPI', 'ATM', 'US', 'UK']);
+const CATEGORY_ACRONYMS = new Set(['OTT', 'EMI', 'SIP', 'GST', 'PDF', 'UPI', 'ATM', 'US', 'UK', 'PG', 'EV']);
 export function formatCategory(cat) {
   if (!cat) return '—';
   const words = String(cat).replace(/_/g, ' ').toLowerCase().split(/\s+/).filter(Boolean);
@@ -1073,15 +1073,18 @@ export function modalActions(cancelLabel = 'Cancel', submitLabel = 'Save') {
 
 /* ── Category options ───────────────────────────────────────────────────── */
 export const EXPENSE_CATS = [
-  'RENT', 'FURNITURE', 'HOUSEHOLD_SUPPLIES', 'DOMESTIC_HELP', 'SOCIETY_MAINTENANCE', 'HOME_LOAN_EMI', 'HOME_MAINTENANCE', 'PROPERTY_TAX', 'ELECTRICITY', 'WATER', 'GAS', 'INTERNET', 'MOBILE_PHONE', 'OTT_SUBSCRIPTIONS',
-  'GROCERIES', 'RESTAURANTS', 'FOOD_DELIVERY', 'COFFEE_AND_SNACKS',
-  'FUEL', 'PUBLIC_TRANSPORT', 'CAB_AND_AUTO', 'VEHICLE_EMI', 'VEHICLE_MAINTENANCE', 'PARKING_AND_TOLLS', 'FLIGHT_AND_TRAIN',
-  'DOCTOR_AND_CLINIC', 'MEDICINES', 'HEALTH_INSURANCE', 'GYM_AND_FITNESS', 'MENTAL_WELLNESS',
-  'TUITION_AND_FEES', 'BOOKS_AND_COURSES', 'COACHING', 'STUDENT_LOAN_EMI',
-  'CLOTHING', 'ELECTRONICS', 'HOME_APPLIANCES', 'PERSONAL_CARE', 'GIFTS_GIVEN',
-  'MOVIES_AND_EVENTS', 'GAMING', 'SPORTS_AND_HOBBIES', 'BOOKS_AND_MAGAZINES', 'TRAVEL_VACATION', 'HOTEL_AND_STAYS',
+  'RENT', 'PG_AND_COLIVING', 'RENTAL_BROKERAGE', 'MOVING_AND_PACKING', 'FURNITURE', 'HOUSEHOLD_SUPPLIES',
+  'DOMESTIC_HELP', 'SOCIETY_MAINTENANCE', 'HOME_LOAN_EMI', 'HOME_MAINTENANCE', 'PEST_CONTROL',
+  'LAUNDRY_AND_DRY_CLEANING', 'PROPERTY_TAX', 'ELECTRICITY', 'WATER', 'WATER_TANKER', 'GAS', 'INTERNET', 'MOBILE_PHONE', 'OTT_SUBSCRIPTIONS',
+  'GROCERIES', 'RESTAURANTS', 'FOOD_DELIVERY', 'COFFEE_AND_SNACKS', 'TIFFIN_AND_MEAL_PLANS', 'OFFICE_CANTEEN',
+  'BREAKFAST', 'LUNCH', 'DINNER', 'SNACKS', 'DESSERTS',
+  'FUEL', 'PUBLIC_TRANSPORT', 'METRO', 'OFFICE_SHUTTLE', 'VEHICLE_RENTAL', 'EV_CHARGING', 'BIKE_TAXI', 'CAB_AND_AUTO', 'VEHICLE_EMI', 'VEHICLE_MAINTENANCE', 'PARKING_AND_TOLLS', 'FLIGHT_AND_TRAIN',
+  'DOCTOR_AND_CLINIC', 'HOSPITAL_CARE', 'DIAGNOSTIC_TESTS', 'DENTAL_CARE', 'EYE_CARE', 'MEDICINES', 'HEALTH_INSURANCE', 'GYM_AND_FITNESS', 'MENTAL_WELLNESS',
+  'TUITION_AND_FEES', 'SCHOOL_TRANSPORT', 'BOOKS_AND_COURSES', 'COACHING', 'STUDENT_LOAN_EMI',
+  'CLOTHING', 'ELECTRONICS', 'HOME_APPLIANCES', 'PERSONAL_CARE', 'SALON_AND_GROOMING', 'GIFTS_GIVEN', 'FESTIVALS_AND_CELEBRATIONS',
+  'MOVIES_AND_EVENTS', 'GAMING', 'SPORTS_AND_HOBBIES', 'SPORTS_COURT_BOOKINGS', 'BOOKS_AND_MAGAZINES', 'TRAVEL_VACATION', 'HOTEL_AND_STAYS',
   'BANK_CHARGES', 'CARD_FEES', 'LOAN_INTEREST', 'SOFTWARE_SUBSCRIPTIONS', 'CLOUD_STORAGE', 'PROFESSIONAL_MEMBERSHIPS', 'LIFE_INSURANCE', 'VEHICLE_INSURANCE', 'CREDIT_CARD_PAYMENT', 'LOAN_REPAYMENT', 'MUTUAL_FUNDS_SIP', 'STOCKS_AND_TRADING', 'CRYPTO', 'EMERGENCY_FUND', 'FIXED_DEPOSIT',
-  'CHARITY_AND_DONATIONS', 'TAXES', 'FINES_AND_PENALTIES', 'PETS', 'CHILDCARE', 'ELDER_CARE', 'GOAL', 'SETTLEMENT', 'OTHERS', 'OWN_ACCOUNT_TRANSFER', 'BORROWING', 'LENDING', 'LOAN_PRINCIPAL', 'INVESTMENT_WITHDRAWAL',
+  'CHARITY_AND_DONATIONS', 'TAXES', 'GOVERNMENT_AND_DOCUMENT_FEES', 'FINES_AND_PENALTIES', 'PETS', 'CHILDCARE', 'ELDER_CARE', 'FAMILY_SUPPORT', 'GOAL', 'SETTLEMENT', 'OTHERS', 'OWN_ACCOUNT_TRANSFER', 'BORROWING', 'LENDING', 'LOAN_PRINCIPAL', 'INVESTMENT_WITHDRAWAL',
   'BICYCLE', 'BUS_AND_TRAIN', 'CAR', 'CLEANING', 'EDUCATION', 'HOME_SERVICES', 'INSURANCE', 'LIQUOR', 'MEDICAL_EXPENSES', 'MOVIES', 'MUSIC',
   'OTHER_ENTERTAINMENT', 'OTHER_FOOD_AND_DRINK', 'OTHER_HOME', 'OTHER_LIFE', 'OTHER_TRANSPORTATION', 'OTHER_UTILITIES', 'PLANE', 'SPORTS', 'TRASH', 'TV_PHONE_INTERNET'
 ];
@@ -1094,6 +1097,32 @@ export const TRANSFER_CATS = ['OWN_ACCOUNT_TRANSFER', 'CREDIT_CARD_PAYMENT', 'BO
 export const INVESTMENT_CATS = ['MUTUAL_FUNDS_SIP', 'STOCKS_AND_TRADING', 'CRYPTO', 'EMERGENCY_FUND', 'FIXED_DEPOSIT', 'INVESTMENT_WITHDRAWAL', 'GOAL'];
 export const MOVEMENT_CATS = [...TRANSFER_CATS, ...INVESTMENT_CATS, 'SETTLEMENT'];
 export const SPENDING_CATS = EXPENSE_CATS.filter(c => !MOVEMENT_CATS.includes(c));
+
+export const CATEGORY_ITEMS = {
+  BREAKFAST: ['Idli', 'Dosa', 'Upma', 'Poha', 'Pongal', 'Poori', 'Toast'],
+  LUNCH: ['South Indian meals', 'Thali', 'Rice bowl', 'Biryani', 'Sandwich', 'Salad'],
+  DINNER: ['Chapati and curry', 'Biryani', 'Dosa', 'Rice and dal', 'Pizza', 'Noodles'],
+  SNACKS: ['Chaat', 'Samosa', 'Pakoda', 'Bajji', 'Bhel puri', 'Pani puri', 'Vada', 'Chips'],
+  DESSERTS: ['Ice cream', 'Mithai', 'Mysore pak', 'Jalebi', 'Gulab jamun', 'Cake', 'Payasam'],
+  COFFEE_AND_SNACKS: ['Filter coffee', 'Tea', 'Cold coffee', 'Juice', 'Lassi', 'Bakery snack'],
+  GROCERIES: ['Vegetables', 'Fruit', 'Milk and dairy', 'Eggs', 'Meat and fish', 'Rice and atta', 'Dal and pulses', 'Oil and spices', 'Bread'],
+  TIFFIN_AND_MEAL_PLANS: ['Breakfast plan', 'Lunch plan', 'Dinner plan', 'Monthly mess'],
+  OFFICE_CANTEEN: ['Breakfast', 'Lunch', 'Dinner', 'Tea and snacks'],
+  FOOD_DELIVERY: ['Swiggy', 'Zomato', 'Direct delivery', 'Takeaway'],
+  BIKE_TAXI: ['Rapido bike', 'Uber Moto', 'Other bike taxi'],
+  CAB_AND_AUTO: ['Rapido auto', 'Uber', 'Ola', 'Street auto', 'Airport taxi'],
+  PUBLIC_TRANSPORT: ['BMTC bus', 'Vayu Vajra', 'Bus pass', 'Suburban train'],
+  METRO: ['Namma Metro ticket', 'Metro smart card recharge'],
+  PARKING_AND_TOLLS: ['Parking', 'FASTag toll'],
+  FUEL: ['Petrol', 'Diesel', 'CNG'],
+  PG_AND_COLIVING: ['PG room', 'Co-living room', 'Hostel'],
+  DOMESTIC_HELP: ['Maid', 'Cook', 'Housekeeper'],
+  HOME_MAINTENANCE: ['Plumber', 'Electrician', 'Carpenter', 'Appliance repair'],
+  LAUNDRY_AND_DRY_CLEANING: ['Laundry', 'Ironing', 'Dry cleaning'],
+  DIAGNOSTIC_TESTS: ['Blood test', 'X-ray', 'MRI', 'Ultrasound'],
+  SALON_AND_GROOMING: ['Haircut', 'Shave', 'Salon treatment'],
+  SPORTS_COURT_BOOKINGS: ['Badminton', 'Football turf', 'Cricket nets', 'Pickleball', 'Swimming'],
+};
 
 export const CATEGORY_HELP = {
   FREELANCE: 'Project or contract work for clients.',
@@ -1130,15 +1159,54 @@ export function transactionKindLabel(t) {
   return MOVEMENT_CATS.includes(cat) ? 'Money movement' : '';
 }
 
-// Splitwise catalog aliases let users find equivalent Varavu categories by their original names.
-const SPLITWISE_CATEGORY_SEARCH = {
+// Include Splitwise names and common local terms in category search.
+const CATEGORY_SEARCH_ALIASES = {
+  PG_AND_COLIVING: 'paying guest co-living hostel',
+  RENTAL_BROKERAGE: 'rental broker agent commission',
+  MOVING_AND_PACKING: 'packers movers relocation shifting',
+  PEST_CONTROL: 'fumigation termite mosquito',
+  LAUNDRY_AND_DRY_CLEANING: 'dhobi ironing wash and fold',
+  WATER_TANKER: 'private water supply',
+  TIFFIN_AND_MEAL_PLANS: 'mess dabba home meals',
+  OFFICE_CANTEEN: 'workplace cafeteria subsidized lunch',
+  METRO: 'Namma Metro BMRCL smart card recharge',
+  OFFICE_SHUTTLE: 'company bus employee commute',
+  VEHICLE_RENTAL: 'self-drive car bike scooter rental',
+  EV_CHARGING: 'electric vehicle charging station',
+  HOSPITAL_CARE: 'admission inpatient surgery emergency room',
+  DIAGNOSTIC_TESTS: 'lab blood test scan MRI X-ray',
+  DENTAL_CARE: 'dentist orthodontics braces',
+  EYE_CARE: 'optician glasses spectacles contact lenses',
+  SCHOOL_TRANSPORT: 'school bus school van',
+  SALON_AND_GROOMING: 'barber haircut parlour',
+  SPORTS_COURT_BOOKINGS: 'badminton turf football pickleball swimming pool',
+  FESTIVALS_AND_CELEBRATIONS: 'puja pooja Diwali Deepavali Ugadi Ganesha wedding birthday',
+  FAMILY_SUPPORT: 'family allowance money sent home remittance',
+  GOVERNMENT_AND_DOCUMENT_FEES: 'passport driving licence registration certificate',
+  PUBLIC_TRANSPORT: 'BMTC bus Vayu Vajra airport bus transit',
+  DOMESTIC_HELP: 'maid cook housekeeper',
+  SOCIETY_MAINTENANCE: 'apartment dues RWA',
+  ELECTRICITY: 'Utilities BESCOM power bill',
+  WATER: 'Utilities BWSSB water bill',
+  PROPERTY_TAX: 'BBMP property tax khata',
+  INTERNET: 'Wi-Fi broadband ACT JioFiber',
+  MOBILE_PHONE: 'prepaid recharge postpaid SIM',
+  BIKE_TAXI: 'Rapido bike ride Uber Moto two-wheeler ride',
+  CAB_AND_AUTO: 'Transportation Taxi autorickshaw Uber Ola Rapido',
+  PARKING_AND_TOLLS: 'Transportation FASTag',
+  GROCERIES: 'Food and drink kirana supermarket vegetable market quick commerce Blinkit Zepto Instamart',
+  FOOD_DELIVERY: 'Swiggy Zomato takeaway',
+  COFFEE_AND_SNACKS: 'filter coffee chai tea café',
+  BREAKFAST: 'morning meal tiffin idli dosa upma poha',
+  LUNCH: 'midday meal thali meals',
+  DINNER: 'evening meal supper',
+  SNACKS: 'street food chaats chaat samosa bhel evening snacks',
+  DESSERTS: 'sweets mithai ice cream cake bakery dessert',
   CLEANING: "Utilities",
-  ELECTRICITY: "Utilities",
-  GAS: "Utilities Heat/gas",
+  GAS: "Utilities Heat/gas LPG cylinder piped gas",
   OTHER_UTILITIES: "Utilities",
   TRASH: "Utilities",
   TV_PHONE_INTERNET: "Utilities TV/Phone/Internet",
-  WATER: "Utilities",
   OTHERS: "Uncategorized General",
   GAMING: "Entertainment Games",
   MOVIES: "Entertainment",
@@ -1146,7 +1214,6 @@ const SPLITWISE_CATEGORY_SEARCH = {
   OTHER_ENTERTAINMENT: "Entertainment",
   SPORTS: "Entertainment",
   RESTAURANTS: "Food and drink Dining out",
-  GROCERIES: "Food and drink",
   LIQUOR: "Food and drink",
   OTHER_FOOD_AND_DRINK: "Food and drink",
   ELECTRONICS: "Home",
@@ -1164,9 +1231,7 @@ const SPLITWISE_CATEGORY_SEARCH = {
   FUEL: "Transportation Gas/fuel",
   HOTEL_AND_STAYS: "Transportation",
   OTHER_TRANSPORTATION: "Transportation",
-  PARKING_AND_TOLLS: "Transportation",
   PLANE: "Transportation",
-  CAB_AND_AUTO: "Transportation Taxi",
   CHILDCARE: "Life",
   CLOTHING: "Life",
   EDUCATION: "Life",
@@ -1179,7 +1244,7 @@ const SPLITWISE_CATEGORY_SEARCH = {
 
 export function categoryOptions(cats, selected) {
   return cats.map(c => {
-    const alias = SPLITWISE_CATEGORY_SEARCH[c] || '';
+    const alias = CATEGORY_SEARCH_ALIASES[c] || '';
     return `<option value="${escAttr(c)}" data-alias="${escAttr(alias)}" title="${escAttr(CATEGORY_HELP[c] || '')}" ${selected === c ? 'selected' : ''}>${esc(formatCategory(c))}</option>`;
   }).join('');
 }
@@ -1217,7 +1282,7 @@ export function setupCategorySearch(select, { allowEmptyOption = false } = {}) {
   }
 
   setupSelectSearchFallback(select, 'Search categories', option =>
-    `${option.text} ${SPLITWISE_CATEGORY_SEARCH[option.value] || ''}`);
+    `${option.text} ${CATEGORY_SEARCH_ALIASES[option.value] || ''}`);
 }
 
 export function setupGroupSearch(select) {

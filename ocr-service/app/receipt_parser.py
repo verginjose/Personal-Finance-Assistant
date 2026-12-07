@@ -44,9 +44,11 @@ CATEGORY_RULES = [
     ("FUEL", r"\bfuel\b|petrol|diesel|gas\s+station|\bshell\b|chevron|exxon|"
              r"\bmobil\b|texaco|citgo|speedway|\bbp\b|indian\s+oil|"
              r"hp\s+petrol|bharat\s+petroleum|kwick\s+star"),
-    ("CAB_AND_AUTO", r"\buber\b|\blyft\b|\bola\b|\btaxi\b|auto\s+rickshaw|"
+    ("BIKE_TAXI", r"\bbike\s+taxi\b|\brapido\s+bike\b|\buber\s+moto\b"),
+    ("CAB_AND_AUTO", r"\buber\b|\blyft\b|\bola\b|\brapido\b|\btaxi\b|auto\s+rickshaw|"
                      r"yellow\s+cab|cab\s+(ride|fare|service)"),
-    ("PUBLIC_TRANSPORT", r"\bmetro\b|transit|railway|rail\s+ticket|amtrak|"
+    ("METRO", r"\bnamma\s+metro\b|\bbmrcl\b"),
+    ("PUBLIC_TRANSPORT", r"\bmetro\b|\bbmtc\b|vayu\s+vajra|transit|railway|rail\s+ticket|amtrak|"
                          r"bus\s+ticket|irctc|bart\b"),
     ("PARKING_AND_TOLLS", r"parking|\btoll\b|fastag"),
     ("ELECTRICITY", r"electric(ity)?\b|power\s+bill|bescom|tneb|"

@@ -8,7 +8,7 @@ import {
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
   setupCategorySearch, setupGroupSearch, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
-  categoryIconHtml, SPENDING_CATS, MOVEMENT_CATS, CATEGORY_HELP, transactionCategories, transactionKindLabel,
+  categoryIconHtml, SPENDING_CATS, MOVEMENT_CATS, CATEGORY_HELP, CATEGORY_ITEMS, transactionCategories, transactionKindLabel,
 } from '../utils/ui.js';
 
 let currentPage = 0, totalPages = 0;
@@ -917,7 +917,11 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
       <details class="expense-options" ${hasReceipt || existing?.recurring || existing?.subcategory || existing?.description ? 'open' : ''}>
         <summary>Currency, notes and receipt</summary>
         <div class="form-group"><label for="m-currency">Currency</label><select class="form-select" id="m-currency" required>${currencyOptionHtml(existing?.currency || Auth.getDefaultCurrency())}</select></div>
-        <div class="form-group"><label for="m-subcategory">Subcategory <span class="meta">(optional)</span></label><input class="form-input" id="m-subcategory" maxlength="80" value="${escAttr(existing?.subcategory || '')}" placeholder="e.g. Cleaning supplies, consulting, weekend gigs"><p class="meta">Your own label within the selected category.</p></div>
+        <div class="form-group">
+          <label for="m-subcategory">Subcategory <span class="meta">(optional)</span></label>
+          <input class="form-input" id="m-subcategory" list="m-category-items" maxlength="80" value="${escAttr(existing?.subcategory || '')}">
+          <datalist id="m-category-items"></datalist>
+        </div>
         <div class="form-group"><label for="m-desc">Note <span class="meta">(optional)</span></label><textarea class="form-textarea" id="m-desc" placeholder="Add a note…" style="min-height:64px">${esc(existing?.description || '')}</textarea></div>
         <div class="form-row" style="align-items:center;gap:var(--s4)">
           <div class="form-check">
@@ -1066,7 +1070,11 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
 
   const isRecovery = () => ['REFUND', 'REIMBURSEMENT'].includes(document.getElementById('m-kind').value);
   const setCategoryHelp = () => {
-    document.getElementById('m-cat-help').textContent = CATEGORY_HELP[document.getElementById('m-cat').value] || '';
+    const category = document.getElementById('m-cat').value;
+    const items = CATEGORY_ITEMS[category] || [];
+    document.getElementById('m-cat-help').textContent = CATEGORY_HELP[category] || '';
+    document.getElementById('m-category-items').innerHTML = items.map(item => `<option value="${escAttr(item)}"></option>`).join('');
+    document.getElementById('m-subcategory').placeholder = items.length ? `e.g. ${items.slice(0, 3).join(', ')}` : 'Enter a label';
   };
   const selectOriginal = () => {
     const original = originals.get(document.getElementById('m-original').value);

@@ -35,18 +35,10 @@ if [[ "$build_type" == debug ]]; then
 fi
 
 unsigned_apk=android/app/build/outputs/apk/release/app-release-unsigned.apk
-node verify-android-apk.mjs "$unsigned_apk" "$build_tools"
-if [[ "$build_type" == unsigned ]]; then exit; fi
+if [[ "$build_type" == unsigned ]]; then
+  node verify-android-apk.mjs "$unsigned_apk" "$build_tools"
+  exit
+fi
 
 mkdir -p artifacts
-temporary="$(mktemp -d)"
-trap 'rm -rf "$temporary"' EXIT
-"$build_tools/zipalign" -P 16 -f 4 "$unsigned_apk" "$temporary/aligned.apk"
-"$build_tools/apksigner" sign --ks "$VARAVU_KEYSTORE" \
-  --ks-key-alias "${VARAVU_KEY_ALIAS:-varavu}" \
-  --ks-pass "file:$VARAVU_KEYSTORE_PASSWORD_FILE" \
-  --out "$temporary/varavu-release.apk" "$temporary/aligned.apk"
-"$build_tools/apksigner" verify --verbose --print-certs "$temporary/varavu-release.apk"
-"$build_tools/zipalign" -c -P 16 4 "$temporary/varavu-release.apk"
-node verify-android-apk.mjs "$temporary/varavu-release.apk" "$build_tools"
-install -m 0644 "$temporary/varavu-release.apk" artifacts/varavu-release.apk
+bash sign-android-release.sh "$unsigned_apk" artifacts/varavu-release.apk

@@ -3,19 +3,25 @@
 const excluded = new Set(['SETTLEMENT', 'CREDIT_CARD_PAYMENT', 'MUTUAL_FUNDS_SIP', 'STOCKS_AND_TRADING',
   'CRYPTO', 'EMERGENCY_FUND', 'FIXED_DEPOSIT', 'GOAL', 'OWN_ACCOUNT_TRANSFER', 'BORROWING',
   'LENDING', 'LOAN_PRINCIPAL', 'INVESTMENT_WITHDRAWAL']);
+const isRecovery = entry => ['REFUND', 'REIMBURSEMENT'].includes(entry.transactionKind);
+export function reportType(entry) {
+  if (entry.category == null || excluded.has(entry.category) ||
+      ['TRANSFER', 'INVESTMENT'].includes(entry.transactionKind)) return null;
+  return isRecovery(entry) ? 'EXPENSE' : entry.type;
+}
 const money = (cents) => `${cents < 0n ? '-' : ''}${(cents < 0n ? -cents : cents) / 100n}.${String((cents < 0n ? -cents : cents) % 100n).padStart(2, '0')}`;
 export function ledgerSummary(entries, currency) {
   const totals = new Map();
   for (const entry of entries) {
-    const kind = entry.transactionKind || 'STANDARD';
-    if (entry.category == null || ['TRANSFER', 'INVESTMENT'].includes(kind) || excluded.has(entry.category)) continue;
+    const type = reportType(entry);
+    if (!type) continue;
     const text = String(entry.amountDecimal ?? entry.amount);
     if (!/^\d+(?:\.\d{1,2})?$/.test(text)) throw new Error('Invalid cached amount. Refresh the ledger.');
     const [whole, fraction = ''] = text.split('.');
     const cents = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'));
     const total = totals.get(entry.currency) || { income: 0n, expense: 0n, count: 0 };
-    if (['REFUND', 'REIMBURSEMENT'].includes(kind)) total.expense -= cents;
-    else if (entry.type === 'INCOME') total.income += cents;
+    if (isRecovery(entry)) total.expense -= cents;
+    else if (type === 'INCOME') total.income += cents;
     else total.expense += cents;
     total.count++;
     totals.set(entry.currency, total);

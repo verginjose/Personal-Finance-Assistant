@@ -214,7 +214,9 @@ export function currencySymbol(value) {
 
 export function currencyLabel(code) {
   const c = currencyCode(code);
-  return `${currencySymbol(c)} ${c} · ${CURRENCY_NAMES[c] || c}`;
+  const symbol = currencySymbol(c);
+  const name = CURRENCY_NAMES[c];
+  return `${symbol === c ? c : `${symbol} ${c}`}${name ? ` · ${name}` : ''}`;
 }
 
 export function currencyOptionHtml(selected = 'INR', options) {

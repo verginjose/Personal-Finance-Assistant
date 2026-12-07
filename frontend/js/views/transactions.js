@@ -6,7 +6,7 @@ import { renderScrollFooter } from '../utils/scroll.js';
 import {
   esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate, formatServerDate,
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
-  setupCategorySearch, setupGroupSearch, currencyOptionHtml, formatDayLabel, skeletonRows,
+  setupCategorySearch, setupGroupSearch, CURRENCY_OPTIONS, currencyLabel, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
   categoryIconHtml, SPENDING_CATS, MOVEMENT_CATS, CATEGORY_HELP, CATEGORY_ITEMS, transactionCategories, transactionKindLabel,
 } from '../utils/ui.js';
@@ -198,7 +198,6 @@ function startCategoryEdit(btn, t, userId, onDone) {
 
 export async function renderTransactions(container) {
   const userId = Auth.getUserId();
-  // Keep the active page (and any category deep-link) in the URL.
   const urlParams = new URLSearchParams(location.search);
   // The list loads by scrolling; always start from the newest page.
   currentPage = 0;
@@ -206,7 +205,10 @@ export async function renderTransactions(container) {
   lastDesktopDay = null;
   lastMobileDay = null;
   stopInfiniteScroll();
-  const urlCategory = urlParams.get('category');
+  let reportable = urlParams.get('reportable') === 'true';
+  const urlCurrency = urlParams.get('currency');
+  const currency = /^[A-Z]{3}$/.test(urlCurrency || '') ? urlCurrency : '';
+  const currencies = [...new Set([...CURRENCY_OPTIONS, Auth.getDefaultCurrency(), currency].filter(Boolean))];
   container.innerHTML = `
     ${pageHeader('Transactions', '', '<button class="btn btn-primary" id="t-add" title="Add transaction (N)">Add transaction</button>')}
     <div class="toolbar">
@@ -245,6 +247,13 @@ export async function renderTransactions(container) {
             <option value="">All categories</option>
             <optgroup label="Expenses">${categoryOptions(EXPENSE_CATS)}</optgroup>
             <optgroup label="Income">${categoryOptions(INCOME_CATS)}</optgroup>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="t-currency">Currency</label>
+          <select class="form-select" id="t-currency">
+            <option value="">All currencies</option>
+            ${currencies.map(code => `<option value="${escAttr(code)}">${esc(currencyLabel(code))}</option>`).join('')}
           </select>
         </div>
         <div class="form-group">
@@ -331,6 +340,7 @@ export async function renderTransactions(container) {
 
   if (window.TomSelect) {
     new TomSelect(panel.querySelector('#t-type-filter'), { create: false, allowEmptyOption: true, controlInput: null, maxOptions: 200 });
+    new TomSelect(panel.querySelector('#t-currency'), { create: false, allowEmptyOption: true });
   }
   const categorySelect = panel.querySelector('#t-category');
   setupCategorySearch(categorySelect, { allowEmptyOption: true });
@@ -339,30 +349,44 @@ export async function renderTransactions(container) {
     flatpickr('#t-end', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', static: true });
   }
 
+  const filterIds = {
+    type: 't-type-filter', category: 't-category', currency: 't-currency',
+    group: 't-group', startDate: 't-start', endDate: 't-end',
+  };
+  const setFilter = (id, value) => {
+    const el = panel.querySelector(`#${id}`);
+    if (el.tomselect) el.tomselect.setValue(value, true);
+    else if (el._flatpickr) {
+      if (value) el._flatpickr.setDate(value, false);
+      else el._flatpickr.clear(false);
+    } else el.value = value;
+  };
+  const initialFilters = { ...Object.fromEntries(urlParams), currency };
+  for (const key of ['type', 'category', 'currency', 'startDate', 'endDate']) {
+    const value = initialFilters[key];
+    if (value && (!key.endsWith('Date') || /^\d{4}-\d{2}-\d{2}$/.test(value))) {
+      setFilter(filterIds[key], value);
+    }
+  }
+  panel.dataset.reportable = String(reportable && !!panel.querySelector('#t-type-filter').value);
+  renderFilterChips();
+
   filterButton.onclick = openPanel;
   document.getElementById('t-filter-close').onclick = closePanel;
   overlay.onclick = closePanel;
 
   document.getElementById('t-filter-apply').onclick = () => {
     currentPage = 0;
+    syncFilterUrl();
     renderFilterChips();
     load();
     closePanel();
   };
   const resetFilters = () => {
-    const set = (id, value) => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      if (el.tomselect) el.tomselect.setValue(value, true);
-      else el.value = value;
-      if (el._flatpickr) el._flatpickr.clear();
-    };
-    set('t-type-filter', '');
-    set('t-category', '');
-    set('t-group', '');
-    set('t-start', '');
-    set('t-end', '');
+    Object.values(filterIds).forEach(id => setFilter(id, ''));
+    reportable = false;
     currentPage = 0;
+    syncFilterUrl();
     renderFilterChips();
     load();
     closePanel();
@@ -374,14 +398,6 @@ export async function renderTransactions(container) {
     clearTimeout(debounce);
     debounce = setTimeout(() => { currentPage = 0; load(); }, 350);
   };
-
-  const pendingCategory = urlCategory || sessionStorage.getItem('pendingCategoryFilter');
-  if (pendingCategory) {
-    sessionStorage.removeItem('pendingCategoryFilter');
-    if (categorySelect.tomselect) categorySelect.tomselect.setValue(pendingCategory, true);
-    else categorySelect.value = pendingCategory;
-    renderFilterChips();
-  }
 
   const pendingScanRaw = localStorage.getItem('pfa_pending_scan');
   if (pendingScanRaw) {
@@ -470,13 +486,24 @@ export async function renderTransactions(container) {
   }, { once: true });
 
   function currentFilters() {
-    return {
-      type: document.getElementById('t-type-filter')?.value || '',
-      category: document.getElementById('t-category')?.value || '',
-      group: groupSelect.value,
-      start: document.getElementById('t-start')?.value || '',
-      end: document.getElementById('t-end')?.value || '',
-    };
+    return Object.fromEntries(Object.entries(filterIds).map(([key, id]) => [
+      key, panel.querySelector(`#${id}`).value,
+    ]));
+  }
+
+  function syncFilterUrl() {
+    const url = new URL(location.href);
+    const filters = currentFilters();
+    if (!filters.type) reportable = false;
+    panel.dataset.reportable = String(reportable);
+    for (const [key, value] of Object.entries(filters)) {
+      if (key === 'group') continue;
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    if (reportable) url.searchParams.set('reportable', 'true');
+    else url.searchParams.delete('reportable');
+    history.replaceState(history.state, '', url);
   }
 
   function renderFilterChips() {
@@ -484,11 +511,12 @@ export async function renderTransactions(container) {
     if (!chips) return;
     const f = currentFilters();
     const labelFor = {
-      type: v => ({ INCOME: 'Income', EXPENSE: 'Expense' }[v] || v),
+      type: v => ({ INCOME: 'Income', EXPENSE: reportable ? 'Spending' : 'Expense' }[v] || v),
       category: v => formatCategory(v),
+      currency: v => v,
       group: v => groupNames.get(v),
-      start: v => `From ${formatDate(`${v}T00:00:00`)}`,
-      end: v => `To ${formatDate(`${v}T00:00:00`)}`,
+      startDate: v => `From ${formatDate(`${v}T00:00:00`)}`,
+      endDate: v => `To ${formatDate(`${v}T00:00:00`)}`,
     };
     const entries = Object.entries(f).filter(([, v]) => v);
     chips.hidden = entries.length === 0;
@@ -505,11 +533,9 @@ export async function renderTransactions(container) {
     chips.querySelectorAll('[data-clear]').forEach(btn => {
       btn.onclick = () => {
         const key = btn.dataset.clear;
-        const id = { type: 't-type-filter', category: 't-category', group: 't-group', start: 't-start', end: 't-end' }[key];
-        const el = document.getElementById(id);
-        if (el?.tomselect) el.tomselect.setValue('', true);
-        else if (el) { el.value = ''; if (el._flatpickr) el._flatpickr.clear(); }
+        setFilter(filterIds[key], '');
         currentPage = 0;
+        syncFilterUrl();
         renderFilterChips();
         load();
       };
@@ -595,6 +621,7 @@ async function loadTransactions(userId) {
   const search = document.getElementById('t-search')?.value.trim();
   const type = document.getElementById('t-type-filter')?.value;
   const category = document.getElementById('t-category')?.value;
+  const currencyFilter = document.getElementById('t-currency')?.value;
   const group = document.getElementById('t-group')?.value;
   const start = document.getElementById('t-start')?.value;
   const end = document.getElementById('t-end')?.value;
@@ -609,6 +636,8 @@ async function loadTransactions(userId) {
     };
     if (type) params.type = type;
     if (category) params.category = category;
+    if (currencyFilter) params.currency = currencyFilter;
+    if (document.getElementById('t-filter-panel')?.dataset.reportable === 'true') params.reportable = true;
     if (group) params.groupId = group;
     if (start) params.startDate = start;
     if (end) params.endDate = end;

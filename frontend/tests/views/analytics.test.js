@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderAnalytics } from '../../js/views/analytics.js';
+import { renderTransactions } from '../../js/views/transactions.js';
 import { Auth } from '../../js/utils/api.js';
 
 function jsonResponse(data) {
@@ -92,6 +93,47 @@ describe('renderAnalytics', () => {
       expect(kpis).toContain('12,000');
       expect(kpis).toContain('All time');
     });
+  });
+
+  it('carries a category, date range, currency, and reporting type into the ledger', async () => {
+    mockAnalyticsApis();
+    await renderAnalytics(container);
+    const selector = container.querySelector('#a-currency');
+    selector.value = 'USD';
+    selector.dispatchEvent(new Event('change'));
+    const range = container.querySelector('#a-range');
+    range.value = '2026-11-01 to 2026-11-30';
+    range.dispatchEvent(new Event('change'));
+
+    const previousUrl = location.href;
+    const previousNavigate = window.navigateTo;
+    try {
+      // Wait for the category row from the scoped result, rather than the
+      // original all-time result rendered while the filter request is queued.
+      await vi.waitFor(() => expect(container.querySelector('[data-category="FOOD_DELIVERY"]')
+        ?.getAttribute('aria-label')).toContain('$'));
+      window.navigateTo = vi.fn();
+      container.querySelector('[data-category="FOOD_DELIVERY"]').click();
+      const [view, { query }] = window.navigateTo.mock.calls[0];
+      expect(view).toBe('transactions');
+      history.replaceState(null, '', `/transactions${query}`);
+      await renderTransactions(container);
+      await vi.waitFor(() => {
+        const request = global.fetch.mock.calls.map(([url]) => new URL(String(url)))
+          .find(url => url.pathname.endsWith('/upsert/entries'));
+        expect(Object.fromEntries(request.searchParams)).toMatchObject({
+          category: 'FOOD_DELIVERY', type: 'EXPENSE', currency: 'USD',
+          startDate: '2026-11-01', endDate: '2026-11-30', reportable: 'true',
+        });
+      });
+      expect(container.querySelector('#t-filter-chips').textContent).toContain('Food delivery');
+      expect(container.querySelector('#t-filter-chips').textContent).toContain('USD');
+      container.querySelector('[data-clear-all]').click();
+      expect(location.search).toBe('');
+    } finally {
+      history.replaceState(null, '', previousUrl);
+      window.navigateTo = previousNavigate;
+    }
   });
   it('starts with spending and income bars and uses a distinct dashed net line on request', async () => {
     mockAnalyticsApis();

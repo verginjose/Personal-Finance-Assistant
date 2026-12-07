@@ -1,4 +1,5 @@
 use super::currency::decorate;
+use super::reporting::{REPORT_TYPE, REPORTABLE};
 use crate::app::App;
 use crate::error::{Error, Result, bad};
 use crate::request::{Params, dates, paging};
@@ -27,6 +28,12 @@ pub async fn entries(
     let (start, end) = dates(p, true)?;
     let typ = p.get("type").or(p.get("transactionType"));
     let cat = p.get("category").or(p.get("categoryName"));
+    let currency = p.get("currency");
+    let (scope, entry_type) = if p.get("reportable").is_some_and(|v| v == "true") {
+        (REPORTABLE, REPORT_TYPE)
+    } else {
+        ("TRUE", "t.type")
+    };
     let search = p.get("q").map(|q| format!("%{q}%"));
     let group = p
         .get("groupId")
@@ -40,8 +47,8 @@ pub async fn entries(
         "$6::text IS NULL"
     };
     let filter = format!(
-        "t.user_id=$1 AND t.deleted_at IS NULL
-         AND ($2::text IS NULL OR t.type::text=$2)
+        "t.user_id=$1 AND t.deleted_at IS NULL AND ({scope})
+         AND ($2::text IS NULL OR ({entry_type})::text=$2)
          AND ($3::text IS NULL OR t.category::text=$3)
          AND ($4::timestamp IS NULL OR t.created_at >=$4)
          AND ($5::timestamp IS NULL OR t.created_at <$5)
@@ -56,10 +63,11 @@ pub async fn entries(
              SELECT 1 FROM groups.expense_transaction_links gl
              JOIN groups.shared_expenses ge ON ge.id=gl.shared_expense_id
              WHERE gl.transaction_entry_id=t.id AND ge.group_id=$10
-         ))"
+         ))
+         AND ($11::text IS NULL OR t.currency=$11)"
     );
     let query = format!(
-        "SELECT to_jsonb(t)||jsonb_build_object('amount_decimal',t.amount::text,'group_id',g.id,'group_name',g.name,'total_amount',e.amount,'my_share',s.amount) FROM finance.transaction_entries t LEFT JOIN groups.expense_transaction_links l ON l.transaction_entry_id=t.id LEFT JOIN groups.shared_expenses e ON e.id=l.shared_expense_id LEFT JOIN groups.expense_groups g ON g.id=e.group_id LEFT JOIN groups.expense_splits s ON s.shared_expense_id=e.id AND s.user_id=t.user_id WHERE {filter} ORDER BY t.created_at DESC,t.id DESC LIMIT $11 OFFSET $12"
+        "SELECT to_jsonb(t)||jsonb_build_object('amount_decimal',t.amount::text,'group_id',g.id,'group_name',g.name,'total_amount',e.amount,'my_share',s.amount) FROM finance.transaction_entries t LEFT JOIN groups.expense_transaction_links l ON l.transaction_entry_id=t.id LEFT JOIN groups.shared_expenses e ON e.id=l.shared_expense_id LEFT JOIN groups.expense_groups g ON g.id=e.group_id LEFT JOIN groups.expense_splits s ON s.shared_expense_id=e.id AND s.user_id=t.user_id WHERE {filter} ORDER BY t.created_at DESC,t.id DESC LIMIT $12 OFFSET $13"
     );
     let mut rows: Vec<Value> = sqlx::query_scalar(&query)
         .bind(id)
@@ -72,6 +80,7 @@ pub async fn entries(
         .bind(recurring)
         .bind(goal)
         .bind(group)
+        .bind(currency)
         .bind(size)
         .bind(n.saturating_mul(size))
         .fetch_all(&a.db)
@@ -157,6 +166,7 @@ pub async fn entries(
         .bind(recurring)
         .bind(goal)
         .bind(group)
+        .bind(currency)
         .fetch_one(&a.db)
         .await?;
     Ok(page(rows, count, n, size))

@@ -5,9 +5,11 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub const REPORTABLE: &str = "coalesce(transaction_kind,'STANDARD') NOT IN ('TRANSFER','INVESTMENT') AND category NOT IN ('SETTLEMENT','CREDIT_CARD_PAYMENT','MUTUAL_FUNDS_SIP','STOCKS_AND_TRADING','CRYPTO','EMERGENCY_FUND','FIXED_DEPOSIT','GOAL','OWN_ACCOUNT_TRANSFER','BORROWING','LENDING','LOAN_PRINCIPAL','INVESTMENT_WITHDRAWAL')";
+pub const REPORT_TYPE: &str =
+    "CASE WHEN transaction_kind IN ('REFUND','REIMBURSEMENT') THEN 'EXPENSE' ELSE type END";
 pub fn reporting() -> String {
     format!(
-        "WITH reporting AS (SELECT *, CASE WHEN transaction_kind IN ('REFUND','REIMBURSEMENT') THEN 'EXPENSE' ELSE type END AS report_type, CASE WHEN transaction_kind IN ('REFUND','REIMBURSEMENT') THEN -amount ELSE amount END AS report_amount FROM finance.transaction_entries WHERE deleted_at IS NULL AND {REPORTABLE}) "
+        "WITH reporting AS (SELECT *, {REPORT_TYPE} AS report_type, CASE WHEN transaction_kind IN ('REFUND','REIMBURSEMENT') THEN -amount ELSE amount END AS report_amount FROM finance.transaction_entries WHERE deleted_at IS NULL AND {REPORTABLE}) "
     )
 }
 pub(crate) async fn report_currency(a: &App, id: Uuid, p: &Params) -> Result<String> {

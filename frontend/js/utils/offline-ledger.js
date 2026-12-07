@@ -1,4 +1,4 @@
-import { ledgerSummary } from './ledger-summary.js';
+import { ledgerSummary, reportType } from './ledger-summary.js';
 import { instant } from './ledger-time.js';
 const KEY_PREFIX = 'varavu-offline:';
 const REFRESH_INTERVAL = 60_000;
@@ -117,6 +117,7 @@ export function project(rows, pending) {
 export function pageOf(entries, params) {
   const type = params.type ?? params.transactionType;
   const category = params.category ?? params.categoryName;
+  const reportable = String(params.reportable) === 'true';
   const offset = Number(params.tzOffsetMinutes || 0) * 60_000;
   const boundary = (value, end = false) => {
     if (!value) return null;
@@ -133,7 +134,9 @@ export function pageOf(entries, params) {
   const search = String(params.q || '').toLowerCase();
   const matching = [...entries.values()].filter((entry) => {
     const date = timestampOf(entry);
-    return (!type || entry.type === type) && (!category || entry.category === category)
+    const entryType = reportable ? reportType(entry) : entry.type;
+    return (!reportable || !!entryType) && (!type || entryType === type)
+      && (!category || entry.category === category) && (!params.currency || entry.currency === params.currency)
       && (!params.groupId || String(entry.groupId) === String(params.groupId))
       && (start == null || date >= start) && (end == null || date < end)
       && (!search || [entry.name, entry.description].some((value) => String(value || '').toLowerCase().includes(search)));

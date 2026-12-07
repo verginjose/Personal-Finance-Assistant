@@ -1,4 +1,5 @@
-import { CURRENCY_OPTIONS, currencyOptionHtml } from '../utils/ui.js';
+import { CURRENCY_OPTIONS, currencyLabel, currencyOptionHtml } from '../utils/ui.js';
+import { destroyOverlayPickers } from '../utils/overlays.js';
 import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { createBarChart, destroyChart } from '../utils/charts.js';
@@ -122,11 +123,13 @@ export async function renderAnalytics(container) {
       </section>
     </div>`;
 
-  // Searchable selects, themed.
   if (window.TomSelect) {
-    ['#a-timeline', '#a-preset'].forEach(sel => {
-      const el = document.querySelector(sel);
-      if (el && !el.tomselect) new TomSelect(sel, { create: false, controlInput: null });
+    ['#a-timeline', '#a-preset', '#a-currency'].forEach(sel => {
+      const el = container.querySelector(sel);
+      new TomSelect(el, {
+        create: false, maxOptions: null,
+        ...(sel === '#a-currency' ? {} : { controlInput: null }),
+      });
     });
   }
   if (window.flatpickr) {
@@ -219,6 +222,11 @@ export async function renderAnalytics(container) {
   };
 
   wireLegend();
+  window.addEventListener('view-unmount', () => {
+    clearTimeout(debounceTimer);
+    loadToken++;
+    destroyOverlayPickers(container);
+  }, { once: true });
   updateResetVisibility();
   // Rotation or a window resize changes the KPI column width; re-check whether
   // the full figures still fit instead of leaving a stale compact form.
@@ -414,10 +422,10 @@ async function loadAnalytics(userId) {
   const expPie = expResult.status === 'fulfilled' ? expResult.value : null;
   const incPie = incResult.status === 'fulfilled' ? incResult.value : null;
 
-  if (expPie) mountCategoryList('a-expense-wrap', expPie, 'Smaller categories', 'EXPENSE');
+  if (expPie) mountCategoryList('a-expense-wrap', expPie, 'Smaller categories', 'EXPENSE', rangeForTotals);
   else showError('a-expense-wrap', expResult.reason?.message);
 
-  if (incPie) mountCategoryList('a-income-wrap', incPie, null, 'INCOME');
+  if (incPie) mountCategoryList('a-income-wrap', incPie, null, 'INCOME', rangeForTotals);
   else showError('a-income-wrap', incResult.reason?.message);
 
   // The shared totals selector is the single source of truth, so the KPI strip
@@ -426,8 +434,11 @@ async function loadAnalytics(userId) {
   const available = !!totals?.available;
   const selector = document.getElementById('a-currency');
   for (const row of totals?.byCurrency || []) {
-    if (/^[A-Z]{3}$/.test(row.currency) && ![...selector.options].some(option => option.value === row.currency)) {
-      selector.add(new Option(row.currency, row.currency));
+    if (/^[A-Z]{3}$/.test(row.currency) && !Object.hasOwn(selector.tomselect?.options || {}, row.currency)
+      && ![...selector.options].some(option => option.value === row.currency)) {
+      const label = currencyLabel(row.currency);
+      if (selector.tomselect) selector.tomselect.addOption({ value: row.currency, text: label });
+      else selector.add(new Option(label, row.currency));
     }
   }
   const incomeTotal = available ? totals.income : sum(incPie?.datasets?.[0]?.data);
@@ -453,10 +464,16 @@ function showError(wrapId, message) {
  * A fixed grid of label / bar / amount / percent. Bar width is the share of the
  * largest category; the percentage is the share of the total.
  */
-function mountCategoryList(wrapId, data, foldLabel, kind) {
+function mountCategoryList(wrapId, data, foldLabel, kind, filters) {
   const wrap = document.getElementById(wrapId);
   if (!wrap) return;
-  const currency = reportCurrency();
+  const currency = filters.currency;
+  const openCategory = category => {
+    const query = new URLSearchParams({ category, type: kind, currency, reportable: 'true' });
+    if (filters.startDate) query.set('startDate', filters.startDate);
+    if (filters.endDate) query.set('endDate', filters.endDate);
+    window.navigateTo('transactions', { query: `?${query}` });
+  };
   const labels = data?.labels || [];
   const values = data?.datasets?.[0]?.data || [];
 
@@ -527,15 +544,12 @@ function mountCategoryList(wrapId, data, foldLabel, kind) {
       <div class="table-wrap"><table>
         <caption class="sr-only">${isIncome ? 'Income' : 'Spending'} by category</caption>
         <thead><tr><th scope="col">Category</th><th scope="col">Amount</th></tr></thead>
-        <tbody>${rows.map(row => `<tr><th scope="row">${esc(row.label)}${row.value < 0 ? ' · Recovered' : ''}</th><td>${formatMoney(row.value, currency)}</td></tr>`).join('')}</tbody>
+        <tbody>${rows.map(row => `<tr><th scope="row"><button type="button" class="btn btn-ghost btn-sm" data-category="${esc(row.raw)}">${esc(row.label)}${row.value < 0 ? ' · Recovered' : ''}</button></th><td>${formatMoney(row.value, currency)}</td></tr>`).join('')}</tbody>
       </table></div>
     </details>
     ${uncatNote}`;
 
-  document.getElementById('a-uncat-btn')?.addEventListener('click', () => {
-    sessionStorage.setItem('pendingCategoryFilter', 'OTHERS');
-    window.navigateTo('transactions', { query: '?category=OTHERS' });
-  });
+  wrap.querySelector('#a-uncat-btn')?.addEventListener('click', () => openCategory('OTHERS'));
 
   const moreBtn = wrap.querySelector('.barlist-showall');
   const extra = wrap.querySelector('.barlist-extra');
@@ -547,15 +561,14 @@ function mountCategoryList(wrapId, data, foldLabel, kind) {
     };
   }
 
-  wrap.querySelectorAll('[data-category]').forEach(row => {
-    const open = () => {
-      // Deep-link the ledger at the chosen category.
-      sessionStorage.setItem('pendingCategoryFilter', row.dataset.category);
-      window.navigateTo('transactions', { query: `?category=${encodeURIComponent(row.dataset.category)}` });
-    };
-    row.onclick = open;
-    row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
-  });
+  const openCategoryRow = event => {
+    const row = event.target.closest('[data-category]');
+    if (!row || (event.type === 'keydown' && (row.matches('button') || !['Enter', ' '].includes(event.key)))) return;
+    event.preventDefault();
+    openCategory(row.dataset.category);
+  };
+  wrap.onclick = openCategoryRow;
+  wrap.onkeydown = openCategoryRow;
 
   const folded = wrap.querySelector('[data-fold]');
   if (folded) {
@@ -566,11 +579,7 @@ function mountCategoryList(wrapId, data, foldLabel, kind) {
       if (existing) { existing.remove(); return; }
       const sub = document.createElement('div');
       sub.className = 'barlist-sublist';
-      sub.innerHTML = rest.map(r => `
-        <div class="barlist-subrow">
-          <span>${esc(r.label)}</span>
-          <span>${formatMoney(r.value, currency)}</span>
-        </div>`).join('');
+      sub.innerHTML = rest.map(r => rowHtml(r)).join('');
       folded.insertAdjacentElement('afterend', sub);
     };
     folded.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); folded.click(); } };

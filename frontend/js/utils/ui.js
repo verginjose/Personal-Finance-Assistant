@@ -3,15 +3,15 @@ import { destroyOverlayPickers, showOverlay } from './overlays.js';
    ui.js — Shared formatting, theme, and component builders
    ═══════════════════════════════════════════════════════════════════════════ */
 import { icon, categoryIcon } from './icons.js';
-import { api, apiOrigin, isNativeMobile } from './api.js';
+import { api, apiOrigin, isNativeMobile, MOBILE_ORIGIN, toast } from './api.js';
 
 const receiptBlobs = new WeakMap();
 const activeReceiptImages = new Set();
-async function protectedReceiptBlob(url) {
+async function fetchReceipt(url) {
   if (!/^\/api\/storage\/receipts\/[A-Za-z0-9._/-]+$/.test(url || '')) throw new Error('Invalid receipt URL');
   const response = await api.raw('GET', url.slice(4));
   if (!response.ok) throw new Error('Receipt is unavailable');
-  return URL.createObjectURL(await response.blob());
+  return response.blob();
 }
 
 // Existing view templates use image tags. Replace protected URLs with
@@ -21,7 +21,7 @@ const receiptObserver = new MutationObserver(() => {
     if (img.dataset.receiptLoading) return;
     img.dataset.receiptLoading = '1';
     try {
-      const blob = await protectedReceiptBlob(img.getAttribute('src'));
+      const blob = URL.createObjectURL(await fetchReceipt(img.getAttribute('src')));
       if (img.isConnected) { img.src = blob; receiptBlobs.set(img, blob); activeReceiptImages.add(img); }
       else URL.revokeObjectURL(blob);
     } catch { img.removeAttribute('src'); }
@@ -55,10 +55,11 @@ export const escAttr = esc;
  * `https://` URLs. Quotes, control characters and backslashes are rejected.
  */
 export function safeImageUrl(url) {
-  const s = String(url ?? '').trim();
+  let s = String(url ?? '').trim();
   if (!s) return '';
   if (/[\u0000-\u001f\u007f"'<>\\]/.test(s)) return '';
   if (s.startsWith('//')) return '';              // protocol-relative
+  if (isNativeMobile() && s.startsWith(MOBILE_ORIGIN + '/api/storage/')) s = s.slice(MOBILE_ORIGIN.length);
   // Protected receipt URLs stay relative for the authenticated blob loader.
   if (s.startsWith('/api/') && !s.startsWith('/api/storage/receipts/')) return apiOrigin() + s;
   if (s.startsWith('/')) return s;                // same-origin path
@@ -177,11 +178,18 @@ export function categoryDot(category) {
 export function avatar(name, size = 32, profilePicUrl = null) {
   const label = displayName(name, 'User');
   const src = safeImageUrl(profilePicUrl);
-  if (src) {
-    return `<img src="${escAttr(src)}" alt="${escAttr(label)}" class="avatar" style="width:${size}px;height:${size}px;border-radius:999px;vertical-align:middle;object-fit:cover;">`;
-  }
-  return `<span class="avatar avatar--tone-${toneFor(label)}" style="width:${size}px;height:${size}px;font-size:${Math.max(11, Math.round(size * 0.38))}px" aria-hidden="true">${esc(initials(label))}</span>`;
+  const fallback = `<span class="avatar avatar--tone-${toneFor(label)}" style="width:${size}px;height:${size}px;font-size:${Math.max(11, Math.round(size * 0.38))}px" aria-hidden="true">${esc(initials(label))}</span>`;
+  if (!src) return fallback;
+  return `<img src="${escAttr(src)}" alt="${escAttr(label)}" data-profile-image class="avatar" style="width:${size}px;height:${size}px;border-radius:999px;vertical-align:middle;object-fit:cover;"><template>${fallback}</template>`;
 }
+
+document.addEventListener('error', (event) => {
+  const image = event.target;
+  if (image instanceof HTMLImageElement && image.hasAttribute('data-profile-image')) {
+    const fallback = image.nextElementSibling;
+    if (fallback instanceof HTMLTemplateElement) image.replaceWith(fallback.content.cloneNode(true));
+  }
+}, true);
 
 /* ── Currencies ─────────────────────────────────────────────────────────── */
 export const CURRENCY_OPTIONS = [
@@ -1334,23 +1342,45 @@ function setupSelectSearchFallback(select, label, optionText) {
   };
 }
 
-export async function openReceiptLightbox(url) {
-  const safe = safeImageUrl(url);
-  if (!safe || !safe.startsWith('/api/storage/receipts/')) return;
+export async function openReceiptLightbox(url, { localPreview = false } = {}) {
+  const localImage = localPreview && typeof url === 'string' && url.startsWith('blob:');
+  const safe = localImage ? url : safeImageUrl(url);
+  if (!localImage && !safe.startsWith('/api/storage/receipts/')) {
+    toast('This receipt link is unavailable.', 'error');
+    return;
+  }
   const isPdf = String(safe).toLowerCase().endsWith('.pdf');
-  const pdfWindow = isPdf ? window.open('', '_blank') : null;
+  const nativePdf = isPdf && isNativeMobile();
+  const pdfWindow = isPdf && !nativePdf ? window.open('', '_blank') : null;
   let displayUrl;
-  try { displayUrl = await protectedReceiptBlob(safe); }
-  catch { pdfWindow?.close(); return; }
+  try {
+    const blob = localImage ? null : await fetchReceipt(safe);
+    if (nativePdf) {
+      if (blob.type !== 'application/pdf' || blob.size > 12 * 1024 * 1024) throw new Error('Invalid PDF');
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',', 2)[1]);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+      await window.Capacitor.Plugins.VaravuDocuments.openPdf({ data });
+      return;
+    }
+    displayUrl = localImage ? safe : URL.createObjectURL(blob);
+  } catch {
+    pdfWindow?.close();
+    toast(nativePdf ? 'Could not open this receipt. Check your connection and make sure a PDF viewer is installed.' : 'Could not load this receipt.', 'error');
+    return;
+  }
   if (isPdf) {
     if (pdfWindow) {
       pdfWindow.opener = null;
       pdfWindow.location.href = displayUrl;
-    }
+    } else toast('Allow pop-ups to open this PDF receipt.', 'error');
     setTimeout(() => URL.revokeObjectURL(displayUrl), 60000);
   } else {
     const { overlay } = openModal('Receipt', `<div class="receipt-lightbox"><img src="${escAttr(displayUrl)}" alt="Receipt"></div>`, { size: 'lg' });
-    overlay.addEventListener('overlay-close', () => URL.revokeObjectURL(displayUrl), { once: true });
+    if (!localImage) overlay.addEventListener('overlay-close', () => URL.revokeObjectURL(displayUrl), { once: true });
   }
 }
 window.openReceiptLightbox = openReceiptLightbox;

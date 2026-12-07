@@ -16,6 +16,14 @@ case "$build_type" in
   *) printf 'Usage: %s {debug|unsigned|release}\n' "$0" >&2; exit 2 ;;
 esac
 
+sdkman_jdk="${SDKMAN_CANDIDATES_DIR:-$HOME/.sdkman/candidates}/java/21-tem"
+if [[ -z "${JAVA_HOME:-}" && -x "$sdkman_jdk/bin/javac" ]]; then
+  export JAVA_HOME="$sdkman_jdk"
+fi
+if [[ -n "${JAVA_HOME:-}" ]]; then
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
+
 android_sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 : "${android_sdk:?Set ANDROID_HOME to the Android SDK directory}"
 build_tools="$android_sdk/build-tools/36.0.0"

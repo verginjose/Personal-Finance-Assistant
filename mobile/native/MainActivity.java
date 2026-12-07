@@ -13,7 +13,10 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(VaravuLedgerPlugin.class);
         registerPlugin(VaravuNotificationsPlugin.class);
         registerPlugin(VaravuAppearancePlugin.class);
+        registerPlugin(VaravuDocumentsPlugin.class);
         super.onCreate(savedInstanceState);
+        // The page scrolls edge to edge, but the WebView indicator would draw over the status bar.
+        getBridge().getWebView().setVerticalScrollBarEnabled(false);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             private boolean checkingWebView;
 

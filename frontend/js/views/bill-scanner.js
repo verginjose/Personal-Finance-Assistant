@@ -191,7 +191,7 @@ export async function renderBillScanner(container) {
     }
     previewUrl = URL.createObjectURL(file);
     preview.innerHTML = `<button type="button" style="padding:0;border:0;background:none;width:100%" id="bs-zoom" aria-label="Zoom receipt"><img src="${escAttr(previewUrl)}" alt="Receipt preview"></button>`;
-    document.getElementById('bs-zoom').onclick = () => openReceiptLightbox(previewUrl);
+    document.getElementById('bs-zoom').onclick = () => openReceiptLightbox(previewUrl, { localPreview: true });
   }
 
   async function readReceipt() {

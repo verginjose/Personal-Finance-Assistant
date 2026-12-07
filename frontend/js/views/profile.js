@@ -1,7 +1,7 @@
 import { signOut, api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
-  esc, escAttr, safeImageUrl, pageHeader, openModal, currencyOptionHtml, formatMoney,
+  esc, escAttr, pageHeader, openModal, currencyOptionHtml, formatMoney,
   getThemePreference, setThemePreference, avatar, pictureLightbox,
 } from '../utils/ui.js';
 
@@ -31,9 +31,8 @@ export async function renderProfile(container) {
         </div>
         <div class="profile-identity">
           <button type="button" class="profile-avatar-lg" id="p-avatar"
-            ${safeImageUrl(profilePicture) ? `style="background-image:url('${escAttr(safeImageUrl(profilePicture))}')"` : ''}
             aria-label="View profile picture" title="View profile picture">
-            ${safeImageUrl(profilePicture) ? '' : avatar(displayName, 64)}
+            ${avatar(displayName, 64, profilePicture)}
           </button>
           <div>
             <div class="profile-name">${esc(displayName)}</div>
@@ -267,8 +266,7 @@ export async function renderProfile(container) {
 
           await api.put('/auth/profile', { profilePicture: imageUrl });
           profilePicture = imageUrl;
-          avatarBtn.style.backgroundImage = `url('${safeImageUrl(imageUrl)}')`;
-          avatarBtn.innerHTML = '';
+          avatarBtn.innerHTML = avatar(displayName, 64, imageUrl);
           const sidebarAvatar = document.getElementById('shell-avatar');
           if (sidebarAvatar) sidebarAvatar.innerHTML = avatar(displayName, 32, imageUrl);
           toast('Picture updated', 'success');

@@ -1969,16 +1969,16 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   background: var(--hover);
   border-color: var(--line-strong);
 }
-.group-spending .form-select option {
+select.form-select option, select.form-select optgroup {
   background: var(--raised);
   color: var(--text);
 }
 .group-spending .form-select:focus { border-color: var(--brand); }
 
 @supports (appearance: base-select) {
-  .group-spending .form-select,
-  .group-spending .form-select::picker(select) { appearance: base-select; }
-  .group-spending .form-select::picker(select) {
+  select.form-select:not([multiple]),
+  select.form-select:not([multiple])::picker(select) { appearance: base-select; }
+  select.form-select:not([multiple])::picker(select) {
     max-height: 18rem;
     margin-block: 5px;
     background: var(--raised);
@@ -1987,8 +1987,8 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
     border-radius: var(--r-control);
     box-shadow: var(--shadow-float);
   }
-  .group-spending .form-select option { padding: 8px 12px; }
-  .group-spending .form-select option:is(:checked, :focus-visible, :hover) {
+  select.form-select:not([multiple]) option { padding: 8px 12px; }
+  select.form-select:not([multiple]) option:is(:checked, :focus-visible, :hover) {
     background: var(--brand-soft);
   }
 }

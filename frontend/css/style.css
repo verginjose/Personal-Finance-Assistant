@@ -1239,6 +1239,16 @@ html.overlay-open { overflow: hidden; }
 .modal-section-label { font-size: var(--fs-sm); color: var(--text-2); margin-bottom: var(--s2); }
 
 .modal-detail-panel { border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
+.modal-detail-panel:has(.ts-wrapper.dropdown-active) { overflow: visible; }
+.recovery-expense {
+  min-width: 0;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+.recovery-expense legend { padding-inline: var(--s1); }
+.recovery-expense .form-row { margin-bottom: var(--s3); }
+.recovery-expense .form-row input { min-width: 0; }
 .modal-detail-row {
   display: flex;
   justify-content: space-between;

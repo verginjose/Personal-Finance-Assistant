@@ -1058,7 +1058,7 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
   overlay.querySelectorAll('select.form-select').forEach(sel => {
     if (sel.tomselect) return;
     if (sel.hasAttribute('data-searchable-category')) setupCategorySearch(sel);
-    else if (window.TomSelect && !sel.hasAttribute('data-searchable-group')) new TomSelect(sel, { create: false, controlInput: null, maxOptions: 200 });
+    else if (window.TomSelect && !sel.matches('[data-searchable-group], [data-native-select]')) new TomSelect(sel, { create: false, controlInput: null, maxOptions: 200 });
   });
 
   const managed = showOverlay({

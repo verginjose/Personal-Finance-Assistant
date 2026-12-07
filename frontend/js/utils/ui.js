@@ -903,6 +903,64 @@ export function renderAiData(prefix, ai, onRefresh, { scopeLabel = '' } = {}) {
 /* ── Modals ─────────────────────────────────────────────────────────────── */
 let modalId = 0;
 
+function setupCalendarMonthPicker(_dates, _dateText, picker) {
+  const calendar = picker.calendarContainer;
+  const monthLabel = calendar.querySelector('.cur-month');
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'calendar-month-toggle';
+  toggle.setAttribute('aria-expanded', 'false');
+  monthLabel.before(toggle);
+  toggle.append(monthLabel);
+
+  const months = document.createElement('div');
+  months.className = 'calendar-month-grid';
+  months.hidden = true;
+  calendar.append(months);
+
+  function showMonths(show) {
+    months.hidden = !show;
+    toggle.setAttribute('aria-expanded', String(show));
+    calendar.classList.toggle('choosing-month', show);
+    if (show) {
+      [...months.children].forEach((button, month) => {
+        button.setAttribute('aria-pressed', String(month === picker.currentMonth));
+      });
+      months.children[picker.currentMonth].focus();
+    }
+  }
+
+  picker.l10n.months.shorthand.forEach((label, month) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.setAttribute('aria-label', picker.l10n.months.longhand[month]);
+    button.addEventListener('click', () => {
+      picker.changeMonth(month, false);
+      showMonths(false);
+      toggle.focus();
+    });
+    months.append(button);
+  });
+
+  toggle.addEventListener('click', () => {
+    showMonths(months.hidden);
+    if (months.hidden) toggle.focus();
+  });
+  toggle.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.stopPropagation();
+  });
+  months.addEventListener('keydown', event => {
+    if (event.key === 'Enter') event.stopPropagation();
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    showMonths(false);
+    toggle.focus();
+  });
+  picker.config.onClose.push(() => showMonths(false));
+}
+
 export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', size = '', variant = '', trigger } = {}) {
   const titleId = `modal-title-${++modalId}`;
   const isLightbox = variant === 'lightbox';
@@ -992,6 +1050,8 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
       altInput: true,
       altFormat: 'j M Y',
       static: true,
+      monthSelectorType: 'static',
+      onReady: setupCalendarMonthPicker,
     });
   }
 

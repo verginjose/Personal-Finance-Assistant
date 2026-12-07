@@ -3,7 +3,7 @@ import { api, Auth, toast, planningSyncFailures, discardPlanningChange } from '.
 import { icon } from '../utils/icons.js';
 import { renderScrollFooter } from '../utils/scroll.js';
 import {
-  esc, escAttr, pageHeader, emptyState, formatMoney, formatCategory, formatDate,
+  esc, escAttr, pageHeader, emptyState, formatMoney, formatCategory, formatDate, formatServerDateTime,
   progressBar, goalRuler, budgetStatusColor, openModal, confirmModal, modalActions,
   SPENDING_CATS, categoryOptions, currencyOptionHtml,
 } from '../utils/ui.js';
@@ -506,7 +506,7 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
           <div class="member-row">
             <div>
               <div style="font-weight:600">${formatMoney(t.amount, t.currency || goal.currency)}</div>
-              <div class="meta">${esc(formatDate(t.createdAt))} · ${esc(t.description || 'Contribution')}</div>
+              <div class="meta">${esc(formatServerDateTime(t.createdAt))} · ${esc(t.description || 'Contribution')}</div>
             </div>
             <button class="btn btn-ghost btn-icon btn-sm" data-delete-contribution="${t.id}" data-amount="${escAttr(formatMoney(t.amount, t.currency || goal.currency))}" aria-label="Delete contribution">${icon('trash', 'sm')}</button>
           </div>`).join('');

@@ -874,12 +874,14 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   const receiptId = existing?.receiptId || null;
   const createKey = receiptId ? `ocr-confirm:${receiptId}` : crypto.randomUUID();
   const isEdit = !!(existing && existing.id);
+  const recoveryTitle = originalExpense && (existing.transactionKind === 'REFUND' ? 'Record purchase refund' : 'Record expense reimbursement');
+  const submitLabel = isEdit ? 'Save changes' : recoveryTitle || 'Add transaction';
   const initialDate = localDate(existing?.createdAt || new Date());
   let capturedDate;
   let capturedTime;
   const hasReceipt = !!(existing?.receiptUrl);
 
-  openModal(isEdit ? 'Edit transaction' : 'Add transaction', `
+  openModal(isEdit ? 'Edit transaction' : recoveryTitle || 'Add transaction', `
     <form id="txn-form" class="expense-form">
       <div class="form-row">
         <div class="form-group" style="flex:2"><label for="m-name">Name</label><input class="form-input" id="m-name" required value="${escAttr(existing?.name || '')}" placeholder="e.g. Grocery store"></div>
@@ -901,14 +903,15 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
         </select>
         <p class="meta" id="m-kind-help" aria-live="polite"></p>
       </div>
-      <div class="form-group" id="m-original-group" hidden>
-        <label for="m-original-search">Find the original expense</label>
-        <div class="form-row"><input class="form-input" id="m-original-search" placeholder="Search by name or note"><button type="button" class="btn btn-secondary" id="m-original-find">Search</button></div>
+      <fieldset class="form-group recovery-expense" id="m-original-group" hidden>
+        <legend>Original expense</legend>
+        <label for="m-original-search">Find an expense by name or note</label>
+        <div class="form-row"><input class="form-input" type="search" id="m-original-search" placeholder="Search expenses"><button type="button" class="btn btn-secondary" id="m-original-find">Search</button></div>
         <label for="m-original">Original expense</label>
-        <select class="form-select" id="m-original"><option value="">Choose an expense…</option></select>
-        <button type="button" class="btn btn-ghost btn-sm" id="m-original-more">Load more expenses</button>
-        <p class="meta" id="m-original-status" aria-live="polite"></p>
-      </div>
+        <select class="form-select" id="m-original" data-native-select aria-describedby="m-original-status"><option value="">Choose an expense…</option></select>
+        <p class="meta" id="m-original-status" role="status"></p>
+        <button type="button" class="btn btn-ghost btn-sm" id="m-original-more" hidden>Load more expenses</button>
+      </fieldset>
       <div class="form-group" id="m-cat-group">
         <label for="m-cat">Category</label>
         <select class="form-select" id="m-cat" required></select>
@@ -952,7 +955,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
           <input type="hidden" id="m-receipt-url" value="${escAttr(existing?.receiptUrl || '')}">
         </div>
       </details>
-      ${modalActions('Cancel', isEdit ? 'Save changes' : 'Add transaction')}
+      ${modalActions('Cancel', submitLabel)}
     </form>`, {
     onSubmit: async () => {
       const type = document.getElementById('m-type').value;
@@ -1078,11 +1081,14 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   };
   const selectOriginal = () => {
     const original = originals.get(document.getElementById('m-original').value);
-    if (!original) return;
     const cat = document.getElementById('m-cat');
-    cat.innerHTML = categoryOptions(SPENDING_CATS, txCategory(original));
-    document.getElementById('m-currency').value = original.currency;
-    document.getElementById('m-subcategory').value = original.subcategory || '';
+    const category = original && (txCategory(original) || 'OTHERS');
+    cat.innerHTML = category ? categoryOptions([category], category) : '<option value="">Follows the original expense</option>';
+    const currency = document.getElementById('m-currency');
+    const currencyValue = original?.currency || existing?.currency || Auth.getDefaultCurrency();
+    if (currency.tomselect) currency.tomselect.setValue(currencyValue, true);
+    else currency.value = currencyValue;
+    document.getElementById('m-subcategory').value = original?.subcategory || '';
     setCategoryHelp();
   };
   const renderOriginals = (selected) => {
@@ -1097,23 +1103,28 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
     const token = ++originalRequest;
     const select = document.getElementById('m-original');
     const selected = select.value || existing?.originalTransactionId;
-    if (reset) { originalPage = 0; originals.clear(); }
+    if (reset) { originalPage = 0; }
     const status = document.getElementById('m-original-status');
     status.textContent = 'Loading expenses…';
     document.getElementById('m-original-more').disabled = true;
     try {
-      const params = { userId, page: originalPage, size: 50 };
+      const params = { userId, page: originalPage, size: 50, type: 'EXPENSE' };
       const result = originalQuery
         ? await api.get('/upsert/search', { ...params, q: originalQuery })
-        : await api.get('/upsert/entries', { ...params, type: 'EXPENSE' });
-      if (token !== originalRequest || !select.isConnected) return;
+        : await api.get('/upsert/entries', params);
+      if (token !== originalRequest || !select.isConnected || !isRecovery()) return;
+      const selectedExpense = originals.get(String(selected));
+      if (reset) {
+        originals.clear();
+        if (selectedExpense) originals.set(String(selected), selectedExpense);
+      }
       for (const t of result.content || []) {
         if (t.type === 'EXPENSE' && !t.groupId && !MOVEMENT_CATS.includes(txCategory(t))
             && !['TRANSFER', 'INVESTMENT', 'REFUND', 'REIMBURSEMENT'].includes(t.transactionKind)) originals.set(String(t.id), t);
       }
-      if (selected && !originals.has(String(selected))) {
+      if (selected && String(selected) === String(existing?.originalTransactionId) && !originals.has(String(selected))) {
         const original = await api.get(`/upsert/entries/${selected}`, { userId });
-        if (token !== originalRequest || !select.isConnected) return;
+        if (token !== originalRequest || !select.isConnected || !isRecovery()) return;
         originals.set(String(original.id), original);
       }
       renderOriginals(selected);
@@ -1131,8 +1142,17 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
     const kind = document.getElementById('m-kind').value;
     const recovery = isRecovery();
     const typeSelect = document.getElementById('m-type');
-    if (recovery) typeSelect.value = 'INCOME';
-    typeSelect.disabled = recovery;
+    if (recovery) {
+      if (typeSelect.tomselect) typeSelect.tomselect.setValue('INCOME', true);
+      else typeSelect.value = 'INCOME';
+    }
+    const currencySelect = document.getElementById('m-currency');
+    for (const select of [typeSelect, currencySelect]) {
+      if (select.tomselect) {
+        if (recovery) select.tomselect.disable();
+        else select.tomselect.enable();
+      } else select.disabled = recovery;
+    }
     const type = typeSelect.value;
     const sel = existing?.type === type ? txCategory(existing) : null;
     const cats = transactionCategories(type, kind, sel);
@@ -1143,7 +1163,6 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
     setupCategorySearch(catSelect);
     document.getElementById('m-original-group').hidden = !recovery;
     document.getElementById('m-original').required = recovery;
-    document.getElementById('m-currency').disabled = recovery;
     document.getElementById('m-subcategory').disabled = recovery;
     recCheckbox.disabled = recovery;
     if (recovery) { recCheckbox.checked = false; recGroup.style.display = 'none'; }

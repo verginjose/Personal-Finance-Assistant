@@ -1239,6 +1239,16 @@ html.overlay-open { overflow: hidden; }
 .modal-section-label { font-size: var(--fs-sm); color: var(--text-2); margin-bottom: var(--s2); }
 
 .modal-detail-panel { border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
+.modal-detail-panel:has(.ts-wrapper.dropdown-active) { overflow: visible; }
+.recovery-expense {
+  min-width: 0;
+  padding: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+.recovery-expense legend { padding-inline: var(--s1); }
+.recovery-expense .form-row { margin-bottom: var(--s3); }
+.recovery-expense .form-row input { min-width: 0; }
 .modal-detail-row {
   display: flex;
   justify-content: space-between;
@@ -2697,6 +2707,72 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .flatpickr-current-month .flatpickr-monthDropdown-months,
 .flatpickr-current-month input.cur-year { color: var(--text) !important; background: transparent !important; }
 .flatpickr-monthDropdown-months .flatpickr-monthDropdown-month { background: var(--raised); }
+.flatpickr-calendar .flatpickr-innerContainer {
+  width: 100%;
+  max-width: 308px;
+  margin-inline: auto;
+}
+.flatpickr-calendar .flatpickr-rContainer,
+.flatpickr-calendar .flatpickr-days,
+.flatpickr-calendar .dayContainer {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+.flatpickr-calendar .flatpickr-day { max-width: none; }
+.flatpickr-calendar:has(.calendar-month-toggle) .flatpickr-current-month {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+  padding-top: 0;
+}
+.calendar-month-toggle,
+.calendar-month-grid button {
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-control);
+  font: inherit;
+  cursor: pointer;
+}
+.calendar-month-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 5px;
+}
+.flatpickr-current-month .calendar-month-toggle .cur-month {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin: 0;
+  font-weight: inherit;
+}
+.calendar-month-toggle::after {
+  content: "";
+  flex: 0 0 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.flatpickr-calendar.choosing-month .flatpickr-innerContainer { display: none; }
+.calendar-month-grid:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  max-width: 308px;
+  margin-inline: auto;
+  padding: 8px;
+}
+.calendar-month-grid button { min-height: 36px; }
+.calendar-month-toggle:hover,
+.calendar-month-grid button:hover { background: var(--hover); }
+.calendar-month-grid button[aria-pressed="true"] {
+  background: var(--brand);
+  color: var(--brand-ink);
+}
 .flatpickr-weekday { color: var(--text-2) !important; }
 .flatpickr-day { color: var(--text) !important; border-radius: var(--r-control); }
 .flatpickr-day:hover,

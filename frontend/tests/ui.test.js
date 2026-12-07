@@ -10,6 +10,7 @@ import {
   formatCategory,
   formatDate,
   formatServerDateTime,
+  formatServerTime,
   budgetStatusColor,
   pageHeader,
   emptyState,
@@ -208,5 +209,21 @@ describe('formatServerDateTime', () => {
     expect(formatServerDateTime('2026-11-05')).toBe('5 Nov 2026');
     expect(formatServerDateTime(null)).toBe('—');
     expect(formatServerDateTime('invalid')).toBe('—');
+  });
+});
+
+describe('formatServerTime', () => {
+  it('shows the transaction hour and minute in the viewer’s local time', () => {
+    const expected = new Date('2026-11-05T22:02:00Z').toLocaleTimeString('en-IN', {
+      hour: 'numeric', minute: '2-digit',
+    });
+    expect(formatServerTime('2026-11-05T22:02:00')).toBe(expected);
+    expect(formatServerTime('2026-11-06T03:32:00+05:30')).toBe(expected);
+  });
+
+  it('leaves date-only, invalid, and missing values out of row metadata', () => {
+    expect(formatServerTime('2026-11-05')).toBe('');
+    expect(formatServerTime('invalid')).toBe('');
+    expect(formatServerTime(null)).toBe('');
   });
 });

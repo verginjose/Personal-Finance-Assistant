@@ -449,13 +449,9 @@ export function formatServerDateTime(value) {
   });
 }
 
-/** Local time for ledger rows that already sit under a date heading. */
-export function formatServerTime(value) {
-  const timestamp = asServerInstant(value);
-  if (!timestamp || /^\d{4}-\d{2}-\d{2}$/.test(timestamp)) return '';
-  return asDate(timestamp)?.toLocaleTimeString('en-IN', {
-    hour: 'numeric', minute: '2-digit',
-  }) || '';
+/** Calendar date of a server timestamp in the viewer's time zone. */
+export function formatServerDate(value) {
+  return formatDate(asServerInstant(value));
 }
 
 /** Mon 2 Nov */

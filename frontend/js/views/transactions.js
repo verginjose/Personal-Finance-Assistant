@@ -4,7 +4,7 @@ import { api, Auth, toast, isNativeMobile, webLedgerEnabled } from '../utils/api
 import { icon } from '../utils/icons.js';
 import { renderScrollFooter } from '../utils/scroll.js';
 import {
-  esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate, formatServerDateTime, formatServerTime,
+  esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate, formatServerDate,
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
   setupCategorySearch, setupGroupSearch, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
@@ -687,8 +687,7 @@ function desktopTxnRowHtml(t, currency, userId) {
   // resolves groupName/groupId/totalAmount/myShare from the link table.
   const isSplit = !!(t.groupName || t.groupId);
   const total = t.totalAmount != null ? Number(t.totalAmount) : null;
-  const time = formatServerTime(t.createdAt);
-  const subParts = time ? [esc(time)] : [];
+  const subParts = [];
   if (transactionKindLabel(t)) subParts.push(esc(transactionKindLabel(t)));
   if (settlement) subParts.push(esc(settlementGroup(t) || 'Settlement'));
   else if (isSplit) subParts.push(`Your share${total != null ? ` of ${formatMoney(total, currency)}` : ''}`);
@@ -741,7 +740,6 @@ function mobileTxnRowHtml(t, currency, userId) {
   const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Transaction');
   const groupLink = t.groupId && t.groupName
     ? ` · <a href="/split?group=${encodeURIComponent(t.groupId)}" class="txn-group-link">${esc(t.groupName)}</a>` : '';
-  const time = formatServerTime(t.createdAt);
   const sub = settlement
     ? esc(settlementGroup(t) || 'Settlement')
     : `${categoryDisplayHtml(t, { dot: false })}${transactionKindLabel(t) ? ` · ${esc(transactionKindLabel(t))}` : ''}${shown.secondary ? ` · ${esc(shown.secondary)}` : ''}`;
@@ -752,7 +750,7 @@ function mobileTxnRowHtml(t, currency, userId) {
         : categoryIconHtml(cat)}
       <div class="ledger-name">
         <button type="button" class="ledger-detail txn-title">${esc(title)}</button>
-        <div class="txn-sub">${time ? esc(time) + ' · ' : ''}${sub}${groupLink}${t.pendingSync ? ' · Pending sync' : ''}</div>
+        <div class="txn-sub">${sub}${groupLink}${t.pendingSync ? ' · Pending sync' : ''}</div>
       </div>
       ${t.receiptUrl ? `<button type="button" class="attach-btn" data-receipt="${escAttr(t.receiptUrl)}" aria-label="Open receipt">${icon('paperclip', 'sm')}</button>` : ''}
       <span class="ledger-amount ${signedAmount < 0 ? 'is-neg' : isIncome ? 'is-pos' : ''}">${amount}</span>
@@ -1082,7 +1080,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   const renderOriginals = (selected) => {
     const select = document.getElementById('m-original');
     select.innerHTML = '<option value="">Choose an expense…</option>' + [...originals.values()].map(t =>
-      `<option value="${escAttr(String(t.id))}">${esc(`${t.name} · ${formatMoney(t.amount, t.currency)} · ${formatDate(t.createdAt)}`)}</option>`).join('');
+      `<option value="${escAttr(String(t.id))}">${esc(`${t.name} · ${formatMoney(t.amount, t.currency)} · ${formatServerDate(t.createdAt)}`)}</option>`).join('');
     if (selected && originals.has(String(selected))) select.value = String(selected);
     selectOriginal();
   };
@@ -1224,7 +1222,7 @@ export async function openTransactionDetailsModal(t, userId, { trigger, onChange
       <div class="amount-value ${signedAmount < 0 ? 'amount--neg' : isIncome ? 'amount--pos' : ''}">${formatMoney(signedAmount, currency)}</div>
       ${shown.secondary ? `<div class="amount-secondary">${esc(shown.secondary)}</div>` : ''}
       <div class="amount-name">${esc(humanizeNamesIn(t.name))}</div>
-      <div class="amount-date">${esc(formatServerDateTime(t.createdAt))}</div>
+      <div class="amount-date">${esc(formatServerDate(t.createdAt))}</div>
     </div>
 
     <div class="modal-detail-panel">

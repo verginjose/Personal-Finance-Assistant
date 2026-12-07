@@ -70,6 +70,10 @@ describe('renderTransactions', () => {
     const search = container.querySelector('[aria-label="Search categories"]');
     const category = container.querySelector('#t-category');
 
+    search.value = 'rapido';
+    search.dispatchEvent(new Event('input'));
+    expect([...category.options].map(option => option.value)).toEqual(['', 'BIKE_TAXI', 'CAB_AND_AUTO']);
+
     search.value = 'restaurant';
     search.dispatchEvent(new Event('input'));
     expect([...category.options].map(option => option.value)).toEqual(['', 'RESTAURANTS']);
@@ -124,6 +128,15 @@ describe('renderTransactions', () => {
     });
     expect(document.querySelector('#txn-form')).toBeTruthy();
     expect(document.querySelector('#m-name')).toBeTruthy();
+
+    const category = document.querySelector('#m-cat');
+    category.value = 'BREAKFAST';
+    category.dispatchEvent(new Event('change'));
+    expect(document.querySelector('#m-category-items option[value="Idli"]')).toBeTruthy();
+    category.value = 'BIKE_TAXI';
+    category.dispatchEvent(new Event('change'));
+    expect(document.querySelector('#m-category-items option[value="Rapido bike"]')).toBeTruthy();
+    expect(document.querySelector('#m-category-items option[value="Idli"]')).toBeNull();
   });
 
   it('changes the category straight from the detail sheet', async () => {

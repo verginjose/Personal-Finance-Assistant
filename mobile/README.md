@@ -35,6 +35,25 @@ existing release key in the signing directory below unless you set
 `VARAVU_KEYSTORE` and `VARAVU_KEYSTORE_PASSWORD_FILE`. Set
 `VARAVU_DOWNLOADS_DIR` to copy the APK to a different folder.
 
+### Publish both APKs to GitHub
+
+After the release version merges to `master`, dispatch the existing Android workflow.
+
+```sh
+gh workflow run android-preview.yml --ref master
+gh run list --workflow android-preview.yml --branch master --event workflow_dispatch
+gh run watch RUN_ID --exit-status
+bash mobile/publish-github-release.sh RUN_ID release-notes.md
+```
+
+Run the publisher from the repository with GitHub CLI access, `jq`, Node, and
+Android Build Tools 36.0.0. It downloads the matching CI artifacts, signs the
+production APK with the local release key, and publishes the signed APK, the
+separate debug preview APK, and their SHA-256 checksums on the same GitHub Release.
+The key and password stay on the signing machine.
+
+### Signing key
+
 For a new release signing identity, create a keystore in a private directory
 outside Git. Keep a private backup of the keystore and password. Reuse this
 keystore for every update to the sideloaded app.

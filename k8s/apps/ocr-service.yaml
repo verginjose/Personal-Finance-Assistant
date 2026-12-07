@@ -87,7 +87,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: ocr-service
-          image: 127.0.0.1:30500/finance/ocr-service:31912f724bfa@sha256:678860b81bc442d0fd964daab0e9941974aac1c832091b38bc3c5833ab5f65e1
+          image: 127.0.0.1:30500/finance/ocr-service:c3e2a8b3ca05@sha256:3e60aa9171bf419e0754e884f71582bb103f3b9df98bcd68a2bd31781acf1388
           imagePullPolicy: IfNotPresent
           # Stays root: PaddleOCR keeps its model cache under /root/.paddleocr
           # (the PVC below) and the CUDA stack expects a root home. The rest is

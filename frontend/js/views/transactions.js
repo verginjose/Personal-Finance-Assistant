@@ -1,10 +1,10 @@
 import { instant, localDate, transactionTime } from '../utils/ledger-time.js';
 import { destroyOverlayPickers, showOverlay } from '../utils/overlays.js';
-import { api, Auth, toast, isNativeMobile, webLedgerEnabled } from '../utils/api.js';
+import { api, Auth, toast, webLedgerEnabled } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { renderScrollFooter } from '../utils/scroll.js';
 import {
-  esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate, formatServerDate,
+  esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate, formatServerDate, formatServerDateTime,
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
   setupCategorySearch, setupGroupSearch, CURRENCY_OPTIONS, currencyLabel, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
@@ -116,7 +116,7 @@ function categoryButtonHtml(t, { dot = true } = {}) {
 }
 
 /** Inline category correction for auto-generated rows. */
-function startCategoryEdit(btn, t, userId, onDone) {
+function startCategoryEdit(btn, t, userId, onDone, onChanged) {
   const isIncome = t.type === 'INCOME';
   const cats = transactionCategories(t.type, t.transactionKind, txCategory(t));
   const current = txCategory(t) || 'OTHERS';
@@ -160,12 +160,12 @@ function startCategoryEdit(btn, t, userId, onDone) {
         undo: async () => {
           await api.put('/upsert/update', { ...t, category: current, userId });
           toast('Change undone', 'info');
-          loadTransactions(userId);
+          onChanged();
         },
       });
       if (picker) { picker.destroy(); picker = null; }
-      if (onDone) onDone(value);
-      loadTransactions(userId);
+      onDone();
+      onChanged();
     } catch (err) {
       if (!select.isConnected) return;
       toast(err.message || 'Could not update category', 'error');
@@ -614,10 +614,14 @@ function showBatchModal(userId, transactions, onSuccess, receiptId) {
 }
 
 window.addEventListener('mobile-ledger-change', ({ detail }) => {
-  if (detail.entriesChanged && document.getElementById('t-body')) loadTransactions(Auth.getUserId());
+  if (detail.entriesChanged) refreshTransactions(Auth.getUserId());
 });
 
-async function loadTransactions(userId) {
+function refreshTransactions(userId) {
+  return loadTransactions(userId, true);
+}
+
+async function loadTransactions(userId, refresh = false) {
   const search = document.getElementById('t-search')?.value.trim();
   const type = document.getElementById('t-type-filter')?.value;
   const category = document.getElementById('t-category')?.value;
@@ -627,6 +631,7 @@ async function loadTransactions(userId) {
   const end = document.getElementById('t-end')?.value;
   const tbody = document.getElementById('t-body');
   if (!tbody) return;
+  if (refresh) stopInfiniteScroll();
   const request = ++loadSequence;
 
   try {
@@ -642,24 +647,29 @@ async function loadTransactions(userId) {
     if (start) params.startDate = start;
     if (end) params.endDate = end;
 
-    const result = search
-      ? await api.get('/upsert/search', { ...params, q: search })
-      : await api.get('/upsert/entries', params);
+    const fetchPage = page => search
+      ? api.get('/upsert/search', { ...params, page, q: search })
+      : api.get('/upsert/entries', { ...params, page });
+    const pages = refresh && params.page > 0
+      ? await Promise.all(Array.from({ length: params.page + 1 }, (_, page) => fetchPage(page)))
+      : [await fetchPage(params.page)];
 
     if (request !== loadSequence || !tbody.isConnected) return;
-    const pageItems = result.content || [];
-    totalPages = result.totalPages || 1;
-    const firstPage = currentPage === 0;
+    const pageItems = [...new Map(pages.flatMap(result => (result.content || [])
+      .map(entry => [String(entry.id), entry]))).values()];
+    totalPages = pages[0].totalPages || 1;
+    if (refresh) currentPage = Math.min(params.page, totalPages - 1);
+    const replace = refresh || params.page === 0;
     const known = new Set(mergedItems.map(item => String(item.id)));
-    const newItems = firstPage ? pageItems : pageItems.filter(item => !known.has(String(item.id)));
-    mergedItems = firstPage ? pageItems : mergedItems.concat(newItems);
+    const newItems = replace ? pageItems : pageItems.filter(item => !known.has(String(item.id)));
+    mergedItems = replace ? pageItems : mergedItems.concat(newItems);
     const items = mergedItems;
 
     if (!items.length) {
       tbody.innerHTML = `<tr><td colspan="3">${emptyState('receipt', 'No transactions found', 'Add a transaction or adjust your filters.')}</td></tr>`;
       const mobile = document.getElementById('t-mobile');
       if (mobile) mobile.innerHTML = emptyState('receipt', 'No transactions found', 'Add a transaction or adjust your filters.');
-    } else if (firstPage) {
+    } else if (replace) {
       const currency = Auth.getDefaultCurrency();
       const groups = groupByDay(items);
       tbody.innerHTML = [...groups.entries()]
@@ -1036,7 +1046,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
 
       if (isEdit) {
         payload.id = existing.id;
-        if ((isNativeMobile() || webLedgerEnabled()) && !existing.pendingSync) payload.updatedAt = existing.updatedAt ?? null;
+        if (webLedgerEnabled() && !existing.pendingSync) payload.updatedAt = existing.updatedAt ?? null;
         const result = await api.put('/upsert/update', payload);
         toast(result?.pendingSync ? 'Saved on this device' : 'Saved', 'success');
       } else {
@@ -1221,7 +1231,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   };
 }
 
-async function editTransaction(userId, id, onChanged = () => loadTransactions(userId)) {
+async function editTransaction(userId, id, onChanged = () => refreshTransactions(userId)) {
   try {
     const t = await api.get(`/upsert/entries/${id}`, { userId });
     showModal(userId, t, onChanged);
@@ -1235,7 +1245,7 @@ async function deleteTransaction(userId, id, rowElement) {
     const result = await api.delete(`/upsert/delete/${id}`, { userId }, { id });
     toast(result?.pendingSync ? 'Deletion pending sync' : 'Deleted', 'success');
     if (rowElement) rowElement.remove();
-    loadTransactions(userId);
+    refreshTransactions(userId);
   } catch (err) {
     if (rowElement) rowElement.style.opacity = '1';
     toast(err.message, 'error');
@@ -1254,7 +1264,7 @@ async function exportCsv(userId) {
   } catch (err) { toast(err.message, 'error'); }
 }
 
-export async function openTransactionDetailsModal(t, userId, { trigger, onChanged = () => loadTransactions(userId) } = {}) {
+export async function openTransactionDetailsModal(t, userId, { trigger, onChanged = () => refreshTransactions(userId) } = {}) {
   if (!t || (trigger && trigger.getAttribute('aria-busy') === 'true')) return;
   trigger?.setAttribute('aria-busy', 'true');
   try {
@@ -1278,7 +1288,7 @@ export async function openTransactionDetailsModal(t, userId, { trigger, onChange
       <div class="amount-value ${signedAmount < 0 ? 'amount--neg' : isIncome ? 'amount--pos' : ''}">${formatMoney(signedAmount, currency)}</div>
       ${shown.secondary ? `<div class="amount-secondary">${esc(shown.secondary)}</div>` : ''}
       <div class="amount-name">${esc(humanizeNamesIn(t.name))}</div>
-      <div class="amount-date">${esc(formatServerDate(t.createdAt))}</div>
+      <div class="amount-date">${esc(formatServerDateTime(t.createdAt))}</div>
     </div>
 
     <div class="modal-detail-panel">
@@ -1333,7 +1343,7 @@ export async function openTransactionDetailsModal(t, userId, { trigger, onChange
       const btn = e.target.closest('.cat-edit-btn');
       if (!btn) return;
       e.stopPropagation();
-      startCategoryEdit(btn, t, userId, () => { catBox.innerHTML = categoryButtonHtml(t); onChanged(); });
+      startCategoryEdit(btn, t, userId, () => { catBox.innerHTML = categoryButtonHtml(t); }, onChanged);
     };
   }
   overlay.querySelector('#m-del-btn').onclick = async () => {

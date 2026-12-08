@@ -377,6 +377,8 @@ function wireGroupCardActions(el, userId) {
 
 /* ── Group detail ───────────────────────────────────────────────────────── */
 async function loadGroupDetail(groupId, userId, opts = {}) {
+  expensesObserver?.disconnect();
+  expensesObserver = null;
   if (!opts.preserveView) {
     expensesPage = 0;
     activityPage = 0;
@@ -423,15 +425,18 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     }
 
     const activityPromise = api.get(`/upsert/groups/${groupId}/activity`, { page: activityPage, size: 8 }).catch(() => null);
-    const [membersRaw, expensesResult, balances] = await Promise.all([
+    const [membersRaw, expensePages, balances] = await Promise.all([
       api.get(`/upsert/groups/${groupId}/members`),
-      api.get(`/upsert/groups/${groupId}/expenses`, { page: expensesPage, size: 8 }),
+      Promise.all(Array.from({ length: expensesPage + 1 }, (_, page) =>
+        api.get(`/upsert/groups/${groupId}/expenses`, { page, size: 8 }))),
       api.get(`/upsert/groups/${groupId}/balances`),
     ]);
 
     if (!isCurrent()) return;
-    expensesTotal = expensesResult.totalPages || 1;
-    const expenses = expensesResult.content || [];
+    expensesTotal = expensePages[0].totalPages || 1;
+    expensesPage = Math.min(expensesPage, expensesTotal - 1);
+    const expenses = [...new Map(expensePages.flatMap(page => (page.content || [])
+      .map(expense => [expense.id, expense]))).values()];
 
     const members = membersRaw.map(m => ({
       ...m,
@@ -603,7 +608,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             ${spentTotal != null ? `<span>${formatMoney(spentTotal, currency)} spent in total</span>` : ''}
           </div>
           <div class="group-balance-preview">${sideHero}</div>
-          ${expensesResult.pendingChanges ? '<p class="meta" role="status">Balances are last confirmed by the server and exclude pending changes.</p>' : ''}
+          ${expensePages.some(page => page.pendingChanges) ? '<p class="meta" role="status">Balances are last confirmed by the server and exclude pending changes.</p>' : ''}
           <div class="split-header-actions">
             <button type="button" class="btn btn-primary" id="sp-add-expense" ${eligibleMembers.length ? '' : 'disabled'}>${icon('plus', 'sm')} Add expense</button>
             ${iAmAdmin ? `<button type="button" class="btn btn-secondary" id="sp-add-member">${icon('user-plus', 'sm')} Add members</button>` : ''}
@@ -959,10 +964,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     const loadGroupExpenses = async () => {
       try {
         const res = await api.get(`/upsert/groups/${groupId}/expenses`, { page: expensesPage, size: 8 });
+        if (!isCurrent()) return;
         expensesTotal = res.totalPages || 1;
         const incoming = res.content || [];
         renderExpenses(expensesPage === 0 ? incoming : mergeExpenses(lastExpenses, incoming));
-      } catch (err) { toast(err.message, 'error'); updateExpensesFooter(); }
+      } catch (err) {
+        if (isCurrent()) { toast(err.message, 'error'); updateExpensesFooter(); }
+      }
     };
 
     let lastActivity = [];
@@ -1213,7 +1221,7 @@ function openExpenseDetailsModal(e, groupId, userId, members, isAdmin) {
     <div class="modal-detail-panel">
       <div class="modal-detail-row"><span class="detail-label">Split</span><span class="detail-value">${esc(splitTypeLabel(e.splitType))}</span></div>
       <div class="modal-detail-row"><span class="detail-label">Category</span><span class="detail-value">${esc(formatCategory(e.expenseCategory || 'OTHERS'))}</span></div>
-      ${e.expenseDate || e.createdAt ? `<div class="modal-detail-row"><span class="detail-label">Date</span><span class="detail-value">${esc(formatDate(e.expenseDate || e.createdAt))}</span></div>` : ''}
+      ${e.expenseDate || e.createdAt ? `<div class="modal-detail-row"><span class="detail-label">Date and time</span><span class="detail-value">${esc(formatServerDateTime(e.expenseDate || e.createdAt))}</span></div>` : ''}
       ${e.receiptUrl ? `
         <div class="modal-detail-row detail-block">
           <span class="detail-label">Receipt</span>

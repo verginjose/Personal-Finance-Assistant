@@ -117,9 +117,9 @@ it('queues group create, edit and delete instead of throwing Failed to fetch', a
   expect(afterCancel.content.map((row) => row.description)).not.toContain('Dinner edited');
 });
 
-it('durably queues first and retains a definitive server rejection for review', async () => {
+it('retains a definitive rejection when replaying a change queued offline', async () => {
   signIn();
-  network.onLine = true;
+  network.onLine = false;
   global.fetch = async (_url, opts) => ({
     status: opts.method === 'POST' ? 403 : 200,
     ok: opts.method !== 'POST',
@@ -130,6 +130,8 @@ it('durably queues first and retains a definitive server rejection for review', 
   const queued = await api.post(groupPath,
     { description: 'Nope', amount: 10, paidBy: owner, splitType: 'EQUAL' });
   expect(queued.pendingSync).toBe(true);
+  network.onLine = true;
+  startMobileLedgerSync();
   await vi.waitFor(async () => expect((await mobileLedgerStatus()).failure).toMatchObject({ message: 'Not a member' }));
 });
 

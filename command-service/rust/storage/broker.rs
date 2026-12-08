@@ -35,7 +35,11 @@ impl Storage {
             .map_err(|_| Error::internal("Invalid RabbitMQ user"))?;
         url.set_password(Some(&required("RABBITMQ_PASSWORD")))
             .map_err(|_| Error::internal("Invalid RabbitMQ password"))?;
-        let connection = Connection::connect(url.as_str(), ConnectionProperties::default())
+        // Use the service's Tokio runtime for AMQP socket readiness.
+        let properties = ConnectionProperties::default()
+            .with_executor(tokio_executor_trait::Tokio::current())
+            .with_reactor(tokio_reactor_trait::Tokio);
+        let connection = Connection::connect(url.as_str(), properties)
             .await
             .map_err(Error::internal)?;
         let channel = connection.create_channel().await.map_err(Error::internal)?;

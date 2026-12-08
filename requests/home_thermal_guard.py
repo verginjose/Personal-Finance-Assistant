@@ -89,8 +89,14 @@ def main():
             )
             if result.stdout.strip() != "OK":
                 logging.warning("Redis rejected thermal state update")
-        except (OSError, subprocess.SubprocessError):
-            logging.warning("thermal state publish failed")
+        except (OSError, subprocess.SubprocessError) as error:
+            detail = ""
+            if isinstance(error, subprocess.CalledProcessError):
+                detail = (error.stderr or error.stdout or "").strip()
+            if detail:
+                logging.warning("thermal state publish failed: %s", detail[:240])
+            else:
+                logging.warning("thermal state publish failed: %s", error)
         time.sleep(SAMPLE_INTERVAL)
 
 

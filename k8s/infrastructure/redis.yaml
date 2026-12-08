@@ -7,6 +7,9 @@ metadata:
     app: redis
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
+  # Reserve a stable host-reachable ClusterIP for the Fedora thermal guard.
+  # This remains cluster-internal and avoids exposing Redis with a NodePort.
+  clusterIP: 10.43.114.111
   selector:
     app: redis
   ports:

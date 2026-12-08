@@ -153,6 +153,7 @@ export function pageOf(entries, params) {
 export function createOfflineLedger({ transport, currentOwner, onChange }) {
   let database;
   let serial = Promise.resolve();
+  let writes = Promise.resolve();
   let running = false;
   let rerun = false;
   let timer;
@@ -217,22 +218,12 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       const rows = await queueRows(db, owner);
       const groups = await groupQueueRows(db, owner);
       const failure = rows.find(({ error }) => error) || groups.find(({ error }) => error);
-      let confirmed;
-      if (failure && !failure.group_id) {
-        const [saved] = await db.query('SELECT body FROM ledger_entries WHERE owner=? AND id=?', [owner, failure.target]);
-        confirmed = saved ? storedEntry(saved.body) : null;
-      }
-      if (failure?.group_id) {
-        const cached = await db.query('SELECT body FROM cached_reads WHERE owner=? AND request LIKE ?',
-          [owner, `/upsert/groups/${failure.group_id}/expenses?%`]);
-        confirmed = cached.flatMap((row) => storedEntry(row.body).content || []).find((entry) => entry.id === failure.target) || null;
-      }
       return {
         phase, metrics: { ...metrics }, lastSync: state?.synced_at, pending: rows.length + groups.length,
         failure: failure && {
           drafts: (failure.group_id ? groups : rows).filter((op) => op.target === failure.target && op.group_id === failure.group_id)
             .map((op) => ({ kind: op.kind, draft: op.body && storedEntry(op.body) })),
-          confirmed, target: failure.target, groupId: failure.group_id ?? null, message: failure.error,
+          target: failure.target, groupId: failure.group_id ?? null, message: failure.error,
           name: failure.body
             && (storedEntry(failure.body).name || storedEntry(failure.body).description),
         },
@@ -307,13 +298,14 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     }
   }
 
-  async function enqueue(owner, kind, input, receiptId) {
+  async function enqueue(owner, kind, input, receiptId, attempted) {
     const entry = await local(async (db) => {
       assertOwner(owner);
       const idFromReceipt = kind === 'create' && typeof receiptId === 'string'
         && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(receiptId);
       const uuid = idFromReceipt ? receiptId : crypto.randomUUID();
-      const key = idFromReceipt ? `ocr-confirm:${uuid}` : `${KEY_PREFIX}${kind}:${uuid}`;
+      const key = attempted?.options.headers['X-Idempotency-Key']
+        ?? (idFromReceipt ? `ocr-confirm:${uuid}` : `${KEY_PREFIX}${kind}:${uuid}`);
       const supplied = Number(input.id);
       const resolved = kind === 'create' ? null : await alias(db, owner, supplied);
       const [acknowledged] = await db.query('SELECT body FROM ledger_results WHERE owner=? AND key=?', [owner, key]);
@@ -334,7 +326,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       if (related.some((op) => op.error)) throw new Error('Review the failed sync for this transaction first.');
       const rows = await db.query('SELECT id, body FROM ledger_entries WHERE owner = ? AND id = ?', [owner, target]);
       const current = project(rows, related).get(target);
-      if (kind !== 'create' && !current) throw new Error('This transaction is unavailable on this device.');
+      if (kind !== 'create' && !current && !attempted) throw new Error('This transaction is unavailable on this device.');
       if (current?.groupId || current?.groupName) throw new Error('Edit this transaction from its group.');
       // A delete keeps only a label so the sync-review dialog can name the
       // transaction that failed; the body is ignored by projection and push.
@@ -388,7 +380,10 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         return { ...merged, id: target, pendingSync: true };
       }
       assertOwner(owner);
-      await db.write([lifecycle(owner, key), sql(
+      await db.write([attempted
+        ? sql("INSERT INTO ledger_operations (owner,key,state,request,protocol) VALUES (?,?,'attempted',?,1)",
+          owner, key, JSON.stringify(attempted))
+        : lifecycle(owner, key), sql(
         'INSERT INTO ledger_pending (owner, key, kind, target, body, version) VALUES (?, ?, ?, ?, ?, ?)',
         owner, key, kind, target, body ? JSON.stringify(body) : null, version,
       )]);
@@ -400,8 +395,77 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     return entry;
   }
 
-  // Every supported group mutation is durable before its first transport attempt.
-  async function enqueueGroup(owner, kind, groupId, input, idempotencyKey) {
+  function write(owner, kind, input, receiptId) {
+    const result = writes.then(async () => {
+      assertOwner(owner);
+      if (receiptId || globalThis.navigator?.onLine === false) return enqueue(owner, kind, input, receiptId);
+      const supplied = Number(input.id);
+      const target = kind === 'create' ? null : await local(async db => (await alias(db, owner, supplied))?.id ?? supplied);
+      const pending = await local(db => queueRows(db, owner));
+      if (target < 0 || input.originalTransactionId < 0 || (target != null && pending.some(op => op.target === target))) {
+        return enqueue(owner, kind, input);
+      }
+      const body = kind === 'create' ? { ...input, createdAt: input.createdAt ?? new Date().toISOString() } : input;
+      const key = `${KEY_PREFIX}${kind}:${crypto.randomUUID()}`;
+      const request = requestFor(owner, { kind, target, key, body: JSON.stringify(body) });
+      let response;
+      try {
+        assertOwner(owner);
+        response = await transport(owner, request.method, request.path, request.options);
+        if (kind !== 'delete' && (!Number.isSafeInteger(response?.id) || response.id <= 0
+            || response.userId !== owner || (kind === 'update' && response.id !== target))) {
+          throw Object.assign(new Error('The server did not confirm the transaction.'), { transient: true });
+        }
+      } catch (error) {
+        if (!error.transient) throw error;
+        return enqueue(owner, kind, body, undefined, request);
+      }
+      await acknowledgeEntry(owner, { kind, target }, response);
+      kick();
+      return response;
+    });
+    writes = result.catch(() => {});
+    return result;
+  }
+
+  function writeGroup(owner, kind, groupId, input, key) {
+    const result = writes.then(async () => {
+      assertOwner(owner);
+      const group = Number(groupId);
+      const body = kind === 'create' ? { ...input, expenseDate: input.expenseDate ?? new Date().toISOString() } : input;
+      const target = kind === 'create' ? null : await local(async db => {
+        const id = Number(input.id);
+        return (await groupAlias(db, owner, group, id))?.id ?? id;
+      });
+      const pending = await local(db => groupQueueRows(db, owner));
+      if (key.startsWith('ocr-') || globalThis.navigator?.onLine === false || target < 0
+          || pending.some(op => op.key === key)
+          || (target != null && pending.some(op => op.group_id === group && op.target === target))) {
+        return enqueueGroup(owner, kind, group, body, key);
+      }
+      const op = { kind: GROUP_KINDS[kind], group_id: group, target, key, body: JSON.stringify(body) };
+      const request = requestFor(owner, op);
+      let response;
+      try {
+        assertOwner(owner);
+        response = await transport(owner, request.method, request.path, request.options);
+        if (kind !== 'delete' && (!Number.isSafeInteger(response?.id) || response.id <= 0
+            || (kind === 'update' && response.id !== target))) {
+          throw Object.assign(new Error('The server did not confirm the shared expense.'), { transient: true });
+        }
+      } catch (error) {
+        if (!error.transient) throw error;
+        return enqueueGroup(owner, kind, group, body, key, request);
+      }
+      await acknowledgeGroup(owner, op, response);
+      kick();
+      return response;
+    });
+    writes = result.catch(() => {});
+    return result;
+  }
+
+  async function enqueueGroup(owner, kind, groupId, input, idempotencyKey, attempted) {
     const group = Number(groupId);
     const entry = await local(async (db) => {
       assertOwner(owner);
@@ -476,7 +540,10 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         return { ...prior, id: previous.target, pendingSync: true };
       }
       assertOwner(owner);
-      await db.write([lifecycle(owner, key), sql(
+      await db.write([attempted
+        ? sql("INSERT INTO ledger_operations (owner,key,state,request,protocol) VALUES (?,?,'attempted',?,1)",
+          owner, key, JSON.stringify(attempted))
+        : lifecycle(owner, key), sql(
         'INSERT INTO group_pending (owner, group_id, key, kind, target, body) VALUES (?, ?, ?, ?, ?, ?)',
         owner, group, key, GROUP_KINDS[kind], target, body ? JSON.stringify(body) : null,
       )]);
@@ -554,15 +621,13 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
   function requestFor(owner, op) {
     const headers = { 'X-Idempotency-Key': op.key };
-    if (op.protocol === 1 && ['update', 'delete', 'amount'].includes(op.kind)) headers['X-Entry-Version'] = op.version;
+    if (op.protocol === 1 && op.kind === 'amount') headers['X-Entry-Version'] = op.version;
     if (op.kind === 'amount') return {
       method: 'PATCH',
       path: `/upsert/entries/${op.target}/amount`,
       options: { headers, params: { userId: owner }, body: storedEntry(op.body) },
     };
     const group = op.kind.startsWith('group-');
-    const revision = op.body && storedEntry(op.body).revision;
-    if (group && op.protocol === 1 && revision != null) headers['X-Expense-Revision'] = String(revision);
     const kind = op.kind.replace('group-', '');
     const path = group ? `/upsert/groups/${op.group_id}/expenses${kind === 'create' ? '' : `/${op.target}`}`
       : kind === 'delete' ? `/upsert/delete/${op.target}` : `/upsert/${kind}`;
@@ -570,6 +635,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     if (kind === 'delete') options.params = { userId: owner };
     else {
       options.body = { ...storedEntry(op.body) };
+      if (group) delete options.body.revision;
       if (kind === 'create') delete options.body.id;
       else options.body.id = op.target;
     }
@@ -586,6 +652,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         const current = rows.find(({ seq }) => seq === queued.seq);
         if (!current || current.error) return null;
         if (current.target < 0 && !['create', 'group-create'].includes(current.kind)) return null;
+        // Retries must keep the original request, including any legacy headers.
         const request = current.request || JSON.stringify(requestFor(owner, current));
         await db.write([sql("UPDATE ledger_operations SET state='attempted',request=? WHERE owner=? AND key=?", request, owner, current.key)]);
         return { ...current, request };
@@ -624,81 +691,90 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     }
 
     if (op.kind.startsWith('group-')) {
-      await local(async (db) => {
-        const writes = [sql('DELETE FROM group_pending WHERE owner = ? AND seq = ?', owner, op.seq),
-          sql("UPDATE ledger_operations SET state='acknowledged' WHERE owner=? AND key=?", owner, op.key),
-        sql('DELETE FROM ledger_snapshots WHERE owner=?', owner)];
-        writes.push(sql('INSERT OR REPLACE INTO ledger_results (owner,key,body) VALUES (?,?,?)',
-          owner, op.key, JSON.stringify(response || { deleted: true })));
-        // Apply authoritative expense acknowledgements to every saved page in
-        // the same SQLCipher transaction. Other group-derived reads must refetch.
-        const cached = await db.query('SELECT request,body FROM cached_reads WHERE owner=?', [owner]);
-        const prefix = `/upsert/groups/${op.group_id}/expenses?`;
-        for (const row of cached) {
-          if (!row.request.startsWith(prefix)) {
-            if (row.request.startsWith(`/upsert/groups/${op.group_id}/`) || row.request.startsWith('/upsert/groups?')
-                || row.request.startsWith('/upsert/groups/friends?') || row.request.startsWith('/upsert/groups/shared-people?')
-                || row.request.startsWith('/analytics/')) {
-              writes.push(sql('DELETE FROM cached_reads WHERE owner=? AND request=?', owner, row.request));
-            }
-            continue;
-          }
-          const page = storedEntry(row.body);
-          if (!Array.isArray(page.content)) continue;
-          const params = new URLSearchParams(row.request.slice(prefix.length));
-          const index = page.content.findIndex((entry) => entry.id === op.target);
-          if (op.kind === 'group-delete') {
-            if (index >= 0) page.content.splice(index, 1);
-            page.totalElements = Math.max(0, page.totalElements - 1);
-          } else if (op.kind === 'group-create') {
-            if (Number(params.get('page') || 0) === 0) page.content.unshift(response);
-            page.totalElements++;
-          } else if (index >= 0) page.content[index] = { ...page.content[index], ...response };
-          page.totalPages = Math.ceil(page.totalElements / Number(params.get('size') || page.size || 20));
-          page.reconciliationPending = true;
-          writes.push(sql('UPDATE cached_reads SET body=? WHERE owner=? AND request=?', JSON.stringify(page), owner, row.request));
-        }
-        if (op.kind === 'group-create') {
-          writes.push(sql(
-            'INSERT OR REPLACE INTO group_aliases (owner, group_id, temporary, id) VALUES (?, ?, ?, ?)',
-            owner, op.group_id, op.target, response.id,
-          ));
-          // Later updates/deletes queued against the temporary ID now follow
-          // the server ID.
-          writes.push(sql(
-            `UPDATE group_pending SET target = ? WHERE owner = ? AND group_id = ? AND target = ?
-             AND key IN (SELECT key FROM ledger_operations WHERE owner=? AND state='queued')`,
-            response.id, owner, op.group_id, op.target, owner,
-          ));
-        }
-        if (response?.revision != null) {
-          const next = (await groupQueueRows(db, owner)).find((row) => row.seq !== op.seq
-            && row.group_id === op.group_id && row.target === op.target);
-          if (next?.state === 'queued') {
-            const body = { ...storedEntry(next.body), revision: response.revision };
-            writes.push(sql('UPDATE group_pending SET body=? WHERE owner=? AND seq=?', JSON.stringify(body), owner, next.seq));
-          }
-        }
-        await db.write(writes);
-        cacheEpoch++;
-      });
-      onChange(owner, true);
+      await acknowledgeGroup(owner, op, response);
       return true;
     }
 
+    await acknowledgeEntry(owner, op, response);
+    return true;
+  }
+
+  async function acknowledgeGroup(owner, op, response) {
     await local(async (db) => {
-      const writes = [sql('DELETE FROM ledger_pending WHERE owner = ? AND seq = ?', owner, op.seq),
+      assertOwner(owner);
+      const writes = [sql('DELETE FROM ledger_snapshots WHERE owner=?', owner)];
+      if (op.seq != null) writes.push(
+        sql('DELETE FROM group_pending WHERE owner = ? AND seq = ?', owner, op.seq),
         sql("UPDATE ledger_operations SET state='acknowledged' WHERE owner=? AND key=?", owner, op.key),
-        sql('DELETE FROM ledger_snapshots WHERE owner=?', owner)];
-      writes.push(sql('INSERT OR REPLACE INTO ledger_results (owner,key,body) VALUES (?,?,?)',
-        owner, op.key, JSON.stringify(response || { deleted: true })));
+        sql('INSERT OR REPLACE INTO ledger_results (owner,key,body) VALUES (?,?,?)',
+          owner, op.key, JSON.stringify(response || { deleted: true })),
+      );
+      // Apply authoritative expense acknowledgements to every saved page in
+      // the same SQLCipher transaction. Other group-derived reads must refetch.
+      const cached = await db.query('SELECT request,body FROM cached_reads WHERE owner=?', [owner]);
+      const prefix = `/upsert/groups/${op.group_id}/expenses?`;
+      for (const row of cached) {
+        if (!row.request.startsWith(prefix)) {
+          if (row.request.startsWith(`/upsert/groups/${op.group_id}/`) || row.request.startsWith('/upsert/groups?')
+              || row.request.startsWith('/upsert/groups/friends?') || row.request.startsWith('/upsert/groups/shared-people?')
+              || row.request.startsWith('/analytics/')) {
+            writes.push(sql('DELETE FROM cached_reads WHERE owner=? AND request=?', owner, row.request));
+          }
+          continue;
+        }
+        const page = storedEntry(row.body);
+        if (!Array.isArray(page.content)) continue;
+        const params = new URLSearchParams(row.request.slice(prefix.length));
+        const index = page.content.findIndex((entry) => entry.id === op.target);
+        if (op.kind === 'group-delete') {
+          if (index >= 0) page.content.splice(index, 1);
+          page.totalElements = Math.max(0, page.totalElements - 1);
+        } else if (op.kind === 'group-create') {
+          if (!page.content.some(entry => entry.id === response.id)) {
+            if (Number(params.get('page') || 0) === 0) page.content.unshift(response);
+            page.totalElements++;
+          }
+        } else if (index >= 0) page.content[index] = { ...page.content[index], ...response };
+        page.totalPages = Math.ceil(page.totalElements / Number(params.get('size') || page.size || 20));
+        page.reconciliationPending = true;
+        writes.push(sql('UPDATE cached_reads SET body=? WHERE owner=? AND request=?', JSON.stringify(page), owner, row.request));
+      }
+      if (op.kind === 'group-create' && op.seq != null) {
+        writes.push(sql(
+          'INSERT OR REPLACE INTO group_aliases (owner, group_id, temporary, id) VALUES (?, ?, ?, ?)',
+          owner, op.group_id, op.target, response.id,
+        ));
+        // Later updates/deletes queued against the temporary ID now follow
+        // the server ID.
+        writes.push(sql(
+          `UPDATE group_pending SET target = ? WHERE owner = ? AND group_id = ? AND target = ?
+           AND key IN (SELECT key FROM ledger_operations WHERE owner=? AND state='queued')`,
+          response.id, owner, op.group_id, op.target, owner,
+        ));
+      }
+      await db.write(writes);
+      cacheEpoch++;
+    });
+    onChange(owner, true);
+  }
+
+  async function acknowledgeEntry(owner, op, response) {
+    await local(async (db) => {
+      assertOwner(owner);
+      const writes = [sql('DELETE FROM ledger_snapshots WHERE owner=?', owner)];
+      if (op.seq != null) writes.push(
+        sql('DELETE FROM ledger_pending WHERE owner = ? AND seq = ?', owner, op.seq),
+        sql("UPDATE ledger_operations SET state='acknowledged' WHERE owner=? AND key=?", owner, op.key),
+        sql('INSERT OR REPLACE INTO ledger_results (owner,key,body) VALUES (?,?,?)',
+          owner, op.key, JSON.stringify(response || { deleted: true })),
+      );
       if (op.kind === 'delete') {
         writes.push(sql('DELETE FROM ledger_entries WHERE owner = ? AND id = ?', owner, op.target));
       } else {
         const { offlineAppliedVersion, ...confirmed } = response;
         const version = offlineAppliedVersion || versionOf(confirmed);
         writes.push(saveEntry(owner, confirmed));
-        if (op.kind === 'create') {
+        if (op.kind === 'create' && op.seq != null) {
           writes.push(sql(
             'INSERT INTO ledger_aliases (owner, temporary, id, version) VALUES (?, ?, ?, ?)',
             owner, op.target, confirmed.id, version,
@@ -712,7 +788,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
            )`,
           version, owner, op.target, owner,
         ));
-        if (op.kind === 'create') {
+        if (op.kind === 'create' && op.seq != null) {
           writes.push(sql(
             `UPDATE ledger_pending SET target = ? WHERE owner = ? AND target = ?
              AND key IN (SELECT key FROM ledger_operations WHERE owner=? AND state='queued')`,
@@ -724,7 +800,6 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       cacheEpoch++;
     });
     onChange(owner, true);
-    return true;
   }
 
   async function pull(owner) {
@@ -863,7 +938,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     });
   }
 
-  return { read, summary, readThrough, enqueue, enqueueGroup, projectGroup, status, discard, kick, state };
+  return { read, summary, readThrough, write, enqueue, writeGroup, enqueueGroup, projectGroup, status, discard, kick, state };
 }
 
 /** Queue a delete from the encrypted cache when its caller has only the ID. */

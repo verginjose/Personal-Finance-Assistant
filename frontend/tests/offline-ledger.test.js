@@ -65,6 +65,43 @@ function setup() {
 
 afterEach(() => cleanup?.());
 
+it('sends online edits directly and replays later edits in order after response loss', async () => {
+  const { ledger, transport } = setup();
+  const network = { onLine: true };
+  vi.stubGlobal('navigator', network);
+  let entry = { ...testEntry, id: 10, createdAt: '2026-12-04T10:00:00Z', updatedAt: version };
+  const attempts = [];
+  transport.mockImplementation(async (_owner, method, _path, options) => {
+    if (method !== 'PUT') return page(entry);
+    const { body, headers } = options;
+    expect(headers['X-Entry-Version']).toBeUndefined();
+    attempts.push([body.name, headers['X-Idempotency-Key']]);
+    entry = { ...entry, name: body.name };
+    if (attempts.length === 2) {
+      network.onLine = false;
+      throw Object.assign(new Error('Connection lost'), { transient: true });
+    }
+    return entry;
+  });
+
+  expect(await ledger.write(user, 'update', { ...entry, name: 'Online' })).toMatchObject({ name: 'Online' });
+  expect((await ledger.status(user)).pending).toBe(0);
+  expect(await ledger.read(user, entriesPath + '/10')).toMatchObject({ name: 'Online' });
+
+  const second = ledger.write(user, 'update', { ...entry, name: 'Second' });
+  const third = ledger.write(user, 'update', { ...entry, name: 'Third' });
+  expect(await second).toMatchObject({ pendingSync: true });
+  expect(await third).toMatchObject({ pendingSync: true });
+  expect(await ledger.read(user, entriesPath + '/10')).toMatchObject({ name: 'Third', pendingSync: true });
+
+  network.onLine = true;
+  ledger.kick();
+  await vi.waitFor(async () => expect((await ledger.status(user)).pending).toBe(0));
+  expect(attempts.map(([name]) => name)).toEqual(['Online', 'Second', 'Second', 'Third']);
+  expect(attempts[1]).toEqual(attempts[2]);
+  expect(await ledger.read(user, entriesPath + '/10')).toMatchObject({ name: 'Third' });
+});
+
 it('persists a draft, replays the same create key after response loss, and resolves the ID before sending edits', async () => {
   const { ledger, transport, restart, setOwner } = setup();
   transport.mockRejectedValue(new Error('Gateway unavailable'));
@@ -89,7 +126,7 @@ it('persists a draft, replays the same create key after response loss, and resol
     if (method === 'PUT') {
       expect(opts.body.id).toBe(10);
       expect(opts.body.amount).toBe(45);
-      expect(opts.headers['X-Entry-Version']).toBe(version);
+      expect(opts.headers['X-Entry-Version']).toBeUndefined();
       return server;
     }
     return page(server);
@@ -113,11 +150,11 @@ it('keeps rejected changes for review, syncs unrelated deletes and protects the 
 
   transport.mockImplementation(async (_owner, method, _path, opts) => {
     if (method === 'PUT') {
-      expect(opts.headers['X-Entry-Version']).toBe(version);
+      expect(opts.headers['X-Entry-Version']).toBeUndefined();
       throw Object.assign(new Error('Changed on the server'), { rejected: true });
     }
     if (method === 'DELETE') {
-      expect(opts.headers['X-Entry-Version']).toBe(version);
+      expect(opts.headers['X-Entry-Version']).toBeUndefined();
       return null;
     }
     return page(newer);
@@ -303,7 +340,7 @@ it('freezes an attempted group create through response loss, dependent edits/del
     }
     if (method === 'PUT' || method === 'DELETE') {
       expect(path).toBe('/upsert/groups/5/expenses/77');
-      expect(opts.headers['X-Expense-Revision']).toBe(method === 'PUT' ? '0' : '1');
+      expect(opts.headers['X-Expense-Revision']).toBeUndefined();
       sent.push(opts.headers['X-Idempotency-Key']);
       return { id: 77, revision: 1, description: 'Dinner edited' };
     }

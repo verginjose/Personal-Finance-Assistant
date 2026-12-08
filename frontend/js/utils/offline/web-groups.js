@@ -190,8 +190,6 @@ export function createWebGroups({ store, transport, onChange }) {
       target: failed.target, groupId: failed.group, message: failed.error, ambiguous: failed.ambiguous,
       name: failed.body.description,
       drafts: state.pending.filter(op => sameExpense(op, failed)).map(op => ({ kind: op.kind, draft: op.body })),
-      confirmed: Object.values(state.pages).filter(saved => saved.group === failed.group)
-        .flatMap(saved => saved.page.content).find(entry => entry.id === failed.target),
     } };
   }
 

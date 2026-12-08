@@ -198,7 +198,7 @@ describe('renderSplit', () => {
       amount: 300,
       paidBy: memberA,
       splitType: 'EQUAL',
-      expenseDate: '2026-11-01',
+      expenseDate: '2026-11-01T10:37:00Z',
       myShare: 150,
       currency: 'INR',
       expenseCategory: 'FOOD',
@@ -232,7 +232,9 @@ describe('renderSplit', () => {
     // An unescaped apostrophe used to truncate the single-quoted attribute,
     // making this throw "unterminated string".
     expect(JSON.parse(row.dataset.exp).description).toBe("Dinner at Jo's");
+    expect(row.textContent).not.toMatch(/\d{1,2}:\d{2}/);
     expect(() => row.click()).not.toThrow();
+    expect(document.querySelector('.modal-detail-panel').textContent).toMatch(/Date and time.*\d{1,2}:\d{2}/);
   });
 
   it('submits only the category when recategorizing a shared expense with an exact split', async () => {

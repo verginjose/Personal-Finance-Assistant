@@ -216,7 +216,6 @@ export function createWebLedger({ store, transport, onChange }) {
       pending: state.pending.length, complete: state.complete,
       failure: failure && {
         target: failure.target, name: failure.name, message: failure.error, ambiguous: failure.ambiguous,
-        confirmed: state.entries.find(entry => entry.id === failure.target),
         drafts: state.pending.filter(op => op.target === failure.target).map(op => ({ kind: op.kind, draft: op.body })),
       },
     };

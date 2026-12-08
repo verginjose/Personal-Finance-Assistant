@@ -3,7 +3,7 @@ import { reportBounds } from './ledger-time.js';
    api.js — Fetch wrapper with JWT injection + toast notifications
    ═══════════════════════════════════════════════════════════════════════════ */
 
-import { createOfflineLedger, deleteOfflineEntry } from './offline-ledger.js';
+import { createOfflineLedger } from './offline-ledger.js';
 import { createWebGroups, groupExpenseRequest } from './offline/web-groups.js';
 import { createWebLedger } from './offline/web-ledger.js';
 import { createOfflinePlanning } from './offline/planning.js';
@@ -495,7 +495,10 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
 
   if (raw) return res;
 
-  const text = await res.text();
+  const text = await res.text().catch(error => {
+    error.transient = true;
+    throw error;
+  });
   let data;
   try { data = JSON.parse(text); } catch { data = text; }
 
@@ -614,7 +617,7 @@ for (const event of ['pointerdown', 'keydown']) {
 function snapshotKey(path, params) {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params || {})) {
-    if (key !== 'userId' && value != null) query.set(key, value);
+    if (key !== 'userId' && key !== 'consistency' && value != null) query.set(key, value);
   }
   query.sort();
   return path + '?' + query;
@@ -651,6 +654,8 @@ const offlineLedger = isNativeMobile() ? createOfflineLedger({
   currentOwner: activeOfflineOwner,
   transport: async (owner, method, path, opts) => {
     await ensureSession();
+    if (owner !== activeOfflineOwner()) throw new Error('The active account changed.');
+    if (!Auth.getToken()) throw Object.assign(new Error('Could not reach the server.'), { transient: true });
     return request(method, path, { ...opts, syncOwner: owner });
   },
   onChange: (owner, entriesChanged) => {
@@ -829,7 +834,7 @@ function groupWriteKey(kind, opts) {
 
 function saveGroup(owner, kind, group, body, opts, attempted) {
   const { key } = groupWriteKey(kind, opts);
-  if (offlineLedger) return offlineLedger.enqueueGroup(owner, kind, group, body, key);
+  if (offlineLedger) return offlineLedger.writeGroup(owner, kind, group, body, key);
   return webGroups.enqueue(owner, kind, group, body, key, attempted).then(result => {
     scheduleSharedSync();
     return result;
@@ -972,6 +977,7 @@ export const api = {
     }
     const isPersonalRead = path === '/upsert/entries' || path === '/upsert/search' || path === '/upsert/summary'
       || /^\/upsert\/entries\/-?\d+$/.test(path);
+    if (isPersonalRead && !activeOfflineOwner()) params = { ...params, consistency: 'primary' };
     if (isPersonalRead && browserWriteOwner() && (!params?.userId || params.userId === browserOwner)) {
       return webLedger.read(browserOwner, path, params || {}, Auth.getDefaultCurrency()).then(value =>
         value ?? readWebSnapshot(browserOwner, path, params, cacheFallback));
@@ -1016,7 +1022,9 @@ export const api = {
         ? read.then((value) => offlineLedger.projectGroup(owner, Number(groupPage[1]), value, params))
         : read;
     }
-    return request('GET', path, { params });
+    const groupExpenses = GROUP_EXPENSE_PAGE.test(path);
+    if (groupExpenses) params = { ...params, consistency: 'primary' };
+    return request('GET', path, { params, cachedRead: isPersonalRead || groupExpenses });
   },
   post: (path, body, opts) => {
     if (!activeOfflineOwner() && path === '/upsert/create' && body && body.createdAt == null) body = { ...body, createdAt: new Date().toISOString() };
@@ -1080,7 +1088,7 @@ export const api = {
       });
     }
     if (owner && path === '/upsert/create' && body?.userId === owner && !opts?.raw) {
-      return offlineLedger.enqueue(owner, 'create', body, opts?.receiptId);
+      return offlineLedger.write(owner, 'create', body, opts?.receiptId);
     }
     const group = path.match(GROUP_EXPENSE_PAGE);
     if (group && body && !opts?.raw) {
@@ -1108,7 +1116,7 @@ export const api = {
       });
     }
     if (owner && path === '/upsert/update' && body?.userId === owner && !opts?.raw) {
-      return offlineLedger.enqueue(owner, 'update', body);
+      return offlineLedger.write(owner, 'update', body);
     }
     const group = path.match(GROUP_EXPENSE_ONE);
     if (group && body && !opts?.raw) {
@@ -1171,7 +1179,7 @@ export const api = {
       });
     }
     if (owner && id && (!params?.userId || params.userId === owner)) {
-      return deleteOfflineEntry(offlineLedger, owner, id, entry);
+      return offlineLedger.write(owner, 'delete', { ...entry, id: Number(id) });
     }
     const group = path.match(GROUP_EXPENSE_ONE);
     if (group && (!params?.userId || params.userId === Auth.getUserId())) {

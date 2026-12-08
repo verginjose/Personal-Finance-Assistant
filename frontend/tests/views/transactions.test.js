@@ -161,6 +161,8 @@ describe('renderTransactions', () => {
     await vi.waitFor(() => {
       expect(document.querySelector('#m-detail-cat .cat-edit-btn')).toBeTruthy();
     });
+    expect(container.querySelector('tr[data-txn]').textContent).not.toMatch(/\d{1,2}:\d{2}/);
+    expect(document.querySelector('.amount-date').textContent).toMatch(/\d{1,2}:\d{2}/);
     const btn = document.querySelector('#m-detail-cat .cat-edit-btn');
     btn.click();
 
@@ -271,6 +273,15 @@ describe('renderTransactions', () => {
       mockFetchJson(pageTwo);
       loadMore.click();
       await vi.waitFor(() => expect(container.querySelectorAll('#t-body tr[data-txn]')).toHaveLength(2));
+
+      mockFetchJson({ ...pageOne, content: [{ ...pageOne.content[0], name: 'Updated' }] });
+      mockFetchJson(pageTwo);
+      window.dispatchEvent(new CustomEvent('mobile-ledger-change', { detail: { entriesChanged: true } }));
+      await vi.waitFor(() => {
+        const names = [...container.querySelectorAll('#t-body .txn-name')].map(el => el.textContent);
+        expect(names).toEqual(['Updated', 'Two']);
+        expect(container.querySelector('#t-mobile').textContent).toContain('Updated');
+      });
     } finally {
       vi.unstubAllGlobals();
     }

@@ -460,8 +460,6 @@ async function updateMobileLedgerStatus() {
       ${failure.name ? `<p><strong>${esc(failure.name)}</strong></p>` : ''}
       <p>${esc(failure.message)}</p>
       <details><summary>Review saved drafts</summary><pre>${esc(JSON.stringify(failure.drafts, null, 2))}</pre></details>
-      ${failure.confirmed ? `<details><summary>Last confirmed server copy</summary><pre>${esc(JSON.stringify(failure.confirmed, null, 2))}</pre></details>` : ''}
-      <p>Keep these drafts while you review the server ledger. To reapply a conflict, note the values you want, discard these changes, then edit the confirmed transaction. Expired or legacy operations may already have committed: reconcile them before creating a replacement.</p>
       <div class="modal-actions">
         <button class="btn btn-secondary" type="button" data-modal-cancel>Keep changes</button>
         ${failure.ambiguous ? '' : '<button class="btn btn-danger" type="button" data-discard>Discard changes</button>'}

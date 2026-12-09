@@ -481,6 +481,10 @@ export async function renderBillScanner(container) {
       const recovery = ['REFUND', 'REIMBURSEMENT'].includes(kind);
       if (recovery) typeSelect.value = 'INCOME';
       typeSelect.disabled = recovery;
+      if (typeSelect.tomselect) {
+        typeSelect.tomselect.setValue(typeSelect.value, true);
+        if (recovery) typeSelect.tomselect.disable(); else typeSelect.tomselect.enable();
+      }
       const cats = transactionCategories(typeSelect.value, kind);
       const selected = catSelect.value || previousCategory;
       const fallback = typeSelect.value === 'INCOME' && !recovery ? 'OTHER_INCOME' : 'OTHERS';
@@ -493,10 +497,14 @@ export async function renderBillScanner(container) {
       const destination = document.getElementById('bs-dest');
       if (kind !== 'STANDARD') destination.value = 'PERSONAL';
       destination.disabled = kind !== 'STANDARD';
+      if (destination.tomselect) {
+        destination.tomselect.setValue(destination.value, true);
+        if (destination.disabled) destination.tomselect.disable(); else destination.tomselect.enable();
+      }
       catSelect.tomselect?.destroy();
       replaceCategoryOptions(catSelect, cats, current);
       previousCategory = current;
-      setupCategorySearch(catSelect, { native: isMobileViewport() || isNativeMobile() });
+      setupCategorySearch(catSelect);
       document.getElementById('bs-save').textContent = kind === 'REFUND' || kind === 'REIMBURSEMENT' || destination.value !== 'PERSONAL'
         ? 'Continue to details' : 'Save transaction';
     };
@@ -508,9 +516,14 @@ export async function renderBillScanner(container) {
     document.getElementById('bs-kind').onchange = fillCategories;
     fillCategories();
 
-    // On phones use the native controls: a native select opens the OS picker
-    // instead of the keyboard, and a native date input shows the date and its
-    // picker icon. TomSelect and flatpickr are desktop-only here.
+    // Use the same themed menus on web and Android. Only the category menu
+    // has a search input; the short menus do not open the keyboard.
+    if (window.TomSelect) {
+      for (const select of [typeSelect, document.getElementById('bs-kind'), document.getElementById('bs-dest')]) {
+        if (!select.tomselect) new window.TomSelect(select, { create: false, controlInput: null, maxOptions: null });
+      }
+    }
+    // Keep the platform date picker on phones.
     if (window.flatpickr && !isMobileViewport() && !isNativeMobile()) {
       flatpickr('#bs-date', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y' });
     }

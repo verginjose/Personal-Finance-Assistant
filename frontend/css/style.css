@@ -3399,11 +3399,9 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .receipt-crop-handle[data-corner="top-right"] { top: 0; right: 0; cursor: nesw-resize; }
 .receipt-crop-handle[data-corner="bottom-left"] { bottom: 0; left: 0; cursor: nesw-resize; }
 .receipt-crop-handle[data-corner="bottom-right"] { bottom: 0; right: 0; }
-.receipt-crop-controls:not([hidden]) { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 16px; }
-.receipt-crop-controls label { display: grid; gap: 4px; font-size: .85rem; min-width: 0; }
-.receipt-crop-controls input { width: 100%; }
 .receipt-crop-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .receipt-crop-actions .btn { flex: 1 1 120px; }
+.receipt-crop-handle:focus-visible::after { outline: 3px solid #facc15; outline-offset: 2px; }
 .ocr-review-confirm { display: flex; align-items: flex-start; gap: 8px; padding: 10px 0; }
 .ocr-review-confirm input { flex: 0 0 auto; margin-top: 3px; }
 .ocr-field .category-search-fallback { margin-bottom: 6px; }

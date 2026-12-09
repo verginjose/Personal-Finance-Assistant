@@ -4,7 +4,7 @@ import { destroyOverlayPickers } from '../utils/overlays.js';
 import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon, categoryIcon } from '../utils/icons.js';
 import {
-  esc, escAttr, pageHeader, categoryOptions,
+  esc, pageHeader, replaceCategoryOptions,
   formatMoney, formatCategory, openModal, transactionCategories, confirmModal, setupCategorySearch,
 } from '../utils/ui.js';
 
@@ -15,7 +15,7 @@ const isMobileViewport = () => typeof window !== 'undefined'
 
 export async function renderBillScanner(container) {
   const lifetime = new AbortController();
-  let previewUrl = null;
+  let previewGeneration = 0;
   let completionTimer = null;
   let edited = false;
   let reviewRendered = false;
@@ -72,7 +72,7 @@ export async function renderBillScanner(container) {
     chrome.style.removeProperty('--scanner-keyboard-inset');
     cropController?.abort();
     destroyOverlayPickers(container);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewGeneration++;
     clearTimeout(completionTimer);
     lifetime.abort();
   }, { once: true, signal: lifetime.signal });
@@ -193,19 +193,77 @@ export async function renderBillScanner(container) {
     readReceipt();
   }
 
+  // The selected receipt stays local. Decode the file into pixels and never
+  // interpolate file-derived data or URLs into HTML.
   function renderPreview(file) {
     const preview = document.getElementById('bs-preview');
     if (!preview) return;
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    const isPdf = file.type === 'application/pdf';
-    if (isPdf) {
-      previewUrl = null;
-      preview.innerHTML = `<div class="preview-pdf">${icon('document', 'lg')}<span>${esc(file.name)}</span><small>PDF document</small></div>`;
+    const generation = ++previewGeneration;
+    preview.replaceChildren();
+    if (file.type === 'application/pdf') {
+      const card = document.createElement('div');
+      card.className = 'preview-pdf';
+      const filename = document.createElement('span');
+      filename.textContent = file.name;
+      const label = document.createElement('small');
+      label.textContent = 'PDF document';
+      card.append(filename, label);
+      preview.append(card);
       return;
     }
-    previewUrl = URL.createObjectURL(file);
-    preview.innerHTML = `<button type="button" style="padding:0;border:0;background:none;width:100%" id="bs-zoom" aria-label="Zoom receipt"><img src="${escAttr(previewUrl)}" alt="Receipt preview"></button>`;
-    document.getElementById('bs-zoom').onclick = () => openModal('Receipt preview', `<div class="receipt-lightbox"><img src="${escAttr(previewUrl)}" alt="Receipt preview"></div>`, { size: 'lg' });
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'bs-zoom';
+    button.className = 'scanner-image-zoom';
+    button.setAttribute('aria-label', 'Zoom receipt');
+    button.disabled = true;
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Receipt preview');
+    canvas.hidden = true;
+    const status = document.createElement('p');
+    status.className = 'meta';
+    status.textContent = 'Loading preview…';
+    button.append(canvas);
+    preview.append(button, status);
+    button.onclick = () => {
+      if (button.disabled || !canvas.isConnected) return;
+      const { overlay } = openModal('Receipt preview', '<div class="receipt-lightbox"></div>', { size: 'lg' });
+      const zoom = document.createElement('canvas');
+      zoom.width = canvas.width;
+      zoom.height = canvas.height;
+      zoom.setAttribute('role', 'img');
+      zoom.setAttribute('aria-label', 'Receipt preview');
+      const context = zoom.getContext('2d');
+      if (context) context.drawImage(canvas, 0, 0);
+      overlay.querySelector('.receipt-lightbox').append(zoom);
+    };
+    const active = () => generation === previewGeneration && !lifetime.signal.aborted && button.isConnected;
+    void (async () => {
+      let bitmap;
+      try {
+        bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        if (!active()) return;
+        const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Canvas unavailable');
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        canvas.hidden = false;
+        button.disabled = false;
+        status.remove();
+      } catch {
+        if (active()) {
+          button.remove();
+          status.textContent = 'Preview unavailable. The receipt can still be scanned.';
+        }
+      } finally {
+        bitmap?.close();
+      }
+    })();
   }
 
   async function readReceipt() {
@@ -333,7 +391,7 @@ export async function renderBillScanner(container) {
       <div class="ocr-summary">
         <div class="ocr-summary-main">
           <span class="ocr-summary-label">${result.reviewFields?.includes('amount') ? 'Amount to review' : 'Detected amount'}</span>
-          <div class="ocr-amount"><span class="ocr-amount-currency">${esc(currency)}</span><span id="bs-amount-preview">${formatMoney(Number(amount || 0), currency).replace(/^[^\d−-]*/, '')}</span></div>
+          <div class="ocr-amount"><span class="ocr-amount-currency">${esc(currency)}</span><span id="bs-amount-preview">${esc(formatMoney(Number(amount || 0), currency).replace(/^[^\d−-]*/, ''))}</span></div>
           <div class="ocr-summary-name" id="bs-name-preview">${esc(result.name || 'Receipt')}</div>
         </div>
         <div class="ocr-summary-meta">
@@ -345,22 +403,22 @@ export async function renderBillScanner(container) {
       <div class="ocr-field-grid">
         <div class="ocr-field ocr-field--full has-fill" style="animation-delay:0ms">
           <label for="bs-name">Merchant</label>
-          <input class="form-input" id="bs-name" value="${escapeAttr(result.name || '')}" placeholder="Merchant name" maxlength="100" required>
+          <input class="form-input" id="bs-name" value="${esc(result.name || '')}" placeholder="Merchant name" maxlength="100" required>
           ${confidenceHtml('name', result)}
         </div>
         <div class="ocr-field has-fill" style="animation-delay:40ms">
           <label for="bs-amount">Amount</label>
-          <div class="ocr-input-affix"><span id="bs-currency-affix">${escapeAttr(currency)}</span><input class="form-input" id="bs-amount" type="text" inputmode="decimal" pattern="^\\d+(\\.\\d{1,2})?$" title="Enter a valid amount" value="${escapeAttr(amount)}" required></div>
+          <div class="ocr-input-affix"><span id="bs-currency-affix">${esc(currency)}</span><input class="form-input" id="bs-amount" type="text" inputmode="decimal" pattern="^\\d+(\\.\\d{1,2})?$" title="Enter a valid amount" value="${esc(amount)}" required></div>
           ${confidenceHtml('amount', result)}
         </div>
         <div class="ocr-field has-fill" style="animation-delay:80ms">
           <label for="bs-date">Date</label>
-          <input class="form-input" id="bs-date" type="date" value="${escapeAttr(result.date || '')}" required>
+          <input class="form-input" id="bs-date" type="date" value="${esc(result.date || '')}" required>
           ${confidenceHtml('date', result)}
         </div>
         <div class="ocr-field has-fill">
           <label for="bs-currency">Currency</label>
-          <input class="form-input" id="bs-currency" value="${escapeAttr(currency)}" placeholder="e.g. USD" pattern="[A-Za-z]{3}" maxlength="3" required>
+          <input class="form-input" id="bs-currency" value="${esc(currency)}" placeholder="e.g. USD" pattern="[A-Za-z]{3}" maxlength="3" required>
           ${confidenceHtml('currency', result)}
         </div>
         <div class="ocr-field has-fill" style="animation-delay:120ms">
@@ -381,11 +439,11 @@ export async function renderBillScanner(container) {
           <p class="meta" id="bs-accounting-help" aria-live="polite"></p>
         </div>
         <div class="ocr-field ocr-field--full">
-          <label for="bs-subcategory">Subcategory (optional)</label><input class="form-input" id="bs-subcategory" maxlength="80" value="${escapeAttr(result.subcategory || '')}">
+          <label for="bs-subcategory">Subcategory (optional)</label><input class="form-input" id="bs-subcategory" maxlength="80" value="${esc(result.subcategory || '')}">
         </div>
         <div class="ocr-field ocr-field--full">
           <label for="bs-desc">Note (optional)</label>
-          <textarea class="form-textarea" id="bs-desc" maxlength="500" placeholder="Add context for this entry">${escapeAttr(result.description || '')}</textarea>
+          <textarea class="form-textarea" id="bs-desc" maxlength="500" placeholder="Add context for this entry">${esc(result.description || '')}</textarea>
         </div>
         <div class="ocr-field">
           <span class="ocr-field-label">Recurring</span>
@@ -395,7 +453,7 @@ export async function renderBillScanner(container) {
           <label for="bs-dest">Save to</label>
           <select class="form-select" id="bs-dest">
             <option value="PERSONAL">Personal entries</option>
-            ${(Array.isArray(groupsCache) ? groupsCache : []).map(g => `<option value="${escapeAttr(g.id)}">Group: ${esc(g.name)}</option>`).join('')}
+            ${(Array.isArray(groupsCache) ? groupsCache : []).map(g => `<option value="${esc(g.id)}">Group: ${esc(g.name)}</option>`).join('')}
           </select>
         </div>
       </div>
@@ -436,7 +494,7 @@ export async function renderBillScanner(container) {
       if (kind !== 'STANDARD') destination.value = 'PERSONAL';
       destination.disabled = kind !== 'STANDARD';
       catSelect.tomselect?.destroy();
-      catSelect.innerHTML = categoryOptions(cats, current);
+      replaceCategoryOptions(catSelect, cats, current);
       previousCategory = current;
       setupCategorySearch(catSelect, { native: isMobileViewport() || isNativeMobile() });
       document.getElementById('bs-save').textContent = kind === 'REFUND' || kind === 'REIMBURSEMENT' || destination.value !== 'PERSONAL'
@@ -557,7 +615,7 @@ export async function renderBillScanner(container) {
     pendingCompletions = [];
     completedReceiptId = null;
     selectedFile = null;
-    if (previewUrl) { URL.revokeObjectURL(previewUrl); previewUrl = null; }
+    previewGeneration++;
     const upload = document.getElementById('bs-upload-stage');
     const result = document.getElementById('bs-result');
     if (upload) upload.hidden = false;
@@ -729,6 +787,3 @@ export async function renderBillScanner(container) {
   }
 }
 
-function escapeAttr(s) {
-  return String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-}

@@ -27,7 +27,7 @@ export async function openDashboardTransaction(onSaved) {
         <p class="meta" role="status">Loading groups…</p>
       </div>
       ${modalActions('Cancel', 'Continue')}
-    </form>`);
+    </form>`, { variant: 'centered' });
   const form = overlay.querySelector('form');
   const destination = form.querySelector('select');
   const submit = form.querySelector('[type="submit"]');

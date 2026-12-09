@@ -5,7 +5,7 @@ import { icon } from '../utils/icons.js';
 import { renderScrollFooter } from '../utils/scroll.js';
 import {
   esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate, formatServerDate, formatServerDateTime,
-  openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions,
+  openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions, replaceCategoryOptions,
   setupCategorySearch, setupGroupSearch, CURRENCY_OPTIONS, currencyLabel, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
   categoryIconHtml, SPENDING_CATS, MOVEMENT_CATS, CATEGORY_HELP, CATEGORY_ITEMS, transactionCategories, transactionKindLabel,
@@ -1205,7 +1205,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
     const sel = cats.includes(previous) ? previous : cats.includes(type === 'INCOME' ? 'OTHER_INCOME' : 'OTHERS') ? (type === 'INCOME' ? 'OTHER_INCOME' : 'OTHERS') : cats[0];
     if (catSelect.tomselect) catSelect.tomselect.destroy();
     catSelect.disabled = recovery;
-    catSelect.innerHTML = categoryOptions(cats, sel);
+    replaceCategoryOptions(catSelect, cats, sel);
     setupCategorySearch(catSelect);
     document.getElementById('m-original-group').hidden = !recovery;
     document.getElementById('m-original').required = recovery;

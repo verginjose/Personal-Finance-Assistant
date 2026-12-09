@@ -1311,6 +1311,20 @@ export function categoryOptions(cats, selected) {
   }).join('');
 }
 
+// Rebuilding a select never requires interpreting text or a DOM value as HTML.
+export function replaceCategoryOptions(select, cats, selected) {
+  const options = cats.map(category => {
+    const option = document.createElement('option');
+    option.value = category;
+    option.textContent = formatCategory(category);
+    option.dataset.alias = CATEGORY_SEARCH_ALIASES[category] || '';
+    option.title = CATEGORY_HELP[category] || '';
+    option.selected = category === selected;
+    return option;
+  });
+  select.replaceChildren(...options);
+}
+
 export function categoryIconHtml(cat, size = 'sm') {
   return `<span class="category-icon" aria-hidden="true">${icon(categoryIcon(cat), size)}</span>`;
 }

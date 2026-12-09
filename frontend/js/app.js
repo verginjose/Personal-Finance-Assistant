@@ -222,7 +222,7 @@ window.addEventListener('app-notification', () => {
 
 function viewFromPath() {
   const path = location.pathname.replace(/\/+$/, '') || '/';
-  return VIEW_BY_PATH[path] || 'dashboard';
+  return Object.hasOwn(VIEW_BY_PATH, path) ? VIEW_BY_PATH[path] : 'dashboard';
 }
 
 let webVaultConfigured = false;
@@ -625,7 +625,9 @@ function closeUserMenu() {
 
 /** Navigate to a top-level view and reflect it in the URL. */
 export function navigateTo(view, { replace = false, query = '' } = {}) {
-  if (!PATH_BY_VIEW[view]) view = 'dashboard';
+  if (!Object.hasOwn(PATH_BY_VIEW, view)) view = 'dashboard';
+  // Router destinations must be known routes, never arbitrary URLs.
+  query = typeof query === 'string' && query.startsWith('?') ? query : '';
   if (view === 'bill-scanner' && currentView === view && renderedPath === PATH_BY_VIEW[view] + (query || '')) return;
   const proceed = window.dispatchEvent(new CustomEvent('before-view-change', {
     cancelable: true, detail: { next: view, replace, query },
@@ -795,7 +797,8 @@ window.addEventListener('popstate', () => {
     if (!proceed) {
       // Restore the scanner URL without remounting the edited form. A later
       // explicit discard uses the normal guarded navigation path.
-      history.pushState({ view: currentView }, '', renderedPath);
+      history.pushState({ view: 'bill-scanner' }, '', '/bill-scanner');
+      renderedPath = '/bill-scanner';
       return;
     }
   }

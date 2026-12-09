@@ -3391,7 +3391,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 /* Receipt cropper: percentage geometry follows the displayed image, not the viewport. */
 .receipt-crop-modal { width: min(100%, 680px); }
 .receipt-crop-stage { position: relative; width: fit-content; max-width: 100%; margin: 12px auto; overflow: hidden; touch-action: pan-y; }
-.receipt-crop-stage img { display: block; max-width: 100%; max-height: 48vh; width: auto; height: auto; object-fit: contain; }
+.receipt-crop-stage canvas:not([hidden]) { display: block; max-width: 100%; max-height: 48vh; width: auto; height: auto; object-fit: contain; }
 .receipt-crop-box { position: absolute; border: 2px solid #fff; outline: 1px solid #222; box-shadow: 0 0 0 200vmax rgb(0 0 0 / .48); box-sizing: border-box; pointer-events: none; }
 .receipt-crop-handle { position: absolute; width: 32px; height: 32px; background: transparent; border: 0; padding: 0; touch-action: none; pointer-events: auto; cursor: nwse-resize; }
 .receipt-crop-handle::after { content: ''; display: block; width: 14px; height: 14px; border: 3px solid white; border-radius: 3px; background: #2563eb; margin: auto; }
@@ -3407,4 +3407,4 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .ocr-review-confirm { display: flex; align-items: flex-start; gap: 8px; padding: 10px 0; }
 .ocr-review-confirm input { flex: 0 0 auto; margin-top: 3px; }
 .ocr-field .category-search-fallback { margin-bottom: 6px; }
-@media (max-width: 880px) { .receipt-crop-stage img { max-height: 42vh; } }
+@media (max-width: 880px) { .receipt-crop-stage canvas { max-height: 42vh; } }

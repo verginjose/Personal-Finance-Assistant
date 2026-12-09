@@ -58,10 +58,10 @@ export function suggestReceiptCrop(data, width, height) {
 }
 
 function detect(image) {
-  const scale = Math.min(1, 256 / Math.max(image.naturalWidth, image.naturalHeight));
+  const scale = Math.min(1, 256 / Math.max(image.width, image.height));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
@@ -69,9 +69,11 @@ function detect(image) {
 }
 
 export async function encodeCrop(image, bounds, file) {
-  const x = Math.floor(bounds.left * image.naturalWidth), y = Math.floor(bounds.top * image.naturalHeight);
-  const width = Math.max(1, Math.ceil(bounds.right * image.naturalWidth) - x);
-  const height = Math.max(1, Math.ceil(bounds.bottom * image.naturalHeight) - y);
+  const sourceWidth = image.naturalWidth ?? image.width;
+  const sourceHeight = image.naturalHeight ?? image.height;
+  const x = Math.floor(bounds.left * sourceWidth), y = Math.floor(bounds.top * sourceHeight);
+  const width = Math.max(1, Math.ceil(bounds.right * sourceWidth) - x);
+  const height = Math.max(1, Math.ceil(bounds.bottom * sourceHeight) - y);
   const scale = Math.min(1, 4096 / Math.max(width, height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(width * scale));
@@ -92,24 +94,48 @@ export function cropReceipt(file, { signal } = {}) {
   if (signal?.aborted) return Promise.resolve(null);
   if (!(file.type.startsWith('image/') || /\.(?:jpe?g|png|webp|bmp|gif|heic|heif)$/i.test(file.name))) return Promise.resolve(file);
   return new Promise(resolve => {
-    let url;
-    try { url = URL.createObjectURL(file); } catch { resolve(file); return; }
-    const root = document.createElement('div');
-    root.className = 'modal-overlay receipt-crop-overlay';
-    root.innerHTML = '<section class="modal receipt-crop-modal" role="dialog" aria-modal="true" aria-labelledby="receipt-crop-title">' +
-      '<div class="modal-header"><h2 id="receipt-crop-title">Crop receipt</h2><button type="button" class="btn btn-icon btn-ghost" data-crop-cancel aria-label="Close cropper">×</button></div>' +
-      '<div class="modal-body"><p class="meta" data-crop-status role="status">Loading photo…</p>' +
-      '<div class="receipt-crop-stage"><img alt="Receipt to crop"><div class="receipt-crop-box" hidden>' +
-      ['top-left','top-right','bottom-left','bottom-right'].map(c => '<button type="button" tabindex="-1" class="receipt-crop-handle" data-corner="'+c+'" aria-label="'+c+' crop handle"></button>').join('') +
-      '</div></div><div class="receipt-crop-controls" hidden>' +
-      ['left','top','right','bottom'].map(edge => '<label>'+edge[0].toUpperCase()+edge.slice(1)+'<input type="range" min="0" max="100" step="1" data-edge="'+edge+'" aria-label="'+edge+' crop edge"></label>').join('') +
-      '</div><div class="receipt-crop-actions"><button type="button" class="btn btn-secondary" data-auto disabled>Auto detect</button><button type="button" class="btn btn-secondary" data-reset disabled>Reset</button>' +
-      '<button type="button" class="btn btn-secondary" data-original>Use original</button><button type="button" class="btn btn-primary" data-apply disabled>Crop &amp; scan</button></div></div></section>';
+    // Construct elements rather than reinterpreting DOM text as markup.
+    // The selected file is decoded into pixels, never assigned to an HTML URL.
+    const element = (tag, attrs = {}, label = '') => {
+      const node = document.createElement(tag);
+      for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+      if (label) node.textContent = label;
+      return node;
+    };
+    const button = (label, className = 'btn btn-secondary', attrs = {}) =>
+      element('button', { type: 'button', class: className, ...attrs }, label);
+    const root = element('div', { class: 'modal-overlay receipt-crop-overlay' });
+    const dialog = element('section', { class: 'modal receipt-crop-modal', role: 'dialog',
+      'aria-modal': 'true', 'aria-labelledby': 'receipt-crop-title' });
+    const header = element('div', { class: 'modal-header' });
+    const cancel = button('×', 'btn btn-icon btn-ghost', { 'aria-label': 'Close cropper', 'data-crop-cancel': '' });
+    header.append(element('h2', { id: 'receipt-crop-title' }, 'Crop receipt'), cancel);
+    const body = element('div', { class: 'modal-body' });
+    const status = element('p', { class: 'meta', 'data-crop-status': '', role: 'status' }, 'Loading photo…');
+    const stage = element('div', { class: 'receipt-crop-stage' });
+    const preview = element('canvas', { role: 'img', 'aria-label': 'Receipt to crop', hidden: '' });
+    const box = element('div', { class: 'receipt-crop-box', hidden: '' });
+    for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) {
+      box.append(button('', 'receipt-crop-handle', { tabindex: '-1', 'data-corner': corner, 'aria-label': corner + ' crop handle' }));
+    }
+    stage.append(preview, box);
+    const controls = element('div', { class: 'receipt-crop-controls', hidden: '' });
+    for (const edge of ['left', 'top', 'right', 'bottom']) {
+      const label = element('label', {}, edge[0].toUpperCase() + edge.slice(1));
+      label.append(element('input', { type: 'range', min: '0', max: '100', step: '1', 'data-edge': edge, 'aria-label': edge + ' crop edge' }));
+      controls.append(label);
+    }
+    const actions = element('div', { class: 'receipt-crop-actions' });
+    const auto = button('Auto detect', 'btn btn-secondary', { 'data-auto': '', disabled: '' });
+    const reset = button('Reset', 'btn btn-secondary', { 'data-reset': '', disabled: '' });
+    const original = button('Use original', 'btn btn-secondary', { 'data-original': '' });
+    const apply = button('Crop & scan', 'btn btn-primary', { 'data-apply': '', disabled: '' });
+    actions.append(auto, reset, original, apply);
+    body.append(status, stage, controls, actions);
+    dialog.append(header, body);
+    root.append(dialog);
     document.body.append(root);
-    const image = root.querySelector('img'), box = root.querySelector('.receipt-crop-box');
-    const controls = root.querySelector('.receipt-crop-controls'), status = root.querySelector('[data-crop-status]');
-    const apply = root.querySelector('[data-apply]'), auto = root.querySelector('[data-auto]'), reset = root.querySelector('[data-reset]');
-    const original = root.querySelector('[data-original]');
+    let bitmap = null;
     let bounds = { ...FULL }, suggestion = null, chosen = null, closed = false, busy = false;
     let drag = null;
     const draw = () => {
@@ -117,18 +143,18 @@ export function cropReceipt(file, { signal } = {}) {
       box.style.width = (bounds.right-bounds.left)*100+'%'; box.style.height = (bounds.bottom-bounds.top)*100+'%';
       for (const input of controls.querySelectorAll('[data-edge]')) input.value = Math.round(bounds[input.dataset.edge]*100);
     };
-    const layer = showOverlay({ root, dialog: root.querySelector('.modal'), canDismiss: () => !busy,
+    const layer = showOverlay({ root, dialog, canDismiss: () => !busy,
       onClose: () => {
         closed = true;
         signal?.removeEventListener('abort', abort);
-        image.onload = image.onerror = null;
-        URL.revokeObjectURL(url);
+        bitmap?.close();
+        bitmap = null;
         root.remove();
         resolve(chosen);
       } });
     function abort() { layer.close({ restoreFocus: false }); }
     signal?.addEventListener('abort', abort, { once: true });
-    root.querySelector('[data-crop-cancel]').onclick = () => layer.dismiss();
+    cancel.onclick = () => layer.dismiss();
     original.onclick = () => { if (!busy) { chosen = file; layer.close(); } };
     auto.onclick = () => {
       bounds = suggestion ? { ...suggestion } : { ...FULL };
@@ -136,14 +162,31 @@ export function cropReceipt(file, { signal } = {}) {
       draw();
     };
     reset.onclick = () => { bounds = { ...FULL }; draw(); status.textContent = 'Full image selected. Drag corners or adjust the edge sliders.'; };
-    image.onload = () => {
-      if (closed) return;
-      try { suggestion = detect(image); } catch { suggestion = null; }
-      box.hidden = controls.hidden = false;
-      apply.disabled = auto.disabled = reset.disabled = false;
-      auto.click();
+    const load = async () => {
+      try {
+        const decoded = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        if (closed) { decoded.close(); return; }
+        bitmap = decoded;
+        const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
+        preview.width = Math.max(1, Math.round(bitmap.width * scale));
+        preview.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = preview.getContext('2d');
+        if (!context) throw new Error('Image preview unavailable');
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, preview.width, preview.height);
+        context.drawImage(bitmap, 0, 0, preview.width, preview.height);
+        try { suggestion = detect(bitmap); } catch { suggestion = null; }
+        preview.hidden = box.hidden = controls.hidden = false;
+        apply.disabled = auto.disabled = reset.disabled = false;
+        auto.click();
+      } catch {
+        if (!closed) {
+          bitmap?.close();
+          bitmap = null;
+          status.textContent = 'This image cannot be previewed. Use the original or close and choose another file.';
+        }
+      }
     };
-    image.onerror = () => { status.textContent = 'This image cannot be previewed. Use the original or close and choose another file.'; };
     for (const input of controls.querySelectorAll('[data-edge]')) input.oninput = () => {
       if (busy) return;
       bounds = moveCropEdge(bounds, input.dataset.edge, Number(input.value)/100); draw();
@@ -157,7 +200,7 @@ export function cropReceipt(file, { signal } = {}) {
     });
     box.addEventListener('pointermove', event => {
       if (!drag || drag.pointer !== event.pointerId) return;
-      const rect = image.getBoundingClientRect();
+      const rect = preview.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
       const [vertical, horizontal] = drag.corner.split('-');
       bounds = moveCropEdge(bounds, horizontal, (event.clientX-rect.left)/rect.width);
@@ -165,11 +208,11 @@ export function cropReceipt(file, { signal } = {}) {
     });
     for (const event of ['pointerup','pointercancel','lostpointercapture']) box.addEventListener(event, () => { drag = null; });
     apply.onclick = async () => {
-      if (busy) return;
+      if (busy || !bitmap) return;
       if (Object.keys(FULL).every(edge => bounds[edge] === FULL[edge])) { chosen = file; layer.close(); return; }
       busy = true; apply.disabled = original.disabled = auto.disabled = reset.disabled = true;
       try {
-        const cropped = await encodeCrop(image, bounds, file);
+        const cropped = await encodeCrop(bitmap, bounds, file);
         if (!closed) { chosen = cropped; layer.close(); }
       } catch (error) {
         if (!closed) status.textContent = error.message || 'Could not crop this image.';
@@ -177,6 +220,6 @@ export function cropReceipt(file, { signal } = {}) {
         busy = false; apply.disabled = original.disabled = auto.disabled = reset.disabled = false;
       }
     };
-    image.src = url;
+    void load();
   });
 }

@@ -5,7 +5,7 @@ import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon, categoryIcon } from '../utils/icons.js';
 import {
   esc, pageHeader, replaceCategoryOptions,
-  formatMoney, formatCategory, openModal, transactionCategories, confirmModal, setupCategorySearch,
+  formatMoney, formatCategory, openModal, transactionCategories, confirmModal, setupCategorySearch, setupGroupSearch,
 } from '../utils/ui.js';
 
 /** Same breakpoint as the mobile shell in style.css. */
@@ -519,10 +519,11 @@ export async function renderBillScanner(container) {
     // Use the same themed menus on web and Android. Only the category menu
     // has a search input; the short menus do not open the keyboard.
     if (window.TomSelect) {
-      for (const select of [typeSelect, document.getElementById('bs-kind'), document.getElementById('bs-dest')]) {
+      for (const select of [typeSelect, document.getElementById('bs-kind')]) {
         if (!select.tomselect) new window.TomSelect(select, { create: false, controlInput: null, maxOptions: null });
       }
     }
+    setupGroupSearch(document.getElementById('bs-dest'));
     // Keep the platform date picker on phones.
     if (window.flatpickr && !isMobileViewport() && !isNativeMobile()) {
       flatpickr('#bs-date', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y' });

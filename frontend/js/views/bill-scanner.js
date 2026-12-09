@@ -367,7 +367,6 @@ export async function renderBillScanner(container) {
     const category = normalizeCategory(result.category || (type === 'INCOME' ? result.incomeCategory : result.expenseCategory), type, scannedAccounting.transactionKind);
     const amountText = String(result.amount ?? '').trim();
     const amountOriginal = /^\d+(?:\.\d{1,2})?$/.test(amountText) && Number(amountText) > 0 ? amountText : '';
-    const reviewFields = new Set(result.reviewFields || []);
     let originalCurrency = (result.currency || Auth.getDefaultCurrency()).trim().toUpperCase();
     if (originalCurrency.length !== 3) {
       const map = { '₹': 'INR', RS: 'INR', 'RS.': 'INR', $: 'USD', '€': 'EUR', '£': 'GBP' };
@@ -499,6 +498,8 @@ export async function renderBillScanner(container) {
         destination.tomselect.setValue(destination.value, true);
         if (destination.disabled) destination.tomselect.disable(); else destination.tomselect.enable();
       }
+      const groupSearch = destination.previousElementSibling;
+      if (groupSearch?.matches('.category-search-fallback')) groupSearch.disabled = destination.disabled;
       catSelect.tomselect?.destroy();
       replaceCategoryOptions(catSelect, cats, current);
       previousCategory = current;
@@ -524,6 +525,8 @@ export async function renderBillScanner(container) {
     const destination = document.getElementById('bs-dest');
     setupGroupSearch(destination);
     if (destination.disabled) destination.tomselect?.disable();
+    const groupSearch = destination.previousElementSibling;
+    if (groupSearch?.matches('.category-search-fallback')) groupSearch.disabled = destination.disabled;
     // Keep the platform date picker on phones.
     if (window.flatpickr && !isMobileViewport() && !isNativeMobile()) {
       flatpickr('#bs-date', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y' });

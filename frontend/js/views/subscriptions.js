@@ -70,7 +70,7 @@ export async function renderSubscriptions(container) {
           </section>` : ''}
         <div class="subs-columns">
           <span class="card-subtitle" id="subs-sort-caption"></span>
-          <div class="subs-sort" role="group" aria-label="Show subscription costs">
+          <div class="subs-sort" role="group" aria-label="Show recurring bill costs">
             <button type="button" class="sort-btn" data-sort="next">Next charge</button>
             <button type="button" class="sort-btn" data-sort="daily">Daily cost</button>
             <button type="button" class="sort-btn" data-sort="monthly">Monthly cost</button>
@@ -145,7 +145,7 @@ export async function renderSubscriptions(container) {
 
   function editSub(sub, uid) {
     const periods = ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'];
-    const { overlay } = openModal('Edit subscription', `
+    const { overlay } = openModal('Edit recurring bill', `
       <form id="edit-sub-form">
         <div class="form-group">
           <label for="s-name">Name</label>

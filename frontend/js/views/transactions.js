@@ -1199,9 +1199,10 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
       } else select.disabled = recovery;
     }
     const type = typeSelect.value;
-    const sel = existing?.type === type ? txCategory(existing) : null;
-    const cats = transactionCategories(type, kind, sel);
     const catSelect = document.getElementById('m-cat');
+    const previous = catSelect.value || (existing?.type === type ? txCategory(existing) : null);
+    const cats = transactionCategories(type, kind);
+    const sel = cats.includes(previous) ? previous : cats.includes(type === 'INCOME' ? 'OTHER_INCOME' : 'OTHERS') ? (type === 'INCOME' ? 'OTHER_INCOME' : 'OTHERS') : cats[0];
     if (catSelect.tomselect) catSelect.tomselect.destroy();
     catSelect.disabled = recovery;
     catSelect.innerHTML = categoryOptions(cats, sel);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { moveCropEdge, suggestReceiptCrop, encodeCrop } from '../js/utils/receipt-crop.js';
+import { moveCropEdge, suggestReceiptCrop, encodeCrop, cropReceipt } from '../js/utils/receipt-crop.js';
 
 function photo(width, height, brightness) {
   const pixels = new Uint8ClampedArray(width * height * 4);
@@ -52,5 +52,49 @@ describe('receipt cropper', () => {
       expect(result.type).toBe('image/jpeg');
       expect(source.name).toBe('receipt.png');
     } finally { getContext.mockRestore(); toBlob.mockRestore(); }
+  });
+});
+
+describe('safe receipt preview', () => {
+  it('decodes local pixels without an HTML image URL and releases the bitmap', async () => {
+    const bitmap = { width: 100, height: 100, close: vi.fn() };
+    const decode = vi.fn().mockResolvedValue(bitmap);
+    vi.stubGlobal('createImageBitmap', decode);
+    const drawImage = vi.fn();
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      fillRect: vi.fn(), drawImage, getImageData: () => ({ data: photo(100, 100, () => 245) }),
+    });
+    const source = new File(['source'], '<img src=x onerror=alert(1)>.png', { type: 'image/png' });
+    try {
+      const result = cropReceipt(source);
+      await vi.waitFor(() => expect(document.querySelector('[data-apply]').disabled).toBe(false));
+      const root = document.querySelector('.receipt-crop-overlay');
+      expect(root.querySelector('img, script, [src]')).toBeNull();
+      expect(root.querySelector('canvas').hidden).toBe(false);
+      expect(decode).toHaveBeenCalledWith(source, { imageOrientation: 'from-image' });
+      expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 100, 100);
+      root.querySelector('[data-original]').click();
+      expect(await result).toBe(source);
+      expect(bitmap.close).toHaveBeenCalledTimes(1);
+      expect(root.isConnected).toBe(false);
+    } finally {
+      document.querySelector('[data-crop-cancel]')?.click();
+      getContext.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('releases a late-decoded bitmap when the cropper has been canceled', async () => {
+    let finish;
+    vi.stubGlobal('createImageBitmap', vi.fn(() => new Promise(resolve => { finish = resolve; })));
+    const bitmap = { width: 100, height: 100, close: vi.fn() };
+    try {
+      const result = cropReceipt(new File(['source'], 'receipt.png', { type: 'image/png' }));
+      document.querySelector('[data-crop-cancel]').click();
+      expect(await result).toBeNull();
+      finish(bitmap);
+      await vi.waitFor(() => expect(bitmap.close).toHaveBeenCalledTimes(1));
+      expect(document.querySelector('.receipt-crop-overlay')).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
   });
 });

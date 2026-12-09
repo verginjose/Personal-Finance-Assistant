@@ -1,0 +1,104 @@
+name: Publish signed Android release
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'frontend/**'
+      - 'mobile/**'
+      - 'scripts/check-offline-capabilities.py'
+      - '.github/workflows/android-release.yml'
+      - '!frontend/tests/**'
+      - '!frontend/browser/**'
+      - '!frontend/README.md'
+      - '!mobile/README.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: varavu-signed-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      version: ${{ steps.version.outputs.version }}
+      version_code: ${{ steps.version.outputs.version_code }}
+      previous_cert: ${{ steps.version.outputs.previous_cert }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare Android SDK
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          if [ ! -d "$ANDROID_HOME/platforms/android-36" ] || [ ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+          fi
+      - name: Resolve release version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash mobile/resolve-ci-release.sh
+      - name: Validate shared frontend
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          python3 scripts/check-offline-capabilities.py
+          node --test mobile/release-version.test.mjs
+          cd frontend
+          npm ci
+          npm test
+      - name: Build and verify APKs
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash mobile/build-android.sh unsigned
+          (cd mobile/android && bash gradlew --no-daemon :app:assembleDebug :app:lintDebug)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.version.outputs.publish == 'true'
+        with:
+          name: varavu-release-apks
+          path: |
+            mobile/android/app/build/outputs/apk/debug/app-debug.apk
+            mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/master' && needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: android-release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Prepare signing tools
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          if [ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
+      - name: Download this run's build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name varavu-release-apks --dir "$RUNNER_TEMP/varavu-apks"
+      - name: Sign, verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VARAVU_KEYSTORE_BASE64: ${{ secrets.VARAVU_KEYSTORE_BASE64 }}
+          VARAVU_KEYSTORE_PASSWORD: ${{ secrets.VARAVU_KEYSTORE_PASSWORD }}
+          VARAVU_SIGNING_CERT_SHA256: ${{ vars.VARAVU_SIGNING_CERT_SHA256 }}
+          VARAVU_VERSION: ${{ needs.build.outputs.version }}
+          VARAVU_VERSION_CODE: ${{ needs.build.outputs.version_code }}
+          VARAVU_PREVIOUS_CERT: ${{ needs.build.outputs.previous_cert }}
+        run: bash mobile/publish-ci-release.sh

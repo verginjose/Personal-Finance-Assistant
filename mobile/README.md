@@ -35,7 +35,59 @@ existing release key in the signing directory below unless you set
 `VARAVU_KEYSTORE` and `VARAVU_KEYSTORE_PASSWORD_FILE`. Set
 `VARAVU_DOWNLOADS_DIR` to copy the APK to a different folder.
 
-### Publish both APKs to GitHub
+### Automatic signed GitHub releases
+
+The **Publish signed Android release** workflow runs after relevant frontend or
+mobile changes reach master, or when manually dispatched on master. It runs
+the frontend tests, Android builds and lint, verifies the APKs, then publishes
+the production APK, debug preview and SHA256SUMS.txt. Backend-only and ordinary
+test/documentation-only changes do not trigger a release.
+
+Set up the signing credentials once, using the **existing** production signing
+identity. Never generate a replacement key for an installed production app.
+In GitHub Settings > Environments, create an environment named
+`android-release` and restrict its deployment branches to master. Only
+the publishing job accesses this environment. Add the following environment
+secrets and variable (requires GitHub CLI authentication and environment
+administration permissions):
+
+```sh
+signing_dir="%{XDG_DATA_HOME:-$HOME/.local/share}/varavu/android-signing"
+base64 -w0 "$signing_dir/varavu.p12" | gh secret set VARAVU_KEYSTORE_BASE64 --env android-release
+gh secret set VARAVU_KEYSTORE_PASSWORD --env android-release < "$signing_dir/keystore.password"
+
+# Use a previously published production APK, not a debug APK.
+# Set the SHA-256 digest printed by this command as the environment variable.
+"%{ANDROID_HOME:-$HOME/Android/Sdk}/build-tools/36.0.0/apksigner" verify --print-certs Varavu-PREVIOUS.apk
+gh variable set VARAVU_SIGNING_CERT_SHA256 --env android-release --body 'PASTE_EXISTING_CERT_SHA256'
+```
+
+The workflow refuses to publish if the key does not match the previous
+production signing certificate or the configured fingerprint. Keep the local
+key backup; GitHub stores the base64 keystore as an encrypted secret, not as
+a repository file. No signing secrets are available to pull request jobs.
+Restrict workflow changes and merging to trusted maintainers.
+
+Versioning uses the checked-in version in mobile/native/release.gradle as a
+minimum and compares it with the highest published production release tag and
+that release's APK versionCode. It increments the patch version and versionCode
+as needed, preserves an intentional major/minor bump, and records the actual
+version in the APK and GitHub release. It does not create version-bump commits
+or trigger recursive builds. A commit already covered by a published release
+is skipped. Concurrent releases are serialized; rapid pushes may be coalesced
+into a later master build.
+
+To retry after configuring secrets, run:
+
+```sh
+gh workflow run android-release.yml --ref master
+```
+
+Do not run the manual publisher concurrently with automatic publication.
+A failed upload may leave a draft release; inspect it before deleting an
+incomplete draft and retrying. Never overwrite a published version.
+
+### Publish both APKs to GitHub manually (fallback)
 
 After the release version merges to `master`, dispatch the existing Android workflow.
 

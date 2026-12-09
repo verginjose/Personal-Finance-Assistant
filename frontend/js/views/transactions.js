@@ -1367,7 +1367,7 @@ export async function openTransactionDetailsModal(t, userId, { trigger, onChange
       toast('Deleted', 'success', {
         undo: async () => {
           await api.post('/upsert/create', restore);
-          toast('Transaction restored', 'info');
+          toast('Entry restored', 'info');
           onChanged();
         },
       });

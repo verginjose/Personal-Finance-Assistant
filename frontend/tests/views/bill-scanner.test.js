@@ -34,7 +34,6 @@ describe('scanner accounting handoff', () => {
     expect(container.querySelector('.ocr-amount-currency').textContent).toBe('USD');
     expect(container.querySelector('#bs-currency-affix').textContent).toBe('USD');
     container.querySelector('#bs-date').value = '2017-09-27';
-    container.querySelector('#bs-confirm-review').checked = true;
     const post = vi.spyOn(api, 'post').mockResolvedValue({});
     container.querySelector('#bs-preview-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/upsert/create', expect.objectContaining({ currency: 'USD', amount: 7.61, name: 'Acme' }), expect.any(Object)));
@@ -43,18 +42,18 @@ describe('scanner accounting handoff', () => {
     post.mockRestore();
   });
 
-  it('requires a reviewed amount and currency before handing off a transaction', async () => {
+  it('preserves uncertain amount and currency and saves without a confirmation checkbox', async () => {
     const container = await scannerResult({ name: 'Unknown merchant', amount: 158.07, currency: 'USD',
       type: 'EXPENSE', category: 'RESTAURANTS', date: '2019-02-22', needsReview: true,
       reviewFields: ['amount', 'currency'] });
     expect(container.querySelector('#bs-amount').value).toBe('158.07');
     expect(container.querySelector('#bs-currency').value).toBe('USD');
-    expect(container.querySelector('#bs-confirm-review').required).toBe(true);
+    expect(container.querySelector('#bs-confirm-review')).toBeNull();
     const post = vi.spyOn(api, 'post').mockResolvedValue({});
     container.querySelector('#bs-preview-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/upsert/create', expect.objectContaining({ amount: 158.07, currency: 'USD' }), expect.any(Object)));
     expect(window.navigateTo).not.toHaveBeenCalled();
     expect(localStorage.getItem('pfa_pending_scan')).toBeNull();
-    expect(post).not.toHaveBeenCalled();
     post.mockRestore();
   });
 
@@ -68,7 +67,6 @@ describe('scanner accounting handoff', () => {
     const category = container.querySelector('#bs-category');
     category.value = 'GROCERIES';
     category.dispatchEvent(new Event('change', { bubbles: true }));
-    container.querySelector('#bs-confirm-review').checked = true;
     const note = container.querySelector('#bs-desc');
     note.value = 'My optional note';
     note.dispatchEvent(new Event('input', { bubbles: true }));
@@ -78,7 +76,7 @@ describe('scanner accounting handoff', () => {
     expect(name.value).toBe('Corrected');
     expect(category.value).toBe('GROCERIES');
     expect(note.value).toBe('My optional note');
-    expect(container.querySelector('#bs-confirm-review').checked).toBe(true);
+    expect(container.querySelector('#bs-confirm-review')).toBeNull();
   });
 
   it('preserves the form and uses the same receipt idempotency key when saving is retried', async () => {

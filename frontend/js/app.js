@@ -25,18 +25,18 @@ import { renderSubscriptions } from './views/subscriptions.js';
 import { renderGoals }         from './views/goals.js';
 
 const NAV_ITEMS = [
-  { id: 'dashboard',     icon: 'dashboard',     label: 'Dashboard',        path: '/dashboard' },
-  { id: 'split',         icon: 'split',         label: 'Groups',   path: '/split' },
-  { id: 'transactions',  icon: 'transactions',  label: 'Transactions',     path: '/transactions' },
-  { id: 'bill-scanner',  icon: 'bill-scanner',  label: 'Bill scanner',     path: '/bill-scanner' },
-  { id: 'analytics',     icon: 'analytics',     label: 'Analytics',        path: '/analytics' },
-  { id: 'subscriptions', icon: 'subscriptions', label: 'Subscriptions',    path: '/subscriptions' },
-  { id: 'goals',         icon: 'goals',         label: 'Goals and budgets', path: '/goals' },
+  { id: 'dashboard',     icon: 'dashboard',     label: 'Home',        path: '/dashboard' },
+  { id: 'split',         icon: 'split',         label: 'Shared bills',   path: '/split' },
+  { id: 'transactions',  icon: 'transactions',  label: 'Money log',     path: '/transactions' },
+  { id: 'bill-scanner',  icon: 'bill-scanner',  label: 'Scan receipt',     path: '/bill-scanner' },
+  { id: 'analytics',     icon: 'analytics',     label: 'Spending breakdown',        path: '/analytics' },
+  { id: 'subscriptions', icon: 'subscriptions', label: 'Recurring bills',    path: '/subscriptions' },
+  { id: 'goals',         icon: 'goals',         label: 'Money plans', path: '/goals' },
   { id: 'profile',       icon: 'profile',       label: 'Profile',          path: '/profile' },
 ];
 
 const NAV_SECTIONS = [
-  { label: 'Overview', views: ['dashboard', 'split', 'transactions'] },
+  { label: 'Everyday', views: ['dashboard', 'split', 'transactions'] },
   { label: 'Tools', views: ['bill-scanner', 'analytics', 'subscriptions', 'goals'] },
   { label: 'Account', views: ['profile'] },
 ];
@@ -111,7 +111,7 @@ function openNotificationsPanel() {
   }).join('');
   const items = [...NOTIF.items];
 
-  const { overlay, close } = openModal('Notifications', `
+  const { overlay, close } = openModal('Updates', `
     <div class="notif-toolbar">
       <span class="notif-unread-count meta" aria-live="polite"></span>
       <button type="button" class="btn btn-ghost btn-sm" id="notif-read-all">Mark all as read</button>
@@ -120,7 +120,7 @@ function openNotificationsPanel() {
         ${icon('bell', 'sm')} Enable ${isNativeMobile() ? 'Android' : 'browser'} notifications
       </button>
     </div>
-    ${rows ? `<ul class="notif-list">${rows}</ul>` : '<p class="meta">No notifications yet.</p>'}`);
+    ${rows ? `<ul class="notif-list">${rows}</ul>` : '<p class="meta">No updates yet.</p>'}`);
   const readAll = overlay.querySelector('#notif-read-all');
   const unreadCount = overlay.querySelector('.notif-unread-count');
 
@@ -187,7 +187,7 @@ function openNotificationsPanel() {
   };
 
   overlay.querySelector('#notif-clear')?.addEventListener('click', async () => {
-    if (!(await confirmModal('Clear notifications',
+    if (!(await confirmModal('Clear updates',
         'Every notification in your inbox will be removed. This cannot be undone.', 'Clear all'))) return;
     try {
       await api.delete('/upsert/notifications');
@@ -237,7 +237,7 @@ function offlineForm(root, configured, { modal = false, onUnlocked } = {}) {
       ${modal ? '' : '<h1>Unlock offline storage</h1>'}
       <p>${configured
         ? 'Enter your offline passphrase to open previously downloaded views.'
-        : 'On a private device, choose a separate passphrase. Personal transactions, groups, and default analytics download in the background while offline storage is unlocked. The browser may clear stored data.'}</p>
+        : 'On a private device, choose a separate passphrase. Personal entries, groups, and default analytics download in the background while offline storage is unlocked. The browser may clear stored data.'}</p>
       <label for="offline-passphrase">Offline passphrase</label>
       <input id="offline-passphrase" type="password" required
         autocomplete="${configured ? 'current-password' : 'new-password'}"
@@ -324,7 +324,7 @@ function renderShell() {
             <span class="logo-text">Varavu</span>
           </a>
           <div class="sidebar-head-tools">
-            <button type="button" class="sidebar-bell" id="sidebar-bell" aria-label="Notifications">
+            <button type="button" class="sidebar-bell" id="sidebar-bell" aria-label="Updates">
               ${icon('bell', 'sm')}<span class="notif-badge" data-notif-badge hidden></span>
             </button>
             <button type="button" class="sidebar-collapse" id="sidebar-collapse" aria-label="Collapse navigation">${icon('chevron-left', 'sm')}</button>
@@ -374,7 +374,7 @@ function renderShell() {
             <img class="logo-mark" src="/assets/varavu-mark.png" alt="" width="28" height="28">
             <span class="logo-text">Varavu</span>
           </a>
-          <button type="button" class="mobile-notif" id="mobile-notif" aria-label="Notifications">
+          <button type="button" class="mobile-notif" id="mobile-notif" aria-label="Updates">
             ${icon('bell')}<span class="notif-badge" data-notif-badge hidden></span>
           </button>
         </header>
@@ -386,7 +386,7 @@ function renderShell() {
       </div>
 
       <nav class="bottom-nav" id="bottom-nav" aria-label="Main navigation">
-        ${[['dashboard', 'Home'], ['split', 'Groups'], ['transactions', 'Transactions']].map(([id, label]) => {
+        ${[['dashboard', 'Home'], ['split', 'Shared bills'], ['transactions', 'Money log']].map(([id, label]) => {
           const n = NAV_ITEMS.find(item => item.id === id);
           return `<a href="${n.path}" data-view="${id}" class="bottom-nav-item">
             ${icon(n.icon)}<span>${label}</span>
@@ -752,12 +752,12 @@ document.addEventListener('keydown', (e) => {
 
 function openShortcutsDialog() {
   const rows = [
-    ['N', 'Add transaction'],
+    ['N', 'Add entry'],
     ['/', 'Focus search'],
-    ['G then D', 'Dashboard'],
-    ['G then T', 'Transactions'],
-    ['G then A', 'Analytics'],
-    ['G then S', 'Split expenses'],
+    ['G then D', 'Home'],
+    ['G then T', 'Money log'],
+    ['G then A', 'Spending breakdown'],
+    ['G then S', 'Shared bills'],
     ['? or F1', 'Show this dialog'],
   ];
   const { overlay } = openModal('Keyboard shortcuts', `

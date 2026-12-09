@@ -17,12 +17,12 @@ import { addExpenseModal } from './split.js';
 
 export async function openDashboardTransaction(onSaved) {
   const userId = Auth.getUserId();
-  const { overlay, close } = openModal('Add transaction', `
+  const { overlay, close } = openModal('Add entry', `
     <form>
       <div class="form-group">
         <label for="transaction-destination">Add to</label>
         <select id="transaction-destination" class="form-select" data-searchable-group>
-          <option value="">Personal transactions</option>
+          <option value="">Personal entries</option>
         </select>
         <p class="meta" role="status">Loading groups…</p>
       </div>
@@ -71,7 +71,7 @@ export async function openDashboardTransaction(onSaved) {
     if (groups.size) setupGroupSearch(destination);
     status.textContent = groups.size ? '' : 'No active groups available.';
   } catch {
-    status.textContent = 'Could not load groups. Personal transactions are still available.';
+    status.textContent = 'Could not load groups. Personal entries are still available.';
   }
 }
 
@@ -99,7 +99,7 @@ let summaryReload = null;
 let currentPeriod = 'month';
 let periodRevision = 0;
 let recentRequest = 0;
-/** Recent transactions is a glance, not a ledger. */
+/** Recent activity is a glance, not a ledger. */
 const RECENT_LIMIT = 3;
 /** Latest totals and top category, so the sentence can update from either. */
 let lastTotals = null;
@@ -112,9 +112,9 @@ export async function renderDashboard(container) {
 
   container.innerHTML = `
     <header class="page-header dashboard-heading">
-      <div class="page-header-text"><h1>Overview</h1></div>
+      <div class="page-header-text"><h1>Home</h1></div>
       <div class="page-header-actions">
-        <button type="button" class="btn btn-primary" id="d-add-transaction">${icon('plus', 'sm')} Add transaction</button>
+        <button type="button" class="btn btn-primary" id="d-add-transaction">${icon('plus', 'sm')} Add entry</button>
       </div>
     </header>
     <div class="period-header">
@@ -126,7 +126,7 @@ export async function renderDashboard(container) {
       <div class="dash-col dash-col--main">
         <section class="statement" id="d-kpis" aria-live="polite">
           <div class="statement-figure">
-            <div class="statement-label">Net · Income minus spending</div>
+            <div class="statement-label">What’s left · Income minus spending</div>
             <div class="dash-hero-top">
               <span class="hero-number" id="d-net">—</span>
               <span class="dash-delta" id="d-delta"></span>
@@ -134,8 +134,8 @@ export async function renderDashboard(container) {
           </div>
 
           <dl class="statement-amounts">
-            <div class="statement-amount"><dt>Income</dt><dd id="d-earned">—</dd></div>
-            <div class="statement-amount"><dt>Spending</dt><dd id="d-spent">—</dd></div>
+            <div class="statement-amount"><dt>Money in</dt><dd id="d-earned">—</dd></div>
+            <div class="statement-amount"><dt>Money out</dt><dd id="d-spent">—</dd></div>
           </dl>
 
           <p class="statement-sentence" id="d-sentence"></p>
@@ -146,7 +146,7 @@ export async function renderDashboard(container) {
 
         <section aria-labelledby="d-recent-title">
           <div class="ledger-head">
-            <h2 id="d-recent-title">Recent transactions</h2>
+            <h2 id="d-recent-title">Recent activity</h2>
             <button type="button" class="btn btn-ghost btn-sm" data-nav="transactions">View all</button>
           </div>
           <div id="d-recent" aria-live="polite">
@@ -159,7 +159,7 @@ export async function renderDashboard(container) {
         <section class="dash-card" id="d-comingup-section" aria-labelledby="d-comingup-title" hidden>
           <div class="ledger-head">
             <h2 id="d-comingup-title">Coming up</h2>
-            <button type="button" class="btn btn-ghost btn-sm" data-nav="subscriptions">View subscriptions</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-nav="subscriptions">View recurring bills</button>
           </div>
           <div id="d-comingup"></div>
           <p class="dash-comingup-foot" id="d-comingup-foot"></p>
@@ -259,7 +259,7 @@ export async function renderDashboard(container) {
     renderAiData('d', notes, refreshAdvisor, { scopeLabel: periodScopeLabel(currentPeriod) });
     if (refresh) {
       const updated = figures?.available || advice;
-      toast(updated ? 'Notes refreshed' : 'Could not refresh notes', updated ? 'success' : 'error');
+      toast(updated ? 'Money notes refreshed' : 'Could not refresh money notes', updated ? 'success' : 'error');
     }
   };
 
@@ -393,7 +393,7 @@ function updateSentence() {
 
 function settlementTitle(t, userId) {
   const cat = String(t.expenseCategory || t.incomeCategory || t.category || '').toUpperCase();
-  if (cat !== 'SETTLEMENT') return humanizeNamesIn(t.name || 'Transaction');
+  if (cat !== 'SETTLEMENT') return humanizeNamesIn(t.name || 'Entry');
   const raw = String(t.name || t.description || '').trim();
   let m = /^paid\s+(.+)$/i.exec(raw);
   if (m) return `You paid ${displayName(m[1])}`;
@@ -422,7 +422,7 @@ function renderRecent(result) {
   const currency = Auth.getDefaultCurrency();
 
   if (!items.length) {
-    wrap.innerHTML = `<p class="meta" style="padding:20px 0">No transactions in this period. <button type="button" class="insight-action" id="d-empty-add">Add one</button></p>`;
+    wrap.innerHTML = `<p class="meta" style="padding:20px 0">No entries in this period. <button type="button" class="insight-action" id="d-empty-add">Add one</button></p>`;
     document.getElementById('d-empty-add')?.addEventListener('click', () => window.openAddTransaction?.());
     return;
   }

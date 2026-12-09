@@ -228,12 +228,12 @@ function splitListHeader() {
   const friends = splitMode === 'friends';
   return `
     <div class="page-header split-list-header">
-      <div class="page-header-text"><h1>${friends ? 'Friends' : 'Groups'}</h1></div>
+      <div class="page-header-text"><h1>${friends ? 'Friends' : 'Shared bills'}</h1></div>
       ${friends ? '' : `<div class="page-header-actions">
         <button class="btn btn-primary" id="sp-create">${icon('plus', 'sm')} New group</button>
       </div>`}
     </div>
-    <div class="segmented split-list-switch" role="group" aria-label="Split expenses">
+    <div class="segmented split-list-switch" role="group" aria-label="Shared bills">
       <button type="button" class="segmented-item${friends ? '' : ' is-active'}" data-split-list="groups" aria-pressed="${!friends}">Groups</button>
       <button type="button" class="segmented-item${friends ? ' is-active' : ''}" data-split-list="friends" aria-pressed="${friends}">Friends</button>
     </div>`;
@@ -1403,7 +1403,7 @@ function createGroupModal(userId) {
       <div class="form-group"><label for="cg-name">Group name</label><input class="form-input" id="cg-name" required maxlength="100" placeholder="e.g. Office lunch crew"></div>
       <div class="form-group"><label for="cg-desc">Description (optional)</label><textarea class="form-textarea" id="cg-desc" maxlength="300"></textarea></div>
       <div class="form-group"><label for="cg-currency">Currency</label><select class="form-select" id="cg-currency">${currencyOptionHtml(Auth.getDefaultCurrency(), CURRENCY_OPTIONS)}</select></div>
-      ${modalActions('Cancel', 'Create group')}
+      ${modalActions('Cancel', 'New group')}
     </form>`, {
     onSubmit: async () => {
       const group = await api.post('/upsert/groups', {

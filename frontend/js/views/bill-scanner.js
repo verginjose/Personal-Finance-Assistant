@@ -73,7 +73,7 @@ export async function renderBillScanner(container) {
   let scannedAccounting = {};
 
   container.innerHTML = `
-    ${pageHeader('Bill scanner', '')}
+    ${pageHeader('Scan receipt', '')}
     <div id="bs-stage">
       <section class="scanner-single" id="bs-upload-stage" aria-labelledby="bs-scan-title">
         <h2 id="bs-scan-title">Add a bill from a photo</h2>
@@ -316,7 +316,7 @@ export async function renderBillScanner(container) {
           <div class="ocr-summary-name" id="bs-name-preview">${esc(result.name || 'Receipt')}</div>
         </div>
         <div class="ocr-summary-meta">
-          <span class="ocr-type-badge ${type === 'INCOME' ? 'amount--pos' : ''}">${type === 'INCOME' ? 'Income' : 'Expense'}</span>
+          <span class="ocr-type-badge ${type === 'INCOME' ? 'amount--pos' : ''}">${type === 'INCOME' ? 'Money in' : 'Money out'}</span>
           <span class="ocr-date">${icon('calendar', 'xs')} ${esc(dateDisplay)}</span>
         </div>
       </div>
@@ -350,8 +350,8 @@ export async function renderBillScanner(container) {
         <div class="ocr-field has-fill" style="animation-delay:160ms">
           <label for="bs-type">Type</label>
           <select class="form-select" id="bs-type">
-            <option value="EXPENSE" ${type === 'EXPENSE' ? 'selected' : ''}>Expense</option>
-            <option value="INCOME" ${type === 'INCOME' ? 'selected' : ''}>Income</option>
+            <option value="EXPENSE" ${type === 'EXPENSE' ? 'selected' : ''}>Money out</option>
+            <option value="INCOME" ${type === 'INCOME' ? 'selected' : ''}>Money in</option>
           </select>
         </div>
         <div class="ocr-field ocr-field--full">
@@ -373,7 +373,7 @@ export async function renderBillScanner(container) {
         <div class="ocr-field">
           <label for="bs-dest">Save to</label>
           <select class="form-select" id="bs-dest">
-            <option value="PERSONAL">Personal transactions</option>
+            <option value="PERSONAL">Personal entries</option>
             ${groupsCache.map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}
           </select>
         </div>
@@ -602,7 +602,7 @@ export async function renderBillScanner(container) {
         }));
         edited = false;
         window.navigateTo('transactions');
-        toast('Receipt sent to transactions', 'info');
+        toast('Receipt sent to Money log', 'info');
       } else {
         localStorage.setItem('pfa_pending_scan', JSON.stringify({
           groupId: dest,

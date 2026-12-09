@@ -271,12 +271,12 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('.attach-btn:focus').count(), 1);
   await page.locator('#d-recent .ledger-detail').first().click();
-  const transaction = page.getByRole('dialog', { name: 'Transaction', exact: true });
+  const transaction = page.getByRole('dialog', { name: 'Entry', exact: true });
   await transaction.waitFor();
   assert.equal(new URL(page.url()).pathname, '/dashboard');
   assert.equal(detailRequests, 1);
   await transaction.getByRole('button', { name: 'Delete' }).click();
-  const confirmation = page.getByRole('dialog', { name: 'Delete transaction' });
+  const confirmation = page.getByRole('dialog', { name: 'Delete entry' });
   await confirmation.waitFor();
   assert.notEqual(await transaction.getAttribute('aria-labelledby'), await confirmation.getAttribute('aria-labelledby'));
   await page.keyboard.press('Escape');
@@ -315,10 +315,10 @@ try {
   await more.click();
   const sheet = page.getByRole('dialog', { name: 'More destinations' });
   await sheet.waitFor();
-  await sheet.getByRole('link', { name: 'Goals and budgets' }).click();
+  await sheet.getByRole('link', { name: 'Money plans' }).click();
   await page.getByText('No savings goals').waitFor();
   assert.equal(await page.locator('#view-root .btn-primary:visible').count(), 1);
-  assert.equal(await page.locator('#more-menu-sheet [aria-current=page]').textContent().then(s => s.trim()), 'Goals and budgets');
+  assert.equal(await page.locator('#more-menu-sheet [aria-current=page]').textContent().then(s => s.trim()), 'Money plans');
   await more.click();
   await page.setViewportSize({ width: 1024, height: 844 });
   await sheet.waitFor({ state: 'hidden' });
@@ -575,7 +575,7 @@ try {
   apiUnavailable = true;
   const failedDelete = page.waitForResponse(response => response.url().includes('/upsert/delete/44')
     && response.request().method() === 'DELETE' && response.status() === 503);
-  await page.getByRole('dialog', { name: 'Delete transaction' })
+  await page.getByRole('dialog', { name: 'Delete entry' })
     .getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('heading', { name: 'Unlock offline storage to save' }).waitFor();
   await page.locator('#offline-passphrase').fill(passphrase);
@@ -598,8 +598,8 @@ try {
   apiUnavailable = true;
   const failedCreate = page.waitForResponse(response => response.url().endsWith('/upsert/create')
     && response.request().method() === 'POST' && response.status() === 503);
-  await page.getByRole('dialog', { name: 'Add transaction' })
-    .getByRole('button', { name: 'Add transaction', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Add entry' })
+    .getByRole('button', { name: 'Add entry', exact: true }).click();
   await page.getByRole('heading', { name: 'Unlock offline storage to save' }).waitFor();
   await page.locator('#offline-passphrase').fill(passphrase);
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();

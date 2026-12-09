@@ -17,6 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 scripts/check-offline-capabilities.py
+      - run: node --test mobile/release-version.test.mjs
       - name: Validate shared frontend
         working-directory: frontend
         run: |

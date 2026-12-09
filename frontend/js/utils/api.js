@@ -148,7 +148,7 @@ export const SseManager = {
           // When the tab is in the background, an OS notification is the only
           // thing the user will actually see; in the foreground a toast is.
           showSystemNotification(data);
-          toast(data.message, type, { duration: type === 'error' ? 9000 : 7000 });
+          if (document.visibilityState === 'visible') toast(data.message, type, { duration: 1000 });
 
           // Dispatch specific event if provided, otherwise a generic one
           if (data.event) {
@@ -1201,9 +1201,9 @@ let toastContainer;
  */
 export function toast(message, type = 'info', opts = {}) {
   const options = typeof opts === 'number' ? { duration: opts } : (opts || {});
-  // Errors stay long enough to read; everything else gets a relaxed default.
+  // Keep ordinary confirmations brief; validation errors remain readable.
   // Hovering pauses the countdown so it never disappears mid-read.
-  const duration = options.duration ?? (type === 'error' ? 9000 : 6500);
+  const duration = options.duration ?? (type === 'error' ? 9000 : 1000);
 
   if (!toastContainer) {
     toastContainer = document.createElement('div');

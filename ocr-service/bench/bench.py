@@ -27,6 +27,7 @@ from pathlib import Path
 parser_path = Path("/srv/app/receipt_parser.py")
 if not parser_path.exists():
     parser_path = Path(__file__).resolve().parents[1] / "app/receipt_parser.py"
+sys.path.insert(0, str(parser_path.parent))
 spec = importlib.util.spec_from_file_location("receipt_parser", parser_path)
 parser = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(parser)

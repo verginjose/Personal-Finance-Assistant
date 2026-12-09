@@ -2,6 +2,13 @@ import { showOverlay } from './overlays.js';
 
 const FULL = { left: 0, top: 0, right: 1, bottom: 1 };
 const MIN = .05;
+const MAX_CROP_PIXELS = 8_000_000;
+const MAX_CROP_EDGE = 4096;
+
+export function cropOutputSize(width, height) {
+  const scale = Math.min(1, MAX_CROP_EDGE / Math.max(width, height), Math.sqrt(MAX_CROP_PIXELS / (width * height)));
+  return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
+}
 
 // Normalized bounds, independently clamped so a crop cannot invert or collapse.
 export function moveCropEdge(bounds, edge, value) {
@@ -21,16 +28,27 @@ export async function encodeCrop(image, bounds, file) {
   const x = Math.floor(bounds.left * sourceWidth), y = Math.floor(bounds.top * sourceHeight);
   const width = Math.max(1, Math.ceil(bounds.right * sourceWidth) - x);
   const height = Math.max(1, Math.ceil(bounds.bottom * sourceHeight) - y);
-  const scale = Math.min(1, 4096 / Math.max(width, height));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
-  const ctx = canvas.getContext('2d');
+  const output = cropOutputSize(width, height);
+  // Offscreen encoding avoids allocating a DOM-backed drawing surface when
+  // supported. Older WebViews keep the normal asynchronous canvas encoder.
+  const canvas = typeof OffscreenCanvas === 'function' && typeof OffscreenCanvas.prototype.convertToBlob === 'function'
+    ? new OffscreenCanvas(output.width, output.height) : document.createElement('canvas');
+  canvas.width = output.width;
+  canvas.height = output.height;
+  const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('Image editing is unavailable.');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, x, y, width, height, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .93));
+  let blob;
+  try {
+    blob = typeof canvas.convertToBlob === 'function'
+      ? await canvas.convertToBlob({ type: 'image/jpeg', quality: .93 })
+      : await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .93));
+  } finally {
+    // Release the potentially multi-megabyte backing store immediately.
+    canvas.width = canvas.height = 1;
+  }
   if (!blob || blob.size > 10 * 1024 * 1024) throw new Error('Could not create a crop under 10 MB. Choose a smaller area or use the original.');
   return new File([blob], file.name.replace(/\.[^.]+$/, '') + '-cropped.jpg', { type: 'image/jpeg' });
 }
@@ -65,7 +83,8 @@ export function cropReceipt(file, { signal } = {}) {
     for (const corner of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) {
       box.append(button('', 'receipt-crop-handle', { 'data-corner': corner, 'aria-label': corner + ' crop handle (arrow keys to adjust)' }));
     }
-    stage.append(preview, box);
+    const shade = element('div', { class: 'receipt-crop-shade', 'aria-hidden': 'true', hidden: '' });
+    stage.append(preview, shade, box);
     const actions = element('div', { class: 'receipt-crop-actions' });
     const original = button('Use original', 'btn btn-secondary', { 'data-original': '' });
     const apply = button('Crop & scan', 'btn btn-primary', { 'data-apply': '', disabled: '' });
@@ -76,14 +95,32 @@ export function cropReceipt(file, { signal } = {}) {
     document.body.append(root);
     let bitmap = null;
     let bounds = { ...FULL }, chosen = null, closed = false, busy = false;
-    let drag = null;
+    let drag = null, frame = null, pendingPoint = null;
     const draw = () => {
       box.style.left = bounds.left*100+'%'; box.style.top = bounds.top*100+'%';
       box.style.width = (bounds.right-bounds.left)*100+'%'; box.style.height = (bounds.bottom-bounds.top)*100+'%';
+      stage.style.setProperty('--crop-left', bounds.left*100+'%');
+      stage.style.setProperty('--crop-top', bounds.top*100+'%');
+      stage.style.setProperty('--crop-right', bounds.right*100+'%');
+      stage.style.setProperty('--crop-bottom', bounds.bottom*100+'%');
+    };
+    const flushDrag = () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = null;
+      const point = pendingPoint;
+      pendingPoint = null;
+      if (!drag || !point || closed || busy) return;
+      const rect = preview.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      bounds = moveCropEdge(bounds, drag.horizontal, (point.x-rect.left)/rect.width + drag.offsetX);
+      bounds = moveCropEdge(bounds, drag.vertical, (point.y-rect.top)/rect.height + drag.offsetY);
+      draw();
     };
     const layer = showOverlay({ root, dialog, canDismiss: () => !busy,
       onClose: () => {
         closed = true;
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = pendingPoint = drag = null;
         signal?.removeEventListener('abort', abort);
         bitmap?.close();
         bitmap = null;
@@ -107,7 +144,7 @@ export function cropReceipt(file, { signal } = {}) {
         context.fillStyle = '#fff';
         context.fillRect(0, 0, preview.width, preview.height);
         context.drawImage(bitmap, 0, 0, preview.width, preview.height);
-        preview.hidden = box.hidden = false;
+        preview.hidden = box.hidden = shade.hidden = false;
         apply.disabled = false;
         status.textContent = 'Drag the corners to crop your receipt.';
         draw();
@@ -146,18 +183,27 @@ export function cropReceipt(file, { signal } = {}) {
       handle.setPointerCapture?.(event.pointerId);
     });
     box.addEventListener('pointermove', event => {
-      if (!drag || drag.pointer !== event.pointerId) return;
-      const rect = preview.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      bounds = moveCropEdge(bounds, drag.horizontal, (event.clientX-rect.left)/rect.width + drag.offsetX);
-      bounds = moveCropEdge(bounds, drag.vertical, (event.clientY-rect.top)/rect.height + drag.offsetY); draw();
+      if (!drag || drag.pointer !== event.pointerId || busy) return;
+      pendingPoint = { x: event.clientX, y: event.clientY };
+      if (frame === null) frame = requestAnimationFrame(flushDrag);
     });
-    for (const event of ['pointerup','pointercancel','lostpointercapture']) box.addEventListener(event, e => { if (drag?.pointer === e.pointerId) drag = null; });
+    for (const event of ['pointerup','pointercancel','lostpointercapture']) box.addEventListener(event, e => {
+      if (drag?.pointer !== e.pointerId) return;
+      if (event === 'pointerup') pendingPoint = { x: e.clientX, y: e.clientY };
+      flushDrag();
+      drag = null;
+    });
     apply.onclick = async () => {
       if (busy || !bitmap) return;
+      flushDrag();
+      drag = null;
       if (Object.keys(FULL).every(edge => bounds[edge] === FULL[edge])) { chosen = file; layer.close(); return; }
       busy = true; apply.disabled = original.disabled = true;
+      status.textContent = 'Preparing cropped receipt…';
       try {
+        // Let the browser paint the progress state before the large pixel copy.
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (closed || !bitmap) return;
         const cropped = await encodeCrop(bitmap, bounds, file);
         if (!closed) { chosen = cropped; layer.close(); }
       } catch (error) {

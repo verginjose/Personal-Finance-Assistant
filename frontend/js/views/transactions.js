@@ -279,7 +279,14 @@ export async function renderTransactions(container) {
     </div>`;
 
   const load = () => loadTransactions(userId);
-  document.getElementById('t-add').onclick = () => showModal(userId, null, load);
+  // A mutation changes pagination boundaries. Never append the old page
+  // after saving, even if the user has scrolled several pages down.
+  const reloadAfterSave = () => {
+    stopInfiniteScroll();
+    currentPage = 0;
+    return refreshTransactions(userId);
+  };
+  document.getElementById('t-add').onclick = () => showModal(userId, null, reloadAfterSave);
   document.getElementById('t-export').onclick = () => exportCsv(userId);
 
   const panel = document.getElementById('t-filter-panel');
@@ -429,7 +436,7 @@ export async function renderTransactions(container) {
             subcategory: pendingScan.subcategory || null,
             receiptId: pendingScan.receiptId,
             receiptUrl: pendingScan.receiptUrl
-          }, load);
+          }, reloadAfterSave);
         }, 100);
       }
     } catch { localStorage.removeItem('pfa_pending_scan'); }
@@ -471,7 +478,7 @@ export async function renderTransactions(container) {
         btn.disabled = false;
       }
       if (detail.status === 'SUCCESS' && Array.isArray(detail.data) && detail.data.length > 0) {
-        showBatchModal(userId, detail.data, load, detail.receiptId);
+        showBatchModal(userId, detail.data, reloadAfterSave, detail.receiptId);
       } else {
         toast('No transactions were found in that statement.', 'warning');
       }
@@ -608,7 +615,7 @@ function showBatchModal(userId, transactions, onSuccess, receiptId) {
       });
       await api.post('/upsert/create/bulk', payload, { headers: { 'X-Idempotency-Key': key } });
       toast(`Imported ${payload.length} transactions`, 'success');
-      onSuccess();
+      await onSuccess();
     }
   });
 }
@@ -1055,9 +1062,8 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
           receiptId,
         });
         toast(result?.pendingSync ? 'Saved on this device' : 'Transaction added', 'success');
-        if (!result?.pendingSync) await new Promise(r => setTimeout(r, 500));
       }
-      onDone();
+      await onDone();
     }
   });
 

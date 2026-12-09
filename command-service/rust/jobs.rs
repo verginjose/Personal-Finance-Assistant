@@ -47,6 +47,7 @@ async fn recurring(a: App) {
 
 async fn process_recurring(a: &App) -> sqlx::Result<()> {
     let mut batches = 0;
+    let mut after_id = i64::MIN;
     loop {
         let rows = sqlx::query_as::<_, RecurringRow>(
             "SELECT id,user_id,name,amount,type::text AS type,category::text AS category,\
@@ -54,14 +55,17 @@ async fn process_recurring(a: &App) -> sqlx::Result<()> {
              transaction_kind::text AS transaction_kind,subcategory,next_run_date \
              FROM finance.transaction_entries \
              WHERE recurring AND deleted_at IS NULL AND next_run_date <= now() \
-             ORDER BY id LIMIT 500",
+             AND id > $1 ORDER BY id LIMIT 500",
         )
+        .bind(after_id)
         .fetch_all(&a.db)
         .await?;
         if rows.is_empty() {
             break;
         }
         for row in rows {
+            // A failed row is retried next scheduled pass, not in a tight loop.
+            after_id = row.id;
             if let Err(e) = process_one(a, &row).await {
                 tracing::error!(error = %e, id = row.id, "recurring transaction failed");
             }
@@ -166,6 +170,9 @@ async fn process_one(a: &App, row: &RecurringRow) -> sqlx::Result<()> {
     .bind(entry_id)
     .execute(&mut *tx)
     .await?;
+    sqlx::query("SELECT pg_notify('pfa_outbox', '')")
+        .execute(&mut *tx)
+        .await?;
     sqlx::query(
         "UPDATE finance.transaction_entries SET next_run_date=$2, updated_at=now() WHERE id=$1",
     )
@@ -196,8 +203,21 @@ async fn process_one(a: &App, row: &RecurringRow) -> sqlx::Result<()> {
 }
 
 async fn outbox(a: App) {
+    // LISTEN before scanning, so a commit cannot be missed between an empty
+    // scan and starting to wait. The table remains the source of truth.
+    let mut listener = None;
     loop {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        if listener.is_none() {
+            let connected = tokio::time::timeout(Duration::from_secs(3), async {
+                let mut connection = sqlx::postgres::PgListener::connect_with(&a.db).await?;
+                connection.listen("pfa_outbox").await?;
+                Ok::<_, sqlx::Error>(connection)
+            })
+            .await;
+            if let Ok(Ok(connection)) = connected {
+                listener = Some(connection);
+            }
+        }
         let events: Vec<(i64, Uuid, String, i64)> = match sqlx::query_as(
             "SELECT id, user_id, event_type, entity_id FROM finance.outbox_events \
              WHERE status='PENDING' ORDER BY created_at LIMIT 200",
@@ -208,9 +228,12 @@ async fn outbox(a: App) {
             Ok(v) => v,
             Err(e) => {
                 tracing::warn!(error = %e, "failed to read outbox events");
+                tokio::time::sleep(Duration::from_secs(1)).await;
                 continue;
             }
         };
+        let full_batch = events.len() == 200;
+        let mut failed = false;
         for (id, user, kind, entity) in events {
             let mut ok = cache::evict_user_keys(&a, &HashSet::from([user])).await;
             // Deferred per-member fan-out for group expenses (see add_expense_core).
@@ -222,14 +245,39 @@ async fn outbox(a: App) {
                 ok = false;
             }
             if ok {
-                let _ =
+                if let Err(error) =
                     sqlx::query("UPDATE finance.outbox_events SET status='PROCESSED' WHERE id=$1")
                         .bind(id)
                         .execute(&a.db)
-                        .await;
+                        .await
+                {
+                    tracing::warn!(%error, id, "outbox acknowledgement failed");
+                    failed = true;
+                }
             } else {
                 tracing::warn!(id, %user, "outbox delivery failed; will retry");
+                failed = true;
             }
+        }
+        if failed {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            continue;
+        }
+        if full_batch {
+            continue;
+        }
+        if let Some(connection) = listener.as_mut() {
+            // Periodic reconciliation protects older writers and lost notifications.
+            match tokio::time::timeout(Duration::from_secs(5), connection.try_recv()).await {
+                Ok(Ok(Some(_))) | Err(_) => {}
+                Ok(Ok(None)) | Ok(Err(_)) => {
+                    listener = None;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+        } else {
+            // Keep the old delivery cadence if LISTEN is unavailable.
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
     }
 }

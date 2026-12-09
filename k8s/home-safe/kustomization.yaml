@@ -24,6 +24,10 @@ patches:
                 env:
                   - name: PFA_HOME_SAFE
                     value: "true"
+                  - name: DB_MAX_CONNECTIONS
+                    value: "5"
+                  - name: TOKIO_WORKER_THREADS
+                    value: "2"
                   - name: RATE_LIMIT_DISABLED
                     value: "false"
   - target:
@@ -41,7 +45,29 @@ patches:
               - name: query-service
                 env:
                   - name: DB_MAX_CONNECTIONS
-                    value: "12"
+                    value: "8"
+                  - name: DB_PRIMARY_MAX_CONNECTIONS
+                    value: "3"
+                  - name: TOKIO_WORKER_THREADS
+                    value: "2"
+  - target:
+      kind: Deployment
+      name: command-service
+    patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: command-service
+      spec:
+        template:
+          spec:
+            containers:
+              - name: command-service
+                env:
+                  - name: DB_MAX_CONNECTIONS
+                    value: "10"
+                  - name: TOKIO_WORKER_THREADS
+                    value: "2"
   - target:
       kind: Deployment
       name: ocr-service

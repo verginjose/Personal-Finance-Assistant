@@ -262,5 +262,8 @@ pub(crate) async fn outbox(
     .bind(entity)
     .execute(&mut **tx)
     .await?;
+    sqlx::query("SELECT pg_notify('pfa_outbox', '')")
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }

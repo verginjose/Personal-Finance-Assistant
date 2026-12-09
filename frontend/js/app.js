@@ -212,12 +212,33 @@ function openNotificationsPanel() {
   syncReadState();
 }
 
-window.addEventListener('app-notification', () => {
-  if (!Auth.isLoggedIn()) return;
-  // The live notification already has its own toast. Keep its unread state
-  // until the user reads it in the inbox or opens the linked group.
+// A foreground notification is already shown as a toast. Mark only that
+// delivered notification read; background arrivals and older unread items
+// remain in the inbox. Use the existing offline-aware read endpoint.
+const foregroundReads = new Map();
+window.addEventListener('app-notification', async ({ detail }) => {
+  if (!Auth.isLoggedIn() || !detail || isFriendRequestNotification(detail)) return;
   NOTIF.announced = true;
-  refreshNotifications();
+  const owner = Auth.getUserId();
+  const id = String(detail.notificationId ?? '');
+  if (document.visibilityState !== 'visible' || !/^\d+$/.test(id)) {
+    await refreshNotifications();
+    return;
+  }
+  const key = owner + ':' + id;
+  if (foregroundReads.has(key)) return;
+  foregroundReads.set(key, true);
+  try {
+    await api.post('/upsert/notifications/' + encodeURIComponent(id) + '/read', null);
+  } catch {
+    // A failed write must not falsely clear the unread badge.
+  } finally {
+    foregroundReads.delete(key);
+    if (Auth.isLoggedIn() && Auth.getUserId() === owner) await refreshNotifications();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && Auth.isLoggedIn()) refreshNotifications();
 });
 
 function viewFromPath() {

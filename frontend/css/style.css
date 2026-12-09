@@ -177,7 +177,7 @@ html {
   background: var(--bg);
   -webkit-text-size-adjust: 100%;
   scroll-behavior: smooth;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 
 a, button { -webkit-tap-highlight-color: transparent; }
@@ -246,7 +246,8 @@ img { max-width: 100%; }
 
 [hidden] { display: none !important; }
 
-::-webkit-scrollbar { width: 8px; height: 8px; }
+* { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+::-webkit-scrollbar { width: 5px; height: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 99px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-2); }
@@ -3402,8 +3403,6 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .receipt-crop-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .receipt-crop-actions .btn { flex: 1 1 120px; }
 .receipt-crop-handle:focus-visible::after { outline: 3px solid #facc15; outline-offset: 2px; }
-.ocr-review-confirm { display: flex; align-items: flex-start; gap: 8px; padding: 10px 0; }
-.ocr-review-confirm input { flex: 0 0 auto; margin-top: 3px; }
 .ocr-field .category-search-fallback { margin-bottom: 6px; }
 @media (max-width: 880px) { .receipt-crop-stage canvas { max-height: 42vh; } }
 
@@ -3413,22 +3412,31 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .receipt-lightbox canvas { display: block; max-width: 100%; height: auto; margin: auto; }
 
 /* Scanner dropdowns follow the app palette even when vendor styles load last. */
-.ocr-form .ts-wrapper.dropdown-active { position: relative; z-index: var(--layer-menu); }
-.ocr-form .ts-wrapper .ts-dropdown,
-.ocr-form .ts-wrapper .ts-dropdown-content { background: var(--raised) !important; color: var(--text) !important; }
-.ocr-form .ts-dropdown .dropdown-input-wrap { padding: 8px; background: var(--raised) !important; border-bottom: 1px solid var(--line); }
-.ocr-form .ts-dropdown .dropdown-input {
+:is(.ocr-form, .modal-overlay--centered) .ts-wrapper.dropdown-active { position: relative; z-index: var(--layer-menu); }
+:is(.ocr-form, .modal-overlay--centered) .ts-wrapper .ts-dropdown,
+:is(.ocr-form, .modal-overlay--centered) .ts-wrapper .ts-dropdown-content { background: var(--raised) !important; color: var(--text) !important; }
+:is(.ocr-form, .modal-overlay--centered) .ts-dropdown .dropdown-input-wrap { padding: 8px; background: var(--raised) !important; border-bottom: 1px solid var(--line); }
+:is(.ocr-form, .modal-overlay--centered) .ts-dropdown .dropdown-input {
   width: 100%; min-height: 40px; padding: 8px 12px;
   color: var(--text) !important; background: var(--surface) !important;
   border: 1px solid var(--control-border) !important; border-radius: var(--r-control);
   font-size: 1rem;
 }
-.ocr-form .ts-dropdown .dropdown-input::placeholder { color: var(--text-2) !important; opacity: 1; }
-.ocr-form .ts-dropdown .dropdown-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-.ocr-form .ts-dropdown-content { max-height: min(240px, 34vh); overscroll-behavior: contain; }
-.ocr-form select.form-select option { background: var(--raised); color: var(--text); }
+:is(.ocr-form, .modal-overlay--centered) .ts-dropdown .dropdown-input::placeholder { color: var(--text-2) !important; opacity: 1; }
+:is(.ocr-form, .modal-overlay--centered) .ts-dropdown .dropdown-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+:is(.ocr-form, .modal-overlay--centered) .ts-dropdown-content { max-height: min(240px, 34vh); overscroll-behavior: contain; }
+:is(.ocr-form, .modal-overlay--centered) select.form-select option { background: var(--raised); color: var(--text); }
 [data-theme="dark"] .ocr-form { color-scheme: dark; }
 [data-theme="light"] .ocr-form { color-scheme: light; }
 @media (max-width: 880px) {
-  .ocr-form .ts-wrapper .ts-dropdown .option { min-height: 44px; display: flex; align-items: center; font-size: 1rem; }
+  :is(.ocr-form, .modal-overlay--centered) .ts-wrapper .ts-dropdown .option { min-height: 44px; display: flex; align-items: center; font-size: 1rem; }
+}
+
+/* Keep Home's destination chooser centered rather than opening a bottom sheet. */
+.modal-overlay--centered { align-items: center; }
+.modal-overlay--centered .modal { max-width: 440px; }
+.modal-overlay--centered .modal:has(.ts-wrapper.dropdown-active) { overflow: visible; }
+@media (max-width: 880px) {
+  html, body { scrollbar-width: none; }
+  html::-webkit-scrollbar, body::-webkit-scrollbar { display: none; }
 }

@@ -391,7 +391,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
   const requestId = ++groupDetailRequest;
   const el = document.getElementById('sp-content');
   if (!el) return;
-  const isCurrent = () => el.isConnected && requestId === groupDetailRequest && currentGroupId === groupId;
+  const isCurrent = () => el.isConnected && requestId === groupDetailRequest && currentGroupId === groupId && Auth.getUserId() === userId;
   const listHeader = document.getElementById('sp-list-header');
   if (listHeader) listHeader.hidden = true;
   if (!opts.preserveView) {
@@ -1058,10 +1058,38 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     wireGroupMenu(group, groupId, userId);
     wireSettlementButtons(groupId, userId);
   } catch (err) {
-    if (!isCurrent()) return;
+    if (!isCurrent() || Auth.getUserId() !== userId) return;
+    const retry = () => {
+      if (isCurrent() && Auth.getUserId() === userId) {
+        loadGroupDetail(groupId, userId, { preserveView: true });
+      }
+    };
+    // A failed refresh after a successful write must not destroy the group
+    // screen or imply that the save failed. Never retain it after access denial.
+    const transient = err.transient || err.code === 'OFFLINE_CACHE_MISS';
+    if (transient && opts.preserveView && el.querySelector('.group-header')) {
+      el.querySelector('.group-refresh-warning')?.remove();
+      const warning = document.createElement('div');
+      warning.className = 'group-refresh-warning';
+      warning.setAttribute('role', 'status');
+      const message = document.createElement('p');
+      message.textContent = 'Could not refresh the group. Displayed expenses and balances may be out of date.';
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-secondary btn-sm';
+      button.textContent = 'Retry refresh';
+      button.onclick = retry;
+      warning.append(message, button);
+      el.querySelector('.group-header').append(warning);
+      // Do not allow settlement using potentially outdated balances.
+      el.querySelectorAll('.settle-btn, #sp-settle-all, #sp-settle-all-mobile').forEach(button => { button.disabled = true; });
+      return;
+    }
     el.innerHTML = `
       <p role="alert">${esc(err.message)}</p>
+      ${transient ? '<button type="button" class="btn btn-primary" id="sp-retry">Retry</button> ' : ''}
       <button type="button" class="btn btn-secondary" id="sp-back">${splitMode === 'friends' ? 'All friends' : 'All groups'}</button>`;
+    el.querySelector('#sp-retry')?.addEventListener('click', retry);
     el.querySelector('#sp-back').onclick = () => {
       currentGroupId = null;
       loadGroups(userId);

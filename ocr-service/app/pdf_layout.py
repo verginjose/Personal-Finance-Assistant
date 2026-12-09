@@ -1,5 +1,6 @@
 """Preserve invoice description columns and read every scanned PDF page."""
 import re
+from receipt_layout import combine_pages
 
 
 def invoice_table_text(page, text):
@@ -53,4 +54,4 @@ def extract_pdf_text(data, read_image):
             else:
                 text = invoice_table_text(page, text)
             texts.append(text)
-    return "\n".join(texts)
+    return combine_pages(texts)

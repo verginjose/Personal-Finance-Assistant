@@ -57,8 +57,10 @@ const NOTIF = { items: [], unread: 0, announced: false };
 
 async function refreshNotifications() {
   if (!Auth.isLoggedIn()) return;
+  const owner = Auth.getUserId();
   try {
     const page = await api.get('/upsert/notifications', { page: 0, size: 25 });
+    if (!Auth.isLoggedIn() || Auth.getUserId() !== owner) return;
     const items = page.items || [];
     NOTIF.items = items.filter(item => !isFriendRequestNotification(item));
     const hiddenUnread = items.filter(item => !item.readAt && isFriendRequestNotification(item)).length;
@@ -67,7 +69,7 @@ async function refreshNotifications() {
     if (!NOTIF.announced && NOTIF.unread > 0) {
       NOTIF.announced = true;
       toast(`${NOTIF.unread} notification${NOTIF.unread === 1 ? '' : 's'} while you were away`,
-        'info', { duration: 8000 });
+        'info', { duration: 1000 });
     }
   } catch { /* the inbox is best-effort; never break the shell for it */ }
 }

@@ -505,3 +505,36 @@ it('holds a queued amount edit until the capability is available and replays its
     'X-Idempotency-Key': expect.stringMatching(/^varavu-offline:amount:/),
   });
 });
+
+
+it('retries a cold group read that overlaps an acknowledged expense instead of reporting offline', async () => {
+  const { ledger, transport } = setup();
+  vi.stubGlobal('navigator', { onLine: true });
+  const expense = { id: 71, description: 'Lunch', amount: 50, currency: 'INR' };
+  transport.mockImplementation(async (_owner, method) => method === 'POST' ? expense : page());
+  let release;
+  const first = new Promise(resolve => { release = resolve; });
+  const latest = { simplifiedDebts: [], memberBalances: [{ userId: user, totalPaid: 50 }] };
+  const fetchValue = vi.fn().mockReturnValueOnce(first).mockResolvedValue(latest);
+  const key = '/upsert/groups/5/balances?';
+  const reading = ledger.readThrough(user, key, fetchValue);
+  await vi.waitFor(() => expect(fetchValue).toHaveBeenCalledTimes(1));
+  await ledger.writeGroup(user, 'create', 5, { description: 'Lunch', amount: 50, currency: 'INR',
+    paidBy: user, splitType: 'EQUAL' }, 'varavu-group:create:race-test');
+  release({ simplifiedDebts: [], memberBalances: [] });
+  await expect(reading).resolves.toEqual(latest);
+  expect(fetchValue).toHaveBeenCalledTimes(2);
+  const offline = async () => { throw Object.assign(new Error('Offline'), { transient: true }); };
+  await expect(ledger.readThrough(user, key, offline)).resolves.toEqual(latest);
+});
+
+it('keeps a genuine cold offline cache miss distinguishable from access denial', async () => {
+  const { ledger } = setup();
+  const key = '/upsert/groups/5/balances?';
+  await expect(ledger.readThrough(user, key, async () => {
+    throw Object.assign(new Error('Offline'), { transient: true });
+  })).rejects.toMatchObject({ transient: true, code: 'OFFLINE_CACHE_MISS' });
+  await expect(ledger.readThrough(user, key, async () => {
+    throw Object.assign(new Error('Denied'), { status: 403 });
+  })).rejects.toMatchObject({ status: 403 });
+});

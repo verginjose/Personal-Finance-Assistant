@@ -140,6 +140,9 @@ pub(crate) async fn delete_personal_transactions(
         .bind(entry_id)
         .execute(&mut **tx)
         .await?;
+        sqlx::query("SELECT pg_notify('pfa_outbox', '')")
+            .execute(&mut **tx)
+            .await?;
         users.push(user);
     }
     sqlx::query("DELETE FROM groups.expense_transaction_links WHERE shared_expense_id=$1")

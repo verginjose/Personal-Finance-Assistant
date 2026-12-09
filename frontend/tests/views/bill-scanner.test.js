@@ -126,7 +126,7 @@ describe('scanner accounting handoff', () => {
 describe('scanner upload and completion ordering', () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-  async function pendingScan() {
+  async function pendingScan(filename = 'receipt.jpg') {
     const container = await scannerResult({ name: 'Previous result', amount: 1, currency: 'USD' });
     container.querySelector('#bs-scan-another').click();
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:receipt') });
@@ -134,7 +134,7 @@ describe('scanner upload and completion ordering', () => {
     let resolveUpload;
     vi.spyOn(api, 'upload').mockImplementation(() => new Promise(resolve => { resolveUpload = resolve; }));
     const input = container.querySelector('#bs-file');
-    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['receipt'], 'receipt.jpg', { type: 'image/jpeg' })] });
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['receipt'], filename, { type: 'image/jpeg' })] });
     input.dispatchEvent(new Event('change'));
     await vi.waitFor(() => expect(resolveUpload).toBeTypeOf('function'));
     return { container, resolveUpload };
@@ -156,6 +156,27 @@ describe('scanner upload and completion ordering', () => {
     expect(container.querySelector('#bs-amount').value).toBe('28.31');
     expect(container.querySelector('.advisor-skeleton')).toBeNull();
     expect(window._bsReceiptUrl).toBe('/api/storage/receipts/u1/receipt.jpg');
+  });
+
+  it('renders a local receipt and zoom using canvas without interpreting the filename as HTML', async () => {
+    const bitmap = { width: 100, height: 200, close: vi.fn() };
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(bitmap));
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage, fillRect: vi.fn() });
+    try {
+      const { container, resolveUpload } = await pendingScan('<img src=x onerror=alert(1)>.jpg');
+      complete(completed);
+      resolveUpload({ receiptId: 'current-receipt' });
+      await vi.waitFor(() => expect(container.querySelector('#bs-zoom')?.disabled).toBe(false));
+      expect(container.querySelector('#bs-preview img, #bs-preview script, #bs-preview [src]')).toBeNull();
+      expect(container.querySelector('#bs-preview canvas')).not.toBeNull();
+      expect(bitmap.close).toHaveBeenCalledTimes(1);
+      container.querySelector('#bs-zoom').click();
+      expect(document.querySelector('.receipt-lightbox canvas')).not.toBeNull();
+      expect(document.querySelector('.receipt-lightbox img')).toBeNull();
+      expect(drawImage).toHaveBeenCalledTimes(2);
+      document.querySelector('.modal-close')?.click();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('keeps an early OCR error instead of restoring the loading skeleton', async () => {

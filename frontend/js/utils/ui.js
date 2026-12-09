@@ -779,10 +779,10 @@ function dedupeInsights(insights) {
 function aiInsightHtml(ins) {
   const cfg = aiTypeConfig(ins.type);
   const action = ins.type === 'WARNING' && ins.title !== 'Spending exceeds income'
-    ? { target: 'goals', label: 'Review goals and budgets' }
+    ? { target: 'goals', label: 'Review money plans' }
     : ins.type === 'ACHIEVEMENT'
-      ? { target: 'goals', label: 'Open goals' }
-      : { target: 'analytics', label: 'Open analytics' };
+      ? { target: 'goals', label: 'Open money plans' }
+      : { target: 'analytics', label: 'See spending breakdown' };
   // Generated text is Title Case and shouts category names; fix that here and
   // keep figures out of it so they cannot contradict the totals selector.
   const title = toSentenceCase(ins.title);
@@ -821,10 +821,10 @@ export function aiPanelHtml(prefix) {
   return `
     <section class="advisor-card" id="${prefix}-notes" aria-labelledby="${prefix}-ai-title" hidden>
       <div class="advisor-header">
-        <h3 class="attention-head" id="${prefix}-ai-title">Notes</h3>
+        <h3 class="attention-head" id="${prefix}-ai-title">Money notes</h3>
         <div class="advisor-header-meta">
           <span class="advisor-updated" id="${prefix}-ai-meta"></span>
-          <button type="button" class="btn btn-icon btn-ghost btn-sm advisor-refresh" id="${prefix}-ai-refresh" title="Refresh notes" aria-label="Refresh notes">
+          <button type="button" class="btn btn-icon btn-ghost btn-sm advisor-refresh" id="${prefix}-ai-refresh" title="Refresh money notes" aria-label="Refresh money notes">
             ${icon('refresh', 'sm')}
           </button>
         </div>
@@ -879,7 +879,7 @@ export function renderAiData(prefix, ai, onRefresh, { scopeLabel = '' } = {}) {
       elSummary.textContent = scopeLabel ? `Based on ${scopeLabel}` : '';
       elSummary.hidden = !scopeLabel;
     } else {
-      elSummary.textContent = 'No notes for the selected period.';
+      elSummary.textContent = 'No money notes for the selected period.';
       elSummary.hidden = false;
     }
   }
@@ -890,8 +890,8 @@ export function renderAiData(prefix, ai, onRefresh, { scopeLabel = '' } = {}) {
   if (elTitle) {
     const warnings = insights.filter(i => i.type === 'WARNING').length;
     elTitle.innerHTML = warnings > 0
-      ? `Notes <span class="chip chip--warn chip--inline" title="${warnings} warning${warnings === 1 ? '' : 's'}">${warnings}</span>`
-      : 'Notes';
+      ? `Money notes <span class="chip chip--warn chip--inline" title="${warnings} warning${warnings === 1 ? '' : 's'}">${warnings}</span>`
+      : 'Money notes';
   }
 
   if (!insights.length) {

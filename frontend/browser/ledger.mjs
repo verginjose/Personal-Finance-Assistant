@@ -347,6 +347,42 @@ try {
     status: 'SUCCESS', data: { name: 'Groceries', amount: 420.25, currency: 'INR', type: 'EXPENSE', date: '2026-12-04' },
   } })));
   await page.locator('#bs-save').waitFor();
+  // The OCR category picker must be searchable at mobile and desktop widths
+  // and use app theme colors rather than the operating system's menu palette.
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForFunction(expected => document.documentElement.dataset.theme === expected, scheme);
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      const category = page.locator('#bs-category');
+      if (await category.evaluate(el => !!el.tomselect)) {
+        const field = page.locator('.ocr-field').filter({ has: category });
+        await field.locator('.ts-control').click();
+        const search = field.locator('.dropdown-input');
+        await search.fill('medicines');
+        const match = field.locator('.ts-dropdown .option[data-value="MEDICINES"]');
+        await match.waitFor({ state: 'visible' });
+        const colors = await field.locator('.ts-dropdown').evaluate(el => {
+          const reference = document.createElement('div');
+          reference.style.backgroundColor = 'var(--raised)';
+          el.append(reference);
+          const result = [getComputedStyle(el).backgroundColor, getComputedStyle(reference).backgroundColor];
+          reference.remove();
+          return result;
+        });
+        assert.equal(colors[0], colors[1], 'Scanner dropdown theme at ' + scheme + ' ' + width);
+        await match.click();
+      } else {
+        // CDN-unavailable browsers still get a searchable native select.
+        await page.locator('.ocr-form .category-search-fallback').fill('medicines');
+        assert(await category.locator('option[value="MEDICINES"]').count());
+        await category.selectOption('MEDICINES');
+      }
+      assert.equal(await category.inputValue(), 'MEDICINES');
+      assert(await pageFit());
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#bs-name').fill('Edited groceries');
   await page.locator('#bottom-nav [data-view=dashboard]').click();
   await page.getByRole('dialog', { name: 'Discard receipt edits?' }).waitFor();

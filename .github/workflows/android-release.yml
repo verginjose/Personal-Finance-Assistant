@@ -34,6 +34,8 @@ jobs:
           fetch-depth: 0
       - name: Prepare Android SDK
         run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
           if [ ! -d "$ANDROID_HOME/platforms/android-36" ] || [ ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt" ]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
           fi
@@ -81,6 +83,8 @@ jobs:
           persist-credentials: false
       - name: Prepare signing tools
         run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
           if [ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
           fi

@@ -231,7 +231,7 @@ window.addEventListener('app-notification', async ({ detail }) => {
   if (foregroundReads.has(key)) return;
   foregroundReads.set(key, true);
   try {
-    await api.post('/upsert/notifications/' + encodeURIComponent(id) + '/read', null);
+    await api.post(`/upsert/notifications/${encodeURIComponent(id)}/read`, null);
   } catch {
     // A failed write must not falsely clear the unread badge.
   } finally {

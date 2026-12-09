@@ -368,7 +368,6 @@ export async function renderBillScanner(container) {
     const amountText = String(result.amount ?? '').trim();
     const amountOriginal = /^\d+(?:\.\d{1,2})?$/.test(amountText) && Number(amountText) > 0 ? amountText : '';
     const reviewFields = new Set(result.reviewFields || []);
-    const uncertain = reviewFields.has('amount') || reviewFields.has('currency');
     let originalCurrency = (result.currency || Auth.getDefaultCurrency()).trim().toUpperCase();
     if (originalCurrency.length !== 3) {
       const map = { '₹': 'INR', RS: 'INR', 'RS.': 'INR', $: 'USD', '€': 'EUR', '£': 'GBP' };
@@ -458,7 +457,6 @@ export async function renderBillScanner(container) {
         </div>
       </div>
 
-      ${uncertain ? `<label class="ocr-review-confirm"><input type="checkbox" id="bs-confirm-review" required><span>I have checked the marked amount and currency against the receipt.</span></label>` : ''}
       <p id="bs-save-error" class="form-error" role="alert" hidden></p>
       <div class="ocr-save-bar">
         <div class="ocr-save-hint">${icon('shield', 'xs')} Nothing is saved until you confirm.</div>
@@ -516,14 +514,16 @@ export async function renderBillScanner(container) {
     document.getElementById('bs-kind').onchange = fillCategories;
     fillCategories();
 
-    // Use the same themed menus on web and Android. Only the category menu
-    // has a search input; the short menus do not open the keyboard.
+    // Use themed searchable category/group menus on web and Android.
+    // Short type/treatment menus do not need a search keyboard.
     if (window.TomSelect) {
       for (const select of [typeSelect, document.getElementById('bs-kind')]) {
         if (!select.tomselect) new window.TomSelect(select, { create: false, controlInput: null, maxOptions: null });
       }
     }
-    setupGroupSearch(document.getElementById('bs-dest'));
+    const destination = document.getElementById('bs-dest');
+    setupGroupSearch(destination);
+    if (destination.disabled) destination.tomselect?.disable();
     // Keep the platform date picker on phones.
     if (window.flatpickr && !isMobileViewport() && !isNativeMobile()) {
       flatpickr('#bs-date', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y' });
@@ -540,14 +540,6 @@ export async function renderBillScanner(container) {
     };
     [amountInput, nameInput, document.getElementById('bs-currency')].forEach(el => el.addEventListener('input', syncSummary));
 
-    const reviewCheck = document.getElementById('bs-confirm-review');
-    if (reviewCheck) {
-      // Confirmation remains stable when editing optional notes/category.
-      // A changed financial value must be confirmed again.
-      for (const field of [amountInput, document.getElementById('bs-currency')]) {
-        field.addEventListener('input', () => { reviewCheck.checked = false; });
-      }
-    }
     const dateInput = document.getElementById('bs-date');
     dateInput.addEventListener('change', () => {
       const display = dateInput.value

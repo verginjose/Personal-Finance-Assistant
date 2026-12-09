@@ -1,0 +1,174 @@
+name: Publish and scan infrastructure candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        description: Infrastructure image to build and scan
+        type: choice
+        required: true
+        default: postgres
+        options: [buildkit, postgres, rabbitmq, registry-gc, registry-os, runner]
+  push:
+    branches: [security/postgres-alpine-os-updates, security/rabbitmq-os-patched, security/code-scanning-remediation-20261203]
+    paths:
+      - '.github/workflows/publish-infrastructure.yml'
+      - 'k8s/ci/infrastructure-candidates/**'
+      - 'k8s/ci/postgres-image/**'
+      - 'k8s/ci/rabbitmq-image/**'
+      - 'k8s/ci/registry-gc-tools/Dockerfile'
+      - 'k8s/ci/runner-image/Dockerfile'
+      - '.github/workflows/publish-postgres-candidate.yml'
+      - '.github/workflows/publish-rabbitmq-candidate.yml'
+      - '.github/workflows/publish-registry-gc-candidate.yml'
+      - '.github/workflows/publish-runner-candidate.yml'
+  pull_request:
+    paths:
+      - '.github/workflows/publish-infrastructure.yml'
+      - 'k8s/ci/infrastructure-candidates/**'
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sarif: ${{ steps.select.outputs.sarif }}
+      json: ${{ steps.select.outputs.json }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate selection and shell scripts
+        run: |
+          python3 -I -m unittest discover -s k8s/ci/infrastructure-candidates -p 'test_*.py' -v
+          for script in k8s/ci/infrastructure-candidates/*.sh; do bash -n "$script" || exit; done
+      - name: Select components
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          COMPONENT: ${{ inputs.component }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: python3 -I k8s/ci/infrastructure-candidates/select_candidates.py --event "$EVENT" --ref "$REF" --component "$COMPONENT" --before "$BEFORE" --after "$AFTER"
+
+  publish-sarif:
+    name: Publish and scan (${{ matrix.candidate.component }})
+    needs: select
+    if: github.repository == 'verginjose/Personal-Finance-Assistant' && github.event_name != 'pull_request' && needs.select.outputs.sarif != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.candidate.timeout }}
+    permissions:
+      contents: read
+      packages: write
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: ${{ fromJSON(needs.select.outputs.sarif) }}
+    concurrency:
+      group: ${{ matrix.candidate.concurrency && format('{0}-candidate-{1}', matrix.candidate.component, github.ref) || format('infrastructure-{0}-{1}-{2}', matrix.candidate.component, github.run_id, github.run_attempt) }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build and publish candidate
+        id: build
+        env:
+          COMPONENT: ${{ matrix.candidate.component }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash k8s/ci/infrastructure-candidates/build.sh "$COMPONENT"
+      - name: Smoke-test exact published digest
+        env:
+          COMPONENT: ${{ matrix.candidate.component }}
+        run: bash k8s/ci/infrastructure-candidates/smoke.sh "$COMPONENT"
+      - name: Scan exact published digest
+        id: trivy
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        with:
+          version: v0.76.2
+          image-ref: ${{ steps.build.outputs.image_ref }}
+          scanners: vuln
+          format: sarif
+          output: ${{ matrix.candidate.report }}
+          timeout: 15m
+          exit-code: ${{ matrix.candidate.strict && '1' || '0' }}
+          severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: ${{ matrix.candidate.strict && 'true' || 'false' }}
+      - name: Upload vulnerability findings
+        if: always() && steps.trivy.outcome != 'skipped' && hashFiles(matrix.candidate.report) != ''
+        uses: github/codeql-action/upload-sarif@bf58c2ac1f8060aa73f1225f461c80391348076a
+        with:
+          sarif_file: ${{ matrix.candidate.report }}
+          category: ${{ matrix.candidate.category }}
+      - name: Fail on scanner errors or blocking findings
+        if: always() && (steps.trivy.outcome == 'failure' || (steps.trivy.outcome == 'success' && hashFiles(matrix.candidate.report) == ''))
+        run: exit 1
+
+  publish-json:
+    name: Publish and scan (${{ matrix.candidate.component }})
+    needs: select
+    if: github.repository == 'verginjose/Personal-Finance-Assistant' && github.event_name != 'pull_request' && needs.select.outputs.json != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.candidate.timeout }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        candidate: ${{ fromJSON(needs.select.outputs.json) }}
+    concurrency:
+      group: ${{ matrix.candidate.concurrency && format('{0}-candidate-{1}', matrix.candidate.component, github.ref) || format('infrastructure-{0}-{1}-{2}', matrix.candidate.component, github.run_id, github.run_attempt) }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build and publish candidate
+        id: build
+        env:
+          COMPONENT: ${{ matrix.candidate.component }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash k8s/ci/infrastructure-candidates/build.sh "$COMPONENT"
+      - name: Smoke-test exact published digest
+        env:
+          COMPONENT: ${{ matrix.candidate.component }}
+        run: bash k8s/ci/infrastructure-candidates/smoke.sh "$COMPONENT"
+      - name: Scan exact published digest
+        id: trivy
+        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        with:
+          version: v0.76.2
+          image-ref: ${{ steps.build.outputs.image_ref }}
+          scanners: vuln
+          format: json
+          output: ${{ matrix.candidate.report }}
+          timeout: 15m
+          exit-code: '0'
+      - name: Summarize candidate scan
+        env:
+          REPORT: ${{ matrix.candidate.report }}
+        run: |
+          set -euo pipefail
+          jq -r '[.Results[]?.Vulnerabilities[]? | .Severity] | group_by(.) | map("\(.[0]): \(length)") | .[]' "$REPORT" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '[.Results[]?.Vulnerabilities[]?] | length' "$REPORT" | awk '{print "Total findings: " $1}' >> "$GITHUB_STEP_SUMMARY"
+

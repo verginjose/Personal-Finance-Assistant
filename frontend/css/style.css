@@ -3411,3 +3411,24 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .scanner-image-zoom { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
 .scanner-image-zoom canvas:not([hidden]) { display: block; width: 100%; height: auto; max-height: 65vh; object-fit: contain; }
 .receipt-lightbox canvas { display: block; max-width: 100%; height: auto; margin: auto; }
+
+/* Scanner dropdowns follow the app palette even when vendor styles load last. */
+.ocr-form .ts-wrapper.dropdown-active { position: relative; z-index: var(--layer-menu); }
+.ocr-form .ts-wrapper .ts-dropdown,
+.ocr-form .ts-wrapper .ts-dropdown-content { background: var(--raised) !important; color: var(--text) !important; }
+.ocr-form .ts-dropdown .dropdown-input-wrap { padding: 8px; background: var(--raised) !important; border-bottom: 1px solid var(--line); }
+.ocr-form .ts-dropdown .dropdown-input {
+  width: 100%; min-height: 40px; padding: 8px 12px;
+  color: var(--text) !important; background: var(--surface) !important;
+  border: 1px solid var(--control-border) !important; border-radius: var(--r-control);
+  font-size: 1rem;
+}
+.ocr-form .ts-dropdown .dropdown-input::placeholder { color: var(--text-2) !important; opacity: 1; }
+.ocr-form .ts-dropdown .dropdown-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ocr-form .ts-dropdown-content { max-height: min(240px, 34vh); overscroll-behavior: contain; }
+.ocr-form select.form-select option { background: var(--raised); color: var(--text); }
+[data-theme="dark"] .ocr-form { color-scheme: dark; }
+[data-theme="light"] .ocr-form { color-scheme: light; }
+@media (max-width: 880px) {
+  .ocr-form .ts-wrapper .ts-dropdown .option { min-height: 44px; display: flex; align-items: center; font-size: 1rem; }
+}

@@ -20,6 +20,15 @@ def features(text):
     return collections.Counter(w for w in words if w not in stop)
 
 
+def character_features(text):
+    """Boundary-padded trigrams from non-boilerplate words; tolerate OCR typos."""
+    counts = collections.Counter()
+    for word in features(text):
+        padded = "^" + word + "$"
+        counts.update(padded[i:i + 3] for i in range(len(padded) - 2))
+    return counts
+
+
 class CategorySearch:
     def __init__(self, path, allowed_categories, threshold=0.45, margin=0.12,
                  model_path=None):
@@ -58,11 +67,17 @@ class CategorySearch:
             self.idf = {k: math.log((1 + len(counts)) / (1 + n)) + 1
                         for k, n in df.items()}
             self.vectors = [self._vector(c) for c in counts]
+            char_counts = [character_features(r['text']) for r in self.examples]
+            char_df = collections.Counter(k for row in char_counts for k in row)
+            self.char_idf = {k: math.log((1 + len(char_counts)) / (1 + n)) + 1
+                             for k, n in char_df.items()}
+            self.char_vectors = [self._vector(row, self.char_idf) for row in char_counts]
 
-    def _vector(self, counts):
+    def _vector(self, counts, idf=None):
+        idf = self.idf if idf is None else idf
         # Unknown query words count in the norm, reducing spurious matches
         # based on a single familiar word in otherwise unrelated text.
-        vector = {k: (1 + math.log(n)) * self.idf.get(
+        vector = {k: (1 + math.log(n)) * idf.get(
             k, math.log(1 + len(self.examples)) + 1) for k, n in counts.items()}
         norm = math.sqrt(sum(v * v for v in vector.values()))
         return {k: v / norm for k, v in vector.items()} if norm else {}
@@ -88,4 +103,27 @@ class CategorySearch:
         accepted = best >= self.threshold and best - runner >= self.margin
         evidence.update(accepted=accepted, score=round(best, 4),
                         margin=round(best - runner, 4))
-        return row["category"] if accepted else None, evidence
+        if accepted or self.model is not None:
+            return row["category"] if accepted else None, evidence
+        # Only use fuzzy matching after word search abstains. Require a stronger
+        # minimum score and a cross-category margin to avoid accidental matches.
+        query = self._vector(character_features(text), self.char_idf)
+        fuzzy = sorted(((sum(query.get(k, 0) * v for k, v in vector.items()), example)
+                        for vector, example in zip(self.char_vectors, self.examples)
+                        if example["id"] != exclude_id), key=lambda p: (-p[0], p[1]["id"]))
+        if not fuzzy:
+            return None, evidence
+        score, candidate = fuzzy[0]
+        alternative = max((s for s, r in fuzzy if r["category"] != candidate["category"]), default=0)
+        threshold, margin = max(self.threshold, .60), max(self.margin, .15)
+        accepted = score >= threshold and score - alternative >= margin
+        evidence["character_search"] = {
+            "accepted": accepted, "score": round(score, 4), "margin": round(score - alternative, 4),
+            "threshold": threshold, "required_margin": margin, "id": candidate["id"],
+            "category": candidate["category"],
+        }
+        if accepted:
+            evidence.update(accepted=True, backend="tfidf_char_trigram",
+                            score=round(score, 4), margin=round(score - alternative, 4))
+            return candidate["category"], evidence
+        return None, evidence

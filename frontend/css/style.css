@@ -3408,3 +3408,8 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .ocr-review-confirm input { flex: 0 0 auto; margin-top: 3px; }
 .ocr-field .category-search-fallback { margin-bottom: 6px; }
 @media (max-width: 880px) { .receipt-crop-stage canvas { max-height: 42vh; } }
+
+/* Scanner previews and zoom are drawn from local decoded receipt pixels. */
+.scanner-image-zoom { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.scanner-image-zoom canvas:not([hidden]) { display: block; width: 100%; height: auto; max-height: 65vh; object-fit: contain; }
+.receipt-lightbox canvas { display: block; max-width: 100%; height: auto; margin: auto; }

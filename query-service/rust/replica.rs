@@ -22,14 +22,40 @@ pub(crate) async fn wait_replica(a: &App, scopes: &[String]) -> Result<()> {
             return Ok(());
         }
     };
+    // All scopes refer to the same replica; reaching the highest LSN implies
+    // reaching every lower watermark. Compare numeric halves, not strings.
+    let Some(wal) = wals.into_iter().flatten().max_by_key(|wal| wal_order(wal)) else {
+        return Ok(());
+    };
     let deadline = std::time::Instant::now() + Duration::from_secs(1);
-    for wal in wals.into_iter().flatten() {
-        loop {
-            if replica_reached(a, &wal).await? || std::time::Instant::now() >= deadline {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+    let mut delay = Duration::from_millis(10);
+    loop {
+        if replica_reached(a, &wal).await? || std::time::Instant::now() >= deadline {
+            break;
         }
+        tokio::time::sleep(delay.min(deadline.saturating_duration_since(std::time::Instant::now()))).await;
+        delay = (delay * 2).min(Duration::from_millis(100));
     }
     Ok(())
+}
+
+fn wal_order(wal: &str) -> u64 {
+    let parsed = wal.split_once('/').and_then(|(high, low)| {
+        Some((u64::from(u32::from_str_radix(high, 16).ok()?) << 32)
+            | u64::from(u32::from_str_radix(low, 16).ok()?))
+    });
+    // Let PostgreSQL reject an invalid watermark instead of silently ignoring it.
+    parsed.unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wal_order;
+
+    #[test]
+    fn wal_order_is_numeric_across_hex_boundaries() {
+        assert!(wal_order("0/FF") < wal_order("0/100"));
+        assert!(wal_order("0/FFFFFFFF") < wal_order("1/0"));
+        assert_eq!(wal_order("invalid"), u64::MAX);
+    }
 }

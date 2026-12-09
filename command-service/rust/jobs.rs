@@ -212,7 +212,8 @@ async fn outbox(a: App) {
                 let mut connection = sqlx::postgres::PgListener::connect_with(&a.db).await?;
                 connection.listen("pfa_outbox").await?;
                 Ok::<_, sqlx::Error>(connection)
-            }).await;
+            })
+            .await;
             if let Ok(Ok(connection)) = connected {
                 listener = Some(connection);
             }

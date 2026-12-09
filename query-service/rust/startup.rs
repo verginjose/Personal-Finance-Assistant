@@ -47,7 +47,11 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let primary_host = env("DB_PRIMARY_HOST", "postgres-primary");
     let primary_port = env("DB_PRIMARY_PORT", &db_port).parse()?;
     let primary = PgPoolOptions::new()
-        .max_connections(env("DB_PRIMARY_MAX_CONNECTIONS", "5").parse::<u32>()?.max(1))
+        .max_connections(
+            env("DB_PRIMARY_MAX_CONNECTIONS", "5")
+                .parse::<u32>()?
+                .max(1),
+        )
         .acquire_timeout(Duration::from_secs(3))
         .after_connect(|connection, _| {
             Box::pin(async move {

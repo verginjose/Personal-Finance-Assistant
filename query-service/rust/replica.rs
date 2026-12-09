@@ -33,7 +33,10 @@ pub(crate) async fn wait_replica(a: &App, scopes: &[String]) -> Result<()> {
         if replica_reached(a, &wal).await? || std::time::Instant::now() >= deadline {
             break;
         }
-        tokio::time::sleep(delay.min(deadline.saturating_duration_since(std::time::Instant::now()))).await;
+        tokio::time::sleep(
+            delay.min(deadline.saturating_duration_since(std::time::Instant::now())),
+        )
+        .await;
         delay = (delay * 2).min(Duration::from_millis(100));
     }
     Ok(())
@@ -41,8 +44,10 @@ pub(crate) async fn wait_replica(a: &App, scopes: &[String]) -> Result<()> {
 
 fn wal_order(wal: &str) -> u64 {
     let parsed = wal.split_once('/').and_then(|(high, low)| {
-        Some((u64::from(u32::from_str_radix(high, 16).ok()?) << 32)
-            | u64::from(u32::from_str_radix(low, 16).ok()?))
+        Some(
+            (u64::from(u32::from_str_radix(high, 16).ok()?) << 32)
+                | u64::from(u32::from_str_radix(low, 16).ok()?),
+        )
     });
     // Let PostgreSQL reject an invalid watermark instead of silently ignoring it.
     parsed.unwrap_or(u64::MAX)

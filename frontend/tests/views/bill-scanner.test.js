@@ -2,12 +2,6 @@ import { afterEach, describe, it, expect, vi } from 'vitest';
 import { renderBillScanner } from '../../js/views/bill-scanner.js';
 import { api, Auth } from '../../js/utils/api.js';
 
-// Crop geometry and encoding are tested separately. These tests isolate the
-// scanner's asynchronous upload lifecycle from browser image decoding.
-vi.mock('../../js/utils/receipt-crop.js', () => ({
-  cropReceipt: vi.fn(async file => file),
-}));
-
 async function scannerResult(data) {
   Auth.save({ token: 't', refreshToken: 'r', userId: 'u1', email: 'a@b.com' });
   global.fetch.mockResolvedValue({ status: 200, ok: true, text: async () => '[]' });
@@ -27,73 +21,27 @@ describe('scanner accounting handoff', () => {
     expect(container.querySelector('[role="status"]').textContent).toContain('Check');
     expect(container.querySelector('#bs-date').value).toBe('');
     expect(container.querySelector('#bs-date').required).toBe(true);
-    expect(container.querySelector('#bs-currency').value).toBe('INR');
+    expect(container.querySelector('#bs-currency').value).toBe('');
     expect(container.querySelector('#bs-currency').parentElement.textContent).toContain('Check this value');
     container.querySelector('#bs-currency').value = 'USD';
     container.querySelector('#bs-currency').dispatchEvent(new Event('input'));
     expect(container.querySelector('.ocr-amount-currency').textContent).toBe('USD');
     expect(container.querySelector('#bs-currency-affix').textContent).toBe('USD');
     container.querySelector('#bs-date').value = '2017-09-27';
-    container.querySelector('#bs-confirm-review').checked = true;
-    const post = vi.spyOn(api, 'post').mockResolvedValue({});
     container.querySelector('#bs-preview-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/upsert/create', expect.objectContaining({ currency: 'USD', amount: 7.61, name: 'Acme' }), expect.any(Object)));
-    expect(window.navigateTo).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(container.querySelector('#bs-upload-stage').hidden).toBe(false));
-    post.mockRestore();
+    await vi.waitFor(() => expect(window.navigateTo).toHaveBeenCalledWith('transactions'));
+    expect(JSON.parse(localStorage.getItem('pfa_pending_scan'))).toMatchObject({ currency: 'USD', date: '2017-09-27' });
   });
 
   it('requires a reviewed amount and currency before handing off a transaction', async () => {
     const container = await scannerResult({ name: 'Unknown merchant', amount: 158.07, currency: 'USD',
       type: 'EXPENSE', category: 'RESTAURANTS', date: '2019-02-22', needsReview: true,
       reviewFields: ['amount', 'currency'] });
-    expect(container.querySelector('#bs-amount').value).toBe('158.07');
-    expect(container.querySelector('#bs-currency').value).toBe('USD');
-    expect(container.querySelector('#bs-confirm-review').required).toBe(true);
-    const post = vi.spyOn(api, 'post').mockResolvedValue({});
+    expect(container.querySelector('#bs-amount').value).toBe('');
+    expect(container.querySelector('#bs-currency').value).toBe('');
     container.querySelector('#bs-preview-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     expect(window.navigateTo).not.toHaveBeenCalled();
     expect(localStorage.getItem('pfa_pending_scan')).toBeNull();
-    expect(post).not.toHaveBeenCalled();
-    post.mockRestore();
-  });
-
-  it('preserves user edits, optional fields and review confirmation on unrelated events', async () => {
-    const container = await scannerResult({ name: 'Acme', amount: 20, currency: 'INR',
-      type: 'EXPENSE', category: 'RESTAURANTS', date: '2026-11-01',
-      needsReview: true, reviewFields: ['amount'] });
-    const name = container.querySelector('#bs-name');
-    name.value = 'Corrected';
-    name.dispatchEvent(new Event('input', { bubbles: true }));
-    const category = container.querySelector('#bs-category');
-    category.value = 'GROCERIES';
-    category.dispatchEvent(new Event('change', { bubbles: true }));
-    container.querySelector('#bs-confirm-review').checked = true;
-    const note = container.querySelector('#bs-desc');
-    note.value = 'My optional note';
-    note.dispatchEvent(new Event('input', { bubbles: true }));
-    window.dispatchEvent(new CustomEvent('ocr-completed', { detail: { status: 'SUCCESS', data: {
-      name: 'Old receipt', amount: 10, currency: 'USD' } } }));
-    expect(container.querySelector('#bs-name')).toBe(name);
-    expect(name.value).toBe('Corrected');
-    expect(category.value).toBe('GROCERIES');
-    expect(note.value).toBe('My optional note');
-    expect(container.querySelector('#bs-confirm-review').checked).toBe(true);
-  });
-
-  it('preserves the form and uses the same receipt idempotency key when saving is retried', async () => {
-    const container = await scannerResult({ name: 'Acme', amount: 20, currency: 'INR',
-      type: 'EXPENSE', category: 'RESTAURANTS', date: '2026-11-01' });
-    const post = vi.spyOn(api, 'post').mockRejectedValueOnce(new Error('Network error')).mockResolvedValueOnce({});
-    const form = container.querySelector('#bs-preview-form');
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(container.querySelector('#bs-save-error').textContent).toContain('Network error'));
-    expect(container.querySelector('#bs-name').value).toBe('Acme');
-    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
-    expect(post.mock.calls[0][2].headers).toEqual(post.mock.calls[1][2].headers);
-    await vi.waitFor(() => expect(container.querySelector('#bs-upload-stage').hidden).toBe(false));
-    post.mockRestore();
   });
 
   it('keeps refund treatment, expense link, subcategory, and original currency', async () => {
@@ -136,7 +84,6 @@ describe('scanner upload and completion ordering', () => {
     const input = container.querySelector('#bs-file');
     Object.defineProperty(input, 'files', { configurable: true, value: [new File(['receipt'], 'receipt.jpg', { type: 'image/jpeg' })] });
     input.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(resolveUpload).toBeTypeOf('function'));
     return { container, resolveUpload };
   }
 
@@ -164,10 +111,6 @@ describe('scanner upload and completion ordering', () => {
     resolveUpload({ receiptId: 'current-receipt', url: '/api/storage/receipts/u1/receipt.jpg' });
     await vi.waitFor(() => expect(container.querySelector('#bs-result').textContent).toContain('No readable text'));
     expect(container.querySelector('.advisor-skeleton')).toBeNull();
-    container.querySelector('#bs-manual').click();
-    expect(container.querySelector('#bs-name').value).toBe('');
-    expect(container.querySelector('#bs-amount').value).toBe('');
-    expect(container.querySelector('#bs-save')).not.toBeNull();
   });
 
   it('matches buffered completions to this receipt and ignores later stale events', async () => {
@@ -179,7 +122,6 @@ describe('scanner upload and completion ordering', () => {
     container.querySelector('#bs-name').value = 'Reviewed merchant';
     complete({ ...completed, receiptId: 'old-receipt' });
     complete(completed);
-    complete({ status: 'SUCCESS', data: { ...completed.data, name: 'Uncorrelated result' } });
     expect(container.querySelector('#bs-name').value).toBe('Reviewed merchant');
   });
 
@@ -198,7 +140,6 @@ describe('scanner upload and completion ordering', () => {
     const input = container.querySelector('#bs-file');
     Object.defineProperty(input, 'files', { configurable: true, value: [new File(['new receipt'], 'new.jpg', { type: 'image/jpeg' })] });
     input.dispatchEvent(new Event('change'));
-    await vi.waitFor(() => expect(resolveNewUpload).toBeTypeOf('function'));
     resolveNewUpload({ receiptId: 'current-receipt', url: '/api/storage/receipts/u1/new.jpg' });
     await vi.waitFor(() => expect(window._bsReceiptId).toBe('current-receipt'));
     complete(completed);

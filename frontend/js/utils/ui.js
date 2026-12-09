@@ -1315,14 +1315,13 @@ export function categoryIconHtml(cat, size = 'sm') {
   return `<span class="category-icon" aria-hidden="true">${icon(categoryIcon(cat), size)}</span>`;
 }
 
-export function setupCategorySearch(select, { allowEmptyOption = false, native = false } = {}) {
+export function setupCategorySearch(select, { allowEmptyOption = false } = {}) {
   if (select.disabled) {
     const search = select.previousElementSibling;
     if (search?.matches('.category-search-fallback')) search.hidden = true;
     return;
   }
-  if (window.TomSelect && !native) {
-    select.tomselect?.destroy();
+  if (window.TomSelect) {
     const categoryLabel = (option, className) => `<div class="${className}">${option.value ? categoryIconHtml(option.value) : ''}<span>${esc(option.text)}</span></div>`;
     new TomSelect(select, {
       create: false,

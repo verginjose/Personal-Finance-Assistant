@@ -1603,7 +1603,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
     Number(String(b.userId) === String(userId)) - Number(String(a.userId) === String(userId)));
   const defaultPaidBy = initialData?.paidBy || payerOptions[0].userId;
   const defaultSplitType = initialData && initialData.splitType ? initialData.splitType : 'EQUAL';
-  const defaultCategory = SPENDING_CATS.includes(initialData?.expenseCategory) ? initialData.expenseCategory : 'OTHERS';
+  const defaultCategory = initialData && initialData.expenseCategory ? initialData.expenseCategory : 'OTHERS';
   const savedShares = new Map((initialData?.splits || []).map(split => [String(split.userId), Number(split.amount)]));
   // Splitwise-style participation: the cost is shared only between the checked
   // members. Saved zero-share rows mean that member sat this expense out.

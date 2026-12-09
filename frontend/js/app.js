@@ -50,7 +50,6 @@ const MORE_VIEWS = NAV_ITEMS
   .filter(id => !['dashboard', 'transactions', 'split'].includes(id));
 
 let currentView = viewFromPath();
-let renderedPath = location.pathname + location.search;
 
 /* ── Notification inbox ─────────────────────────────────────────────────── */
 const NOTIF = { items: [], unread: 0, announced: false };
@@ -626,7 +625,6 @@ function closeUserMenu() {
 /** Navigate to a top-level view and reflect it in the URL. */
 export function navigateTo(view, { replace = false, query = '' } = {}) {
   if (!PATH_BY_VIEW[view]) view = 'dashboard';
-  if (view === 'bill-scanner' && currentView === view && renderedPath === PATH_BY_VIEW[view] + (query || '')) return;
   const proceed = window.dispatchEvent(new CustomEvent('before-view-change', {
     cancelable: true, detail: { next: view, replace, query },
   }));
@@ -682,7 +680,6 @@ function openAddTransaction() {
 }
 
 function renderView() {
-  renderedPath = location.pathname + location.search;
   const root = document.getElementById('view-root');
   if (!root) return;
   gPressed = 0;
@@ -785,22 +782,7 @@ window.openAddTransaction = openAddTransaction;
 
 window.addEventListener('popstate', () => {
   if (!Auth.isLoggedIn()) return;
-  const next = viewFromPath();
-  const query = location.search;
-  const requestedPath = location.pathname + query;
-  if (currentView === 'bill-scanner' && requestedPath !== renderedPath) {
-    const proceed = window.dispatchEvent(new CustomEvent('before-view-change', {
-      cancelable: true, detail: { next, replace: true, query },
-    }));
-    if (!proceed) {
-      // Restore the scanner URL without remounting the edited form. A later
-      // explicit discard uses the normal guarded navigation path.
-      history.pushState({ view: currentView }, '', renderedPath);
-      return;
-    }
-  }
-  if (requestedPath === renderedPath && currentView === next) return;
-  currentView = next;
+  currentView = viewFromPath();
   updateNavActive(currentView);
   renderView();
 });

@@ -175,7 +175,7 @@ export async function renderBillScanner(container) {
   cameraInput.onchange = () => pickFile(cameraInput.files[0]);
 
   async function pickFile(f) {
-    if (!f) return;
+    if (!f || saving) return;
     if (f.size > 10 * 1024 * 1024) {
       toast('That file is over 10 MB. Choose a smaller photo or a PDF.', 'error');
       return;
@@ -458,7 +458,7 @@ export async function renderBillScanner(container) {
     }
 
     const syncSummary = () => {
-      const value = parseFloat((amountInput.value || '0').toString().replace(/[^0-9.]/g, '')) || 0;
+      const value = Number(amountInput.value) || 0;
       const enteredCurrency = document.getElementById('bs-currency').value.trim().toUpperCase();
       const displayCurrency = /^[A-Z]{3}$/.test(enteredCurrency) ? enteredCurrency : currency;
       document.querySelector('.ocr-amount-currency').textContent = displayCurrency;
@@ -468,6 +468,22 @@ export async function renderBillScanner(container) {
     };
     [amountInput, nameInput, document.getElementById('bs-currency')].forEach(el => el.addEventListener('input', syncSummary));
 
+    const reviewCheck = document.getElementById('bs-confirm-review');
+    if (reviewCheck) {
+      // Confirmation remains stable when editing optional notes/category.
+      // A changed financial value must be confirmed again.
+      for (const field of [amountInput, document.getElementById('bs-currency')]) {
+        field.addEventListener('input', () => { reviewCheck.checked = false; });
+      }
+    }
+    const dateInput = document.getElementById('bs-date');
+    dateInput.addEventListener('change', () => {
+      const display = dateInput.value
+        ? new Date(dateInput.value + 'T00:00:00').toLocaleDateString('en-IN', {day:'numeric',month:'short',year:'numeric'})
+        : 'No date detected';
+      const dateLabel = form.querySelector('.ocr-date');
+      if (dateLabel) dateLabel.textContent = display;
+    });
     edited = false;
     form.oninput = event => {
       if (event.target.matches('.category-search-fallback, .ts-control input, .ts-dropdown input')) return;
@@ -475,6 +491,7 @@ export async function renderBillScanner(container) {
     };
     form.onchange = () => { edited = true; };
     document.getElementById('bs-scan-another').onclick = async () => {
+      if (saving) return;
       if (edited && !(await confirmModal('Discard edits?', 'Scanning another receipt will discard the edits on this receipt.', 'Discard edits'))) return;
       resetScanner();
       fileInput.click();
@@ -630,6 +647,8 @@ export async function renderBillScanner(container) {
       if (!/^\d+(?:\.\d{1,2})?$/.test(amountValue) || !Number.isFinite(amount) || amount <= 0) throw new Error('Enter an amount greater than zero.');
       const currency = document.getElementById('bs-currency').value.trim().toUpperCase();
       const dateVal = document.getElementById('bs-date').value;
+      if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Choose a three-letter currency code.');
+      const createdAt = transactionTime(dateVal, null, new Date(), true);
       const isRecurring = document.getElementById('bs-recurring').checked;
       const dest = document.getElementById('bs-dest').value;
       const description = document.getElementById('bs-desc').value.trim();
@@ -639,10 +658,11 @@ export async function renderBillScanner(container) {
       const category = document.getElementById('bs-category').value;
       const receiptId = window._bsReceiptId;
       if (!scannedAccounting.saveKey) scannedAccounting.saveKey = receiptId ? 'ocr-confirm:' + receiptId : crypto.randomUUID();
+      if (!category || !transactionCategories(type, kind).includes(category)) throw new Error('Choose a category for this treatment.');
       if (dest === 'PERSONAL' && !['REFUND', 'REIMBURSEMENT'].includes(kind)) {
         // Same write-through/offline ledger and receipt idempotency as Money log.
         const result = await api.post('/upsert/create', {
-          userId: uid, name, amount, type, currency, createdAt: transactionTime(dateVal, null, new Date(), true),
+          userId: uid, name, amount, type, currency, createdAt,
           description, category, transactionKind: kind, originalTransactionId: null,
           subcategory: document.getElementById('bs-subcategory').value.trim() || null,
           recurring: isRecurring,

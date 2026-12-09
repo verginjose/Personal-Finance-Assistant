@@ -374,11 +374,27 @@ try {
         await match.click();
       } else {
         // CDN-unavailable browsers still get a searchable native select.
-        await page.locator('.ocr-form .category-search-fallback').fill('medicines');
+        await page.locator('.ocr-field').filter({ has: category }).locator('.category-search-fallback').fill('medicines');
         assert(await category.locator('option[value="MEDICINES"]').count());
         await category.selectOption('MEDICINES');
       }
       assert.equal(await category.inputValue(), 'MEDICINES');
+      const destination = page.locator('#bs-dest');
+      const groupField = page.locator('.ocr-field').filter({ has: destination });
+      if (await destination.evaluate(el => !!el.tomselect)) {
+        await groupField.locator('.ts-control').click();
+        await groupField.locator('.dropdown-input').fill('Weekend trip');
+        await groupField.locator('.ts-dropdown .option[data-value="5"]').click();
+      } else {
+        await groupField.locator('.category-search-fallback').fill('Weekend trip');
+        await destination.selectOption('5');
+      }
+      assert.equal(await destination.inputValue(), '5');
+      // Restore the personal destination for the rest of the review checks.
+      await destination.evaluate(el => {
+        if (el.tomselect) el.tomselect.setValue('PERSONAL');
+        else { el.value = 'PERSONAL'; el.dispatchEvent(new Event('change', { bubbles: true })); }
+      });
       assert(await pageFit());
     }
   }
@@ -389,6 +405,28 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#bs-name').inputValue(), 'Edited groceries');
   await capture('scanner-review-mobile');
+  assert.equal(await page.locator('#bs-confirm-review').count(), 0);
+  await open('/dashboard', '#d-add-transaction');
+  await page.locator('#d-add-transaction').click();
+  const chooser = page.locator('.modal-overlay--centered');
+  await chooser.waitFor();
+  await page.waitForFunction(() => [...document.querySelector('#transaction-destination').options].some(o => o.value === '5'));
+  assert.equal(await chooser.evaluate(el => getComputedStyle(el).alignItems), 'center');
+  const homeDestination = chooser.locator('#transaction-destination');
+  if (await homeDestination.evaluate(el => !!el.tomselect)) {
+    await chooser.locator('.ts-control').click();
+    await chooser.locator('.dropdown-input').fill('Weekend trip');
+    await chooser.locator('.ts-dropdown .option[data-value="5"]').click();
+  } else {
+    await chooser.locator('.category-search-fallback').fill('Weekend trip');
+    await homeDestination.selectOption('5');
+  }
+  assert.equal(await homeDestination.inputValue(), '5');
+  await chooser.getByRole('button', { name: 'Close', exact: true }).click();
+  // Selecting a destination counts as an edit; dismiss any discard prompt.
+  const discard = page.getByRole('dialog', { name: 'Discard changes?' });
+  if (await discard.isVisible()) await discard.getByRole('button', { name: 'Discard changes', exact: true }).click();
+
 
   for (const scheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: scheme });

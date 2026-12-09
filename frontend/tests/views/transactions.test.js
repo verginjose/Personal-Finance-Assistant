@@ -77,7 +77,7 @@ describe('renderTransactions', () => {
     search.value = 'restaurant';
     search.dispatchEvent(new Event('input'));
     expect([...category.options].map(option => option.value)).toEqual(['', 'RESTAURANTS']);
-    expect(category.querySelector('optgroup').label).toBe('Expenses');
+    expect(category.querySelector('optgroup').label).toBe('Money out');
     category.value = 'RESTAURANTS';
 
     mockFetchJson(empty);
@@ -186,7 +186,7 @@ describe('renderTransactions', () => {
   it('links refunds to expenses and saves inherited category and original currency', async () => {
     mockFetchJson({ content: [], totalPages: 0 });
     await renderTransactions(container);
-    await vi.waitFor(() => expect(container.querySelector('#t-body').textContent).toContain('No transactions'));
+    await vi.waitFor(() => expect(container.querySelector('#t-body').textContent).toContain('No entries found'));
     container.querySelector('#t-add').click();
     mockFetchJson({ content: [{ id: 42, name: 'Weekly groceries', type: 'EXPENSE', category: 'GROCERIES', subcategory: 'Weekly shop', amount: 200, currency: 'USD', createdAt: '2026-11-01T09:00:00' }], totalPages: 1 });
     const kind = document.querySelector('#m-kind');

@@ -132,7 +132,8 @@ def parse_file_text(text, *, is_csv=False, is_batch=False, default_currency="INR
         raise ValueError("Receipt has no reliable amount; review or upload a clearer image")
     warning_fields = {"no_vendor": "name", "no_date": "date", "date_ambiguous": "date",
                       "currency_defaulted": "currency", "category_uncertain": "category",
-                      "currency_ambiguous": "currency",
+                      "currency_ambiguous": "currency", "currency_conflict": "currency",
+                      "category_conflict": "category", "amount_low_ocr_confidence": "amount",
                       "amount_uncertain": "amount"}
     review_fields = sorted({warning_fields[w] for w in warnings if w in warning_fields})
     doc.update(warnings=warnings, evidence=evidence, reviewFields=review_fields,

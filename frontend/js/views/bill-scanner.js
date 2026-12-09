@@ -5,7 +5,7 @@ import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon, categoryIcon } from '../utils/icons.js';
 import {
   esc, escAttr, pageHeader, categoryOptions,
-  formatMoney, formatCategory, openReceiptLightbox, transactionCategories, confirmModal, setupCategorySearch,
+  formatMoney, formatCategory, openModal, transactionCategories, confirmModal, setupCategorySearch,
 } from '../utils/ui.js';
 
 /** Same breakpoint as the mobile shell in style.css. */
@@ -205,7 +205,7 @@ export async function renderBillScanner(container) {
     }
     previewUrl = URL.createObjectURL(file);
     preview.innerHTML = `<button type="button" style="padding:0;border:0;background:none;width:100%" id="bs-zoom" aria-label="Zoom receipt"><img src="${escAttr(previewUrl)}" alt="Receipt preview"></button>`;
-    document.getElementById('bs-zoom').onclick = () => openReceiptLightbox(previewUrl);
+    document.getElementById('bs-zoom').onclick = () => openModal('Receipt preview', `<div class="receipt-lightbox"><img src="${escAttr(previewUrl)}" alt="Receipt preview"></div>`, { size: 'lg' });
   }
 
   async function readReceipt() {

@@ -2,6 +2,7 @@
 import re
 from receipt_text import clean_line
 from receipt_amount import NOTICE_RE
+from receipt_date import extract_date
 
 BUSINESS_RE = re.compile(
     r"restaurant|ristorante|grill|caf[eé]|coffee|pizzer|tavern|bistro|diner|"

@@ -32,7 +32,7 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .username(&std::env::var("DB_USER")?)
         .password(&std::env::var("DB_PASSWORD")?);
     let db = PgPoolOptions::new()
-        .max_connections(20)
+        .max_connections(env("DB_MAX_CONNECTIONS", "20").parse::<u32>()?.max(2))
         .acquire_timeout(Duration::from_secs(10))
         .connect_with(options)
         .await

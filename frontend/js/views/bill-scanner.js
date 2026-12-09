@@ -1,9 +1,11 @@
+import { cropReceipt } from '../utils/receipt-crop.js';
+import { transactionTime } from '../utils/ledger-time.js';
 import { destroyOverlayPickers } from '../utils/overlays.js';
 import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon, categoryIcon } from '../utils/icons.js';
 import {
   esc, escAttr, pageHeader, categoryOptions,
-  formatMoney, formatCategory, openReceiptLightbox, transactionCategories, confirmModal,
+  formatMoney, formatCategory, openReceiptLightbox, transactionCategories, confirmModal, setupCategorySearch,
 } from '../utils/ui.js';
 
 /** Same breakpoint as the mobile shell in style.css. */
@@ -16,8 +18,13 @@ export async function renderBillScanner(container) {
   let previewUrl = null;
   let completionTimer = null;
   let edited = false;
+  let reviewRendered = false;
+  let saving = false;
+  let cropSequence = 0;
+  let cropController = null;
   let askingToDiscard = false;
   window.addEventListener('before-view-change', event => {
+    if (saving) { event.preventDefault(); return; }
     if (!edited || !container.querySelector('#bs-save')) return;
     event.preventDefault();
     if (askingToDiscard) return;
@@ -63,6 +70,7 @@ export async function renderBillScanner(container) {
   window.addEventListener('view-unmount', () => {
     chrome.classList.remove('scanner-keyboard');
     chrome.style.removeProperty('--scanner-keyboard-inset');
+    cropController?.abort();
     destroyOverlayPickers(container);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     clearTimeout(completionTimer);
@@ -110,7 +118,7 @@ export async function renderBillScanner(container) {
             <h2>Check the details</h2>
             <p class="pane-sub">Anything the scan got wrong is editable before you save.</p>
           </div>
-          <form id="bs-preview-form" class="ocr-form"></form>
+          <form id="bs-preview-form" class="ocr-form" autocomplete="off"></form>
         </section>
       </div>
     </div>`;
@@ -166,14 +174,20 @@ export async function renderBillScanner(container) {
   };
   cameraInput.onchange = () => pickFile(cameraInput.files[0]);
 
-  function pickFile(f) {
+  async function pickFile(f) {
     if (!f) return;
     if (f.size > 10 * 1024 * 1024) {
       toast('That file is over 10 MB. Choose a smaller photo or a PDF.', 'error');
       return;
     }
-    selectedFile = f;
-    document.getElementById('bs-fname').textContent = f.name;
+    const request = ++cropSequence;
+    cropController?.abort();
+    cropController = new AbortController();
+    const chosen = await cropReceipt(f, { signal: cropController.signal });
+    if (request !== cropSequence || lifetime.signal.aborted || !fileInput.isConnected) return;
+    if (!chosen) { fileInput.value = ''; cameraInput.value = ''; return; }
+    selectedFile = chosen;
+    document.getElementById('bs-fname').textContent = chosen.name;
     const reason = document.getElementById('bs-reason');
     if (reason) reason.textContent = 'Reading…';
     readReceipt();
@@ -202,6 +216,8 @@ export async function renderBillScanner(container) {
     uploadInFlight = true;
     pendingCompletions = [];
     completedReceiptId = null;
+    reviewRendered = false;
+    edited = false;
     window._bsReceiptId = null;
     window._bsReceiptUrl = null;
     const drop = document.getElementById('bs-drop');
@@ -214,7 +230,7 @@ export async function renderBillScanner(container) {
       fd.append('file', file);
       const target = encodeURIComponent(Auth.getDefaultCurrency());
       const res = await api.upload(`/bill/process/${userId}?targetCurrency=${target}`, fd);
-      if (sequence !== uploadSequence) return;
+      if (sequence !== uploadSequence || lifetime.signal.aborted || !fileInput.isConnected) return;
       uploadInFlight = false;
       if (res && res.url) window._bsReceiptUrl = res.url;
       // The gateway returns the id of this upload; the OCR callback echoes it
@@ -254,7 +270,7 @@ export async function renderBillScanner(container) {
       if (earlyCompletion) handleOcrCompletion(earlyCompletion);
       else if (window._bsReceiptId) recoverCompletion(sequence, window._bsReceiptId, Date.now());
     } catch (err) {
-      if (sequence !== uploadSequence) return;
+      if (sequence !== uploadSequence || lifetime.signal.aborted || !fileInput.isConnected) return;
       uploadInFlight = false;
       pendingCompletions = [];
       if (drop) drop.classList.remove('drag-over');
@@ -291,7 +307,10 @@ export async function renderBillScanner(container) {
     const type = (result.type || 'EXPENSE').toUpperCase();
     scannedAccounting = { transactionKind: result.transactionKind || 'STANDARD', originalTransactionId: result.originalTransactionId || null };
     const category = normalizeCategory(result.category || (type === 'INCOME' ? result.incomeCategory : result.expenseCategory), type, scannedAccounting.transactionKind);
-    const amountOriginal = parseFloat((result.amount || '0').toString().replace(/[^0-9.]/g, '')) || 0;
+    const amountText = String(result.amount ?? '').trim();
+    const amountOriginal = /^\d+(?:\.\d{1,2})?$/.test(amountText) && Number(amountText) > 0 ? amountText : '';
+    const reviewFields = new Set(result.reviewFields || []);
+    const uncertain = reviewFields.has('amount') || reviewFields.has('currency');
     let originalCurrency = (result.currency || Auth.getDefaultCurrency()).trim().toUpperCase();
     if (originalCurrency.length !== 3) {
       const map = { '₹': 'INR', RS: 'INR', 'RS.': 'INR', $: 'USD', '€': 'EUR', '£': 'GBP' };
@@ -303,6 +322,8 @@ export async function renderBillScanner(container) {
     scannedAccounting.recurringPeriod = result.recurringPeriod || null;
 
     const form = document.getElementById('bs-preview-form');
+    if (!form) return;
+    destroyOverlayPickers(form);
     const dateDisplay = result.date
       ? new Date(`${result.date}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
       : 'No date detected';
@@ -312,7 +333,7 @@ export async function renderBillScanner(container) {
       <div class="ocr-summary">
         <div class="ocr-summary-main">
           <span class="ocr-summary-label">${result.reviewFields?.includes('amount') ? 'Amount to review' : 'Detected amount'}</span>
-          <div class="ocr-amount"><span class="ocr-amount-currency">${esc(currency)}</span><span id="bs-amount-preview">${formatMoney(amount, currency).replace(/^[^\d−-]*/, '')}</span></div>
+          <div class="ocr-amount"><span class="ocr-amount-currency">${esc(currency)}</span><span id="bs-amount-preview">${formatMoney(Number(amount || 0), currency).replace(/^[^\d−-]*/, '')}</span></div>
           <div class="ocr-summary-name" id="bs-name-preview">${esc(result.name || 'Receipt')}</div>
         </div>
         <div class="ocr-summary-meta">
@@ -324,12 +345,12 @@ export async function renderBillScanner(container) {
       <div class="ocr-field-grid">
         <div class="ocr-field ocr-field--full has-fill" style="animation-delay:0ms">
           <label for="bs-name">Merchant</label>
-          <input class="form-input" id="bs-name" value="${escapeAttr(result.name || 'Receipt')}" maxlength="100" required>
+          <input class="form-input" id="bs-name" value="${escapeAttr(result.name || '')}" placeholder="Merchant name" maxlength="100" required>
           ${confidenceHtml('name', result)}
         </div>
         <div class="ocr-field has-fill" style="animation-delay:40ms">
           <label for="bs-amount">Amount</label>
-          <div class="ocr-input-affix"><span id="bs-currency-affix">${escapeAttr(currency)}</span><input class="form-input" id="bs-amount" type="text" inputmode="decimal" pattern="^\\d+(\\.\\d{1,2})?$" title="Enter a valid amount" value="${result.reviewFields?.includes('amount') ? '' : amount}" required></div>
+          <div class="ocr-input-affix"><span id="bs-currency-affix">${escapeAttr(currency)}</span><input class="form-input" id="bs-amount" type="text" inputmode="decimal" pattern="^\\d+(\\.\\d{1,2})?$" title="Enter a valid amount" value="${escapeAttr(amount)}" required></div>
           ${confidenceHtml('amount', result)}
         </div>
         <div class="ocr-field has-fill" style="animation-delay:80ms">
@@ -339,12 +360,12 @@ export async function renderBillScanner(container) {
         </div>
         <div class="ocr-field has-fill">
           <label for="bs-currency">Currency</label>
-          <input class="form-input" id="bs-currency" value="${result.reviewFields?.includes('currency') ? '' : escapeAttr(currency)}" placeholder="e.g. USD" pattern="[A-Za-z]{3}" maxlength="3" required>
+          <input class="form-input" id="bs-currency" value="${escapeAttr(currency)}" placeholder="e.g. USD" pattern="[A-Za-z]{3}" maxlength="3" required>
           ${confidenceHtml('currency', result)}
         </div>
         <div class="ocr-field has-fill" style="animation-delay:120ms">
           <label for="bs-category">Category</label>
-          <select class="form-select" id="bs-category"></select>
+          <select class="form-select" id="bs-category" required></select>
           ${confidenceHtml('category', result)}
         </div>
         <div class="ocr-field has-fill" style="animation-delay:160ms">
@@ -374,11 +395,12 @@ export async function renderBillScanner(container) {
           <label for="bs-dest">Save to</label>
           <select class="form-select" id="bs-dest">
             <option value="PERSONAL">Personal entries</option>
-            ${groupsCache.map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}
+            ${(Array.isArray(groupsCache) ? groupsCache : []).map(g => `<option value="${escapeAttr(g.id)}">Group: ${esc(g.name)}</option>`).join('')}
           </select>
         </div>
       </div>
 
+      ${uncertain ? `<label class="ocr-review-confirm"><input type="checkbox" id="bs-confirm-review" required><span>I have checked the marked amount and currency against the receipt.</span></label>` : ''}
       <p id="bs-save-error" class="form-error" role="alert" hidden></p>
       <div class="ocr-save-bar">
         <div class="ocr-save-hint">${icon('shield', 'xs')} Nothing is saved until you confirm.</div>
@@ -395,13 +417,16 @@ export async function renderBillScanner(container) {
     const amountPreview = document.getElementById('bs-amount-preview');
     const namePreview = document.getElementById('bs-name-preview');
 
+    let previousCategory = category;
     const fillCategories = () => {
       const kind = document.getElementById('bs-kind').value;
       const recovery = ['REFUND', 'REIMBURSEMENT'].includes(kind);
       if (recovery) typeSelect.value = 'INCOME';
       typeSelect.disabled = recovery;
       const cats = transactionCategories(typeSelect.value, kind);
-      const current = cats.includes(category) ? category : typeSelect.value === 'INCOME' && !recovery ? 'OTHER_INCOME' : 'OTHERS';
+      const selected = catSelect.value || previousCategory;
+      const fallback = typeSelect.value === 'INCOME' && !recovery ? 'OTHER_INCOME' : 'OTHERS';
+      const current = cats.includes(selected) ? selected : cats.includes(fallback) ? fallback : cats[0];
       document.getElementById('bs-accounting-help').textContent = recovery
         ? 'Choose the original expense in the transaction form on the next screen. The category will follow that expense.'
         : ['TRANSFER', 'INVESTMENT'].includes(kind) ? 'This money movement will be excluded from earned income and spending.' : '';
@@ -410,7 +435,16 @@ export async function renderBillScanner(container) {
       const destination = document.getElementById('bs-dest');
       if (kind !== 'STANDARD') destination.value = 'PERSONAL';
       destination.disabled = kind !== 'STANDARD';
+      catSelect.tomselect?.destroy();
       catSelect.innerHTML = categoryOptions(cats, current);
+      previousCategory = current;
+      setupCategorySearch(catSelect, { native: isMobileViewport() || isNativeMobile() });
+      document.getElementById('bs-save').textContent = kind === 'REFUND' || kind === 'REIMBURSEMENT' || destination.value !== 'PERSONAL'
+        ? 'Continue to details' : 'Save transaction';
+    };
+    catSelect.onchange = () => { previousCategory = catSelect.value; };
+    document.getElementById('bs-dest').onchange = () => {
+      document.getElementById('bs-save').textContent = document.getElementById('bs-dest').value === 'PERSONAL' ? 'Save transaction' : 'Continue to group';
     };
     typeSelect.onchange = fillCategories;
     document.getElementById('bs-kind').onchange = fillCategories;
@@ -419,13 +453,7 @@ export async function renderBillScanner(container) {
     // On phones use the native controls: a native select opens the OS picker
     // instead of the keyboard, and a native date input shows the date and its
     // picker icon. TomSelect and flatpickr are desktop-only here.
-    if (window.TomSelect && !isMobileViewport()) {
-      ['#bs-category', '#bs-type', '#bs-dest'].forEach(sel => {
-        const el = document.querySelector(sel);
-        if (el && !el.tomselect) new TomSelect(sel, { create: false, maxOptions: 200 });
-      });
-    }
-    if (window.flatpickr && !isMobileViewport()) {
+    if (window.flatpickr && !isMobileViewport() && !isNativeMobile()) {
       flatpickr('#bs-date', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y' });
     }
 
@@ -441,8 +469,11 @@ export async function renderBillScanner(container) {
     [amountInput, nameInput, document.getElementById('bs-currency')].forEach(el => el.addEventListener('input', syncSummary));
 
     edited = false;
-    form.addEventListener('input', () => { edited = true; });
-    form.addEventListener('change', () => { edited = true; });
+    form.oninput = event => {
+      if (event.target.matches('.category-search-fallback, .ts-control input, .ts-dropdown input')) return;
+      edited = true;
+    };
+    form.onchange = () => { edited = true; };
     document.getElementById('bs-scan-another').onclick = async () => {
       if (edited && !(await confirmModal('Discard edits?', 'Scanning another receipt will discard the edits on this receipt.', 'Discard edits'))) return;
       resetScanner();
@@ -461,6 +492,7 @@ export async function renderBillScanner(container) {
     if (!result) return;
     upload.hidden = true;
     result.hidden = false;
+    destroyOverlayPickers(result);
     result.className = 'scanner-single';
     result.innerHTML = `
       <div class="empty-state">
@@ -473,7 +505,11 @@ export async function renderBillScanner(container) {
         </div>
       </div>`;
     document.getElementById('bs-try-again').onclick = () => { resetScanner(); fileInput.click(); };
-    document.getElementById('bs-manual').onclick = () => showReview({ name: '', amount: '', date: '', type: 'EXPENSE' });
+    document.getElementById('bs-manual').onclick = () => {
+      completedReceiptId = window._bsReceiptId;
+      clearTimeout(completionTimer);
+      showReview({ name: '', amount: '', date: '', type: 'EXPENSE' });
+    };
   }
 
   function showReview(result) {
@@ -483,12 +519,21 @@ export async function renderBillScanner(container) {
     upload.hidden = true;
     resultEl.hidden = false;
     resultEl.className = 'scanner-grid';
+    if (!document.getElementById('bs-preview')) {
+      resultEl.innerHTML = reviewLayout();
+    }
     if (!document.getElementById('bs-preview').children.length && selectedFile) renderPreview(selectedFile);
+    reviewRendered = true;
     renderPreviewForm(result);
   }
 
+  const reviewLayout = () => '<section class="scanner-pane"><div class="scanner-preview" id="bs-preview"></div></section><section class="scanner-pane"><div class="ocr-result-head"><h2>Check the details</h2><p class="pane-sub">Anything the scan got wrong is editable before you save.</p></div><form id="bs-preview-form" class="ocr-form" autocomplete="off"></form></section>';
+
   function resetScanner() {
     edited = false;
+    reviewRendered = false;
+    cropSequence++;
+    cropController?.abort();
     clearTimeout(completionTimer);
     uploadSequence++;
     uploadInFlight = false;
@@ -503,7 +548,7 @@ export async function renderBillScanner(container) {
       destroyOverlayPickers(result);
       result.hidden = true;
       result.className = 'scanner-grid';
-      result.innerHTML = '<section class="scanner-pane"><div class="scanner-preview" id="bs-preview"></div></section><section class="scanner-pane"><div class="ocr-result-head"><h2>Check the details</h2><p class="pane-sub">Anything the scan got wrong is editable before you save.</p></div><form id="bs-preview-form" class="ocr-form"></form></section>';
+      result.innerHTML = reviewLayout();
     }
     const fname = document.getElementById('bs-fname');
     if (fname) fname.textContent = '';
@@ -517,7 +562,12 @@ export async function renderBillScanner(container) {
   }
 
   function handleOcrCompletion(detail) {
-    if (!detail || !['SUCCESS', 'ERROR'].includes(detail.status)) return;
+    if (lifetime.signal.aborted || !fileInput.isConnected || !detail || !['SUCCESS', 'ERROR'].includes(detail.status)) return;
+    if (detail.userId && String(detail.userId) !== String(userId)) return;
+    if (detail.type === 'batch-ocr-completed' || Array.isArray(detail.data)) return;
+    if (reviewRendered || saving) return;
+    // Uncorrelated legacy events cannot replace an actual upload or its edits.
+    if (!detail.receiptId && (selectedFile || window._bsReceiptId)) return;
     if (uploadInFlight) {
       if (detail.receiptId) pendingCompletions = [...pendingCompletions.slice(-15), detail];
       return;
@@ -557,6 +607,7 @@ export async function renderBillScanner(container) {
         }
       } catch { /* a temporary connection problem is checked again below */ }
       if (Date.now() - started >= 15 * 60 * 1000) {
+        completedReceiptId = receiptId;
         showError('This scan is taking too long. Try again later or enter the details manually.');
         return;
       }
@@ -566,20 +617,46 @@ export async function renderBillScanner(container) {
 
   async function saveTransaction(uid) {
     const saveBtn = document.getElementById('bs-save');
-    if (saveBtn.disabled) return;
+    if (saveBtn.disabled || saving) return;
+    saving = true;
     const errorMessage = document.getElementById('bs-save-error');
     errorMessage.hidden = true;
     saveBtn.disabled = true;
     saveBtn.innerHTML = '<span class="spinner"></span> Saving…';
     try {
       const type = document.getElementById('bs-type').value;
-      const amount = parseFloat(document.getElementById('bs-amount').value) || 0;
+      const amountValue = document.getElementById('bs-amount').value.trim();
+      const amount = Number(amountValue);
+      if (!/^\d+(?:\.\d{1,2})?$/.test(amountValue) || !Number.isFinite(amount) || amount <= 0) throw new Error('Enter an amount greater than zero.');
       const currency = document.getElementById('bs-currency').value.trim().toUpperCase();
       const dateVal = document.getElementById('bs-date').value;
       const isRecurring = document.getElementById('bs-recurring').checked;
       const dest = document.getElementById('bs-dest').value;
       const description = document.getElementById('bs-desc').value.trim();
-      const name = document.getElementById('bs-name').value.trim() || 'Receipt';
+      const name = document.getElementById('bs-name').value.trim();
+      if (!name) throw new Error('Enter the merchant name.');
+      const kind = document.getElementById('bs-kind').value;
+      const category = document.getElementById('bs-category').value;
+      const receiptId = window._bsReceiptId;
+      if (!scannedAccounting.saveKey) scannedAccounting.saveKey = receiptId ? 'ocr-confirm:' + receiptId : crypto.randomUUID();
+      if (dest === 'PERSONAL' && !['REFUND', 'REIMBURSEMENT'].includes(kind)) {
+        // Same write-through/offline ledger and receipt idempotency as Money log.
+        const result = await api.post('/upsert/create', {
+          userId: uid, name, amount, type, currency, createdAt: transactionTime(dateVal, null, new Date(), true),
+          description, category, transactionKind: kind, originalTransactionId: null,
+          subcategory: document.getElementById('bs-subcategory').value.trim() || null,
+          recurring: isRecurring,
+          recurringPeriod: isRecurring ? (scannedAccounting.recurringPeriod || 'MONTHLY') : null,
+          receiptUrl: window._bsReceiptUrl || null,
+        }, { headers: { 'X-Idempotency-Key': scannedAccounting.saveKey }, receiptId });
+        saving = false;
+        edited = false;
+        if (!lifetime.signal.aborted && fileInput.isConnected) {
+          resetScanner();
+          toast(result?.pendingSync ? 'Saved on this device' : 'Transaction saved', 'success');
+        }
+        return;
+      }
 
       if (dest === 'PERSONAL') {
         localStorage.setItem('pfa_pending_scan', JSON.stringify({
@@ -600,6 +677,7 @@ export async function renderBillScanner(container) {
           recurringPeriod: isRecurring ? (scannedAccounting.recurringPeriod || 'MONTHLY') : null,
           receiptUrl: window._bsReceiptUrl || null,
         }));
+        saving = false;
         edited = false;
         window.navigateTo('transactions');
         toast('Receipt sent to Money log', 'info');
@@ -611,14 +689,18 @@ export async function renderBillScanner(container) {
           amount,
           currency,
           description: name + (description ? ` - ${description}` : ''),
+          expenseCategory: category,
+          expenseDate: dateVal,
           date: dateVal,
           receiptUrl: window._bsReceiptUrl || null,
         }));
+        saving = false;
         edited = false;
         window.navigateTo('split');
         toast('Receipt sent to the group', 'info');
       }
     } catch (err) {
+      saving = false;
       errorMessage.textContent = err.message || 'Could not save this receipt. Your edits are still here.';
       errorMessage.hidden = false;
       saveBtn.disabled = false;

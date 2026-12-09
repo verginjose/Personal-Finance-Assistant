@@ -21,6 +21,7 @@ from readiness import consumer_ready
 from document_parser import parse_file_text, analyze_history
 from category_search import CategorySearch
 from receipt_parser import CATEGORY_RULES, convert_amount
+from receipt_layout import reconstruct_receipt
 from pdf_layout import extract_pdf_text
 
 # OCR service entrypoint: FastAPI app that extracts text from uploaded
@@ -268,7 +269,7 @@ def _extract_text_from_image_bytes(data: bytes, filename: str) -> str:
         return ocr_cache[file_hash]
     img = _decode_image(data)
     result = _run_ocr_on_image(img)
-    text = result["full_text"]
+    text = reconstruct_receipt(result)
     ocr_cache[file_hash] = text
     return text
 
@@ -298,7 +299,8 @@ def _convert_currency(amount, currency: str, target_currency: str = "INR") -> di
 def _amount_for_review(doc: dict) -> tuple[str | None, list]:
     fields = list(doc.get("reviewFields") or [])
     try:
-        amount = Decimal(str(doc.get("amount")))
+        exact = (doc.get("evidence") or {}).get("amount_decimal")
+        amount = Decimal(str(exact if exact is not None else doc.get("amount")))
         if amount.is_finite() and 0 < amount <= Decimal("9999999999.99") and amount.as_tuple().exponent >= -2:
             return format(amount, ".2f"), fields
     except InvalidOperation:

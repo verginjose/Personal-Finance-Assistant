@@ -34,11 +34,11 @@ export function renderAuth(container) {
           </div>
           <div class="auth-feature">
             <div class="auth-feature-icon">${icon('bill-scanner')}</div>
-            <div><strong>Receipt reading</strong><br>Photograph a bill and check the extracted details.</div>
+            <div><strong>Scan receipts</strong><br>Photograph a bill and check the extracted details.</div>
           </div>
           <div class="auth-feature">
             <div class="auth-feature-icon">${icon('goals')}</div>
-            <div><strong>Goals and budgets</strong><br>Save toward something specific, with an honest pace.</div>
+            <div><strong>Money plans</strong><br>Save toward something specific, with an honest pace.</div>
           </div>
         </div>
       </div>

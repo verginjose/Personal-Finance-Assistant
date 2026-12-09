@@ -5,7 +5,7 @@ import { api, Auth, toast, isNativeMobile } from '../utils/api.js';
 import { icon, categoryIcon } from '../utils/icons.js';
 import {
   esc, pageHeader, replaceCategoryOptions,
-  formatMoney, formatCategory, openModal, transactionCategories, confirmModal, setupCategorySearch,
+  formatMoney, formatCategory, openModal, transactionCategories, confirmModal, setupCategorySearch, setupGroupSearch,
 } from '../utils/ui.js';
 
 /** Same breakpoint as the mobile shell in style.css. */
@@ -367,8 +367,6 @@ export async function renderBillScanner(container) {
     const category = normalizeCategory(result.category || (type === 'INCOME' ? result.incomeCategory : result.expenseCategory), type, scannedAccounting.transactionKind);
     const amountText = String(result.amount ?? '').trim();
     const amountOriginal = /^\d+(?:\.\d{1,2})?$/.test(amountText) && Number(amountText) > 0 ? amountText : '';
-    const reviewFields = new Set(result.reviewFields || []);
-    const uncertain = reviewFields.has('amount') || reviewFields.has('currency');
     let originalCurrency = (result.currency || Auth.getDefaultCurrency()).trim().toUpperCase();
     if (originalCurrency.length !== 3) {
       const map = { '₹': 'INR', RS: 'INR', 'RS.': 'INR', $: 'USD', '€': 'EUR', '£': 'GBP' };
@@ -458,7 +456,6 @@ export async function renderBillScanner(container) {
         </div>
       </div>
 
-      ${uncertain ? `<label class="ocr-review-confirm"><input type="checkbox" id="bs-confirm-review" required><span>I have checked the marked amount and currency against the receipt.</span></label>` : ''}
       <p id="bs-save-error" class="form-error" role="alert" hidden></p>
       <div class="ocr-save-bar">
         <div class="ocr-save-hint">${icon('shield', 'xs')} Nothing is saved until you confirm.</div>
@@ -481,6 +478,10 @@ export async function renderBillScanner(container) {
       const recovery = ['REFUND', 'REIMBURSEMENT'].includes(kind);
       if (recovery) typeSelect.value = 'INCOME';
       typeSelect.disabled = recovery;
+      if (typeSelect.tomselect) {
+        typeSelect.tomselect.setValue(typeSelect.value, true);
+        if (recovery) typeSelect.tomselect.disable(); else typeSelect.tomselect.enable();
+      }
       const cats = transactionCategories(typeSelect.value, kind);
       const selected = catSelect.value || previousCategory;
       const fallback = typeSelect.value === 'INCOME' && !recovery ? 'OTHER_INCOME' : 'OTHERS';
@@ -493,10 +494,16 @@ export async function renderBillScanner(container) {
       const destination = document.getElementById('bs-dest');
       if (kind !== 'STANDARD') destination.value = 'PERSONAL';
       destination.disabled = kind !== 'STANDARD';
+      if (destination.tomselect) {
+        destination.tomselect.setValue(destination.value, true);
+        if (destination.disabled) destination.tomselect.disable(); else destination.tomselect.enable();
+      }
+      const groupSearch = destination.previousElementSibling;
+      if (groupSearch?.matches('.category-search-fallback')) groupSearch.disabled = destination.disabled;
       catSelect.tomselect?.destroy();
       replaceCategoryOptions(catSelect, cats, current);
       previousCategory = current;
-      setupCategorySearch(catSelect, { native: isMobileViewport() || isNativeMobile() });
+      setupCategorySearch(catSelect);
       document.getElementById('bs-save').textContent = kind === 'REFUND' || kind === 'REIMBURSEMENT' || destination.value !== 'PERSONAL'
         ? 'Continue to details' : 'Save transaction';
     };
@@ -508,9 +515,19 @@ export async function renderBillScanner(container) {
     document.getElementById('bs-kind').onchange = fillCategories;
     fillCategories();
 
-    // On phones use the native controls: a native select opens the OS picker
-    // instead of the keyboard, and a native date input shows the date and its
-    // picker icon. TomSelect and flatpickr are desktop-only here.
+    // Use themed searchable category/group menus on web and Android.
+    // Short type/treatment menus do not need a search keyboard.
+    if (window.TomSelect) {
+      for (const select of [typeSelect, document.getElementById('bs-kind')]) {
+        if (!select.tomselect) new window.TomSelect(select, { create: false, controlInput: null, maxOptions: null });
+      }
+    }
+    const destination = document.getElementById('bs-dest');
+    setupGroupSearch(destination);
+    if (destination.disabled) destination.tomselect?.disable();
+    const groupSearch = destination.previousElementSibling;
+    if (groupSearch?.matches('.category-search-fallback')) groupSearch.disabled = destination.disabled;
+    // Keep the platform date picker on phones.
     if (window.flatpickr && !isMobileViewport() && !isNativeMobile()) {
       flatpickr('#bs-date', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y' });
     }
@@ -526,14 +543,6 @@ export async function renderBillScanner(container) {
     };
     [amountInput, nameInput, document.getElementById('bs-currency')].forEach(el => el.addEventListener('input', syncSummary));
 
-    const reviewCheck = document.getElementById('bs-confirm-review');
-    if (reviewCheck) {
-      // Confirmation remains stable when editing optional notes/category.
-      // A changed financial value must be confirmed again.
-      for (const field of [amountInput, document.getElementById('bs-currency')]) {
-        field.addEventListener('input', () => { reviewCheck.checked = false; });
-      }
-    }
     const dateInput = document.getElementById('bs-date');
     dateInput.addEventListener('change', () => {
       const display = dateInput.value

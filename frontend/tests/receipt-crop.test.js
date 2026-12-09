@@ -1,32 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { moveCropEdge, suggestReceiptCrop, encodeCrop, cropReceipt } from '../js/utils/receipt-crop.js';
-
-function photo(width, height, brightness) {
-  const pixels = new Uint8ClampedArray(width * height * 4);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    const i = (y * width + x) * 4;
-    pixels[i] = pixels[i+1] = pixels[i+2] = brightness(x,y);
-    pixels[i+3] = 255;
-  }
-  return pixels;
-}
+import { moveCropEdge, encodeCrop, cropReceipt } from '../js/utils/receipt-crop.js';
 
 describe('receipt cropper', () => {
-  it('suggests a padded receipt rectangle on a contrasting background', () => {
-    const bounds = suggestReceiptCrop(photo(100, 100, (x,y) =>
-      x >= 25 && x < 75 && y >= 10 && y < 90 ? 230 : 50), 100, 100);
-    expect(bounds.left).toBeLessThan(.25);
-    expect(bounds.right).toBeGreaterThan(.75);
-    expect(bounds.top).toBeLessThan(.10);
-    expect(bounds.bottom).toBeGreaterThan(.90);
-    expect(bounds.left).toBeGreaterThan(.1);
-  });
-
-  it('abstains on uniform bright and dark photos and malformed data', () => {
-    for (const value of [20, 245]) expect(suggestReceiptCrop(photo(100, 100, () => value), 100, 100)).toBeNull();
-    expect(suggestReceiptCrop(new Uint8ClampedArray(4), 100, 100)).toBeNull();
-  });
-
   it('clamps manual edges and prevents an inverted crop', () => {
     const bounds = { left: .2, top: .1, right: .8, bottom: .9 };
     expect(moveCropEdge(bounds, 'left', 2).left).toBeCloseTo(.75);
@@ -62,7 +37,7 @@ describe('safe receipt preview', () => {
     vi.stubGlobal('createImageBitmap', decode);
     const drawImage = vi.fn();
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-      fillRect: vi.fn(), drawImage, getImageData: () => ({ data: photo(100, 100, () => 245) }),
+      fillRect: vi.fn(), drawImage,
     });
     const source = new File(['source'], '<img src=x onerror=alert(1)>.png', { type: 'image/png' });
     try {
@@ -71,6 +46,16 @@ describe('safe receipt preview', () => {
       const root = document.querySelector('.receipt-crop-overlay');
       expect(root.querySelector('img, script, [src]')).toBeNull();
       expect(root.querySelector('canvas').hidden).toBe(false);
+      expect(root.querySelector('[data-auto], [data-reset], input[type=range]')).toBeNull();
+      expect([...root.querySelectorAll('.receipt-crop-actions button')].map(b => b.textContent)).toEqual(['Use original', 'Crop & scan']);
+      const box = root.querySelector('.receipt-crop-box');
+      expect(box.style.width).toBe('100%');
+      expect(box.style.height).toBe('100%');
+      const corner = box.querySelector('[data-corner="top-left"]');
+      corner.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      expect(box.style.left).toBe('1%');
+      corner.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true }));
+      expect(box.style.top).toBe('5%');
       expect(decode).toHaveBeenCalledWith(source, { imageOrientation: 'from-image' });
       expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 100, 100);
       root.querySelector('[data-original]').click();

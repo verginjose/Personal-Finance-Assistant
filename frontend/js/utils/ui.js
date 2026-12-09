@@ -967,7 +967,9 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
   const titleId = `modal-title-${++modalId}`;
   const isLightbox = variant === 'lightbox';
   const overlay = document.createElement('div');
-  overlay.className = isLightbox ? 'modal-overlay modal-overlay--lightbox' : 'modal-overlay';
+  overlay.className = 'modal-overlay';
+  if (isLightbox) overlay.classList.add('modal-overlay--lightbox');
+  if (variant === 'centered') overlay.classList.add('modal-overlay--centered');
   overlay.innerHTML = `
     <div class="modal ${size}${isLightbox ? ' modal--lightbox' : ''}" role="dialog" aria-modal="true"
          ${isLightbox ? 'tabindex="-1"' : ''}
@@ -1364,6 +1366,7 @@ export function setupCategorySearch(select, { allowEmptyOption = false, native =
 
 export function setupGroupSearch(select) {
   if (window.TomSelect) {
+    select.tomselect?.destroy();
     new TomSelect(select, {
       create: false,
       allowEmptyOption: true,
@@ -1373,6 +1376,7 @@ export function setupGroupSearch(select) {
         const input = this.dropdown.querySelector('input');
         input?.setAttribute('aria-label', 'Search groups');
         input?.setAttribute('placeholder', 'Search groups…');
+        input?.setAttribute('autocomplete', 'off');
       },
     });
   } else {

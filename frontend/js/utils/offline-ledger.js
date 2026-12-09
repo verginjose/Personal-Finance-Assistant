@@ -259,42 +259,54 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
   }
 
   async function readThrough(owner, key, fetchValue, { cacheFallback = true } = {}) {
-    try {
-      assertOwner(owner);
-      const epoch = cacheEpoch;
-      const value = await fetchValue();
-      if (epoch !== cacheEpoch) throw Object.assign(new Error('Ledger changed during read. Retry the page.'), { transient: true });
-      assertOwner(owner);
-      // Saving and checking the epoch share the same serialization boundary.
-      await local((db) => {
-        if (epoch !== cacheEpoch) throw Object.assign(new Error('Ledger changed during read.'), { transient: true });
-        return db.write([
-        sql('INSERT OR REPLACE INTO cached_reads (owner, request, body, saved_at) VALUES (?, ?, ?, ?)',
-          owner, key, JSON.stringify(value), Date.now()),
-        sql(`DELETE FROM cached_reads WHERE owner = ? AND request IN (
-          SELECT request FROM cached_reads WHERE owner = ? ORDER BY saved_at DESC, request LIMIT -1 OFFSET 1000
-        )`, owner, owner),
-      ]);
-      });
-      assertOwner(owner);
-      return value;
-    } catch (error) {
-      assertOwner(owner);
-      if (!error.transient) {
-        if ([401, 403, 404, 410].includes(error.status)) {
-          await local((db) => db.write([sql(
-            'DELETE FROM cached_reads WHERE owner = ? AND request = ?', owner, key,
-          )])).catch(() => {});
+    // A write acknowledgement can invalidate a read while the request is in
+    // flight. Retry the network read instead of treating that race as offline.
+    const changed = () => Object.assign(new Error('Ledger changed during read. Retry the page.'), {
+      transient: true, cacheEpochChanged: true,
+    });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        assertOwner(owner);
+        const epoch = cacheEpoch;
+        const value = await fetchValue();
+        if (epoch !== cacheEpoch) throw changed();
+        assertOwner(owner);
+        await local((db) => {
+          assertOwner(owner);
+          if (epoch !== cacheEpoch) throw changed();
+          return db.write([
+            sql('INSERT OR REPLACE INTO cached_reads (owner, request, body, saved_at) VALUES (?, ?, ?, ?)',
+              owner, key, JSON.stringify(value), Date.now()),
+            sql(`DELETE FROM cached_reads WHERE owner = ? AND request IN (
+              SELECT request FROM cached_reads WHERE owner = ? ORDER BY saved_at DESC, request LIMIT -1 OFFSET 1000
+            )`, owner, owner),
+          ]);
+        });
+        assertOwner(owner);
+        if (epoch !== cacheEpoch) throw changed();
+        return value;
+      } catch (error) {
+        assertOwner(owner);
+        if (error.cacheEpochChanged && attempt < 2) continue;
+        if (!error.transient) {
+          if ([401, 403, 404, 410].includes(error.status)) {
+            await local((db) => db.write([sql(
+              'DELETE FROM cached_reads WHERE owner = ? AND request = ?', owner, key,
+            )])).catch(() => {});
+          }
+          throw error;
         }
-        throw error;
+        if (!cacheFallback) throw error;
+        const [saved] = await local((db) => db.query(
+          'SELECT body FROM cached_reads WHERE owner = ? AND request = ?', [owner, key],
+        ));
+        assertOwner(owner);
+        if (saved) return JSON.parse(saved.body);
+        // Preserve the cause for views that can recover a failed refresh.
+        throw Object.assign(new Error('This page has not been saved for offline use yet.'), {
+          transient: true, cause: error, code: 'OFFLINE_CACHE_MISS',
+        });
       }
-      if (!cacheFallback) throw error;
-      const [saved] = await local((db) => db.query(
-        'SELECT body FROM cached_reads WHERE owner = ? AND request = ?', [owner, key],
-      ));
-      assertOwner(owner);
-      if (saved) return JSON.parse(saved.body);
-      throw new Error('This page has not been saved for offline use yet.');
     }
   }
 

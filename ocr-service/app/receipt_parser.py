@@ -12,7 +12,7 @@ from receipt_vendor import (extract_vendor, GENERIC_HEADER, GENERIC_WORD_RE, ADD
                             PHONE_RE, BARE_PRICE_RE, BUSINESS_RE)
 
 # ── Vendor / category knowledge ──────────────────────────────────────────────
-# First match wins. Patterns are applied to vendor + receipt text, lowercased.
+# Ordered rules retain precedence for unstructured accounting hints; ordinary receipts use evidence scoring.
 CATEGORY_RULES = [
     ("FURNITURE", r"\bfurniture\b|\bsofa\b|\bwardrobe\b|\bdining\s+table\b"),
     ("HOUSEHOLD_SUPPLIES", r"household\s+supplies|cleaning\s+supplies|laundry\s+detergent|dishwashing\s+liquid"),
@@ -236,6 +236,26 @@ def detect_currency(text):
     return "INR", "default"
 
 
+def currency_for_amount(text, amount_line):
+    """Prefer explicit currency attached to the selected amount; flag conflicting evidence."""
+    codes = r"USD|CAD|EUR|GBP|AUD|SGD|AED|INR|JPY|MYR"
+    explicit = lambda value: set(re.findall(r"\b(" + codes + r")\b", value.upper()))
+    local = amount_line or ""
+    local_codes = explicit(local)
+    document_codes = explicit(text)
+    if len(local_codes) == 1:
+        code = next(iter(local_codes))
+        return code, "explicit_code", False
+    if len(local_codes) > 1:
+        code, source = detect_currency(text)
+        return code, source, True
+    local_code, local_source = detect_currency(local)
+    if local_source in ("symbol", "explicit_code"):
+        return local_code, local_source, bool(document_codes - {local_code})
+    code, source = detect_currency(text)
+    return code, source, len(document_codes) > 1
+
+
 def _head_text(text, lines=15):
     """Header + item region; excludes marketing footers ("Now on Netflix")."""
     return "\n".join(text.splitlines()[:lines])
@@ -274,21 +294,35 @@ def classify(text, vendor, amount, items=None):
                 break
         return tx_type, None, income
 
-    return tx_type, classify_expense(haystack), None
+    return tx_type, classify_expense(haystack, vendor=vendor, items=items), None
 
 
-def classify_expense(haystack):
-    category = "OTHERS"
-    for name, pattern in CATEGORY_RULES:
-        if pattern.search(haystack):
-            if name == "RENT" and RENT_EXCEPTION_RE.search(haystack):
-                continue
-            category = name
-            break
-    if category == "OTHERS" and (FOOD_ITEM_RE.search(haystack)
-                                 or FOOD_SUBSTRING_RE.search(haystack)):
-        category = "RESTAURANTS"
-    return category
+def category_candidates(haystack, vendor=None, items=None):
+    """Rank distinct merchant and product evidence; repeated boilerplate adds no votes."""
+    matches = []
+    for index, (name, pattern) in enumerate(CATEGORY_RULES):
+        if not pattern.search(haystack):
+            continue
+        if name == "RENT" and RENT_EXCEPTION_RE.search(haystack):
+            continue
+        score = 1 + 4 * bool(vendor and pattern.search(vendor))
+        score += 2 * bool(any(pattern.search(item) for item in (items or [])))
+        matches.append((name, score, index))
+    return sorted(matches, key=lambda candidate: (-candidate[1], candidate[2]))
+
+
+def classify_expense(haystack, vendor=None, items=None):
+    matches = category_candidates(haystack, vendor, items)
+    if matches:
+        # Explicit movement and fee rules retain their accounting precedence;
+        # ordinary categories can use stronger merchant/product evidence.
+        first = min(matches, key=lambda candidate: candidate[2])
+        if first[0] in MOVEMENT_CATEGORIES or first[0] in {"BANK_CHARGES", "CARD_FEES", "LOAN_INTEREST"}:
+            return first[0]
+        return matches[0][0]
+    if FOOD_ITEM_RE.search(haystack) or FOOD_SUBSTRING_RE.search(haystack):
+        return "RESTAURANTS"
+    return "OTHERS"
 
 
 def is_recurring(text, vendor, items=None):
@@ -361,7 +395,7 @@ def parse_document(text, date_order="auto", rates=None, target_currency="INR",
                               and int(numeric[1]) != int(numeric[2]))
         if ambiguous_date:
             date = None
-    currency, currency_source = detect_currency(text)
+    currency, currency_source, currency_conflict = currency_for_amount(text, amount_line)
     if currency_source == "default":
         currency = (default_currency or "INR").upper()
     items = extract_items(purchase_text)
@@ -427,6 +461,8 @@ def parse_document(text, date_order="auto", rates=None, target_currency="INR",
         warnings.append("no_date")
     elif not (1990 <= int(date[:4]) <= dt.date.today().year + 1):
         warnings.append("date_out_of_range")
+    if currency_conflict:
+        warnings.append("currency_conflict")
     if currency_source == "default":
         warnings.append("currency_defaulted")
     if currency_source == "ambiguous_symbol":
@@ -437,8 +473,15 @@ def parse_document(text, date_order="auto", rates=None, target_currency="INR",
         warnings.append("date_ambiguous")
     if category_source == "default":
         warnings.append("category_uncertain")
+    ranked_categories = category_candidates(haystack, vendor, items)
+    if (transaction_kind == "STANDARD" and tx_type == "Expense" and len(ranked_categories) > 1
+            and ranked_categories[0][1] == ranked_categories[1][1] and ranked_categories[0][1] > 1):
+        warnings.append("category_conflict")
     if amount_source == "max_amount":
         warnings.append("amount_uncertain")
+    if amount_line and any(clean_line(line) in clean_line(amount_line)
+                           for line in getattr(text, "uncertain_lines", ()) if clean_line(line)):
+        warnings.append("amount_low_ocr_confidence")
 
     evidence = {
         "amount_source": amount_source,
@@ -450,6 +493,8 @@ def parse_document(text, date_order="auto", rates=None, target_currency="INR",
         "currency_source": currency_source,
         "items": items[:10],
         "category_source": category_source,
+        "category_candidates": [{"category": name, "score": score} for name, score, _ in ranked_categories[:3]],
+        "layout_merged_rows": getattr(text, "merged_rows", 0),
     }
     if category_evidence is not None:
         evidence["category_search"] = category_evidence

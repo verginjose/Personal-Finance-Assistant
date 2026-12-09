@@ -12,7 +12,7 @@ export async function renderSubscriptions(container) {
   let sortKey = 'next';
   const userId = Auth.getUserId();
   container.innerHTML = `
-    ${pageHeader('Subscriptions', '')}
+    ${pageHeader('Recurring bills', '')}
     <div class="subs-summary" id="subs-summary"></div>
     <div id="subs-grid"></div>
     <div id="subs-month"></div>`;
@@ -34,7 +34,7 @@ export async function renderSubscriptions(container) {
       if (!data?.length) {
         if (summary) summary.innerHTML = '';
         if (month) month.innerHTML = '';
-        grid.innerHTML = emptyState('repeat', 'No subscriptions detected',
+        grid.innerHTML = emptyState('repeat', 'No recurring bills detected',
           'Mark a transaction as recurring to track its next charge here.');
         return;
       }
@@ -92,7 +92,7 @@ export async function renderSubscriptions(container) {
       renderRows();
     } catch (err) {
       if (!grid.isConnected) return;
-      grid.innerHTML = `<p class="form-error" role="alert">${esc(err.message || 'Could not load subscriptions.')}</p>
+      grid.innerHTML = `<p class="form-error" role="alert">${esc(err.message || 'Could not load recurring bills.')}</p>
         <button type="button" class="btn btn-secondary">Retry</button>`;
       grid.querySelector('button').onclick = () => loadSubscriptions(uid);
     }
@@ -135,7 +135,7 @@ export async function renderSubscriptions(container) {
   }
 
   async function dismissSub(sub, uid) {
-    if (!(await confirmModal('Stop tracking', `${sub.name} stays in your transactions; it just stops appearing here.`, 'Stop tracking'))) return;
+    if (!(await confirmModal('Stop tracking', `${sub.name} stays in your Money log; it just stops appearing here.`, 'Stop tracking'))) return;
     try {
       await api.delete(`/upsert/subscriptions/${sub.id}/deactivate`, { userId: uid });
       toast('Marked as not a subscription', 'success');

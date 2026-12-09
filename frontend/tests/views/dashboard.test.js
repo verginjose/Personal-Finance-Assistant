@@ -49,7 +49,7 @@ describe('renderDashboard', () => {
     await renderDashboard(container);
 
     const month = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(new Date());
-    expect(container.querySelector('h1')?.textContent).toBe('Overview');
+    expect(container.querySelector('h1')?.textContent).toBe('Home');
     expect(container.querySelector('#d-period-label')?.textContent).toBe(month);
     expect(container.querySelector('#d-ai-insights-list')).toBeTruthy();
     expect(container.querySelector('#d-kpis')).toBeTruthy();
@@ -171,11 +171,11 @@ describe('dashboard transaction destination', () => {
 
     await openDashboardTransaction(saved);
     const destination = document.querySelector('#transaction-destination');
-    expect([...destination.options].map(option => option.textContent)).toEqual(['Personal transactions', 'Trip', 'Household']);
+    expect([...destination.options].map(option => option.textContent)).toEqual(['Personal entries', 'Trip', 'Household']);
     const search = destination.form.querySelector('[aria-label="Search groups"]');
     search.value = 'tri';
     search.dispatchEvent(new Event('input'));
-    expect([...destination.options].map(option => option.textContent)).toEqual(['Personal transactions', 'Trip']);
+    expect([...destination.options].map(option => option.textContent)).toEqual(['Personal entries', 'Trip']);
     destination.value = '7';
     destination.form.requestSubmit();
 

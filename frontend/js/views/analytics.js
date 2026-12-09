@@ -39,8 +39,8 @@ export async function renderAnalytics(container) {
   const currencies = [preferredCurrency, ...CURRENCY_OPTIONS.filter(code => code !== preferredCurrency)];
 
   container.innerHTML = `
-    ${pageHeader('Analytics', '', `<button class="btn btn-ghost btn-sm" id="a-export">${icon('download', 'sm')} Export CSV</button>`)}
-    <div class="analytics-toolbar" role="search" aria-label="Analytics filters">
+    ${pageHeader('Spending breakdown', '', `<button class="btn btn-ghost btn-sm" id="a-export">${icon('download', 'sm')} Export CSV</button>`)}
+    <div class="analytics-toolbar" role="search" aria-label="Spending breakdown filters">
       <div class="analytics-field analytics-field--period">
         <label for="a-preset">Period</label>
         <select class="form-select" id="a-preset" aria-label="Date preset">
@@ -78,34 +78,34 @@ export async function renderAnalytics(container) {
 
     <div class="figures figures--kpi" id="a-kpis" aria-live="polite">
       <div class="figure figure--net">
-        <div class="figure-label">Net</div>
+        <div class="figure-label">What’s left</div>
         <p class="meta">Income minus spending</p>
         <div class="figure-value figure-value--net" id="a-net">—</div>
       </div>
       <div class="figure">
-        <div class="figure-label">Income</div>
+        <div class="figure-label">Money in</div>
         <div class="figure-value" id="a-income">—</div>
       </div>
       <div class="figure">
-        <div class="figure-label">Spending <span class="figure-note figure-note--inline" title="Payments between group members are not counted as spending.">Settlements excluded</span></div>
+        <div class="figure-label">Money out <span class="figure-note figure-note--inline" title="Payments between group members are not counted as spending.">Settlements excluded</span></div>
         <div class="figure-value" id="a-expense">—</div>
         <div class="figure-note figure-note--caption" title="Payments between group members are not counted as spending.">Settlements excluded</div>
       </div>
       <div class="figure figure--count">
-        <div class="figure-label">Transactions <span class="figure-hint-inline" id="a-count-scope"></span></div>
+        <div class="figure-label">Entries <span class="figure-hint-inline" id="a-count-scope"></span></div>
         <div class="figure-value" id="a-count">—</div>
       </div>
     </div>
 
     <section class="section-card analytics-card">
       <div class="section-card-header">
-        <h2>Income and spending</h2>
+        <h2>Money in and out</h2>
         <span class="card-subtitle" id="a-timeline-caption"></span>
       </div>
       <div class="section-card-body">
         <div class="chart-legend" id="a-legend">
-          <button type="button" class="chart-toggle is-on" data-series="income" aria-pressed="true"><span class="chart-toggle-swatch chart-swatch-income"></span>Income</button>
-          <button type="button" class="chart-toggle is-on" data-series="expense" aria-pressed="true"><span class="chart-toggle-swatch chart-swatch-spending"></span>Spending</button>
+          <button type="button" class="chart-toggle is-on" data-series="income" aria-pressed="true"><span class="chart-toggle-swatch chart-swatch-income"></span>Money in</button>
+          <button type="button" class="chart-toggle is-on" data-series="expense" aria-pressed="true"><span class="chart-toggle-swatch chart-swatch-spending"></span>Money out</button>
           <button type="button" class="chart-toggle" data-series="net" aria-pressed="false"><span class="chart-toggle-swatch chart-swatch-net"></span>Net line</button>
         </div>
         <div class="chart-container chart-container--tall" id="a-timeline-wrap">${skeletonChart(340)}</div>
@@ -114,11 +114,11 @@ export async function renderAnalytics(container) {
 
     <div class="card-grid card-grid-2" style="margin-top:var(--s6)">
       <section class="section-card analytics-card">
-        <div class="section-card-header"><h2>Spending by category</h2></div>
+        <div class="section-card-header"><h2>Money out by category</h2></div>
         <div class="section-card-body" id="a-expense-wrap">${skeletonChart(220)}</div>
       </section>
       <section class="section-card analytics-card">
-        <div class="section-card-header"><h2>Income by category</h2></div>
+        <div class="section-card-header"><h2>Money in by category</h2></div>
         <div class="section-card-body" id="a-income-wrap">${skeletonChart(220)}</div>
       </section>
     </div>`;

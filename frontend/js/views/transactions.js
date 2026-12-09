@@ -210,9 +210,9 @@ export async function renderTransactions(container) {
   const currency = /^[A-Z]{3}$/.test(urlCurrency || '') ? urlCurrency : '';
   const currencies = [...new Set([...CURRENCY_OPTIONS, Auth.getDefaultCurrency(), currency].filter(Boolean))];
   container.innerHTML = `
-    ${pageHeader('Transactions', '', '<button class="btn btn-primary" id="t-add" title="Add transaction (N)">Add transaction</button>')}
+    ${pageHeader('Money log', '', '<button class="btn btn-primary" id="t-add" title="Add entry (N)">Add entry</button>')}
     <div class="toolbar">
-      <div class="search-box page-search">${icon('search', 'sm')}<input class="form-input" id="t-search" placeholder="Search by name or note…" aria-label="Search transactions" autocomplete="off"></div>
+      <div class="search-box page-search">${icon('search', 'sm')}<input class="form-input" id="t-search" placeholder="Search by name or note…" aria-label="Search entries" autocomplete="off"></div>
       <button class="btn btn-ghost btn-sm" id="t-filter-btn" aria-haspopup="dialog" aria-controls="t-filter-panel" aria-expanded="false">${icon('filter', 'sm')} Filters</button>
       <button class="btn btn-ghost btn-sm" id="t-export">${icon('download', 'sm')} Export CSV</button>
       <button class="btn btn-ghost btn-sm" id="t-batch-import">${icon('upload', 'sm')} Import statement</button>
@@ -238,15 +238,15 @@ export async function renderTransactions(container) {
         <div class="form-group">
           <label for="t-type-filter">Type</label>
           <select class="form-select" id="t-type-filter" aria-label="Filter by type">
-            <option value="">All types</option><option value="INCOME">Income</option><option value="EXPENSE">Expense</option>
+            <option value="">All types</option><option value="INCOME">Money in</option><option value="EXPENSE">Money out</option>
           </select>
         </div>
         <div class="form-group">
           <label for="t-category">Category</label>
           <select class="form-select" id="t-category" aria-label="Filter by category">
             <option value="">All categories</option>
-            <optgroup label="Expenses">${categoryOptions(EXPENSE_CATS)}</optgroup>
-            <optgroup label="Income">${categoryOptions(INCOME_CATS)}</optgroup>
+            <optgroup label="Money out">${categoryOptions(EXPENSE_CATS)}</optgroup>
+            <optgroup label="Money in">${categoryOptions(INCOME_CATS)}</optgroup>
           </select>
         </div>
         <div class="form-group">
@@ -259,7 +259,7 @@ export async function renderTransactions(container) {
         <div class="form-group">
           <label for="t-group">Group</label>
           <select class="form-select" id="t-group" aria-describedby="t-group-status">
-            <option value="">All transactions</option>
+            <option value="">All entries</option>
           </select>
           <p class="meta" id="t-group-status" role="status" hidden></p>
         </div>
@@ -459,7 +459,7 @@ export async function renderTransactions(container) {
       const target = encodeURIComponent(Auth.getDefaultCurrency());
       const res = await api.post(`/bill/batch-process/${userId}?targetCurrency=${target}`, formData, { raw: true });
       if (!res.ok) throw new Error('Upload failed');
-      toast('Statement uploaded. Extracting transactions…', 'info');
+      toast('Statement uploaded. Extracting entries…', 'info');
       btn.innerHTML = `${icon('loader', 'sm')} Processing…`;
     } catch {
       toast('Could not upload that file. Check it is a PDF or CSV under 10 MB.', 'error');
@@ -480,7 +480,7 @@ export async function renderTransactions(container) {
       if (detail.status === 'SUCCESS' && Array.isArray(detail.data) && detail.data.length > 0) {
         showBatchModal(userId, detail.data, reloadAfterSave, detail.receiptId);
       } else {
-        toast('No transactions were found in that statement.', 'warning');
+        toast('No entries were found in that statement.', 'warning');
       }
     }
   };
@@ -563,8 +563,8 @@ function showBatchModal(userId, transactions, onSuccess, receiptId) {
       <td><input type="text" class="form-input" id="b-name-${idx}" value="${escAttr(t.name || '')}"></td>
       <td>
         <select class="form-select" id="b-type-${idx}">
-          <option value="EXPENSE" ${t.type === 'EXPENSE' ? 'selected' : ''}>Expense</option>
-          <option value="INCOME" ${t.type === 'INCOME' ? 'selected' : ''}>Income</option>
+          <option value="EXPENSE" ${t.type === 'EXPENSE' ? 'selected' : ''}>Money out</option>
+          <option value="INCOME" ${t.type === 'INCOME' ? 'selected' : ''}>Money in</option>
         </select>
       </td>
       <td><select class="form-select" id="b-kind-${idx}">${[['STANDARD','Income / expense'],['TRANSFER','Transfer'],['INVESTMENT','Savings / investment'],['REFUND','Refund'],['REIMBURSEMENT','Reimbursement']].map(([value,label]) => `<option value="${value}" ${t.transactionKind === value ? 'selected' : ''}>${label}</option>`).join('')}</select></td>
@@ -576,7 +576,7 @@ function showBatchModal(userId, transactions, onSuccess, receiptId) {
   `).join('');
 
   const bodyHtml = `
-    <p class="modal-section-label">Check the ${transactions.length} extracted ${transactions.length === 1 ? 'transaction' : 'transactions'} before importing. Refunds and reimbursements need the ID of an existing expense in the same currency; their category follows that expense.</p>
+    <p class="modal-section-label">Check the ${transactions.length} extracted ${transactions.length === 1 ? 'entry' : 'entries'} before importing. Refunds and reimbursements need the ID of an existing expense in the same currency; their category follows that expense.</p>
     <div style="max-height:380px;overflow-y:auto;border:1px solid var(--line);border-radius:var(--r-control)">
       <table class="batch-table">
         <thead><tr><th>Name</th><th>Direction</th><th>Treatment</th><th>Category</th><th>Original expense ID</th><th>Amount / currency</th><th>Date</th></tr></thead>
@@ -585,7 +585,7 @@ function showBatchModal(userId, transactions, onSuccess, receiptId) {
     </div>
   `;
 
-  openModal(`Import ${transactions.length} transactions`, bodyHtml, {
+  openModal(`Import ${transactions.length} entries`, bodyHtml, {
     submitLabel: 'Save all',
     size: 'lg',
     onSubmit: async () => {
@@ -614,7 +614,7 @@ function showBatchModal(userId, transactions, onSuccess, receiptId) {
         };
       });
       await api.post('/upsert/create/bulk', payload, { headers: { 'X-Idempotency-Key': key } });
-      toast(`Imported ${payload.length} transactions`, 'success');
+      toast(`Imported ${payload.length} entries`, 'success');
       await onSuccess();
     }
   });
@@ -673,9 +673,9 @@ async function loadTransactions(userId, refresh = false) {
     const items = mergedItems;
 
     if (!items.length) {
-      tbody.innerHTML = `<tr><td colspan="3">${emptyState('receipt', 'No transactions found', 'Add a transaction or adjust your filters.')}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="3">${emptyState('receipt', 'No entries found', 'Add an entry or adjust your filters.')}</td></tr>`;
       const mobile = document.getElementById('t-mobile');
-      if (mobile) mobile.innerHTML = emptyState('receipt', 'No transactions found', 'Add a transaction or adjust your filters.');
+      if (mobile) mobile.innerHTML = emptyState('receipt', 'No entries found', 'Add an entry or adjust your filters.');
     } else if (replace) {
       const currency = Auth.getDefaultCurrency();
       const groups = groupByDay(items);
@@ -750,7 +750,7 @@ function desktopTxnRowHtml(t, currency, userId) {
   const recurring = t.recurring
     ? `<span class="txn-tag" title="Recurring">${icon('repeat', 'xs')} ${esc(titleCase(t.recurringPeriod || 'Recurring'))}</span>`
     : '';
-  const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Transaction');
+  const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Entry');
   const categoryCell = settlement
     ? `<span class="chip chip--neutral">Settlement</span>`
     : categoryDisplayHtml(t);
@@ -783,7 +783,7 @@ function mobileTxnRowHtml(t, currency, userId) {
   const shown = displayAmountFor(t, currency);
   const signedAmount = isIncome ? shown.amount : -shown.amount;
   const amount = formatMoney(signedAmount, shown.currency);
-  const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Transaction');
+  const title = settlement ? settlementTitle(t, userId) : humanizeNamesIn(t.name || 'Entry');
   const groupLink = t.groupId && t.groupName
     ? ` · <a href="/split?group=${encodeURIComponent(t.groupId)}" class="txn-group-link">${esc(t.groupName)}</a>` : '';
   const sub = settlement
@@ -921,13 +921,13 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   const createKey = receiptId ? `ocr-confirm:${receiptId}` : crypto.randomUUID();
   const isEdit = !!(existing && existing.id);
   const recoveryTitle = originalExpense && (existing.transactionKind === 'REFUND' ? 'Record purchase refund' : 'Record expense reimbursement');
-  const submitLabel = isEdit ? 'Save changes' : recoveryTitle || 'Add transaction';
+  const submitLabel = isEdit ? 'Save changes' : recoveryTitle || 'Add entry';
   const initialDate = localDate(existing?.createdAt || new Date());
   let capturedDate;
   let capturedTime;
   const hasReceipt = !!(existing?.receiptUrl);
 
-  openModal(isEdit ? 'Edit transaction' : recoveryTitle || 'Add transaction', `
+  openModal(isEdit ? 'Edit entry' : recoveryTitle || 'Add entry', `
     <form id="txn-form" class="expense-form">
       <div class="form-row">
         <div class="form-group" style="flex:2"><label for="m-name">Name</label><input class="form-input" id="m-name" required value="${escAttr(existing?.name || '')}" placeholder="e.g. Grocery store"></div>
@@ -936,8 +936,8 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
       <div class="form-row">
         <div class="form-group"><label for="m-type">Type</label>
           <select class="form-select" id="m-type" required>
-            <option value="EXPENSE" ${existing?.type !== 'INCOME' ? 'selected' : ''}>Expense</option>
-            <option value="INCOME" ${existing?.type === 'INCOME' ? 'selected' : ''}>Income</option>
+            <option value="EXPENSE" ${existing?.type !== 'INCOME' ? 'selected' : ''}>Money out</option>
+            <option value="INCOME" ${existing?.type === 'INCOME' ? 'selected' : ''}>Money in</option>
           </select>
         </div>
         <div class="form-group"><label for="m-date">Date</label><input class="form-input" id="m-date" type="date" value="${initialDate}"></div>
@@ -1061,7 +1061,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
           headers: { 'X-Idempotency-Key': createKey },
           receiptId,
         });
-        toast(result?.pendingSync ? 'Saved on this device' : 'Transaction added', 'success');
+        toast(result?.pendingSync ? 'Saved on this device' : 'Entry added', 'success');
       }
       await onDone();
     }
@@ -1214,7 +1214,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
     document.getElementById('m-kind-help').textContent = recovery
       ? 'An incoming payment that reduces spending in the original category; it does not count as earnings.'
       : ['TRANSFER', 'INVESTMENT'].includes(kind)
-        ? 'Excluded from earned income and spending. Choose Income for incoming money or Expense for outgoing money.'
+        ? 'Excluded from earned income and spending. Choose Money in for incoming money or Money out for outgoing money.'
         : 'Counts toward earned income or spending. Record credit card repayments and money moved to savings using the matching treatment.';
     setCategoryHelp();
     if (recovery) {
@@ -1245,7 +1245,7 @@ async function editTransaction(userId, id, onChanged = () => refreshTransactions
 }
 
 async function deleteTransaction(userId, id, rowElement) {
-  if (!(await confirmModal('Delete transaction', 'This transaction will be removed permanently. This cannot be undone.', 'Delete'))) return;
+  if (!(await confirmModal('Delete entry', 'This entry will be removed permanently. This cannot be undone.', 'Delete'))) return;
   if (rowElement) { rowElement.style.opacity = '0.3'; }
   try {
     const result = await api.delete(`/upsert/delete/${id}`, { userId }, { id });
@@ -1289,7 +1289,7 @@ export async function openTransactionDetailsModal(t, userId, { trigger, onChange
   const cat = t.expenseCategory || t.incomeCategory || t.category || '';
   const signedAmount = isIncome ? shown.amount : -shown.amount;
 
-  const { overlay, close } = openModal('Transaction', `
+  const { overlay, close } = openModal('Entry', `
     <div class="modal-amount-hero">
       <div class="amount-value ${signedAmount < 0 ? 'amount--neg' : isIncome ? 'amount--pos' : ''}">${formatMoney(signedAmount, currency)}</div>
       ${shown.secondary ? `<div class="amount-secondary">${esc(shown.secondary)}</div>` : ''}
@@ -1353,7 +1353,7 @@ export async function openTransactionDetailsModal(t, userId, { trigger, onChange
     };
   }
   overlay.querySelector('#m-del-btn').onclick = async () => {
-    if (!(await confirmModal('Delete transaction', 'This transaction will be removed permanently.', 'Delete'))) return;
+    if (!(await confirmModal('Delete entry', 'This entry will be removed permanently.', 'Delete'))) return;
     try {
       const result = await api.delete(`/upsert/delete/${t.id}`, { userId }, t);
       if (result?.pendingSync) {

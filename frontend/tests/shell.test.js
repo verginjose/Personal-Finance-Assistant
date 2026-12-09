@@ -103,7 +103,7 @@ describe('app shell navigation', () => {
   it('opens Groups directly from the bottom bar and keeps add actions on their pages', () => {
     document.querySelector('#bottom-nav [data-view="split"]').click();
     expect(location.pathname).toBe('/split');
-    expect(document.querySelector('#view-root h1').textContent).toBe('Groups');
+    expect(document.querySelector('#view-root h1').textContent).toBe('Shared bills');
     expect(document.querySelectorAll('#bottom-nav button')).toHaveLength(1);
     expect(document.getElementById('mobile-fab')).toBeNull();
   });

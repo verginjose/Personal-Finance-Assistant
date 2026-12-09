@@ -11,7 +11,7 @@ import {
 export async function renderGoals(container) {
   const userId = Auth.getUserId();
   container.innerHTML = `
-    ${pageHeader('Goals and budgets', '')}
+    ${pageHeader('Money plans', '')}
     <section id="planning-sync-review" aria-labelledby="planning-sync-title" hidden></section>
     <div class="goals-layout">
       <div class="goals-main">

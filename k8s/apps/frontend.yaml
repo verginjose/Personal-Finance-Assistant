@@ -61,7 +61,7 @@ spec:
           command: ["sh", "-c", "until nslookup edge-router.pfa.svc.cluster.local >/dev/null 2>&1; do echo waiting for edge-router; sleep 2; done"]
       containers:
         - name: frontend
-          image: 127.0.0.1:30500/finance/frontend:fe7a07720b48@sha256:7e5a86478fddf33912647c8935cc84734e6c250ebfe41bd2b3edd017c2a9bc09
+          image: 127.0.0.1:30500/finance/frontend:79909fda1b8d@sha256:3d5756f168457348775980f3b31ef39ac4de2b0764038506e5369adbd2c49838
           imagePullPolicy: IfNotPresent
           # nginx:alpine's nginx user. Port 80 needs NET_BIND_SERVICE, which
           # Restricted PSA allows as the only added capability once ALL is

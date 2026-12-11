@@ -63,7 +63,7 @@ spec:
         fsGroup: 65534
       containers:
         - name: query-service
-          image: 127.0.0.1:30500/finance/query-service:cc56126cf988@sha256:5c13262414911a0bd5deb49c45f377b9b1d52206de6a79d0d3c73b38ec4e43fd
+          image: 127.0.0.1:30500/finance/query-service:79909fda1b8d@sha256:dcae59f1af661c9a3b2b2964b9131594f20208490a0452dd33716953cb438298
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true

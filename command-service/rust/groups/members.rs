@@ -73,6 +73,7 @@ pub(crate) async fn remove_or_leave(
             .iter()
             .map(|x| x.user_id)
             .collect();
+        crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
         tx.commit().await?;
         cache::evict_group(&a, group_id, &affected).await;
         return Ok(Json(json!({"message":"Successfully left the group"})).into_response());
@@ -108,6 +109,7 @@ pub(crate) async fn remove_or_leave(
             .iter()
             .map(|x| x.user_id)
             .collect();
+        crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
         tx.commit().await?;
         cache::evict_group(&a, group_id, &affected).await;
         send_notices(
@@ -194,6 +196,7 @@ pub(crate) async fn remove_or_leave(
         .map(|x| x.user_id)
         .collect();
     affected.extend(settle_affected);
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_users(&a, &settle_users).await;
     cache::evict_group(&a, group_id, &affected).await;
@@ -264,6 +267,7 @@ pub(crate) async fn set_admin(
         .iter()
         .map(|x| x.user_id)
         .collect();
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
     let message = if promote {

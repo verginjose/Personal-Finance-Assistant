@@ -59,6 +59,7 @@ pub(crate) async fn add_member(
         .iter()
         .map(|m| m.user_id)
         .collect();
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
     let message = format!("You've been invited to join the group: {}", g.name);
@@ -113,6 +114,7 @@ pub(crate) async fn accept_invitation(
         .iter()
         .map(|x| x.user_id)
         .collect();
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
     if g.is_friend {
@@ -165,6 +167,7 @@ pub(crate) async fn reject_invitation(
         .iter()
         .map(|x| x.user_id)
         .collect();
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
     Ok(Json(json!({"message":"Invitation rejected"})).into_response())

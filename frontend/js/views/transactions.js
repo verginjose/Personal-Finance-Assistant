@@ -1,6 +1,6 @@
 import { instant, localDate, transactionTime } from '../utils/ledger-time.js';
 import { destroyOverlayPickers, showOverlay } from '../utils/overlays.js';
-import { api, Auth, toast, webLedgerEnabled } from '../utils/api.js';
+import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { renderScrollFooter } from '../utils/scroll.js';
 import {
@@ -1053,7 +1053,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
 
       if (isEdit) {
         payload.id = existing.id;
-        if (webLedgerEnabled() && !existing.pendingSync) payload.updatedAt = existing.updatedAt ?? null;
+        if (!existing.pendingSync) payload.updatedAt = existing.updatedAt ?? null;
         const result = await api.put('/upsert/update', payload);
         toast(result?.pendingSync ? 'Saved on this device' : 'Saved', 'success');
       } else {

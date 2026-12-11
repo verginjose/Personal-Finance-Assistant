@@ -5,6 +5,8 @@ on:
       - auth-service/**
       - command-service/**
       - query-service/**
+      - ocr-service/**
+      - scripts/test-audit-redis.py
       - .github/workflows/native-validation.yml
       - requests/laptop_guard.py
       - requests/test_laptop_guard.py
@@ -44,6 +46,28 @@ jobs:
       - run: cargo +stable test --locked --all-targets --manifest-path ${{ matrix.service }}/Cargo.toml
       - run: cargo +stable clippy --locked --all-targets --manifest-path ${{ matrix.service }}/Cargo.toml -- -D warnings
 
+      - name: PostgreSQL audit regressions
+        if: matrix.service == 'command-service'
+        run: |
+          set -euo pipefail
+          db=$(docker run --detach -p 127.0.0.1::5432 -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -e POSTGRES_DB=pfa_audit_test \
+            --mount "type=bind,source=$PWD/db-init,target=/docker-entrypoint-initdb.d,readonly" \
+            postgres:15.20-alpine3.24)
+          trap 'docker rm -fv "$db" >/dev/null' EXIT
+          port=$(docker port "$db" 5432/tcp | cut -d: -f2)
+          for attempt in {1..60}; do
+            if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d pfa_audit_test; then
+              PFA_AUDIT_DATABASE_URL="postgres://postgres@127.0.0.1:$port/pfa_audit_test" \
+                cargo +stable test --locked --manifest-path command-service/Cargo.toml --lib -- \
+                  --ignored --test-threads=1
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$db"
+          exit 1
+
   deployment-contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -77,4 +101,5 @@ jobs:
           done
           docker logs "$db"
           exit 1
+      - run: python3 -m unittest discover -s ocr-service/tests -p test_object_store.py
       - run: python3 -m unittest discover -s requests -p test_laptop_guard.py

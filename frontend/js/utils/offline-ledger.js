@@ -161,8 +161,8 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
   let phase = 'waiting';
   let cacheEpoch = 0;
   const metrics = { syncs: 0, pulls: 0, pullRows: 0, pullBytes: 0, pullMs: 0, localReadMs: 0 };
-  const lifecycle = (owner, key) => sql(
-    "INSERT INTO ledger_operations (owner,key,state,protocol) VALUES (?,?,'queued',1)", owner, key,
+  const lifecycle = (owner, key, protocol = 1) => sql(
+    "INSERT INTO ledger_operations (owner,key,state,protocol) VALUES (?,?,'queued',?)", owner, key, protocol,
   );
 
   async function temporaryId(db, owner, key) {
@@ -395,7 +395,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       await db.write([attempted
         ? sql("INSERT INTO ledger_operations (owner,key,state,request,protocol) VALUES (?,?,'attempted',?,1)",
           owner, key, JSON.stringify(attempted))
-        : lifecycle(owner, key), sql(
+        : lifecycle(owner, key, ['update', 'delete'].includes(kind) ? 2 : 1), sql(
         'INSERT INTO ledger_pending (owner, key, kind, target, body, version) VALUES (?, ?, ?, ?, ?, ?)',
         owner, key, kind, target, body ? JSON.stringify(body) : null, version,
       )]);
@@ -419,7 +419,8 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       }
       const body = kind === 'create' ? { ...input, createdAt: input.createdAt ?? new Date().toISOString() } : input;
       const key = `${KEY_PREFIX}${kind}:${crypto.randomUUID()}`;
-      const request = requestFor(owner, { kind, target, key, body: JSON.stringify(body) });
+      const version = target > 0 && Object.hasOwn(input, 'updatedAt') ? versionOf(input) : null;
+      const request = requestFor(owner, { kind, target, key, version, protocol: 2, body: JSON.stringify(body) });
       let response;
       try {
         assertOwner(owner);
@@ -633,7 +634,10 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
   function requestFor(owner, op) {
     const headers = { 'X-Idempotency-Key': op.key };
-    if (op.protocol === 1 && op.kind === 'amount') headers['X-Entry-Version'] = op.version;
+    if ((op.protocol === 1 && op.kind === 'amount')
+        || (op.protocol === 2 && ['update', 'delete'].includes(op.kind) && op.version != null)) {
+      headers['X-Entry-Version'] = op.version;
+    }
     if (op.kind === 'amount') return {
       method: 'PATCH',
       path: `/upsert/entries/${op.target}/amount`,
@@ -796,7 +800,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         writes.push(sql(
           `UPDATE ledger_pending SET version = ? WHERE seq = (
              SELECT MIN(seq) FROM ledger_pending WHERE owner = ? AND target = ?
-             AND key IN (SELECT key FROM ledger_operations WHERE owner=? AND state='queued' AND protocol=1)
+             AND key IN (SELECT key FROM ledger_operations WHERE owner=? AND state='queued' AND protocol IN (1,2))
            )`,
           version, owner, op.target, owner,
         ));

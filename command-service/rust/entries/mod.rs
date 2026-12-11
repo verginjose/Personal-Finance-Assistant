@@ -12,7 +12,5 @@ mod operations;
 mod validation;
 
 pub(crate) use models::EntryRequest;
-pub(crate) use operations::{
-    create, create_bulk, delete, delete_bulk, next_run, patch_amount, update,
-};
-pub(crate) use validation::{outbox, valid_category};
+pub(crate) use operations::{create, create_bulk, delete, delete_bulk, patch_amount, update};
+pub(crate) use validation::{outbox, supports_recurrence, valid_category};

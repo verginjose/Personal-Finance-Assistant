@@ -14,7 +14,7 @@ pub(crate) use forecasts::forecast;
 pub(crate) use insights::insights;
 
 pub async fn goals(a: &App, id: Uuid) -> Result<Vec<Value>> {
-    list(&a.db,"SELECT jsonb_build_object('id',id,'name',name,'targetAmount',target_amount,'savedAmount',saved_amount,'progressPercentage',CASE WHEN target_amount=0 THEN 0 ELSE least(100,100.0*saved_amount/target_amount) END,'currency',currency,'description',description,'deadline',deadline,'completed',saved_amount>=target_amount,'createdAt',created_at,'completedAt',completed_at,'priority',priority) FROM finance.savings_goals WHERE user_id=$1 AND active ORDER BY created_at DESC",id).await
+    list(&a.db,"SELECT jsonb_build_object('id',id,'name',name,'targetAmount',target_amount,'savedAmount',saved_amount,'progressPercentage',CASE WHEN target_amount=0 THEN 0 ELSE least(100,100.0*saved_amount/target_amount) END,'currency',currency,'description',description,'deadline',deadline,'completed',saved_amount>=target_amount,'createdAt',created_at,'completedAt',completed_at,'priority',priority) FROM finance.savings_goals WHERE user_id=$1 AND active AND source_enabled ORDER BY created_at DESC",id).await
 }
 pub async fn budgets(a: &App, id: Uuid) -> Result<Value> {
     let sql = format!(
@@ -40,7 +40,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         "/upsert/budgets" => budgets(a, id).await,
         "/upsert/subscriptions" => {
             let offset = integer(p, "tzOffsetMinutes", 0)?.clamp(-1080, 1080);
-            let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'amount',amount,'currency',currency,'period',period,'nextChargeDate',next_charge_date,'daysUntilCharge',coalesce(next_charge_date-(current_timestamp+$2*interval '1 minute')::date,0),'active',active) FROM finance.subscriptions WHERE user_id=$1 AND active ORDER BY coalesce(next_charge_date-(current_timestamp+$2*interval '1 minute')::date,0),name").bind(id).bind(offset as i32).fetch_all(&a.db).await?;
+            let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'amount',amount,'currency',currency,'period',period,'nextChargeDate',next_charge_date,'daysUntilCharge',coalesce(next_charge_date-(current_timestamp+$2*interval '1 minute')::date,0),'active',active) FROM finance.subscriptions WHERE user_id=$1 AND active AND source_enabled ORDER BY coalesce(next_charge_date-(current_timestamp+$2*interval '1 minute')::date,0),name").bind(id).bind(offset as i32).fetch_all(&a.db).await?;
             Ok(Value::Array(
                 rows.into_iter()
                     .map(|mut r| {

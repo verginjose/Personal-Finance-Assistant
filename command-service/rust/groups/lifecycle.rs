@@ -80,6 +80,7 @@ pub(crate) async fn create_group(
         group.id,
     )
     .await?;
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group.id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group.id, &[user]).await;
     tracing::info!(id = group.id, name = %group.name, "group created");
@@ -152,6 +153,7 @@ pub(crate) async fn update_group(
         .iter()
         .map(|m| m.user_id)
         .collect();
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
     Ok(Json(group_json(&updated)).into_response())
@@ -179,6 +181,7 @@ pub(crate) async fn delete_group(
         .iter()
         .map(|m| m.user_id)
         .collect();
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -201,6 +204,7 @@ pub(crate) async fn archive_group(
         .bind(archive)
         .execute(&mut *tx)
         .await?;
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &[user]).await;
     Ok(StatusCode::NO_CONTENT.into_response())

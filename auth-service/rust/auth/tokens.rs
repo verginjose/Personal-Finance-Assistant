@@ -33,7 +33,13 @@ pub fn algorithm(key: &[u8]) -> Algorithm {
         Algorithm::HS256
     }
 }
-pub(crate) fn mint(app: &App, user: &User, sv: i64, stream: bool) -> Result<String> {
+pub(crate) fn mint(
+    app: &App,
+    user: &User,
+    sv: i64,
+    stream: bool,
+    sid: Option<Uuid>,
+) -> Result<String> {
     let ttl = if stream {
         120
     } else {
@@ -51,6 +57,7 @@ pub(crate) fn mint(app: &App, user: &User, sv: i64, stream: bool) -> Result<Stri
         iat: now(),
         jti: Uuid::new_v4().to_string(),
         purpose: stream.then(|| "stream".into()),
+        sid,
     };
     jsonwebtoken::encode(
         &Header::new(algorithm(&app.key)),
@@ -83,13 +90,20 @@ pub(crate) async fn validate(app: &App, token: &str, stream: bool) -> Result<Cla
     {
         return Err(Error::unauthorized());
     }
-    let (blocked, version): (bool, Option<i64>) = redis::pipe()
+    let (blocked, version, revoked): (bool, Option<i64>, bool) = redis::pipe()
+        .atomic()
         .exists(format!("token_blacklist:{token}"))
         .get(format!("session_version:{}", claims.user_id))
+        .exists(
+            claims
+                .sid
+                .map(|sid| format!("revoked_session:{sid}"))
+                .unwrap_or_else(|| "revoked_session:legacy".into()),
+        )
         .query_async(&mut app.redis.clone())
         .await
         .map_err(Error::internal)?;
-    if blocked || version.unwrap_or(0) != claims.sv {
+    if blocked || revoked || version.unwrap_or(0) != claims.sv {
         return Err(Error::unauthorized());
     }
     Ok(claims)

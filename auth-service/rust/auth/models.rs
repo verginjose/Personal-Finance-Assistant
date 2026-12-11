@@ -14,6 +14,8 @@ pub struct Claims {
     pub jti: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sid: Option<Uuid>,
 }
 #[derive(sqlx::FromRow)]
 pub(crate) struct User {

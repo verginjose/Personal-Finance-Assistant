@@ -14,6 +14,10 @@ pub(crate) fn is_recovery(kind: &str) -> bool {
     kind == "REFUND" || kind == "REIMBURSEMENT"
 }
 
+pub(crate) fn supports_recurrence(kind: &str, category: Option<&str>) -> bool {
+    kind == "STANDARD" && reportable(kind, category)
+}
+
 pub fn reportable(kind: &str, category: Option<&str>) -> bool {
     kind != "TRANSFER"
         && kind != "INVESTMENT"
@@ -78,13 +82,17 @@ pub(crate) fn basic(req: &EntryRequest) -> Result<Validated> {
         return Err(bad("Subcategory cannot exceed 80 characters"));
     }
     let subcategory = subcategory.filter(|s| !s.is_empty());
-    let period = req.recurring_period.clone();
-    if period
-        .as_ref()
-        .is_some_and(|p| !PERIODS.contains(&p.as_str()))
-    {
-        return Err(bad("Invalid recurring period"));
-    }
+    let recurring = req.recurring.unwrap_or(false);
+    let period = if recurring {
+        Some(
+            req.recurring_period
+                .clone()
+                .filter(|p| PERIODS.contains(&p.as_str()))
+                .ok_or_else(|| bad("A valid recurring period is required"))?,
+        )
+    } else {
+        None
+    };
     Ok(Validated {
         name,
         amount,
@@ -93,7 +101,7 @@ pub(crate) fn basic(req: &EntryRequest) -> Result<Validated> {
         category,
         currency,
         description,
-        recurring: req.recurring.unwrap_or(false),
+        recurring,
         period,
         created_at: match req.created_at.as_deref() {
             None => None,
@@ -107,6 +115,9 @@ pub(crate) fn basic(req: &EntryRequest) -> Result<Validated> {
 }
 
 pub(crate) fn rules(v: &Validated, self_id: Option<i64>) -> Result<()> {
+    if v.recurring && !supports_recurrence(&v.kind, v.category.as_deref()) {
+        return Err(bad("Only standard income and expense entries can recur"));
+    }
     if !is_recovery(&v.kind) {
         let category = v
             .category
@@ -266,4 +277,31 @@ pub(crate) async fn outbox(
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn requires_supported_period_for_recurring_entries_and_clears_stale_values() {
+        let mut input = json!({
+            "name": "Rent", "amount": "10.05", "type": "EXPENSE",
+            "category": "RENT", "currency": "EUR", "recurring": true
+        });
+        let parse =
+            |input: &serde_json::Value| basic(&serde_json::from_value(input.clone()).unwrap());
+        assert!(parse(&input).is_err());
+        for period in ["", "FORTNIGHTLY"] {
+            input["recurringPeriod"] = json!(period);
+            assert!(parse(&input).is_err());
+        }
+        for period in PERIODS {
+            input["recurringPeriod"] = json!(period);
+            assert_eq!(parse(&input).unwrap().period.as_deref(), Some(*period));
+        }
+        input["recurring"] = json!(false);
+        assert!(parse(&input).unwrap().period.is_none());
+    }
 }

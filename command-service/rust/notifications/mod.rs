@@ -8,7 +8,7 @@ mod events;
 mod inbox;
 mod ocr;
 
-pub(crate) use events::{BatchNotification, Events, send_batch, send_fields};
+pub(crate) use events::{BatchNotification, Events, send_batch};
 
 pub fn routes() -> Router<App> {
     Router::new()

@@ -107,6 +107,7 @@ pub(crate) async fn create_personal_transactions(
             .bind(entry_id)
             .execute(&mut **tx)
             .await?;
+            crate::entries::outbox(tx, user, "CREATE", entry_id).await?;
         }
     }
     Ok(())

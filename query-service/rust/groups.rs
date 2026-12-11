@@ -159,15 +159,11 @@ async fn spending_cache_entry(
         .ok()?;
     let wal = match (generation, wal) {
         (_, Some(wal)) => wal,
-        // Older groups may never have published a replication marker.
-        (None, None) => "0/0".to_owned(),
-        // Command has bumped the group generation but hasn't published its WAL.
-        (Some(_), None) => return None,
+        (_, None) => return None,
     };
     let generation = generation.unwrap_or_default();
-    // Each payload includes the viewer's share. Both tokens version it while
-    // Command publishes the generation and replay position in separate writes.
-    let key = format!("finance:query:v2:group-spending:{group}:{viewer}:{generation}:{wal}");
+    // Each payload includes the viewer's share and expires under its original tokens.
+    let key = format!("finance:query:v3:group-spending:{group}:{viewer}:{generation}:{wal}");
     let payload: Option<String> = redis.get(&key).await.ok()?;
     let rows = payload.and_then(|json| serde_json::from_str(&json).ok());
     Some((key, wal, rows))

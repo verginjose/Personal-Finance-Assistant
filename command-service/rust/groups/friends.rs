@@ -85,6 +85,7 @@ pub(crate) async fn add_friend(
     .bind(&peer_name)
     .execute(&mut *tx)
     .await?;
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
 
     cache::evict_group(&app, group_id, &[user, peer]).await;

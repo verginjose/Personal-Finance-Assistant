@@ -142,7 +142,12 @@ remain rollout gates. Preserve the Android database and pending operations
 during upgrades.
 
 
-Android amount-only edits use the existing queue and revision chain. Deploy
+Android amount-only edits and newly queued personal full edits and deletes
+use the existing revision chain. Existing attempted requests retain their
+original preconditions and fingerprint. Two devices editing the same base
+revision can conflict in either arrival order. The server commit revision and
+the ledger occurrence date stay independent, and client clocks do not decide
+which financial mutation wins. Deploy
 Command support before advertising `amountPatchProtocol: 1` from Query.
 Version conflicts use the existing sync review path. Client-time field merge
 requires a separate backend contract.
@@ -158,8 +163,10 @@ When the encrypted vault is configured but locked, a browser write tries the
 network first. A transient failure (outage, lost connection or an HTML proxy
 denial) prompts for the passphrase and then queues the same edit instead of
 discarding it. Creates reuse one idempotency key across the online attempt and
-the queued replay; personal updates and deletes replay as absolute changes
-without a stale version, and planning deletes are soft, owner-scoped repeats.
+the queued replay. For personal updates and deletes with a known server base
+revision, both attempts send that captured revision. When a legacy request or
+caller has no captured base, the compatibility path can still replay without
+a revision. Planning deletes are soft, owner-scoped repeats.
 This covers personal transactions, goals, budgets, contributions, shared group
 expenses and single-notification reads. Read-all, clear-inbox, settlements,
 subscription lifecycle, group lifecycle, profile and credential changes still

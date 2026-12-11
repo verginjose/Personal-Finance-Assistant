@@ -74,8 +74,8 @@ it('sends online edits directly and replays later edits in order after response 
   transport.mockImplementation(async (_owner, method, _path, options) => {
     if (method !== 'PUT') return page(entry);
     const { body, headers } = options;
-    expect(headers['X-Entry-Version']).toBeUndefined();
-    attempts.push([body.name, headers['X-Idempotency-Key']]);
+    expect(headers['X-Entry-Version']).toBe(version);
+    attempts.push([body.name, headers['X-Idempotency-Key'], headers['X-Entry-Version']]);
     entry = { ...entry, name: body.name };
     if (attempts.length === 2) {
       network.onLine = false;
@@ -126,7 +126,7 @@ it('persists a draft, replays the same create key after response loss, and resol
     if (method === 'PUT') {
       expect(opts.body.id).toBe(10);
       expect(opts.body.amount).toBe(45);
-      expect(opts.headers['X-Entry-Version']).toBeUndefined();
+      expect(opts.headers['X-Entry-Version']).toBe(version);
       return server;
     }
     return page(server);
@@ -150,11 +150,11 @@ it('keeps rejected changes for review, syncs unrelated deletes and protects the 
 
   transport.mockImplementation(async (_owner, method, _path, opts) => {
     if (method === 'PUT') {
-      expect(opts.headers['X-Entry-Version']).toBeUndefined();
+      expect(opts.headers['X-Entry-Version']).toBe(version);
       throw Object.assign(new Error('Changed on the server'), { rejected: true });
     }
     if (method === 'DELETE') {
-      expect(opts.headers['X-Entry-Version']).toBeUndefined();
+      expect(opts.headers['X-Entry-Version']).toBe(version);
       return null;
     }
     return page(newer);

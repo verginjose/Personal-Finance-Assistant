@@ -113,16 +113,22 @@ fn build_insights(totals: &Value, currency: &str, budgets: &Value, goals: &[Valu
 
 pub async fn insights(a: &App, id: Uuid, p: &Params) -> Result<Value> {
     use redis::AsyncCommands;
-    let generation: redis::RedisResult<Option<String>> =
-        a.redis.clone().get(format!("finance:gen:user:{id}")).await;
-    let Ok(generation) = generation else {
+    let tokens: redis::RedisResult<(Option<String>, Option<String>)> = a
+        .redis
+        .clone()
+        .mget(&[
+            format!("finance:gen:user:{id}"),
+            format!("finance:wal:user:{id}"),
+        ])
+        .await;
+    let Ok((Some(generation), Some(wal))) = tokens else {
         return generate_insights(a, id, p).await;
     };
     let parameters: Vec<_> = ["startDate", "endDate", "currency", "tzOffsetMinutes"]
         .map(|name| p.get(name))
         .into_iter()
         .collect();
-    let key = json!([id, generation, parameters]).to_string();
+    let key = json!([id, generation, wal, parameters]).to_string();
     let ttl = if p.get("refresh").is_some_and(|value| value == "true") {
         REFRESH_INTERVAL
     } else {
@@ -138,7 +144,13 @@ pub async fn insights(a: &App, id: Uuid, p: &Params) -> Result<Value> {
     {
         return Ok(value.clone());
     }
+    let cacheable = crate::replica::replica_reached(a, &wal)
+        .await
+        .unwrap_or(false);
     let value = generate_insights(a, id, p).await?;
+    if !cacheable {
+        return Ok(value);
+    }
     let mut cache = a.advice.lock().await;
     if cache.len() >= 256
         && let Some(key) = cache

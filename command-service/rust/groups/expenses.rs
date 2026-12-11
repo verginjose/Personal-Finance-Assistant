@@ -397,6 +397,7 @@ pub(crate) async fn update_expense(
         let affected = all.iter().map(|member| member.user_id).collect::<Vec<_>>();
         let response = expense_json(&expense);
         idempotency::finish(&mut tx, user, key, &response).await?;
+        crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
         tx.commit().await?;
         cache::evict_users(&a, &users).await;
         cache::evict_group(&a, group_id, &affected).await;
@@ -539,6 +540,7 @@ pub(crate) async fn update_expense(
         .collect();
     let response = expense_with_splits(&expense, &splits, user);
     idempotency::finish(&mut tx, user, key, &response).await?;
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     evict_users.extend(splits.iter().map(|s| s.user_id));
     evict_users.push(paid_by);
@@ -634,6 +636,7 @@ pub(crate) async fn delete_expense(
     let affected: Vec<Uuid> = all.iter().map(|m| m.user_id).collect();
     let response = json!({"message":"Expense deleted successfully"});
     idempotency::finish(&mut tx, user, key, &response).await?;
+    crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     evict_users.extend(splits.iter().map(|s| s.user_id));
     evict_users.push(expense.paid_by);

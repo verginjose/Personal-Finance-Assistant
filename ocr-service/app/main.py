@@ -16,6 +16,7 @@ import numpy as np
 from cachetools import TTLCache
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from minio import Minio
+from object_store import read_object
 from ocr_runtime import OCRRuntime
 from readiness import consumer_ready
 from document_parser import parse_file_text, analyze_history
@@ -98,12 +99,8 @@ async def process_mq_message(message: aio_pika.abc.AbstractIncomingMessage):
             log.info("Received OCR job from RabbitMQ for user %s, receipt %s: s3://%s/%s (batch: %s)",
                      user_id, receipt_id, bucket, object_name, is_batch)
 
-            # Download file from Minio in a background thread to avoid blocking asyncio loop
-            def download_minio():
-                response = minio_client.get_object(bucket, object_name)
-                return response.read()
-
-            data = await asyncio.to_thread(download_minio)
+            # The worker owns the response through cleanup even if this task is cancelled.
+            data = await asyncio.to_thread(read_object, minio_client, bucket, object_name)
 
             # Process OCR
             content_type = "application/pdf" if object_name.lower().endswith(".pdf") else "image/jpeg"

@@ -26,7 +26,7 @@ impl Events {
             .subscribe()
     }
 
-    async fn publish(&self, user: Uuid, message: String) {
+    pub(crate) async fn publish(&self, user: Uuid, message: String) {
         let mut map = self.inner.lock().await;
         if let Some(sender) = map.get(&user) {
             if sender.receiver_count() > 0 {

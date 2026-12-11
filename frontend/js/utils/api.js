@@ -798,6 +798,11 @@ export async function discardPlanningChange(owner, key) {
   scheduleSharedSync();
 }
 
+function capturedEntryVersion(entry, id) {
+  return Number(id) > 0 && entry && Object.hasOwn(entry, 'updatedAt')
+    ? entry.updatedAt ?? 'none' : null;
+}
+
 async function writeBrowserLedger(owner, kind, body, base, onlineWrite) {
   const state = await webLedger.status(owner);
   if (owner !== browserWriteOwner()) throw new Error('Offline storage locked.');
@@ -1101,6 +1106,7 @@ export const api = {
     const account = webOwner();
     if (!owner && account && path === '/upsert/update' && body?.userId === account && !opts?.raw) {
       const skipOnline = Number(body?.id) < 0;
+      const version = capturedEntryVersion(body, body?.id);
       return writeThroughVault({
         keyPrefix: 'varavu-offline:update:',
         key: opts?.headers?.['X-Idempotency-Key'],
@@ -1108,10 +1114,12 @@ export const api = {
         writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'update', body, body,
           () => request('PUT', path, { body, ...opts })),
         queueWrite: (queued, key) => queueWebLedger(queued, 'update', body, body,
-          { key, version: null, exact: !skipOnline }),
+          { key, version: skipOnline ? undefined : version, exact: !skipOnline }),
         onlineWrite: key => request('PUT', path, {
           body, ...opts,
-          headers: { ...(opts?.headers || {}), ...(key ? { 'X-Idempotency-Key': key } : {}) },
+          headers: { ...(opts?.headers || {}), ...(key ? {
+            'X-Idempotency-Key': key, ...(version != null ? { 'X-Entry-Version': version } : {}),
+          } : {}) },
         }),
       });
     }
@@ -1167,14 +1175,17 @@ export const api = {
     }
     if (!owner && account && id && (!params?.userId || params.userId === account)) {
       const remove = { id: Number(id) };
+      const version = capturedEntryVersion(entry, id);
       return writeThroughVault({
         keyPrefix: 'varavu-offline:delete:',
         skipOnline: Number(entry?.id ?? id) < 0,
         writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'delete', remove, entry,
           () => request('DELETE', path, { params })),
-        queueWrite: (queued, key) => queueWebLedger(queued, 'delete', remove, entry, { key, version: null }),
+        queueWrite: (queued, key) => queueWebLedger(queued, 'delete', remove, entry, { key, version: remove.id < 0 ? undefined : version }),
         onlineWrite: key => request('DELETE', path, {
-          params, headers: key ? { 'X-Idempotency-Key': key } : {},
+          params, headers: key ? {
+            'X-Idempotency-Key': key, ...(version != null ? { 'X-Entry-Version': version } : {}),
+          } : {},
         }),
       });
     }

@@ -8,6 +8,7 @@ mod idempotency;
 mod jobs;
 mod notifications;
 mod planning;
+mod schedule;
 pub mod storage;
 mod subscriptions;
 

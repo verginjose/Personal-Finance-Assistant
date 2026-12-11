@@ -11,22 +11,18 @@ use serde_json::json;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-pub fn next_run(created: Option<NaiveDateTime>, period: &str) -> Option<NaiveDateTime> {
-    let base = created.unwrap_or_else(|| Utc::now().naive_utc());
-    let next = match period {
-        "DAILY" => base + chrono::Days::new(1),
-        "WEEKLY" => base + chrono::Days::new(7),
-        "MONTHLY" => base
-            .checked_add_months(chrono::Months::new(1))
-            .unwrap_or(base),
-        "YEARLY" => base
-            .checked_add_months(chrono::Months::new(12))
-            .unwrap_or(base),
-        _ => base
-            .checked_add_months(chrono::Months::new(1))
-            .unwrap_or(base),
-    };
-    next.date().and_hms_opt(0, 0, 0)
+fn initial_schedule(
+    immediate_anchor: NaiveDateTime,
+    cutoff: NaiveDateTime,
+    period: Option<&str>,
+) -> Result<Option<NaiveDateTime>> {
+    period
+        .map(|period| {
+            crate::schedule::after(immediate_anchor.date(), cutoff.date(), period)
+                .and_then(|date| date.and_hms_opt(0, 0, 0))
+                .ok_or_else(|| bad("Recurring schedule is outside the supported calendar"))
+        })
+        .transpose()
 }
 
 pub(crate) async fn insert(
@@ -34,17 +30,14 @@ pub(crate) async fn insert(
     user: Uuid,
     v: &Validated,
 ) -> Result<EntryRow> {
-    let next = if v.recurring {
-        v.period.as_deref().and_then(|p| next_run(v.created_at, p))
-    } else {
-        None
-    };
+    let created = v.created_at.unwrap_or_else(|| Utc::now().naive_utc());
+    let next = initial_schedule(created, created, v.period.as_deref())?;
     let sql = format!(
         "INSERT INTO finance.transaction_entries \
          (user_id,name,amount,type,category,currency,description,created_at,updated_at,\
           recurring,recurring_period,next_run_date,receipt_url,transaction_kind,\
           original_transaction_id,subcategory) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamp,now()),now(),$9,$10,$11,$12,$13,$14,$15) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now(),$9,$10,$11,$12,$13,$14,$15) \
          RETURNING {ENTRY_COLS}"
     );
     Ok(sqlx::query_as::<_, EntryRow>(&sql)
@@ -55,7 +48,7 @@ pub(crate) async fn insert(
         .bind(&v.category)
         .bind(&v.currency)
         .bind(&v.description)
-        .bind(v.created_at)
+        .bind(created)
         .bind(v.recurring)
         .bind(&v.period)
         .bind(next)
@@ -163,21 +156,7 @@ pub async fn create_bulk(
 }
 
 pub(crate) async fn detect_subscription(a: &App, row: &EntryRow) {
-    let period = row
-        .recurring_period
-        .clone()
-        .unwrap_or_else(|| "MONTHLY".into());
-    if let Err(e) = subscriptions::upsert_for_created(
-        &a.db,
-        row.user_id,
-        &row.name,
-        row.amount,
-        &row.currency,
-        &period,
-        row.created_at.date(),
-    )
-    .await
-    {
+    if let Err(e) = subscriptions::reconcile(&a.db, row.id, true).await {
         tracing::warn!(error = %e, id = row.id, "subscription detection failed");
     }
 }
@@ -234,12 +213,24 @@ pub async fn update(
     {
         return Err(bad("A goal contribution must retain its goal currency and category"));
     }
+    let created = v.created_at.unwrap_or(existing.created_at);
+    let next = if v.recurring == existing.recurring
+        && v.period == existing.recurring_period
+        && created.date() == existing.created_at.date()
+        && existing.next_run_date.is_some()
+        && v.recurring
+    {
+        existing.next_run_date
+    } else {
+        initial_schedule(created, Utc::now().naive_utc(), v.period.as_deref())?
+    };
     let diff = v.amount - existing.amount;
     let sql = format!(
         "UPDATE finance.transaction_entries SET name=$2,amount=$3,type=$4,category=$5,\
          currency=$6,description=$7,recurring=$8,recurring_period=$9,receipt_url=$10,\
          transaction_kind=$11,original_transaction_id=$12,subcategory=$13,\
-         created_at=COALESCE($14::timestamp,created_at),updated_at=now() \
+         created_at=$14,next_run_date=$15,
+         updated_at=greatest(clock_timestamp() AT TIME ZONE 'UTC',updated_at + interval '1 microsecond') \
          WHERE id=$1 RETURNING {ENTRY_COLS}"
     );
     let row = sqlx::query_as::<_, EntryRow>(&sql)
@@ -256,7 +247,8 @@ pub async fn update(
         .bind(&v.kind)
         .bind(v.original_id)
         .bind(&v.subcategory)
-        .bind(v.created_at)
+        .bind(created)
+        .bind(next)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -320,7 +312,8 @@ pub async fn patch_amount(
 
     let diff = new_amount - existing.amount;
     let row = sqlx::query_as::<_, EntryRow>(&format!(
-        "UPDATE finance.transaction_entries SET amount=$2, updated_at=now() \
+        "UPDATE finance.transaction_entries SET amount=$2,
+         updated_at=greatest(clock_timestamp() AT TIME ZONE 'UTC',updated_at + interval '1 microsecond') \
          WHERE id=$1 RETURNING {ENTRY_COLS}"
     ))
     .bind(id)

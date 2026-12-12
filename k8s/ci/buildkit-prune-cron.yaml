@@ -89,7 +89,7 @@ spec:
                   # dial can be refused. Wait for the daemon instead of
                   # failing the run.
                   i=0
-                  until bctl debug workers >/dev/null 2>&1; do
+                  until bctl debug info >/dev/null 2>&1; do
                     i=$((i+1))
                     if [ "$i" -ge 20 ]; then
                       echo "buildkitd unreachable after ${i}s" >&2

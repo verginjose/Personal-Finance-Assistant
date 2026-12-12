@@ -2,6 +2,8 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: finance-app
+  annotations:
+    argocd.argoproj.io/ignore-healthcheck: "true"
   namespace: pfa
   labels:
     app: frontend

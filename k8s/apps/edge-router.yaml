@@ -51,7 +51,7 @@ spec:
         fsGroup: 65534
       containers:
       - name: edge-router
-        image: 127.0.0.1:30500/finance/edge-router:79909fda1b8d@sha256:014136515acb64928f6832dd743c2335481546141026b5986ec12971d66c3fc4
+        image: 127.0.0.1:30500/finance/edge-router:84399ad459b4@sha256:0f63583b4828f1dc20021a329fab083c6bd384a352b153cafd18dd5625b6d3d6
         imagePullPolicy: IfNotPresent
         env:
         # Leave headroom for connection buffers at the tested 500-user load.

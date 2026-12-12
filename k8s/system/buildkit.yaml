@@ -235,8 +235,9 @@ spec:
                 - /tls/client.crt
                 - --tlskey
                 - /tls/client.key
+                # Listing workers reruns architecture probes under seccomp.
                 - debug
-                - workers
+                - info
             initialDelaySeconds: 5
             periodSeconds: 10
             failureThreshold: 30

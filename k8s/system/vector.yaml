@@ -328,9 +328,7 @@ spec:
             - name: var-log-pods
               mountPath: /var/log/pods
               readOnly: true
-            - name: var-log-containers
-              mountPath: /var/log/containers
-              readOnly: true
+              recursiveReadOnly: Enabled
             - name: data
               mountPath: /var/lib/vector
             - name: tmp
@@ -349,10 +347,6 @@ spec:
         - name: var-log-pods
           hostPath:
             path: /var/log/pods
-            type: Directory
-        - name: var-log-containers
-          hostPath:
-            path: /var/log/containers
             type: Directory
         - name: data
           emptyDir: {}

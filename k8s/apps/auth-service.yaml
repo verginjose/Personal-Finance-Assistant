@@ -65,6 +65,8 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: auth-service
           image: 127.0.0.1:30500/finance/auth-service:84399ad459b4@sha256:f55240ce87fb4d95320de6b49805c6d6a939c75ae699d4550d861cbb1bd33c80

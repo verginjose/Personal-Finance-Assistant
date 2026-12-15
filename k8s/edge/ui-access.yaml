@@ -3,8 +3,9 @@
 # is only created once the argocd namespace exists.
 #
 # This host MUST be covered by a Cloudflare Access policy before the tunnel
-# public hostname is added — the pod itself is unauthenticated. See
-# k8s/RUNBOOK.md "Operator UIs".
+# public hostname is added, as defense-in-depth alongside Grafana's built-in
+# authentication (GF_AUTH_ANONYMOUS_ENABLED=false). See k8s/RUNBOOK.md
+# "Operator UIs".
 #
 # The ingress controller is the cluster default (Traefik on k3s).
 apiVersion: networking.k8s.io/v1

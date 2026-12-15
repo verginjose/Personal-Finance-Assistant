@@ -24,7 +24,12 @@ spec:
   - Egress
   ingress:
   - from:
-    - namespaceSelector: {}
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+    - podSelector:
+        matchLabels:
+          app: cloudflared
     ports:
     - protocol: TCP
       port: 80

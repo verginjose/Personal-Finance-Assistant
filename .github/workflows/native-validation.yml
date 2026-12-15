@@ -16,6 +16,7 @@ on:
       - db-init/**
       - edge-router/**
       - k8s/apps/**
+      - k8s/system/vector.yaml
       - k8s/config/infra/postgres-init.yaml
       - k8s/infrastructure/tests/test_storage_consolidation.py
       - k8s/infrastructure/tests/test_postgres_init.py

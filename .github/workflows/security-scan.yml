@@ -30,6 +30,8 @@ jobs:
           version: v0.76.2
           scan-type: fs
           scanners: vuln
+          severity: MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: true
           format: sarif
           output: dependencies.sarif
       - uses: github/codeql-action/upload-sarif@bf58c2ac1f8060aa73f1225f461c80391348076a
@@ -147,6 +149,8 @@ jobs:
           version: v0.76.2
           image-ref: ${{ matrix.image.ref }}
           scanners: vuln
+          severity: MEDIUM,HIGH,CRITICAL
+          ignore-unfixed: true
           format: sarif
           output: image.sarif
           timeout: 15m

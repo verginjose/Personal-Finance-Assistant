@@ -1,5 +1,5 @@
 # Preserve the exact RabbitMQ/Erlang release and refresh only Debian packages.
-FROM rabbitmq:4.2.9-management@sha256:29cdbed2649e55c0af6deb5e5c0500f7c1c703b27393f428a6eb40865a3ce6a9
+FROM rabbitmq:4.4.2-management@sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5
 
 USER root
 RUN set -eux; \

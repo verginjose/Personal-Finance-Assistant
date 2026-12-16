@@ -28,7 +28,7 @@ for svc in "${SERVICES[@]}"; do
     # by a Docker daemon configured with the client certificate. Point OCR_BASE
     # at a locally tagged copy if this fallback build cannot pull it.
     docker build \
-      --build-arg "OCR_BASE=${OCR_BASE:-127.0.0.1:30500/finance/ocr-base:cu126-py311-v1}" \
+      --build-arg "OCR_BASE=${OCR_BASE:-127.0.0.1:30500/finance/ocr-base:cu126-py311-v2}" \
       -t "${img}" "${ROOT_DIR}/${svc}"
   else
     docker build -t "${img}" "${ROOT_DIR}/${svc}"

@@ -280,7 +280,7 @@ command -v kubectl >/dev/null 2>&1 || { fail "kubectl not installed"; exit 1; }
 # NodePort is not reachable from inside the pod, so never push to
 # 127.0.0.1:30500 here.
 OCR_BASE_REPO="${OCR_BASE_REPO:-registry.pfa.svc.cluster.local:5000/finance/ocr-base}"
-OCR_BASE_TAG="${OCR_BASE_TAG:-cu126-py311-v1}"
+OCR_BASE_TAG="${OCR_BASE_TAG:-cu126-py311-v2}"
 OCR_BASE_BUILD_TIMEOUT="${OCR_BASE_BUILD_TIMEOUT:-7200}"   # seconds; the wheel is slow
 
 wait_for_url() {   # <url> <seconds> <description>
@@ -324,7 +324,7 @@ build_ocr_base() {
   # local .venv, so copy the three inputs into a throwaway directory instead.
   ctx="$(mktemp -d)"
   trap "rm -rf '${ctx}'" EXIT
-  cp -r "${ROOT_DIR}/ocr-service/app" "${ROOT_DIR}/ocr-service/requirements.txt" \
+  cp -r "${ROOT_DIR}/ocr-service/app" "${ROOT_DIR}/ocr-service/requirements.txt" "${ROOT_DIR}/ocr-service/requirements-common.txt" \
         "${ROOT_DIR}/ocr-service/Dockerfile.full" "${ctx}/"
   echo "    uploading build context ($(du -sh "${ctx}" | cut -f1))"
   # `kubectl cp` nests into an existing destination, so a leftover /tmp/ocr-ctx

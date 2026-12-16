@@ -20,8 +20,10 @@ metrics-exporter-prometheus = { version = "0.17", default-features = false }
 redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["arbitrary_precision"] }
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "derive", "json", "chrono", "rust_decimal"] }
+serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "derive"] }
+# Enable type support only for the database we ship.
+sqlx-postgres = { version = "0.8", default-features = false, features = ["uuid", "json", "chrono", "rust_decimal"] }
 tokio = { version = "1", features = ["full"] }
 tower = { version = "0.5", features = ["limit"] }
 tracing = "0.1"

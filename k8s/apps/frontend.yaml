@@ -37,6 +37,8 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
         # nginx resolves proxy_pass upstreams once at startup; wait until the
         # gateway Service exists so the first boot does not crash-loop.

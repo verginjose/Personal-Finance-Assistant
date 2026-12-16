@@ -77,6 +77,9 @@ spec:
         reloader.stakater.com/auto: "true"
     spec:
       automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       # Requeue unfinished jobs and release GPU work promptly on a thermal stop.
       terminationGracePeriodSeconds: 5
       # Remove the GPU request below (and set FLAGS_fraction_of_gpu_memory_to_use=0)

@@ -61,6 +61,8 @@ spec:
       # Read-only root filesystem; 65534 is `nobody`, used by the Rust image.
       securityContext:
         fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: query-service
           image: 127.0.0.1:30500/finance/query-service:84399ad459b4@sha256:039f978c7cc78de60e169862bd2ebd9401aaee0aafeff8099554db166a4638b9

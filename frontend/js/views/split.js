@@ -635,7 +635,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
               </div>
               <div class="search-box page-search split-search">
                 ${icon('search', 'sm')}
-                <input class="form-input" id="sp-feed-search" placeholder="Search expenses…" aria-label="Search expenses" value="${escAttr(feedSearch)}" autocomplete="off">
+                <input class="form-input" id="sp-feed-search" placeholder="Search expenses…" aria-label="Search expenses" autocomplete="off">
               </div>
             </div>
             <div id="expenses-list" aria-live="polite"></div>
@@ -956,10 +956,14 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         renderExpenses(lastExpenses);
       };
     });
-    document.getElementById('sp-feed-search')?.addEventListener('input', (e) => {
-      feedSearch = e.target.value;
-      renderExpenses(lastExpenses);
-    });
+    const feedSearchInput = document.getElementById('sp-feed-search');
+    if (feedSearchInput) {
+      feedSearchInput.value = feedSearch;
+      feedSearchInput.addEventListener('input', (e) => {
+        feedSearch = e.target.value;
+        renderExpenses(lastExpenses);
+      });
+    }
 
     const loadGroupExpenses = async () => {
       try {

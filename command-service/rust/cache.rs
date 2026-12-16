@@ -15,7 +15,7 @@ if not high then return redis.error_reply('invalid PostgreSQL LSN') end
 for i = 1, #KEYS, 2 do
     local old_high, old_low = halves(redis.call('GET', KEYS[i + 1]))
     if not old_high or high > old_high or (high == old_high and low > old_low) then
-        redis.call('SET', KEYS[i + 1], ARGV[1])
+        redis.call('SET', KEYS[i + 1], ARGV[1], 'EX', 30)
     end
     redis.call('INCR', KEYS[i])
 end
@@ -27,7 +27,7 @@ pub(crate) async fn publish_tokens(a: &App, users: &HashSet<Uuid>, groups: &Hash
     if users.is_empty() && groups.is_empty() {
         return true;
     }
-    let lsn: String = match sqlx::query_scalar("select pg_current_wal_insert_lsn()::text")
+    let lsn: String = match sqlx::query_scalar("select pg_current_wal_flush_lsn()::text")
         .fetch_one(&a.db)
         .await
     {

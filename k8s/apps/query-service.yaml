@@ -65,7 +65,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: query-service
-          image: 127.0.0.1:30500/finance/query-service:84399ad459b4@sha256:039f978c7cc78de60e169862bd2ebd9401aaee0aafeff8099554db166a4638b9
+          image: 127.0.0.1:30500/finance/query-service:1cf70d3f94a2@sha256:113bcd42d7ab0d8ca66a558782ed61706834d846d7191725dd2357ea3615e318
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true

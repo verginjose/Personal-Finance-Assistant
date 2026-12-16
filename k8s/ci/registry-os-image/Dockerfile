@@ -1,6 +1,6 @@
 # Keep the Distribution binary from the pinned upstream release, refreshing
 # only the Alpine runtime packages for security fixes.
-FROM registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
+FROM registry:3.1.4@sha256:41d26afe8fcc6a4207477775043700b6a3af939268b9d5b44b8af9bd6aeef2c0
 USER 0
 RUN apk update \
  && apk upgrade --no-cache \

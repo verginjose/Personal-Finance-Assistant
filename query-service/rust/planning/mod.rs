@@ -14,7 +14,7 @@ pub(crate) use forecasts::forecast;
 pub(crate) use insights::insights;
 
 pub async fn goals(a: &App, id: Uuid) -> Result<Vec<Value>> {
-    list(&a.db,"SELECT jsonb_build_object('id',id,'name',name,'targetAmount',target_amount,'savedAmount',saved_amount,'progressPercentage',CASE WHEN target_amount=0 THEN 0 ELSE least(100,100.0*saved_amount/target_amount) END,'currency',currency,'description',description,'deadline',deadline,'completed',saved_amount>=target_amount,'createdAt',created_at,'completedAt',completed_at,'priority',priority) FROM finance.savings_goals WHERE user_id=$1 AND active AND source_enabled ORDER BY created_at DESC",id).await
+    list(&a.db,"SELECT jsonb_build_object('id',id,'name',name,'targetAmount',target_amount,'savedAmount',saved_amount,'progressPercentage',CASE WHEN target_amount=0 THEN 0 ELSE least(100,100.0*saved_amount/target_amount) END,'currency',currency,'description',description,'deadline',deadline,'completed',saved_amount>=target_amount,'createdAt',created_at,'completedAt',completed_at,'priority',priority) FROM finance.savings_goals WHERE user_id=$1 AND active ORDER BY created_at DESC",id).await
 }
 pub async fn budgets(a: &App, id: Uuid) -> Result<Value> {
     let sql = format!(

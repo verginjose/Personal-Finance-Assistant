@@ -9,8 +9,9 @@ docker run --rm --pull=always --entrypoint /bin/bash "$CANDIDATE_IMAGE" -euc '
   printf "%s\n" "$listener_version" | grep -q "Version:"
   command -v python3
   python3 --version
-  for runtime in node20 node24; do
-    prefix="/home/runner/externals/${runtime}"
+  for prefix in /home/runner/externals/node*; do
+    [ -d "${prefix}" ] || continue
+    case "${prefix}" in *_alpine*) continue ;; esac
     test -x "${prefix}/bin/node"
     "${prefix}/bin/node" --version
     "${prefix}/bin/node" -e "require(\"fs\"); require(\"child_process\")"

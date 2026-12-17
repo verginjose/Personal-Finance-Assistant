@@ -63,7 +63,7 @@ def build_images(services, env, root, output, jobs=2, executable='buildctl'):
                    '--frontend', 'dockerfile.v0', '--local', f'context=./{service}',
                    '--local', f'dockerfile=./{service}', '--opt', 'filename=Dockerfile',
                    '--opt', f'build-arg:BASE_IMAGE_REGISTRY={registry}/base',
-                   '--opt', f'build-arg:OCR_BASE={registry}/finance/ocr-base:cu126-py311-v1',
+                   '--opt', f'build-arg:OCR_BASE={registry}/finance/ocr-base:cu126-py311-v2',
                    '--opt', f'build-arg:CARGO_MIRROR_URL={env.get("CARGO_MIRROR_URL", "")}',
                    '--secret', 'id=ci_ca,src=/certs/ca.crt', '--output',
                    f'type=image,name={registry}/finance/{service}:{source[:12]},push=true']

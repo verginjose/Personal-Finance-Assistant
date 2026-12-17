@@ -12,10 +12,10 @@
 # dies on a truncated download.
 #
 # Rebuild the base (and push it) only when you change requirements.txt:
-#   docker build -f Dockerfile.full -t finance/ocr-base:cu126-py311-v1 .
-#   docker push finance/ocr-base:cu126-py311-v1
+#   docker build -f Dockerfile.full -t finance/ocr-base:cu126-py311-v2 .
+#   docker push finance/ocr-base:cu126-py311-v2
 # Then bump OCR_BASE / the tag below.
-ARG OCR_BASE=registry.pfa.svc.cluster.local:5000/finance/ocr-base:cu126-py311-v1
+ARG OCR_BASE=registry.pfa.svc.cluster.local:5000/finance/ocr-base:cu126-py311-v2
 FROM ${OCR_BASE}
 
 # One COPY, deliberately: buildkitd uses the native snapshotter, which stores a

@@ -16,6 +16,16 @@ COMPONENTS = json.loads(r'''{
     "strict": false,
     "concurrency": false
   },
+  "grafana": {
+    "format": "json",
+    "category": "",
+    "branch": "",
+    "context": "k8s/ci/grafana-image",
+    "timeout": 20,
+    "report": "grafana-candidate.json",
+    "strict": false,
+    "concurrency": false
+  },
   "postgres": {
     "format": "sarif",
     "category": "postgres-candidate",

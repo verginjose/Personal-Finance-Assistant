@@ -46,7 +46,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: grafana
-          image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+          image: ghcr.io/verginjose/pfa-grafana@sha256:63132d8eb310e0157888344ff31e49422e2a19d2e6c03e1b165208742d945333
           imagePullPolicy: IfNotPresent
           env:
             - name: GF_SECURITY_ADMIN_USER

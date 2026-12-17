@@ -1,6 +1,6 @@
 services:
   postgres-primary:
-    image: ghcr.io/verginjose/pfa-postgres@sha256:3b76609e3b70247c0d00e917bbf8e096c43c1b52ed5fccb0ca6f4b7140d9dc8c
+    image: ghcr.io/verginjose/pfa-postgres@sha256:42870acbef1551dbb570af80cb05a4c3b512a94a3e7e6373eb539e017e3ffcca
     container_name: postgres-primary
     deploy:
       resources:
@@ -24,7 +24,7 @@ services:
       - finance-network
 
   postgres-replica:
-    image: ghcr.io/verginjose/pfa-postgres@sha256:3b76609e3b70247c0d00e917bbf8e096c43c1b52ed5fccb0ca6f4b7140d9dc8c
+    image: ghcr.io/verginjose/pfa-postgres@sha256:42870acbef1551dbb570af80cb05a4c3b512a94a3e7e6373eb539e017e3ffcca
     container_name: postgres-replica
     command: |
       bash -c "
@@ -342,7 +342,7 @@ services:
       - finance-network
 
   grafana:
-    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
+    image: ghcr.io/verginjose/pfa-grafana@sha256:63132d8eb310e0157888344ff31e49422e2a19d2e6c03e1b165208742d945333
     container_name: grafana
     profiles: [ "observability" ]
     deploy:

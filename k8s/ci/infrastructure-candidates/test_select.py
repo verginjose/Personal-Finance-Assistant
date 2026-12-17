@@ -30,7 +30,7 @@ class SelectionTests(unittest.TestCase):
     def test_scan_partition_and_gate(self):
         matrix = selector.matrices(list(selector.COMPONENTS))
         self.assertEqual({r["component"] for r in matrix["sarif"]}, {"buildkit", "postgres", "registry-gc", "runner"})
-        self.assertEqual({r["component"] for r in matrix["json"]}, {"rabbitmq", "registry-os"})
+        self.assertEqual({r["component"] for r in matrix["json"]}, {"grafana", "rabbitmq", "registry-os"})
         self.assertEqual([r["component"] for r in matrix["sarif"] if r["strict"]], ["registry-gc"])
         self.assertEqual(next(r["category"] for r in matrix["sarif"] if r["component"] == "runner"), "image-ghcr.io/actions/actions-runner")
 

@@ -3,6 +3,7 @@ set -euo pipefail
 component="${1:?component required}"
 case "$component" in
   buildkit) package=pfa-buildkit; context=k8s/system/buildkit-image ;;
+  grafana) package=pfa-grafana; context=k8s/ci/grafana-image ;;
   postgres) package=pfa-postgres; context=k8s/ci/postgres-image ;;
   rabbitmq) package=pfa-rabbitmq; context=k8s/ci/rabbitmq-image ;;
   registry-gc) package=pfa-registry-gc-tools; context=k8s/ci/registry-gc-tools ;;

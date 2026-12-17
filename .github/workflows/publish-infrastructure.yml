@@ -8,7 +8,7 @@ on:
         type: choice
         required: true
         default: postgres
-        options: [buildkit, postgres, rabbitmq, registry-gc, registry-os, runner]
+        options: [buildkit, grafana, postgres, rabbitmq, registry-gc, registry-os, runner]
   push:
     branches: [security/postgres-alpine-os-updates, security/rabbitmq-os-patched, security/code-scanning-remediation-20261203]
     paths:

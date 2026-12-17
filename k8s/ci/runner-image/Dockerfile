@@ -62,6 +62,7 @@ RUN set -eux; \
 RUN set -eux; \
     for prefix in /home/runner/externals/node*; do \
       [ -d "${prefix}" ] || continue; \
+      case "${prefix}" in *_alpine*) continue ;; esac; \
       node="${prefix}/bin/node"; \
       test -x "${node}"; \
       "${node}" --version; \

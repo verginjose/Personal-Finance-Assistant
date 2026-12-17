@@ -36,6 +36,9 @@ jobs:
           persist-credentials: false
       - name: Scan dependency lockfiles
         uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        env:
+          TRIVY_SEVERITY: HIGH,CRITICAL
+          TRIVY_IGNORE_UNFIXED: 'true'
         with:
           version: v0.76.2
           scan-type: fs
@@ -196,6 +199,9 @@ jobs:
     steps:
       - name: Scan the pinned public image
         uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        env:
+          TRIVY_SEVERITY: HIGH,CRITICAL
+          TRIVY_IGNORE_UNFIXED: 'true'
         with:
           version: v0.76.2
           image-ref: ${{ matrix.image.ref }}

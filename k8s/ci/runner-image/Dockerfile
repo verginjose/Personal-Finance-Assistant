@@ -60,8 +60,8 @@ RUN set -eux; \
 # their unused package managers and dependency trees (including vulnerable
 # transitive packages such as cross-spawn).
 RUN set -eux; \
-    for runtime in node20 node24; do \
-      prefix="/home/runner/externals/${runtime}"; \
+    for prefix in /home/runner/externals/node*; do \
+      [ -d "${prefix}" ] || continue; \
       node="${prefix}/bin/node"; \
       test -x "${node}"; \
       "${node}" --version; \

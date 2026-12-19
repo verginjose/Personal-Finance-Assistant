@@ -1,5 +1,9 @@
 import { ledgerSummary, reportType } from './ledger-summary.js';
 import { instant } from './ledger-time.js';
+import {
+  fetchGroupExpense, groupExpenseMatches, isAlreadyDeletedError, isConflictError,
+  mergeGroupExpense, mergePersonalEntry, personalEntryMatches,
+} from './offline/merge.js';
 const KEY_PREFIX = 'varavu-offline:';
 const REFRESH_INTERVAL = 60_000;
 
@@ -661,10 +665,47 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
   async function push(owner, queued) {
     let op;
     let response;
+    let resolvedAsDeleted = false;
+    const isGroupOp = queued.kind.startsWith('group-');
+
+    const sendAndVerify = async (currentOp, req) => {
+      const res = await transport(owner, req.method, req.path, req.options);
+      if (currentOp.kind === 'create'
+          && (!Number.isSafeInteger(res?.id) || res.id <= 0 || res.userId !== owner)) {
+        throw new Error('The server did not confirm the transaction.');
+      }
+      if (currentOp.kind === 'amount' && (res?.id !== currentOp.target || res?.userId !== owner
+          || typeof res.offlineAppliedVersion !== 'string')) {
+        throw new Error('The server did not confirm the amount edit.');
+      }
+      if (currentOp.kind === 'group-create'
+          && (!Number.isSafeInteger(res?.id) || res.id <= 0)) {
+        throw new Error('The server did not confirm the shared expense.');
+      }
+      return res;
+    };
+
+    const loadLocalBase = async (currentOp) => local(async (db) => {
+      assertOwner(owner);
+      if (!currentOp.kind.startsWith('group-')) {
+        const [row] = await db.query('SELECT body FROM ledger_entries WHERE owner=? AND id=?', [owner, currentOp.target]);
+        return row ? storedEntry(row.body) : null;
+      }
+      const rows = await db.query('SELECT request, body FROM cached_reads WHERE owner=?', [owner]);
+      const prefix = `/upsert/groups/${currentOp.group_id}/expenses?`;
+      for (const row of rows) {
+        if (!row.request.startsWith(prefix)) continue;
+        const page = storedEntry(row.body);
+        const match = Array.isArray(page?.content) && page.content.find((e) => e.id === currentOp.target);
+        if (match) return match;
+      }
+      return null;
+    });
+
     try {
       op = await local(async (db) => {
         assertOwner(owner);
-        const rows = queued.kind.startsWith('group-') ? await groupQueueRows(db, owner) : await queueRows(db, owner);
+        const rows = isGroupOp ? await groupQueueRows(db, owner) : await queueRows(db, owner);
         const current = rows.find(({ seq }) => seq === queued.seq);
         if (!current || current.error) return null;
         if (current.target < 0 && !['create', 'group-create'].includes(current.kind)) return null;
@@ -675,19 +716,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       });
       if (!op) return true;
       const request = JSON.parse(op.request);
-      response = await transport(owner, request.method, request.path, request.options);
-      if (op.kind === 'create'
-          && (!Number.isSafeInteger(response?.id) || response.id <= 0 || response.userId !== owner)) {
-        throw new Error('The server did not confirm the transaction.');
-      }
-      if (op.kind === 'amount' && (response?.id !== op.target || response?.userId !== owner
-          || typeof response.offlineAppliedVersion !== 'string')) {
-        throw new Error('The server did not confirm the amount edit.');
-      }
-      if (op.kind === 'group-create'
-          && (!Number.isSafeInteger(response?.id) || response.id <= 0)) {
-        throw new Error('The server did not confirm the shared expense.');
-      }
+      response = await sendAndVerify(op, request);
     } catch (error) {
       if (!error.rejected || !op) throw error;
       if (op.kind === 'amount' && error.status === 400
@@ -695,23 +724,131 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         // Query may have upgraded before Command. Preserve the immutable request.
         return 'deferred';
       }
-      const ambiguous = error.status === 409 && /original result has expired|operation key/i.test(error.message);
-      await local((db) => db.write([sql('UPDATE ledger_operations SET state=? WHERE owner=? AND key=?', ambiguous ? 'attempted' : 'failed', owner, op.key), sql(
-        op.kind.startsWith('group-')
-          ? 'UPDATE group_pending SET error = ? WHERE owner = ? AND seq = ?'
-          : 'UPDATE ledger_pending SET error = ? WHERE owner = ? AND seq = ?',
-        error.message, owner, op.seq,
-      )]));
-      onChange(owner, true);
-      return false;
+
+      let resolved = false;
+      const mutatesExisting = op.target > 0 && ['update', 'amount', 'delete', 'group-update', 'group-delete'].includes(op.kind);
+      if (mutatesExisting && isAlreadyDeletedError(error)) {
+        resolvedAsDeleted = true;
+        resolved = true;
+      } else if (mutatesExisting && isConflictError(error)) {
+        const base = await loadLocalBase(op).catch(() => null);
+        let lastError = error;
+        for (let retry = 0; retry < 2 && !resolved; retry++) {
+          if (op.kind.startsWith('group-')) {
+            let server;
+            try {
+              server = await fetchGroupExpense(transport, owner, op.group_id, op.target);
+            } catch (fetchError) {
+              if (isAlreadyDeletedError(fetchError)) {
+                resolvedAsDeleted = true;
+                resolved = true;
+                break;
+              }
+              throw fetchError;
+            }
+            if (!server) {
+              resolvedAsDeleted = true;
+              resolved = true;
+              break;
+            }
+            const draft = storedEntry(op.body);
+            if (op.kind === 'group-update' && groupExpenseMatches(draft, server)) {
+              response = server;
+              resolved = true;
+              break;
+            }
+            const kind = op.kind.replace('group-', '');
+            const freshKey = `varavu-group:${kind}:${crypto.randomUUID()}`;
+            const headers = { 'X-Idempotency-Key': freshKey };
+            if (server.revision != null) headers['X-Expense-Revision'] = String(server.revision);
+            const path = `/upsert/groups/${op.group_id}/expenses/${op.target}`;
+            let retryReq;
+            if (kind === 'delete') {
+              retryReq = { method: 'DELETE', path, options: { headers, params: { userId: owner } } };
+            } else {
+              const merged = mergeGroupExpense(base, draft, server);
+              delete merged.revision;
+              retryReq = { method: 'PUT', path, options: { headers, body: { ...merged, id: op.target } } };
+            }
+            try {
+              response = await sendAndVerify(op, retryReq);
+              resolved = true;
+            } catch (retryError) {
+              lastError = retryError;
+              if (isAlreadyDeletedError(retryError)) {
+                resolvedAsDeleted = true;
+                resolved = true;
+                break;
+              }
+              if (!isConflictError(retryError)) throw retryError;
+            }
+          } else {
+            let server;
+            try {
+              server = await transport(owner, 'GET', `/upsert/entries/${op.target}`, {
+                params: { userId: owner, consistency: 'primary' },
+              });
+            } catch (fetchError) {
+              if (isAlreadyDeletedError(fetchError)) {
+                resolvedAsDeleted = true;
+                resolved = true;
+                break;
+              }
+              throw fetchError;
+            }
+            const draft = storedEntry(op.body);
+            if (op.kind === 'update' && personalEntryMatches(draft, server)) {
+              response = { ...server, offlineAppliedVersion: versionOf(server) };
+              resolved = true;
+              break;
+            }
+            const freshKey = `${KEY_PREFIX}${op.kind}:${crypto.randomUUID()}`;
+            const headers = { 'X-Idempotency-Key': freshKey, 'X-Entry-Version': versionOf(server) };
+            let retryReq;
+            if (op.kind === 'delete') {
+              retryReq = { method: 'DELETE', path: `/upsert/delete/${op.target}`, options: { headers, params: { userId: owner } } };
+            } else if (op.kind === 'amount') {
+              retryReq = { method: 'PATCH', path: `/upsert/entries/${op.target}/amount`, options: { headers, params: { userId: owner }, body: draft } };
+            } else {
+              const merged = mergePersonalEntry(base, draft, server);
+              retryReq = { method: 'PUT', path: '/upsert/update', options: { headers, body: { ...merged, id: op.target } } };
+            }
+            try {
+              response = await sendAndVerify(op, retryReq);
+              resolved = true;
+            } catch (retryError) {
+              lastError = retryError;
+              if (isAlreadyDeletedError(retryError)) {
+                resolvedAsDeleted = true;
+                resolved = true;
+                break;
+              }
+              if (!isConflictError(retryError)) throw retryError;
+            }
+          }
+        }
+        if (!resolved) error = lastError;
+      }
+
+      if (!resolved) {
+        const ambiguous = error.status === 409 && /original result has expired|operation key/i.test(error.message);
+        await local((db) => db.write([sql('UPDATE ledger_operations SET state=? WHERE owner=? AND key=?', ambiguous ? 'attempted' : 'failed', owner, op.key), sql(
+          op.kind.startsWith('group-')
+            ? 'UPDATE group_pending SET error = ? WHERE owner = ? AND seq = ?'
+            : 'UPDATE ledger_pending SET error = ? WHERE owner = ? AND seq = ?',
+          error.message, owner, op.seq,
+        )]));
+        onChange(owner, true);
+        return false;
+      }
     }
 
     if (op.kind.startsWith('group-')) {
-      await acknowledgeGroup(owner, op, response);
+      await acknowledgeGroup(owner, resolvedAsDeleted ? { ...op, kind: 'group-delete' } : op, response);
       return true;
     }
 
-    await acknowledgeEntry(owner, op, response);
+    await acknowledgeEntry(owner, resolvedAsDeleted ? { ...op, kind: 'delete' } : op, response);
     return true;
   }
 

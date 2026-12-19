@@ -1,4 +1,7 @@
 import { instant } from '../ledger-time.js';
+import {
+  fetchGroupExpense, groupExpenseMatches, isAlreadyDeletedError, isConflictError, mergeGroupExpense,
+} from './merge.js';
 
 const empty = () => ({ pending: [], pages: {}, nextId: -1, epoch: 0 });
 const expensePath = group => `/upsert/groups/${group}/expenses`;
@@ -106,10 +109,11 @@ export function createWebGroups({ store, transport, onChange }) {
       if (!Number.isSafeInteger(target) || target === 0) throw new Error('This shared expense is unavailable on this device.');
       if (kind === 'create') body.expenseDate ??= new Date().toISOString();
       if (body.expenseDate) instant(body.expenseDate);
-      if (!request && kind !== 'create' && target > 0 && body.revision == null) {
-        const saved = Object.values(state.pages).filter(page => page.group === group)
+      let saved;
+      if (kind !== 'create' && target > 0) {
+        saved = Object.values(state.pages).filter(page => page.group === group)
           .flatMap(page => page.page.content).find(entry => entry.id === target);
-        if (saved?.revision != null) body.revision = saved.revision;
+        if (!request && body.revision == null && saved?.revision != null) body.revision = saved.revision;
       }
       const related = state.pending.filter(op => sameExpense(op, { group, target }));
       if (related.some(op => op.error)) throw new Error('Review the failed sync for this shared expense first.');
@@ -127,7 +131,10 @@ export function createWebGroups({ store, transport, onChange }) {
         } else {
           if (target < 0 && !related.length && kind !== 'create') throw new Error('This shared expense has already changed. Reopen the group.');
           if (state.pending.length >= 200) throw new Error('Sync existing group changes before adding more.');
-          state.pending.push({ key, kind, group, target, body, request });
+          state.pending.push({
+            key, kind, group, target, body, request,
+            ...(kind === 'update' && saved ? { base: saved } : {}),
+          });
         }
       }
       return { state, value: { ...body, id: target, pendingSync: true } };
@@ -146,24 +153,87 @@ export function createWebGroups({ store, transport, onChange }) {
       });
       if (!op) return;
       let response;
-      try {
-        response = await transport(owner, op.request.method, op.request.path, op.request.options);
-        if (op.kind !== 'delete' && (!Number.isSafeInteger(response?.id) || response.id <= 0
-            || (op.kind === 'update' && response.id !== op.target))) {
+      let resolvedAsDeleted = false;
+      const attemptReplay = async (req) => {
+        const res = await transport(owner, req.method, req.path, req.options);
+        if (op.kind !== 'delete' && (!Number.isSafeInteger(res?.id) || res.id <= 0
+            || (op.kind === 'update' && res.id !== op.target))) {
           throw new Error('The server did not confirm this shared expense.');
         }
+        return res;
+      };
+      try {
+        response = await attemptReplay(op.request);
       } catch (error) {
-        if (!error.rejected) throw error;
-        await access(owner, state => {
-          const current = state.pending.find(item => item.key === op.key);
-          if (current) {
-            current.error = error.message;
-            current.ambiguous = error.status === 409 && /expired|operation key/i.test(error.message);
+        let resolved = false;
+        if (error.rejected && isAlreadyDeletedError(error) && ['delete', 'update'].includes(op.kind)) {
+          resolvedAsDeleted = true;
+          resolved = true;
+        } else if (error.rejected && isConflictError(error) && ['update', 'delete'].includes(op.kind) && op.target > 0) {
+          let lastError = error;
+          for (let retry = 0; retry < 2 && !resolved; retry++) {
+            let server;
+            try {
+              server = await fetchGroupExpense(transport, owner, op.group, op.target);
+            } catch (fetchError) {
+              if (isAlreadyDeletedError(fetchError)) {
+                resolvedAsDeleted = true;
+                resolved = true;
+                break;
+              }
+              throw fetchError;
+            }
+            if (!server) {
+              resolvedAsDeleted = true;
+              resolved = true;
+              break;
+            }
+            if (op.kind === 'update' && groupExpenseMatches(op.body, server)) {
+              response = server;
+              resolved = true;
+              break;
+            }
+            const freshKey = `varavu-group:${op.kind}:${crypto.randomUUID()}`;
+            const mergedBody = op.kind === 'update'
+              ? mergeGroupExpense(op.base, op.body, server)
+              : { ...op.body, revision: server.revision };
+            const retryReq = groupExpenseRequest(owner, {
+              kind: op.kind,
+              group: op.group,
+              target: op.target,
+              body: mergedBody,
+              key: freshKey,
+            });
+            try {
+              response = await attemptReplay(retryReq);
+              resolved = true;
+            } catch (retryError) {
+              lastError = retryError;
+              if (isAlreadyDeletedError(retryError)) {
+                resolvedAsDeleted = true;
+                resolved = true;
+                break;
+              }
+              if (!isConflictError(retryError)) throw retryError;
+            }
           }
-          return { state };
-        });
-        onChange(owner);
-        continue;
+          if (!resolved) {
+            error = lastError;
+          }
+        }
+        if (!resolved) {
+          if (!error.rejected) throw error;
+          await access(owner, state => {
+            const current = state.pending.find(item => item.key === op.key);
+            if (current) {
+              current.error = error.message;
+              current.ambiguous = error.status === 409 && /expired|operation key/i.test(error.message);
+            }
+            return { state };
+          });
+          onChange(owner);
+          continue;
+        }
       }
       await access(owner, state => {
         state.epoch++;
@@ -173,7 +243,12 @@ export function createWebGroups({ store, transport, onChange }) {
         if (op.kind === 'create') {
           for (const item of state.pending.filter(item => sameExpense(item, op))) item.target = response.id;
         }
-        const confirmed = { ...op, target: response?.id ?? op.target, body: response };
+        const confirmed = {
+          ...op,
+          kind: resolvedAsDeleted ? 'delete' : op.kind,
+          target: response?.id ?? op.target,
+          body: response,
+        };
         for (const saved of Object.values(state.pages)) {
           if (saved.group === op.group) saved.page = applyChange(saved.page, confirmed, saved.firstPage, true);
         }

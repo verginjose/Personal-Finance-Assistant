@@ -1,6 +1,9 @@
 import { pageOf, project } from '../offline-ledger.js';
 import { ledgerSummary } from '../ledger-summary.js';
 import { instant } from '../ledger-time.js';
+import {
+  isAlreadyDeletedError, isConflictError, mergePersonalEntry, personalEntryMatches,
+} from './merge.js';
 
 const DOMAIN = 'personal-ledger';
 const empty = () => ({ entries: [], pending: [], aliases: {}, nextId: -1, snapshot: null, complete: false });
@@ -102,8 +105,10 @@ export function createWebLedger({ store, transport, onChange }) {
         const version = kind === 'create' ? 'none'
           : suppliedVersion !== undefined ? suppliedVersion
             : Object.hasOwn(base || {}, 'updatedAt') && supplied > 0 ? versionOf(base) : versionOf(current);
+        const baseSnapshot = kind === 'update' ? (base || current || null) : undefined;
         state.pending.push({
           key, kind, target, body, version, name: current?.name ?? body?.name,
+          ...(baseSnapshot ? { base: baseSnapshot } : {}),
           ...(request ? { request } : {}),
         });
       }
@@ -160,33 +165,96 @@ export function createWebLedger({ store, transport, onChange }) {
         });
         if (!op) break;
         let confirmed;
-        try {
-          confirmed = await transport(owner, ...op.request);
-          if (op.kind === 'delete' && confirmed?.message !== 'Entry deleted successfully') {
+        let resolvedAsDeleted = false;
+        const attemptReplay = async (req) => {
+          const res = await transport(owner, ...req);
+          if (op.kind === 'delete' && res?.message !== 'Entry deleted successfully') {
             throw new Error('The server did not confirm the deletion.');
           }
-          if (op.kind !== 'delete' && (confirmed?.userId !== owner || !Number.isSafeInteger(confirmed.id)
-              || confirmed.id <= 0 || (op.kind !== 'create' && confirmed.id !== op.target)
-              || typeof confirmed.offlineAppliedVersion !== 'string')) {
+          if (op.kind !== 'delete' && (res?.userId !== owner || !Number.isSafeInteger(res.id)
+              || res.id <= 0 || (op.kind !== 'create' && res.id !== op.target)
+              || typeof res.offlineAppliedVersion !== 'string')) {
             throw new Error('The server did not confirm this transaction change.');
           }
+          return res;
+        };
+        try {
+          confirmed = await attemptReplay(op.request);
         } catch (error) {
-          if (!error.rejected) throw error;
-          await access(owner, state => {
-            const current = state.pending.find(value => value.key === op.key);
-            current.error = error.message;
-            current.ambiguous = error.status === 409 && /expired|operation key/i.test(error.message);
-            return { state };
-          });
-          onChange(owner, true);
-          continue;
+          let resolved = false;
+          if (error.rejected && isAlreadyDeletedError(error) && ['delete', 'update'].includes(op.kind)) {
+            resolvedAsDeleted = true;
+            resolved = true;
+          } else if (error.rejected && isConflictError(error) && ['update', 'delete'].includes(op.kind) && op.target > 0) {
+            let lastError = error;
+            for (let retry = 0; retry < 2 && !resolved; retry++) {
+              let server;
+              try {
+                server = await transport(owner, 'GET', `/upsert/entries/${op.target}`, {
+                  params: { userId: owner, consistency: 'primary' },
+                });
+              } catch (fetchError) {
+                if (isAlreadyDeletedError(fetchError)) {
+                  resolvedAsDeleted = true;
+                  resolved = true;
+                  break;
+                }
+                throw fetchError;
+              }
+              if (op.kind === 'update' && personalEntryMatches(op.body, server)) {
+                confirmed = { ...server, offlineAppliedVersion: versionOf(server) };
+                resolved = true;
+                break;
+              }
+              const freshKey = `varavu-offline:${op.kind}:${crypto.randomUUID()}`;
+              const mergedBody = op.kind === 'update'
+                ? mergePersonalEntry(op.base, op.body, server)
+                : undefined;
+              const retryReq = ledgerRequest(owner, {
+                kind: op.kind,
+                target: op.target,
+                body: mergedBody,
+                key: freshKey,
+                version: versionOf(server),
+              });
+              try {
+                confirmed = await attemptReplay(retryReq);
+                resolved = true;
+              } catch (retryError) {
+                lastError = retryError;
+                if (isAlreadyDeletedError(retryError)) {
+                  resolvedAsDeleted = true;
+                  resolved = true;
+                  break;
+                }
+                if (!isConflictError(retryError)) throw retryError;
+              }
+            }
+            if (!resolved) {
+              error = lastError;
+            }
+          }
+          if (!resolved) {
+            if (!error.rejected) throw error;
+            await access(owner, state => {
+              const current = state.pending.find(value => value.key === op.key);
+              if (current) {
+                current.error = error.message;
+                current.ambiguous = error.status === 409 && /expired|operation key/i.test(error.message);
+              }
+              return { state };
+            });
+            onChange(owner, true);
+            continue;
+          }
         }
         const goalChanged = await access(owner, state => {
-          const contributionDeleted = op.kind === 'delete'
+          const effectiveDelete = op.kind === 'delete' || resolvedAsDeleted;
+          const contributionDeleted = effectiveDelete
             && state.entries.some(entry => entry.id === op.target && entry.category === 'GOAL');
           state.pending = state.pending.filter(value => value.key !== op.key);
           state.entries = state.entries.filter(entry => entry.id !== op.target && entry.id !== confirmed?.id);
-          if (op.kind !== 'delete') {
+          if (!effectiveDelete) {
             const { offlineAppliedVersion, ...entry } = confirmed;
             state.entries.push(safeEntry(entry));
             const dependent = state.pending.filter(value => value.target === op.target && !value.request);

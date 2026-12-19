@@ -14,6 +14,23 @@ from document_parser import parse_file_text
 
 @unittest.skipUnless(importlib.util.find_spec('pymupdf'), 'Run in the OCR image with PyMuPDF installed')
 class PdfLayoutTests(unittest.TestCase):
+    def test_out_of_order_tax_summary_uses_visible_total(self):
+        import pymupdf
+        with pymupdf.open() as document:
+            document.new_page().insert_text((40, 40), 'Example Store')
+            page = document.new_page()
+            # Values are painted bottom-up before the labels in this layout.
+            for y, value in [(100, '126.00'), (80, '6.00'), (40, '120.00')]:
+                page.insert_text((400, y), value)
+            for y, label in [(40, 'Total Taxable Value'), (60, 'TAX CODE'),
+                             (80, 'Total Tax Value'), (100, 'Total'), (120, 'Tender')]:
+                page.insert_text((40, y), label)
+            text = extract_pdf_text(document.tobytes(), lambda *_: self.fail('Unexpected OCR'))
+        doc = parse_file_text(text)
+        self.assertEqual(doc['evidence']['amount_decimal'], '126.00')
+        self.assertEqual(doc['evidence']['amount_source'], 'total_line')
+        self.assertNotIn('amount', doc['reviewFields'])
+
     def test_all_invoice_fields_and_items_against_source_metadata(self):
         rows = json.loads((ROOT / 'ocr-service/bench/tests/fixtures/invoice_labels.json').read_text())
         self.assertEqual(len(rows), 100)

@@ -1,6 +1,25 @@
 """Preserve invoice description columns and read every scanned PDF page."""
 import re
+from receipt_amount import NUM_TOKEN, TAX_COMPONENT
 from receipt_layout import combine_pages
+
+
+def _tax_summary_text(page, text):
+    # Some PDFs paint the numeric column in reverse order before the labels.
+    # Switch to visual order only when it recovers a complete final total row.
+    if not re.search(TAX_COMPONENT, text, re.I):
+        return text
+    label = r"(?:(?:grand|net)\s+)?total(?:\s+(?:amount|due|payable))?"
+    detached = {row.strip(" \t:").lower() for row in text.splitlines()
+                if re.fullmatch(label, row.strip(" \t:"), re.I)}
+    if not detached:
+        return text
+    ordered = page.get_text(sort=True)
+    for row in ordered.splitlines():
+        match = re.fullmatch(rf"({label})\s*:?\s+(?:INR\s*)?{NUM_TOKEN}", row.strip(), re.I)
+        if match and match[1].lower() in detached:
+            return ordered
+    return text
 
 
 def invoice_table_text(page, text):
@@ -52,6 +71,6 @@ def extract_pdf_text(data, read_image):
                                       colorspace=pymupdf.csRGB)
                 text = read_image(pix.tobytes("png"), "scanned-page.png")
             else:
-                text = invoice_table_text(page, text)
+                text = invoice_table_text(page, _tax_summary_text(page, text))
             texts.append(text)
     return combine_pages(texts)

@@ -10,8 +10,14 @@ NUMBER_RE = re.compile(r"(?<![A-Za-z0-9.])(" + NUM_TOKEN + r")(?![A-Za-z0-9.])")
 TOTAL_STRONG_RE = re.compile(
     r"\b(grand\s+total|total\s+due|amount\s+due|amt\s+due|balance\s+due|"
     r"check\s+total|total\s+amount|net\s+total|total\s+payable)\b", re.I)
+TAX_COMPONENT = r"\b(?:tax(?:able)?|[cis]?gst|utgst)\b"
+# A bare "Tax" is ambiguous in value-first OCR ("0.62 / Tax / 10.90 / Total").
+TAX_ONLY_LABEL_RE = re.compile(
+    rf"(?:total\s+)?{TAX_COMPONENT}\s+(?:value|amount|amt|sales)\s*:?|"
+    rf"total\s+{TAX_COMPONENT}\s*:?|(?:[cis]gst|utgst|taxable)\s*:?", re.I)
+ROUNDED_AMOUNT_RE = re.compile(r"rounded\s+off\s+amount\s*:?\s*", re.I)
 AMOUNT_EXCLUDE_RE = re.compile(
-    r"(sub\s*-?\s*total|subtotal|savings|you\s+saved|\btax\b|\bgst\b|\bhst\b|"
+    rf"(sub\s*-?\s*total|subtotal|savings|you\s+saved|{TAX_COMPONENT}|\bhst\b|"
     r"\bpst\b|\bvat\b|gratuity|\btip\b|\bchange\b|tendered?|\bcash\b|"
     r"balance\s+forward|discount|visa|mastercard|amex|debit|\bcredit\b|"
     r"\bqty\b|\bitem\b|\bprice\b)", re.I)
@@ -86,6 +92,10 @@ def _subtotal_with_tax(lines, total_index):
 def extract_amount_exact(text):
     """Return (signed amount, evidence line, source), preferring final totals."""
     lines = [ln for ln in (clean_line(x) for x in text.splitlines()) if ln]
+    # A detached tax value can sit immediately above an unreadable TOTAL.
+    # Keep it for arithmetic, but never promote it to the bill on its own.
+    tax_values = {i for i in range(1, len(lines))
+                  if TAX_ONLY_LABEL_RE.fullmatch(lines[i - 1]) and MONEY_ONLY_RE.fullmatch(lines[i])}
 
     def candidates(line):
         line = re.sub(r"\d+(?:\.\d+)?\s*%", " ", line)
@@ -167,11 +177,11 @@ def extract_amount_exact(text):
                 nums = [n for n in candidates(line[:label.start()]) if "." in n[0]]
                 if nums:
                     pick = nums[-1]
-                elif i and MONEY_ONLY_RE.fullmatch(lines[i - 1]):
+                elif i and i - 1 not in tax_values and MONEY_ONLY_RE.fullmatch(lines[i - 1]):
                     nums = [n for n in candidates(lines[i - 1]) if "." in n[0]]
                     if nums:
                         previous = [(v, lines[j]) for j in range(max(0, i - 2), i)
-                                    if MONEY_ONLY_RE.fullmatch(lines[j])
+                                    if j not in tax_values and MONEY_ONLY_RE.fullmatch(lines[j])
                                     for token, v in candidates(lines[j]) if "." in token]
                         value, evidence = max(previous, key=lambda n: abs(n[0]))
                         pick, source = ("", value), "total_previous_line"
@@ -230,7 +240,7 @@ def extract_amount_exact(text):
 
     best = None
     for i, line in enumerate(lines):
-        if AMOUNT_EXCLUDE_RE.search(line) or NOTICE_RE.search(line):
+        if i in tax_values or AMOUNT_EXCLUDE_RE.search(line) or NOTICE_RE.search(line):
             continue
         # A standalone amount below a payment label is tender, not the bill.
         if i and re.search(r"cash|tender|change", lines[i - 1], re.I) and MONEY_ONLY_RE.fullmatch(line):
@@ -241,6 +251,13 @@ def extract_amount_exact(text):
                 # unrelated price or reference number. All such fallbacks still
                 # require review; preserve the largest candidate within a tier.
                 labelled = bool(re.match(r"^\s*(?:amount|amt|paid)\s*[: ]", line, re.I))
+                # A rounded payment may be split across lines. Never use a
+                # small round-off adjustment as the only payment evidence.
+                if (ROUNDED_AMOUNT_RE.fullmatch(line.removesuffix(token))
+                        or (i and MONEY_ONLY_RE.fullmatch(line) and ROUNDED_AMOUNT_RE.fullmatch(lines[i - 1]))):
+                    if abs(value) <= 1:
+                        continue
+                    labelled = True
                 rank = (labelled, abs(value))
                 if best is None or rank > best[0]:
                     best = (rank, value, line)

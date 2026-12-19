@@ -23,6 +23,33 @@ def ocr(*lines):
 
 
 class ReceiptLayoutTests(unittest.TestCase):
+    def test_tax_summary_read_after_total_does_not_override_payment(self):
+        result = ocr(box("Total", 0, 90), box("126.00", 240, 90),
+                     box("Total Taxable Value", 0, 30), box("120.00", 240, 30),
+                     box("Total CGST", 0, 50), box("3.00", 240, 50),
+                     box("Total SGST", 0, 70), box("3.00", 240, 70))
+        text = reconstruct_receipt(result)
+        self.assertIn("Total Taxable Value 120.00", text)
+        self.assertEqual(extract_amount_exact(text),
+                         (Decimal("126.00"), "Total 126.00", "total_line"))
+
+    def test_tax_components_alone_are_not_a_bill(self):
+        for label in ("Total Taxable Value", "Taxable Amount", "CGST", "Total IGST", "Total Tax Value"):
+            for separator in (" ", "\n"):
+                with self.subTest(label=label, separator=separator):
+                    text = label + separator + "120.00\nTotal"
+                    self.assertIsNone(extract_amount_exact(text)[0])
+
+    def test_rounded_payment_is_reviewed_when_total_is_unreadable(self):
+        for separator in (" ", "\n"):
+            text = ("Store\nMRP 250.00\nTotal Taxable Value 120.00\n"
+                    "Total Tax Value 6.00\nRounded off Amount" + separator)
+            doc = parse_file_text(text + "126.00")
+            self.assertEqual(doc["amount"], 126.0)
+            self.assertIn("amount", doc["reviewFields"])
+            self.assertIsNone(extract_amount_exact("Rounded off Amount" + separator + "0.12")[0])
+            self.assertEqual(extract_amount_exact(text + "126.00\nTotal 125.99")[0], Decimal("125.99"))
+
     def test_columns_are_joined_without_reordering_unrelated_text(self):
         result = ocr(box("Acme Cafe", 0, 0),
                      box("Idly", 0, 30), box("Dosa", 0, 50),

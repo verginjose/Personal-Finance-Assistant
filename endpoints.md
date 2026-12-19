@@ -35,7 +35,7 @@
 | **Split** | GET | /upsert/groups/{groupId}/expenses | `groupId` path | – | `[SharedExpense]` |
 | **Split** | GET | /upsert/groups/{groupId}/balances | `groupId` path | – | `GroupBalanceResponse` |
 | **Split** | POST | /upsert/groups/{groupId}/settle | `groupId` path, `fromUserId` query, `toUserId` query, `X-Idempotency-Key` header | – | `{ message, settlementId }` |
-| **Split** | POST | /upsert/groups/{groupId}/settle-plan | `groupId` path, `X-Idempotency-Key` header | `{ currency, all, payments: [{ fromUserId, toUserId, amount }] }` | `{ settlementIds }` |
+| **Split** | POST | /upsert/groups/{groupId}/settle-plan | `groupId` path, `X-Idempotency-Key` header | `{ currency, all: false, payments: [{ fromUserId, toUserId, amount }] }` (exactly one payment) | `{ settlementIds }` |
 | **Bill OCR** | POST | /bill/process/{userId} | `Authorization: Bearer <jwt>` | multipart `file` (image/pdf) | `CreateEntryResponse` |
 | **Analytics** | GET | /analytics/category-pie-chart | `Authorization: Bearer <jwt>`, `userId` query, optional filters | – | `ChartData` |
 | **Analytics** | GET | /analytics/timeline-chart | `Authorization: Bearer <jwt>`, `userId` query, optional timelineType, filters | – | `ChartData` |

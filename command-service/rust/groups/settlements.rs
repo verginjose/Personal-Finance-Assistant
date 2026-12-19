@@ -155,35 +155,19 @@ struct ConfirmedPayment {
 fn stale_plan() -> crate::Error {
     crate::Error(
         axum::http::StatusCode::CONFLICT,
-        "Balances changed. Refresh and confirm the new payments.".into(),
+        "Balances changed. Refresh and confirm the new payment.".into(),
     )
 }
 
-// Validate the whole confirmation against one locked snapshot. Replanning
-// after a partial payment can legitimately change the remaining recipients.
-fn confirmed_payments(
-    body: &ConfirmedPlan,
-    actor: Uuid,
-    suggestions: Vec<Suggestion>,
-) -> Result<Vec<Suggestion>> {
-    let mut current: std::collections::HashMap<_, _> = suggestions
-        .into_iter()
-        .filter(|s| s.from == actor || s.to == actor)
-        .map(|s| ((s.from, s.to), s))
-        .collect();
-    if body.all && body.payments.len() != current.len() {
-        return Err(stale_plan());
+impl ConfirmedPlan {
+    // Keep the existing wire format for single-payment clients. Never
+    // interpret an old batch request as confirmation of its first payment.
+    fn single_payment(&self) -> Result<&ConfirmedPayment> {
+        match (self.all, self.payments.as_slice()) {
+            (false, [payment]) => Ok(payment),
+            _ => Err(bad("Confirm exactly one payment at a time")),
+        }
     }
-    let mut confirmed = Vec::new();
-    for p in &body.payments {
-        let amount = crate::format::parse_amount_text(&p.amount)?;
-        let payment = current
-            .remove(&(p.from_user_id, p.to_user_id))
-            .filter(|s| s.amount == amount)
-            .ok_or_else(stale_plan)?;
-        confirmed.push(payment);
-    }
-    Ok(confirmed)
 }
 
 pub(crate) async fn settle_plan(
@@ -195,21 +179,17 @@ pub(crate) async fn settle_plan(
     let user = actor(&h)?;
     let key = idempotency::online_key(&h)?
         .ok_or_else(|| bad("X-Idempotency-Key is required for a settlement"))?;
-    if body.payments.is_empty() || (!body.all && body.payments.len() != 1) {
-        return Err(bad("Confirm one payment or all your outstanding payments"));
+    let payment = body.single_payment()?;
+    let (from, to) = (payment.from_user_id, payment.to_user_id);
+    if from == to {
+        return Err(bad("Choose two distinct settlement counterparties"));
     }
-    let mut parties = std::collections::BTreeSet::new();
-    for p in &body.payments {
-        let (from, to) = (p.from_user_id, p.to_user_id);
-        if user != from && user != to {
-            return Err(crate::forbidden(
-                "Only a settlement counterparty can record it",
-            ));
-        }
-        if from == to || !parties.insert(if user == from { to } else { from }) {
-            return Err(bad("Each payment needs a distinct counterparty"));
-        }
+    if user != from && user != to {
+        return Err(crate::forbidden(
+            "Only a settlement counterparty can record it",
+        ));
     }
+    let amount = crate::format::parse_amount_text(&payment.amount)?;
     let mut tx = a.db.begin().await?;
     let replay = idempotency::claim(
         &mut tx,
@@ -220,8 +200,7 @@ pub(crate) async fn settle_plan(
     )
     .await?;
     let group = lock_group(&mut tx, group_id).await?;
-    require_accepted_member(&mut tx, group_id, user).await?;
-    for peer in parties {
+    for peer in [from, to] {
         require_accepted_member(&mut tx, group_id, peer).await?;
     }
     if let Some(response) = replay {
@@ -232,19 +211,42 @@ pub(crate) async fn settle_plan(
         return Err(stale_plan());
     }
     let bals = balances(&mut tx, &group).await?;
-    let payments = confirmed_payments(&body, user, minimize_debts(&bals)?)?;
-    let mut outcomes = Vec::new();
-    let mut ids = Vec::new();
-    for payment in payments {
-        let outcome = write_payment(&mut tx, &group, &bals, user, &payment).await?;
-        ids.push(outcome.expense_id);
-        outcomes.push(outcome);
-    }
-    let response = json!({ "settlementIds": ids });
+    let suggestion = minimize_debts(&bals)?
+        .into_iter()
+        .find(|s| s.from == from && s.to == to && s.amount == amount)
+        .ok_or_else(stale_plan)?;
+    let outcome = write_payment(&mut tx, &group, &bals, user, &suggestion).await?;
+    let response = json!({ "settlementIds": [outcome.expense_id] });
     idempotency::finish(&mut tx, user, Some(key), &response).await?;
     tx.commit().await?;
-    for outcome in outcomes {
-        apply_outcome(&a, group_id, outcome).await;
-    }
+    apply_outcome(&a, group_id, outcome).await;
     Ok(Json(response).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_single_payments_are_accepted() {
+        let mut plan = ConfirmedPlan {
+            currency: "INR".into(),
+            all: false,
+            payments: Vec::new(),
+        };
+        assert!(plan.single_payment().is_err());
+        let payment = |id| ConfirmedPayment {
+            from_user_id: Uuid::from_u128(1),
+            to_user_id: Uuid::from_u128(id),
+            amount: "70.25".into(),
+        };
+        plan.payments.push(payment(2));
+        assert!(plan.single_payment().is_ok());
+        plan.all = true;
+        assert!(plan.single_payment().is_err());
+        plan.payments.push(payment(3));
+        assert!(plan.single_payment().is_err());
+        plan.all = false;
+        assert!(plan.single_payment().is_err());
+    }
 }

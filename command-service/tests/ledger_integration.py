@@ -473,7 +473,7 @@ class LedgerTests(unittest.TestCase):
         )[0], 409)
         self.assertEqual(self.sql(f"SELECT DISTINCT currency FROM groups.shared_expenses WHERE group_id={group}"), "USD")
 
-    def test_confirmed_plan_is_optimal_atomic_and_replayable(self):
+    def test_optimal_plan_settles_only_one_confirmed_payment_at_a_time(self):
         group, (a, b, c, d, e) = self.group(size=5)
         for payer, debtor, amount in [(c, a, "70"), (d, b, "60"), (e, a, "30")]:
             status, result = self.create_group_expense(
@@ -498,22 +498,33 @@ class LedgerTests(unittest.TestCase):
         def submit(actor=a):
             return self.request("POST", path, actor, body, headers=headers)
 
+        self.assertEqual(submit()[0], 400)
+        body["all"] = False
+        self.assertEqual(submit()[0], 400)
+        body["payments"].pop()
         self.assertEqual(submit(b)[0], 403)
-        body["payments"][1]["amount"] = "31"
+        body["payments"][0]["amount"] = "71"
         self.assertEqual(submit()[0], 409)
         self.assertEqual(self.sql(
             f"SELECT count(*) FROM groups.shared_expenses WHERE group_id={group} AND split_type='SETTLEMENT'"
         ), "0")
-        body["payments"][1]["amount"] = "30"
+        body["payments"][0]["amount"] = "70"
         result = submit()
         self.assertEqual(result[0], 200, result)
-        self.assertEqual(len(result[1]["settlementIds"]), 2)
+        self.assertEqual(len(result[1]["settlementIds"]), 1)
         self.assertEqual(submit(), result)
         headers["X-Idempotency-Key"] = str(uuid.uuid4())
         self.assertEqual(submit()[0], 409)
         self.assertEqual(self.sql(
             f"SELECT count(*), sum(amount) FROM groups.shared_expenses WHERE group_id={group} AND split_type='SETTLEMENT'"
-        ), "2|100.00")
+        ), "1|70.00")
+        if QUERY:
+            status, group_data = self.request("GET", f"/groups/{group}/balances?consistency=primary", a, base=QUERY)
+            self.assertEqual(status, 200, group_data)
+            self.assertCountEqual(
+                [(p["fromUserId"], p["toUserId"], p["amount"]) for p in group_data["simplifiedDebts"]],
+                [(a, e, 30), (b, d, 60)],
+            )
 
     def test_parallel_settlement_and_key_replay_after_new_expense(self):
         group, users = self.group()

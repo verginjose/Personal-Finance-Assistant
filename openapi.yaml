@@ -1046,8 +1046,8 @@ paths:
           description: The operation key conflicts or the historical group currency needs review
   /upsert/groups/{groupId}/settle-plan:
     post:
-      summary: Atomically record one confirmed payment or all the caller's payments
-      description: Amounts and currency must match one locked snapshot. A retry with the same key and request returns the original IDs for 24 hours.
+      summary: Record one confirmed payment
+      description: The amount, currency and counterparties must match the current suggested payment. A retry with the same key and request returns the original IDs for 24 hours.
       parameters:
         - name: groupId
           in: path
@@ -1068,10 +1068,12 @@ paths:
                 currency: { type: string }
                 all:
                   type: boolean
-                  description: True requires every suggested payment involving the caller. False requires exactly one.
+                  enum: [false]
+                  description: Must be false. Only one payment may be confirmed per request.
                 payments:
                   type: array
                   minItems: 1
+                  maxItems: 1
                   items:
                     type: object
                     required: [fromUserId, toUserId, amount]
@@ -1081,7 +1083,7 @@ paths:
                       amount: { type: string, example: '30.00' }
       responses:
         '200':
-          description: All confirmed payments recorded
+          description: One confirmed payment recorded
           content:
             application/json:
               schema:
@@ -1090,9 +1092,11 @@ paths:
                 properties:
                   settlementIds:
                     type: array
+                    minItems: 1
+                    maxItems: 1
                     items: { type: integer, format: int64 }
         '400':
-          description: Invalid confirmation
+          description: Invalid confirmation or batch request
         '403':
           description: Only accepted counterparties may record payments
         '409':

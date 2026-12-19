@@ -189,7 +189,7 @@ describe('renderSplit', () => {
     });
   });
 
-  it('confirms all displayed payments in a single request', async () => {
+  it('only records the selected payment when multiple debts are open', async () => {
     const bob = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
     const eve = 'cccccccc-dddd-eeee-ffff-000000000000';
     const members = [userId, bob, eve].map((id, i) => ({
@@ -206,24 +206,27 @@ describe('renderSplit', () => {
       const p = new URL(url).pathname;
       const json = data => ({ status: 200, ok: true, text: async () => JSON.stringify(data) });
       if (p.endsWith('/groups/5')) return json({ id: 5, name: 'Trip', currency: 'INR' });
-      if (p.endsWith('/balances')) return json({ simplifiedDebts: calls.length ? [] : debts });
+      if (p.endsWith('/balances')) return json({ simplifiedDebts: calls.length ? debts.slice(1) : debts });
       if (p.endsWith('/settle-plan')) {
         calls.push(JSON.parse(opts.body));
-        return json({ settlementIds: [41, 42] });
+        return json({ settlementIds: [41] });
       }
       return base(url, opts);
     });
     await renderSplit(container);
     await vi.waitFor(() => expect(container.querySelector('.group-card')).toBeTruthy());
     container.querySelector('.group-card').click();
-    await vi.waitFor(() => expect(container.querySelector('#sp-settle-all')).toBeTruthy());
-    container.querySelector('#sp-settle-all').click();
+    const payments = () => container.querySelectorAll('#panel-balances .settle-btn');
+    await vi.waitFor(() => expect(payments()).toHaveLength(2));
+    expect(container.textContent).not.toMatch(/settle all/i);
+    payments()[0].click();
     await vi.waitFor(() => expect(document.getElementById('confirm-ok-btn')).toBeTruthy());
     document.getElementById('confirm-ok-btn').click();
     await vi.waitFor(() => expect(calls).toEqual([{
-      currency: 'INR', all: true, payments: debts.map(d => ({ ...d, amount: String(d.amount) })),
+      currency: 'INR', all: false, payments: [{ ...debts[0], amount: '70.25' }],
     }]));
-    await vi.waitFor(() => expect(container.querySelector('#sp-settle-all')).toBeNull());
+    await vi.waitFor(() => expect(payments()).toHaveLength(1));
+    expect(payments()[0].dataset.to).toBe(eve);
   });
 
   it('keeps expense JSON intact when the description contains an apostrophe', async () => {

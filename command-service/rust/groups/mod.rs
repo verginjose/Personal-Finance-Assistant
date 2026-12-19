@@ -4,7 +4,7 @@ use self::expenses::{add_expense, delete_expense, update_expense};
 use self::invitations::{accept_invitation, add_member, reject_invitation};
 use self::lifecycle::{archive_group, create_group, delete_group, update_group};
 use self::members::{remove_or_leave, set_admin};
-use self::settlements::settle_debt;
+use self::settlements::{settle_debt, settle_plan};
 use crate::App;
 use axum::{Router, routing as rt};
 
@@ -69,6 +69,10 @@ pub fn routes() -> Router<App> {
             rt::put(update_expense).delete(delete_expense),
         )
         .route("/upsert/groups/{group_id}/settle", rt::post(settle_debt))
+        .route(
+            "/upsert/groups/{group_id}/settle-plan",
+            rt::post(settle_plan),
+        )
 }
 
 pub(crate) use personal_entries::fanout_expense;

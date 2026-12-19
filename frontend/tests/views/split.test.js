@@ -147,7 +147,7 @@ describe('renderSplit', () => {
       const method = (opts.method || 'GET').toUpperCase();
       const json = (data, status = 200) => ({ status, ok: status < 400, text: async () => JSON.stringify(data) });
 
-      if (method === 'POST' && p.endsWith('/settle')) return json({ message: 'Settlement recorded successfully' });
+      if (method === 'POST' && p.endsWith('/settle-plan')) return json({ settlementIds: [42] });
       if (p.endsWith('/auth/users/bulk')) return json([
         { userId: memberA, name: 'alice' },
         { userId: memberB, name: 'bob' },
@@ -180,13 +180,50 @@ describe('renderSplit', () => {
     await vi.waitFor(() => {
       const call = global.fetch.mock.calls.find(([url, o]) => {
         const p = new URL(url).pathname;
-        return p.endsWith('/settle') && (o.method || 'GET').toUpperCase() === 'POST';
+        return p.endsWith('/settle-plan') && (o.method || 'GET').toUpperCase() === 'POST';
       });
       expect(call).toBeTruthy();
-      const url = new URL(call[0]);
-      expect(url.searchParams.get('fromUserId')).toBe(memberB);
-      expect(url.searchParams.get('toUserId')).toBe(memberA);
+      expect(JSON.parse(call[1].body)).toMatchObject({
+        all: false, payments: [{ fromUserId: memberB, toUserId: memberA, amount: '50' }],
+      });
     });
+  });
+
+  it('confirms all displayed payments in a single request', async () => {
+    const bob = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+    const eve = 'cccccccc-dddd-eeee-ffff-000000000000';
+    const members = [userId, bob, eve].map((id, i) => ({
+      id: i + 1, name: ['Alice', 'Bob', 'Eve'][i], userId: id, status: 'ACCEPTED',
+    }));
+    mockGroupDetailApi(members);
+    const base = global.fetch.getMockImplementation();
+    const debts = [
+      { fromUserId: userId, toUserId: bob, amount: 70.25 },
+      { fromUserId: userId, toUserId: eve, amount: 30 },
+    ];
+    const calls = [];
+    global.fetch.mockImplementation(async (url, opts = {}) => {
+      const p = new URL(url).pathname;
+      const json = data => ({ status: 200, ok: true, text: async () => JSON.stringify(data) });
+      if (p.endsWith('/groups/5')) return json({ id: 5, name: 'Trip', currency: 'INR' });
+      if (p.endsWith('/balances')) return json({ simplifiedDebts: calls.length ? [] : debts });
+      if (p.endsWith('/settle-plan')) {
+        calls.push(JSON.parse(opts.body));
+        return json({ settlementIds: [41, 42] });
+      }
+      return base(url, opts);
+    });
+    await renderSplit(container);
+    await vi.waitFor(() => expect(container.querySelector('.group-card')).toBeTruthy());
+    container.querySelector('.group-card').click();
+    await vi.waitFor(() => expect(container.querySelector('#sp-settle-all')).toBeTruthy());
+    container.querySelector('#sp-settle-all').click();
+    await vi.waitFor(() => expect(document.getElementById('confirm-ok-btn')).toBeTruthy());
+    document.getElementById('confirm-ok-btn').click();
+    await vi.waitFor(() => expect(calls).toEqual([{
+      currency: 'INR', all: true, payments: debts.map(d => ({ ...d, amount: String(d.amount) })),
+    }]));
+    await vi.waitFor(() => expect(container.querySelector('#sp-settle-all')).toBeNull());
   });
 
   it('keeps expense JSON intact when the description contains an apostrophe', async () => {

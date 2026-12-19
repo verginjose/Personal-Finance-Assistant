@@ -16,6 +16,9 @@ TAX_ONLY_LABEL_RE = re.compile(
     rf"(?:total\s+)?{TAX_COMPONENT}\s+(?:value|amount|amt|sales)\s*:?|"
     rf"total\s+{TAX_COMPONENT}\s*:?|(?:[cis]gst|utgst|taxable)\s*:?", re.I)
 ROUNDED_AMOUNT_RE = re.compile(r"rounded\s+off\s+amount\s*:?\s*", re.I)
+PAYMENT_PROOF_RE = re.compile(r"(?:rounded\s+off\s+amount|amount\s+paid|paid\s+amount)\b", re.I)
+INCLUSIVE_TAX_RE = re.compile(
+    r"[\[(]?\s*\b(?:incl\.?|including|inclusive(?:\s+of)?)\s+(?:gst|tax(?:es)?)\b\s*[\])]?", re.I)
 AMOUNT_EXCLUDE_RE = re.compile(
     rf"(sub\s*-?\s*total|subtotal|savings|you\s+saved|{TAX_COMPONENT}|\bhst\b|"
     r"\bpst\b|\bvat\b|gratuity|\btip\b|\bchange\b|tendered?|\bcash\b|"
@@ -55,7 +58,7 @@ def _labelled_money(lines, index, pattern):
     if not suffix and index + 1 < len(lines):
         end += 1
         suffix = lines[end]
-    match = MONEY_ONLY_RE.fullmatch(suffix)
+    match = MONEY_ONLY_RE.fullmatch(re.sub(r"^INR\s*", "", suffix, flags=re.I))
     if match and "." in match.group(1):
         return _num_value(match.group(1)), end
     return None
@@ -64,6 +67,75 @@ def _labelled_money(lines, index, pattern):
 SUBTOTAL_LABEL_RE = re.compile(r"sub\s*-?\s*total\b", re.I)
 TAX_LABEL_RE = re.compile(r"(?:sales\s+)?tax\b", re.I)
 TIP_LABEL_RE = re.compile(r"(?:gratuity|tip)(?:\s+amount)?\b", re.I)
+TAXABLE_RE = re.compile(r"(?:total\s+)?taxable\s+(?:value|amount|amt)\b", re.I)
+TAX_SUM_RE = re.compile(r"total\s+(?:tax|gst)(?:\s+(?:value|amount|amt))?\b", re.I)
+GST_PART_RE = re.compile(
+    r"(?:total\s+)?([cis]gst|utgst)\b(?:\s+amount)?(?:\s*@?\s*\d+(?:\.\d+)?\s*%)?", re.I)
+
+
+def _tax_summary(lines):
+    """Read one unambiguous summary, never summing aggregate and item taxes."""
+    starts = [i for i, line in enumerate(lines) if TAXABLE_RE.match(line)]
+    if len(starts) != 1:
+        return None
+    base = _labelled_money(lines, starts[0], TAXABLE_RE)
+    if not base or not 0 < base[0] < 10_000_000:
+        return None
+    parts = {}
+    cursor = base[1] + 1
+    while cursor < min(len(lines), base[1] + 17):
+        line = lines[cursor]
+        if TAX_SUM_RE.match(line):
+            total = _labelled_money(lines, cursor, TAX_SUM_RE)
+            if total and 0 <= total[0] < 10_000_000:
+                return base[0] + total[0], (base[0], total[0]), total[1]
+            return None
+        label = GST_PART_RE.match(line)
+        if label:
+            part = _labelled_money(lines, cursor, GST_PART_RE)
+            key = label[1].lower()
+            if parts is None or not part or key in parts or not 0 <= part[0] < 10_000_000:
+                # Multi-column tax tables require a printed aggregate.
+                parts = None
+            else:
+                parts[key] = part[0]
+                cursor = part[1]
+        elif re.match(r"tax\b.*\b(?:code|rate|amount)\b", line, re.I):
+            parts = None
+        else:
+            break
+        cursor += 1
+    if parts and parts.keys() in ({"igst"}, {"cgst", "sgst"}, {"cgst", "utgst"}):
+        tax = sum(parts.values())
+        return base[0] + tax, (base[0], tax, *parts.values()), cursor - 1
+    return None
+
+
+def _reconcile_tax(lines, totals):
+    summary = _tax_summary(lines)
+    if not summary:
+        return None
+    expected, components, end = summary
+    if expected >= 10_000_000:
+        return None
+    # Don't invent a total across fees, discounts or another document.
+    if totals:
+        (paid, _, index), value, evidence, _ = max(totals, key=lambda n: n[0])
+        if value == expected or paid or value < 0 or index != end + 1:
+            return None
+        if value not in components:
+            return value, evidence, "tax_summary_conflict"
+    for i in range(end + 1, min(len(lines), end + 17)):
+        if re.search(r"\b(?:discount|shipping|gratuity|tip|surcharge|fee|invoice)\b", lines[i], re.I):
+            break
+        payment = _labelled_money(lines, i, PAYMENT_PROOF_RE)
+        if payment and payment[0] == expected and expected > 1:
+            return expected, " | ".join(lines[i:payment[1] + 1]), "tax_summary_reconciled"
+    if totals:
+        return value, evidence, "tax_summary_conflict"
+    if end + 2 == len(lines) and re.fullmatch(r"(?:grand\s+)?total\s*:?", lines[end + 1], re.I):
+        return expected, " | ".join(lines[end:end + 2]), "tax_summary_calculated"
+    return None
 
 
 def _subtotal_with_tax(lines, total_index):
@@ -94,8 +166,9 @@ def extract_amount_exact(text):
     lines = [ln for ln in (clean_line(x) for x in text.splitlines()) if ln]
     # A detached tax value can sit immediately above an unreadable TOTAL.
     # Keep it for arithmetic, but never promote it to the bill on its own.
-    tax_values = {i for i in range(1, len(lines))
-                  if TAX_ONLY_LABEL_RE.fullmatch(lines[i - 1]) and MONEY_ONLY_RE.fullmatch(lines[i])}
+    tax_values = {i for i in range(1, len(lines)) if MONEY_ONLY_RE.fullmatch(lines[i])
+                  and (TAX_ONLY_LABEL_RE.fullmatch(lines[i - 1])
+                       or GST_PART_RE.fullmatch(lines[i - 1].rstrip(" :")))}
 
     def candidates(line):
         line = re.sub(r"\d+(?:\.\d+)?\s*%", " ", line)
@@ -108,10 +181,14 @@ def extract_amount_exact(text):
         # OCR often glues the clock suffix to TOTAL (09:38PMTOTAL).
         line = re.sub(r"(?i)(\d(?:[ap]m?|ph))(?=tota[l1i]\b)", r"\1 ", line)
         label = TOTAL_LABEL_RE.search(line)
-        if not label or AMOUNT_EXCLUDE_RE.search(line) or re.search(r"total\s+items?", line, re.I):
+        if not label:
+            continue
+        # "Total (incl. GST)" is a payment label. Keep the original for evidence.
+        suffix = INCLUSIVE_TAX_RE.sub(" ", line[label.end():])
+        if AMOUNT_EXCLUDE_RE.search(line[:label.end()] + " " + suffix) or re.search(r"total\s+items?", line, re.I):
             continue
         # A number before the label may belong to the preceding tax column.
-        suffix = re.sub(r"\d+(?:\.\d+)?\s*%", " ", line[label.end():])
+        suffix = re.sub(r"\d+(?:\.\d+)?\s*%", " ", suffix)
         nums = candidates(suffix)
         decimals = [n for n in nums if "." in n[0]]
         # "Total D1-4" is a register annotation, not a four-dollar total.
@@ -217,6 +294,9 @@ def extract_amount_exact(text):
             # A paid/final total includes service charges or gratuity added later.
             paid = source == "total_reconciled_tip" or bool(re.search(r"total\s+paid", label.group(), re.I))
             totals.append(((paid, strong, i), pick[1], evidence, source))
+    reconciled = _reconcile_tax(lines, totals)
+    if reconciled:
+        return reconciled
     if totals:
         _, value, line, source = max(totals, key=lambda n: n[0])
         return value, line, source

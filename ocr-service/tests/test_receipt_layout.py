@@ -23,6 +23,64 @@ def ocr(*lines):
 
 
 class ReceiptLayoutTests(unittest.TestCase):
+    def test_tax_inclusive_total_beats_mrp_and_preserves_evidence(self):
+        for label in ("Total (incl. GST)", "Grand Total inclusive of GST", "Total including tax"):
+            text = reconstruct_receipt(ocr(box("MRP 250.00", 0, 10),
+                                           box(label, 0, 30), box("126.00", 240, 30)))
+            doc = parse_file_text(text)
+            self.assertEqual(doc["evidence"]["amount_line"], label + " 126.00")
+            self.assertEqual(doc["amount"], 126.0)
+            self.assertNotIn("amount", doc["reviewFields"])
+        self.assertIsNone(extract_amount_exact("Total excluding GST 120.00")[0])
+        self.assertEqual(extract_amount_exact("Total 126.00 (incl GST)\nMRP 250.00")[0], Decimal("126.00"))
+
+    def test_tax_summary_requires_printed_support_to_replace_a_subtotal(self):
+        summary = ("Total Taxable Value 120.00\nTAX CODE RATE TAX AMOUNT\n"
+                   "CGST A 120.00 2.50% 3.00\nSGST B 120.00 2.50% 3.00\n"
+                   "Total Tax Value 6.00\nTotal 120.00")
+        conflict = parse_file_text(summary)
+        self.assertEqual(conflict["amount"], 120.0)
+        self.assertIn("amount_tax_mismatch", conflict["warnings"])
+        self.assertIn("amount", conflict["reviewFields"])
+        corrected = parse_file_text(summary + "\nTender\nRounded off Amount\n126.00")
+        self.assertEqual(corrected["evidence"]["amount_decimal"], "126.00")
+        self.assertEqual(corrected["evidence"]["amount_source"], "tax_summary_reconciled")
+        self.assertIn("amount", corrected["reviewFields"])
+        split = parse_file_text("Taxable Amount 120.00\nCGST 3.00\nSGST 3.00\n"
+                                "Total 3.00\nAmount Paid INR 126.00")
+        self.assertEqual(split["amount"], 126.0)
+        self.assertIn("amount", split["reviewFields"])
+
+    def test_missing_total_is_calculated_only_for_complete_tax_summaries(self):
+        for taxes in ("CGST 0.01\nSGST 0.01", "CGST\n0.01\nUTGST\n0.01",
+                      "IGST 0.02", "CGST 0.01\nSGST 0.01\nTotal GST 0.02",
+                      "CGST @ 10%\n0.01\nSGST @ 10%\n0.01"):
+            with self.subTest(taxes=taxes):
+                doc = parse_file_text("Taxable Amount\n0.10\n" + taxes + "\nGrand Total")
+                self.assertEqual(doc["evidence"]["amount_decimal"], "0.12")
+                self.assertEqual(doc["evidence"]["amount_source"], "tax_summary_calculated")
+                self.assertIn("amount", doc["reviewFields"])
+        for taxes in ("CGST 3.00", "CGST 3.00\nCGST 3.00\nSGST 3.00",
+                      "Total GST 6.00\nDiscount", "Taxable Amount 100.00\nTotal Tax 5.00"):
+            self.assertIsNone(extract_amount_exact("Taxable Amount 120.00\n" + taxes + "\nTotal")[0])
+
+    def test_tax_mismatch_preserves_printed_amount_and_flags_review(self):
+        summary = "Taxable Amount INR 100.00\nCGST @ 2.5% 2.50\nSGST @ 2.5% 2.50\n"
+        doc = parse_file_text(summary + "Total 115.00\nRounded off Amount 105.00")
+        self.assertEqual(doc["amount"], 115.0)
+        self.assertIn("amount", doc["reviewFields"])
+        self.assertIn("amount_tax_mismatch", doc["warnings"])
+        adjusted = parse_file_text(summary + "Shipping 10.00\nTotal 115.00")
+        self.assertNotIn("amount", adjusted["reviewFields"])
+
+    def test_gstin_number_is_currency_evidence_only_with_a_valid_format(self):
+        for label in ("GSTIN No.", "GSTIN NO:", "GSTIN:"):
+            doc = parse_file_text("Shop\n" + label + " 27AABCT1234F1Z5\nTotal 100.00")
+            self.assertEqual(doc["currency"], "INR")
+            self.assertEqual(doc["evidence"]["currency_source"], "tax_identifier")
+            self.assertNotIn("currency", doc["reviewFields"])
+        self.assertIn("currency", parse_file_text("Shop\nGSTIN No. 123\nTotal 100.00")["reviewFields"])
+
     def test_tax_summary_read_after_total_does_not_override_payment(self):
         result = ocr(box("Total", 0, 90), box("126.00", 240, 90),
                      box("Total Taxable Value", 0, 30), box("120.00", 240, 30),

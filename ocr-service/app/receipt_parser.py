@@ -477,8 +477,10 @@ def parse_document(text, date_order="auto", rates=None, target_currency="INR",
     if (transaction_kind == "STANDARD" and tx_type == "Expense" and len(ranked_categories) > 1
             and ranked_categories[0][1] == ranked_categories[1][1] and ranked_categories[0][1] > 1):
         warnings.append("category_conflict")
-    if amount_source == "max_amount":
+    if amount_source in ("max_amount", "tax_summary_calculated", "tax_summary_reconciled"):
         warnings.append("amount_uncertain")
+    if amount_source == "tax_summary_conflict":
+        warnings.append("amount_tax_mismatch")
     if amount_line and any(clean_line(line) in clean_line(amount_line)
                            for line in getattr(text, "uncertain_lines", ()) if clean_line(line)):
         warnings.append("amount_low_ocr_confidence")

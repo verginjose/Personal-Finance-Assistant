@@ -1,6 +1,6 @@
 """Preserve invoice description columns and read every scanned PDF page."""
 import re
-from receipt_amount import NUM_TOKEN, TAX_COMPONENT
+from receipt_amount import INCLUSIVE_TAX_RE, NUM_TOKEN, TAX_COMPONENT, extract_amount_exact
 from receipt_layout import combine_pages
 
 
@@ -10,14 +10,16 @@ def _tax_summary_text(page, text):
     if not re.search(TAX_COMPONENT, text, re.I):
         return text
     label = r"(?:(?:grand|net)\s+)?total(?:\s+(?:amount|due|payable))?"
-    detached = {row.strip(" \t:").lower() for row in text.splitlines()
-                if re.fullmatch(label, row.strip(" \t:"), re.I)}
+    def normalize(row):
+        return " ".join(INCLUSIVE_TAX_RE.sub(" ", row).lower().split()).strip(" :")
+
+    detached = {line for line in map(normalize, text.splitlines()) if re.fullmatch(label, line)}
     if not detached:
         return text
     ordered = page.get_text(sort=True)
     for row in ordered.splitlines():
-        match = re.fullmatch(rf"({label})\s*:?\s+(?:INR\s*)?{NUM_TOKEN}", row.strip(), re.I)
-        if match and match[1].lower() in detached:
+        match = re.fullmatch(rf"({label})\s*:?\s+(?:inr\s*)?{NUM_TOKEN}", normalize(row))
+        if match and match[1] in detached:
             return ordered
     return text
 
@@ -60,17 +62,35 @@ def invoice_table_text(page, text):
     return text
 
 
+def _scanned_body(page, text):
+    """Look for a substantial scanned region below a selectable header."""
+    import pymupdf
+    bounds = page.rect
+    images = [(pymupdf.Rect(img["bbox"]) * page.rotation_matrix) & bounds
+              for img in page.get_image_info()]
+    largest = max(images, key=lambda rect: rect.get_area(), default=None)
+    # Skip logos, QR codes, and pages with an existing readable total.
+    if largest is None or largest.get_area() < bounds.get_area() * 0.25:
+        return None
+    if extract_amount_exact(text)[2] not in ("none", "max_amount"):
+        return None
+    return largest
+
+
 def extract_pdf_text(data, read_image):
     import pymupdf
     texts = []
     with pymupdf.open(stream=data, filetype="pdf") as document:
         for page in document:
             text = page.get_text()
-            if len(text.strip()) < 10:
-                pix = page.get_pixmap(matrix=pymupdf.Matrix(300 / 72, 300 / 72),
-                                      colorspace=pymupdf.csRGB)
-                text = read_image(pix.tobytes("png"), "scanned-page.png")
-            else:
+            scanned = len(text.strip()) < 10
+            if not scanned:
                 text = invoice_table_text(page, _tax_summary_text(page, text))
+            clip = None if scanned else _scanned_body(page, text)
+            if scanned or clip is not None:
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(300 / 72, 300 / 72),
+                                      colorspace=pymupdf.csRGB, clip=clip)
+                body = read_image(pix.tobytes("png"), "scanned-page.png")
+                text = body if scanned else combine_pages([text, body])
             texts.append(text)
     return combine_pages(texts)

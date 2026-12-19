@@ -14,6 +14,40 @@ from document_parser import parse_file_text
 
 @unittest.skipUnless(importlib.util.find_spec('pymupdf'), 'Run in the OCR image with PyMuPDF installed')
 class PdfLayoutTests(unittest.TestCase):
+    def test_scanned_body_under_selectable_header_preserves_review_metadata(self):
+        import pymupdf
+        from receipt_layout import ReceiptText
+        with pymupdf.open() as document:
+            page = document.new_page(width=240, height=320)
+            page.insert_text((10, 20), 'Sample Store Invoice')
+            page.insert_image((10, 50, 230, 300), stream=page.get_pixmap().tobytes("png"))
+            data = document.tobytes()
+
+        def read_image(data, filename):
+            self.assertTrue(data.startswith(b'\x89PNG'))
+            return ReceiptText('Total (incl. GST) 126.00', uncertain_lines=['126.00'])
+
+        text = extract_pdf_text(data, read_image)
+        self.assertIn('Sample Store Invoice', text)
+        doc = parse_file_text(text)
+        self.assertEqual(doc['amount'], 126.00)
+        self.assertIn('amount_low_ocr_confidence', doc['warnings'])
+        self.assertIn('amount', doc['reviewFields'])
+
+    def test_logo_or_complete_native_total_does_not_trigger_ocr(self):
+        import pymupdf
+        with pymupdf.open() as document:
+            page = document.new_page(width=240, height=320)
+            page.insert_text((10, 20), 'Sample Store Invoice')
+            png = page.get_pixmap().tobytes('png')
+            page.insert_image((10, 40, 40, 70), stream=png)
+            page = document.new_page(width=240, height=320)
+            page.insert_text((10, 20), 'Total 126.00')
+            page.insert_image((10, 50, 230, 300), stream=png)
+            data = document.tobytes()
+        text = extract_pdf_text(data, lambda *_: self.fail('Unexpected OCR'))
+        self.assertEqual(parse_file_text(text)['amount'], 126.00)
+
     def test_out_of_order_tax_summary_uses_visible_total(self):
         import pymupdf
         with pymupdf.open() as document:
@@ -30,6 +64,18 @@ class PdfLayoutTests(unittest.TestCase):
         self.assertEqual(doc['evidence']['amount_decimal'], '126.00')
         self.assertEqual(doc['evidence']['amount_source'], 'total_line')
         self.assertNotIn('amount', doc['reviewFields'])
+
+    def test_detached_inclusive_label_is_reunited_with_its_amount(self):
+        import pymupdf
+        with pymupdf.open() as document:
+            page = document.new_page()
+            page.insert_text((400, 100), '126.00')
+            page.insert_text((40, 40), 'MRP 250.00')
+            page.insert_text((40, 100), 'Total (incl. GST)')
+            text = extract_pdf_text(document.tobytes(), lambda *_: self.fail('Unexpected OCR'))
+        doc = parse_file_text(text)
+        self.assertEqual(doc['amount'], 126.0)
+        self.assertEqual(doc['evidence']['amount_source'], 'total_line')
 
     def test_all_invoice_fields_and_items_against_source_metadata(self):
         rows = json.loads((ROOT / 'ocr-service/bench/tests/fixtures/invoice_labels.json').read_text())

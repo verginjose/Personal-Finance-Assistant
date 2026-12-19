@@ -1,7 +1,7 @@
-# NetworkPolicies for pfa-system (vector + buildkitd).
+# NetworkPolicies for pfa-system (vector, buildkitd and laptop-metrics).
 #
 # Cross-namespace counterparts live in k8s/ci/network-policies.yaml and
-# k8s/infrastructure: a policy only applies in the namespace it is created in,
+# k8s/apps: a policy only applies in the namespace it is created in,
 # so each side of a cross-namespace connection names the other with a
 # namespaceSelector.
 ---
@@ -111,4 +111,23 @@ spec:
   - Ingress
   - Egress
   ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: laptop-metrics
+  namespace: pfa-system
+spec:
+  podSelector:
+    matchLabels: { app: laptop-metrics }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: pfa }
+          podSelector:
+            matchLabels: { app: prometheus }
+      ports:
+        - { protocol: TCP, port: 9100 }
   egress: []

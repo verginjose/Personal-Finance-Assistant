@@ -1,0 +1,107 @@
+"""Ensure the laptop dashboard, Prometheus discovery and exporter agree."""
+import json
+from pathlib import Path
+import re
+import unittest
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def read(path):
+    return (ROOT / path).read_text()
+
+
+def policy(path, name):
+    return next(doc['spec'] for doc in yaml.safe_load_all(read(path))
+                if doc['metadata']['name'] == name)
+
+
+def laptop_job(config):
+    return next(job for job in yaml.safe_load(config)['scrape_configs']
+                if job['job_name'] == 'laptop')
+
+
+class LaptopTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dashboard = json.loads(read('observability/grafana/dashboards/laptop.json'))
+        cls.job = laptop_job(read('observability/prometheus/prometheus.yml'))
+        cls.exporter = yaml.safe_load(read('k8s/system/laptop-metrics.yaml'))
+        cls.pod = cls.exporter['spec']['template']['spec']
+
+    def test_configs_are_provisioned_and_linked(self):
+        rendered = yaml.safe_load(read('k8s/config/infra/prometheus-config.yaml'))
+        self.assertEqual(self.job, laptop_job(rendered['data']['prometheus.yml']))
+        rendered = yaml.safe_load(read('k8s/config/infra/grafana-dashboards.yaml'))['data']
+        self.assertEqual(json.loads(rendered['laptop.json']), self.dashboard)
+        for name in ('finance-assistant.json', 'pods.json'):
+            self.assertIn('/d/' + self.dashboard['uid'],
+                          [link['url'] for link in json.loads(rendered[name])['links'] if link['keepTime']])
+
+    def test_discovery_and_private_scrape_path(self):
+        sd, = self.job['kubernetes_sd_configs']
+        self.assertEqual(sd['role'], 'pod')
+        self.assertEqual(sd['namespaces']['names'], [self.exporter['metadata']['namespace']])
+        app = self.exporter['spec']['template']['metadata']['labels']['app']
+        self.assertEqual(sd['selectors'], [{'role': 'pod', 'label': 'app=' + app}])
+        port, = self.pod['containers'][0]['ports']
+        self.assertTrue(re.fullmatch(self.job['relabel_configs'][0]['regex'], 'Running;' + port['name']))
+        self.assertNotIn('hostPort', port)
+        exporter = policy('k8s/system/network-policies.yaml', app)
+        self.assertEqual(exporter['podSelector']['matchLabels'], {'app': app})
+        self.assertEqual(exporter['egress'], [])
+        self.assertEqual(len(exporter['ingress']), 1)
+        prom = policy('k8s/apps/network-policies.yaml', 'prometheus-ingress')
+        for rules, direction, ns, peer in [(prom['egress'], 'to', 'pfa-system', app),
+                                           (exporter['ingress'], 'from', 'pfa', 'prometheus')]:
+            self.assertIn({direction: [{
+                'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': ns}},
+                'podSelector': {'matchLabels': {'app': peer}},
+            }], 'ports': [{'port': port['containerPort'], 'protocol': 'TCP'}]}, rules)
+
+    def test_exporter_reads_only_selected_host_paths(self):
+        self.assertFalse(self.pod['automountServiceAccountToken'])
+        self.assertFalse(self.pod.get('hostPID') or self.pod.get('hostNetwork'))
+        container, = self.pod['containers']
+        self.assertTrue(self.pod['securityContext']['runAsNonRoot'])
+        self.assertFalse(container['securityContext'].get('privileged'))
+        self.assertIn('--collector.disable-defaults', container['args'])
+        self.assertIn('--path.procfs=/host/proc', container['args'])
+        self.assertIn('--path.sysfs=/host/sys', container['args'])
+        volumes = {v['name']: v['hostPath']['path'] for v in self.pod['volumes']}
+        self.assertEqual(set(volumes.values()), {'/proc/stat', '/proc/meminfo', '/proc/loadavg',
+                                                 '/sys/class/hwmon', '/sys/devices', '/proc/pressure',
+                                                 '/sys/class/power_supply', '/proc/diskstats',
+                                                 '/run/varavu-laptop-metrics'})
+        self.assertEqual(set(volumes), {m['name'] for m in container['volumeMounts']})
+        for mount in container['volumeMounts']:
+            expected = '/host/metrics' if mount['name'] == 'metrics' else '/host' + volumes[mount['name']]
+            self.assertEqual(mount['mountPath'], expected)
+            self.assertTrue(mount['readOnly'])
+
+    def test_all_panel_metrics_survive_relabeling(self):
+        keep, = self.job['metric_relabel_configs']
+        self.assertEqual(keep['action'], 'keep')
+        for panel in self.dashboard['panels']:
+            self.assertEqual(panel['datasource']['uid'], 'prometheus-ds')
+            for query in panel['targets']:
+                expr = query['expr']
+                for metric, labels in re.findall(r'(node_\w+|laptop_\w+|up)\{([^}]+)\}', expr):
+                    self.assertIn('job="laptop"', labels)
+                    self.assertIn('instance="$laptop"', labels)
+                    if metric != 'up':
+                        self.assertTrue(re.fullmatch(keep['regex'], metric), metric)
+                if any(prefix in expr for prefix in ('laptop_net_', 'laptop_fs_', 'laptop_gpu_temperature_celsius')):
+                    self.assertIn('laptop_sample_timestamp_seconds', expr)
+                    self.assertIn('< 60', expr)
+                if panel['title'] in ('Hottest core', 'Peak core in range'):
+                    self.assertIn('node_hwmon_sensor_label', expr)
+                    self.assertIn('label=~"Core [0-9]+"', expr)
+                    self.assertNotIn('or vector(0)', expr)
+                if panel['title'] == 'Peak core in range':
+                    self.assertIn('max_over_time', expr)
+                    self.assertIn('[$__range]', expr)
+                    self.assertTrue(query['instant'])

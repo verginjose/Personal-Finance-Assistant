@@ -634,6 +634,16 @@ spec:
   - to:
     - namespaceSelector:
         matchLabels:
+          kubernetes.io/metadata.name: pfa-system
+      podSelector:
+        matchLabels:
+          app: laptop-metrics
+    ports:
+    - protocol: TCP
+      port: 9100
+  - to:
+    - namespaceSelector:
+        matchLabels:
           kubernetes.io/metadata.name: kube-system
     ports:
     - protocol: UDP

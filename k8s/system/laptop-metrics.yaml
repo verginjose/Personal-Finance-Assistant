@@ -1,0 +1,92 @@
+# One read-only exporter on each Linux node. Prometheus discovers its pod IP.
+# No host network, host PID namespace, Service or Kubernetes credentials.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: laptop-metrics
+  namespace: pfa-system
+  labels:
+    app: laptop-metrics
+    app.kubernetes.io/part-of: personal-finance-assistant
+spec:
+  selector:
+    matchLabels: { app: laptop-metrics }
+  template:
+    metadata:
+      labels:
+        app: laptop-metrics
+        app.kubernetes.io/part-of: personal-finance-assistant
+    spec:
+      nodeSelector:
+        kubernetes.io/os: linux
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: node-exporter
+          image: prom/node-exporter:v1.10.2@sha256:3ac34ce007accad95afed72149e0d2b927b7e42fd1c866149b945b84737c62c3
+          args:
+            - --web.listen-address=:9100
+            - --web.disable-exporter-metrics
+            - --path.procfs=/host/proc
+            - --path.sysfs=/host/sys
+            - --collector.disable-defaults
+            - --collector.cpu
+            - --collector.meminfo
+            - --collector.loadavg
+            - --collector.hwmon
+            # Match physical hwmon device paths for Intel cores, drives, DIMMs and laptop fans.
+            - --collector.hwmon.chip-include=(coretemp|nvme|spd5118|jc42|i2c_[0-9]+_[0-9]+_00(1[89a-f]|5[0-7])|thinkpad|ideapad|lenovo|legion)
+            - --collector.stat
+            - --collector.diskstats
+            - --collector.pressure
+            - --collector.powersupplyclass
+            - --collector.textfile
+            - --collector.textfile.directory=/host/metrics
+          ports:
+            - { name: metrics, containerPort: 9100, protocol: TCP }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: { cpu: 10m, memory: 24Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+          readinessProbe:
+            tcpSocket: { port: metrics }
+            periodSeconds: 15
+          volumeMounts:
+            - { name: stat, mountPath: /host/proc/stat, readOnly: true }
+            - { name: meminfo, mountPath: /host/proc/meminfo, readOnly: true }
+            - { name: loadavg, mountPath: /host/proc/loadavg, readOnly: true }
+            - { name: hwmon, mountPath: /host/sys/class/hwmon, readOnly: true }
+            - { name: devices, mountPath: /host/sys/devices, readOnly: true }
+            - { name: diskstats, mountPath: /host/proc/diskstats, readOnly: true }
+            - { name: pressure, mountPath: /host/proc/pressure, readOnly: true }
+            - { name: power, mountPath: /host/sys/class/power_supply, readOnly: true }
+            - { name: metrics, mountPath: /host/metrics, readOnly: true }
+      volumes:
+        - name: stat
+          hostPath: { path: /proc/stat, type: File }
+        - name: meminfo
+          hostPath: { path: /proc/meminfo, type: File }
+        - name: loadavg
+          hostPath: { path: /proc/loadavg, type: File }
+        # hwmon entries are relative symlinks into /sys/devices.
+        - name: hwmon
+          hostPath: { path: /sys/class/hwmon, type: Directory }
+        - name: devices
+          hostPath: { path: /sys/devices, type: Directory }
+        - name: diskstats
+          hostPath: { path: /proc/diskstats, type: File }
+        - name: pressure
+          hostPath: { path: /proc/pressure, type: Directory }
+        - name: power
+          hostPath: { path: /sys/class/power_supply, type: Directory }
+        - name: metrics
+          hostPath: { path: /run/varavu-laptop-metrics, type: DirectoryOrCreate }

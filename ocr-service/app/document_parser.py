@@ -134,7 +134,7 @@ def parse_file_text(text, *, is_csv=False, is_batch=False, default_currency="INR
                       "currency_defaulted": "currency", "category_uncertain": "category",
                       "currency_ambiguous": "currency", "currency_conflict": "currency",
                       "category_conflict": "category", "amount_low_ocr_confidence": "amount",
-                      "amount_uncertain": "amount"}
+                      "amount_uncertain": "amount", "amount_tax_mismatch": "amount"}
     review_fields = sorted({warning_fields[w] for w in warnings if w in warning_fields})
     doc.update(warnings=warnings, evidence=evidence, reviewFields=review_fields,
                needsReview=bool(review_fields))

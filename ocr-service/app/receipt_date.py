@@ -10,7 +10,8 @@ MONTH_ALT = (r"January|February|March|April|May|June|July|August|September|"
              r"October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|"
              r"Oct|Nov|Dec")
 
-FISCAL_INDIA_RE = re.compile(r"\bGSTIN\s*:?\s*\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b", re.I)
+FISCAL_INDIA_RE = re.compile(
+    r"\bGSTIN(?:\s+No\.?)?\s*:?\s*\d{2}[A-Z]{5}\d{4}[A-Z][A-Z0-9]Z[A-Z0-9]\b", re.I)
 
 
 def infer_date_order(text):

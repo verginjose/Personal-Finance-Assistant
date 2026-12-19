@@ -2,7 +2,7 @@
 import math
 import re
 
-from receipt_amount import MONEY_ONLY_RE, TOTAL_LABEL_RE, AMOUNT_EXCLUDE_RE
+from receipt_amount import MONEY_ONLY_RE, TOTAL_LABEL_RE, AMOUNT_EXCLUDE_RE, TAX_COMPONENT
 
 
 class ReceiptText(str):
@@ -92,7 +92,8 @@ def reconstruct_receipt(result, min_confidence=.85):
             continue
         if not (TOTAL_LABEL_RE.search(label) or re.search(r"[.$₹€£¥]", price)):
             continue
-        if AMOUNT_EXCLUDE_RE.search(label) and not re.search(r"\b(?:tax|subtotal|discount|gst|tip)\b", label, re.I):
+        if AMOUNT_EXCLUDE_RE.search(label) and not re.search(
+                rf"{TAX_COMPONENT}|\b(?:subtotal|discount|tip)\b", label, re.I):
             continue
         first = min(c[0] for c in ordered)
         merged[first] = " ".join(c[1] for c in ordered)

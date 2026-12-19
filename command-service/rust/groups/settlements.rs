@@ -35,7 +35,7 @@ pub(crate) async fn settle_debt_core(
     }
     let bals = balances(tx, &group).await?;
     let currency = group.currency;
-    let total: Decimal = minimize_debts(&bals)
+    let total: Decimal = minimize_debts(&bals)?
         .into_iter()
         .filter(|s| s.from == from && s.to == to)
         .map(|s| s.amount)

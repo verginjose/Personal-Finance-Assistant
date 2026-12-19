@@ -2,6 +2,7 @@
 mod cache;
 mod config;
 mod currency;
+mod debt_plan;
 mod entries;
 mod groups;
 mod idempotency;

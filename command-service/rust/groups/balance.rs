@@ -99,45 +99,19 @@ pub(crate) async fn balances(
         .collect())
 }
 
-pub(crate) fn minimize_debts(balances: &[Balance]) -> Vec<Suggestion> {
-    let mut debt: Vec<(Uuid, Decimal)> = balances
-        .iter()
-        .filter(|b| b.net < Decimal::ZERO)
-        .map(|b| (b.user_id, -b.net))
-        .collect();
-    let mut credit: Vec<(Uuid, Decimal)> = balances
-        .iter()
-        .filter(|b| b.net > Decimal::ZERO)
-        .map(|b| (b.user_id, b.net))
-        .collect();
-    debt.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    credit.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let mut out = Vec::new();
-    let (mut di, mut ci) = (0, 0);
-    while di < debt.len() && ci < credit.len() {
-        let amount = debt[di].1.min(credit[ci].1).round_dp(2);
-        if amount <= Decimal::ZERO {
-            if debt[di].1 <= Decimal::ZERO {
-                di += 1;
-            }
-            if credit[ci].1 <= Decimal::ZERO {
-                ci += 1;
-            }
-            continue;
-        }
-        out.push(Suggestion {
-            from: debt[di].0,
-            to: credit[ci].0,
-            amount,
-        });
-        debt[di].1 -= amount;
-        credit[ci].1 -= amount;
-        if debt[di].1 <= Decimal::ZERO {
-            di += 1;
-        }
-        if credit[ci].1 <= Decimal::ZERO {
-            ci += 1;
-        }
-    }
-    out
+pub(crate) fn minimize_debts(balances: &[Balance]) -> Result<Vec<Suggestion>> {
+    let plan = crate::debt_plan::plan(balances, |b| (b.user_id, b.net)).ok_or_else(|| {
+        crate::Error(
+            axum::http::StatusCode::CONFLICT,
+            "Group balances do not sum to zero. Review historical expenses.".into(),
+        )
+    })?;
+    Ok(plan
+        .into_iter()
+        .map(|p| Suggestion {
+            from: p.from.user_id,
+            to: p.to.user_id,
+            amount: p.amount,
+        })
+        .collect())
 }

@@ -261,45 +261,15 @@ async fn members(a: &App, viewer: Uuid, g: i64) -> Result<Vec<Value>> {
     .await?;
     Ok(rows.into_iter().map(camel).collect())
 }
-struct Debt<'a> {
-    from: &'a MemberBalance,
-    to: &'a MemberBalance,
-    amount: Decimal,
-}
+type Debt<'a> = crate::debt_plan::Payment<'a, MemberBalance>;
 
-fn simplified_debts(members: &[MemberBalance]) -> Vec<Debt<'_>> {
-    let mut debts = Vec::new();
-    let mut credits = Vec::new();
-    for member in members {
-        let net = member.net_balance;
-        if net < Decimal::ZERO {
-            debts.push((member, -net));
-        } else if net > Decimal::ZERO {
-            credits.push((member, net));
-        }
-    }
-    debts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.user_id.cmp(&b.0.user_id)));
-    credits.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.user_id.cmp(&b.0.user_id)));
-
-    let mut suggestions = Vec::new();
-    let (mut di, mut ci) = (0, 0);
-    while di < debts.len() && ci < credits.len() {
-        let amount = debts[di].1.min(credits[ci].1);
-        suggestions.push(Debt {
-            from: debts[di].0,
-            to: credits[ci].0,
-            amount,
-        });
-        debts[di].1 -= amount;
-        credits[ci].1 -= amount;
-        if debts[di].1.is_zero() {
-            di += 1;
-        }
-        if credits[ci].1.is_zero() {
-            ci += 1;
-        }
-    }
-    suggestions
+fn simplified_debts(members: &[MemberBalance]) -> Result<Vec<Debt<'_>>> {
+    crate::debt_plan::plan(members, |m| (m.user_id, m.net_balance)).ok_or_else(|| {
+        Error(
+            StatusCode::CONFLICT,
+            "Group balances do not sum to zero. Review historical expenses.".into(),
+        )
+    })
 }
 
 async fn balances(a: &App, id: Uuid, g: i64) -> Result<Value> {
@@ -307,7 +277,7 @@ async fn balances(a: &App, id: Uuid, g: i64) -> Result<Value> {
     let group = members
         .first()
         .ok_or_else(|| Error(StatusCode::FORBIDDEN, "Group membership required".into()))?;
-    let suggestions: Vec<Value> = simplified_debts(&members)
+    let suggestions: Vec<Value> = simplified_debts(&members)?
         .into_iter()
         .map(|debt| {
             json!({
@@ -377,7 +347,7 @@ struct SharedPerson<'a> {
     balances: BTreeMap<String, Decimal>,
 }
 
-fn shared_people(members: &[MemberBalance], viewer: Uuid) -> Vec<Value> {
+fn shared_people(members: &[MemberBalance], viewer: Uuid) -> Result<Vec<Value>> {
     let mut people = HashMap::new();
     for group in members.chunk_by(|a, b| a.group_id == b.group_id) {
         for member in group.iter().filter(|m| m.accepted && m.user_id != viewer) {
@@ -393,7 +363,7 @@ fn shared_people(members: &[MemberBalance], viewer: Uuid) -> Vec<Value> {
         }
 
         let currency = group[0].currency.trim().to_ascii_uppercase();
-        for debt in simplified_debts(group) {
+        for debt in simplified_debts(group)? {
             let (peer, amount) = if debt.to.user_id == viewer && debt.from.accepted {
                 (debt.from, debt.amount)
             } else if debt.from.user_id == viewer && debt.to.accepted {
@@ -412,7 +382,7 @@ fn shared_people(members: &[MemberBalance], viewer: Uuid) -> Vec<Value> {
 
     let mut people: Vec<_> = people.into_iter().collect();
     people.sort_by_cached_key(|(id, person)| (person.name.to_lowercase(), *id));
-    people
+    Ok(people
         .into_iter()
         .map(|(id, person)| {
             let balances: Vec<Value> = person
@@ -426,7 +396,7 @@ fn shared_people(members: &[MemberBalance], viewer: Uuid) -> Vec<Value> {
                 "sharedGroups": person.group_names, "balances": balances,
             })
         })
-        .collect()
+        .collect())
 }
 
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> {
@@ -474,7 +444,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
     }
     if path == "/upsert/groups/shared-people" {
         let members = balance_rows(a, id, None).await?;
-        return Ok(Value::Array(shared_people(&members, id)));
+        return Ok(Value::Array(shared_people(&members, id)?));
     }
     if path == "/upsert/groups/members" {
         let raw = p
@@ -593,7 +563,7 @@ mod tests {
             }
         }
 
-        let people = shared_people(&members, viewer);
+        let people = shared_people(&members, viewer).unwrap();
         assert_eq!(people[0]["userId"], json!(bob));
         assert_eq!(
             people[0]["balances"],
@@ -608,7 +578,7 @@ mod tests {
             people[1]["sharedGroups"],
             json!(["Dinner", "Tickets", "Trip", "Weekend"])
         );
-        let people = shared_people(&members[..3], bob);
+        let people = shared_people(&members[..3], bob).unwrap();
         assert!(people.iter().all(|p| p["balances"] == json!([])));
     }
 }

@@ -64,9 +64,18 @@ public class VaravuNotificationsPlugin extends Plugin {
         String title = "Varavu activity";
         String body = "Open Varavu to review your inbox.";
         switch (category == null ? "activity" : category) {
+            case "expense-added":
+                title = "Expense added";
+                body = "A new shared expense was added in Varavu.";
+                break;
+            case "expense-updated":
             case "expense":
-                title = "Group expense updated";
-                body = "Review recent expense activity in Varavu.";
+                title = "Expense updated";
+                body = "Review recent expense changes in Varavu.";
+                break;
+            case "expense-deleted":
+                title = "Expense deleted";
+                body = "A shared expense was deleted in Varavu.";
                 break;
             case "settlement":
                 title = "Settlement recorded";
@@ -95,6 +104,10 @@ public class VaravuNotificationsPlugin extends Plugin {
             default:
                 break;
         }
+        String customBody = sanitizeBody(call.getString("body", ""));
+        if (!customBody.isEmpty()) {
+            body = customBody;
+        }
         Notification publicVersion = new NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle("Varavu")
@@ -104,7 +117,9 @@ public class VaravuNotificationsPlugin extends Plugin {
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+            .setStyle(new NotificationCompat.BigTextStyle()
+                .setBigContentTitle(title)
+                .bigText(body))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion)
             .setOnlyAlertOnce(true)
@@ -124,6 +139,44 @@ public class VaravuNotificationsPlugin extends Plugin {
         NotificationManager manager = getContext().getSystemService(NotificationManager.class);
         manager.cancelAll();
         call.resolve();
+    }
+
+    private static String sanitizeBody(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(Math.min(raw.length(), 240));
+        boolean prevSpace = true;
+        int codePoints = 0;
+        for (int i = 0; i < raw.length(); ) {
+            int cp = raw.codePointAt(i);
+            i += Character.charCount(cp);
+            if (cp < 0x20 || cp == 0x7f || Character.isWhitespace(cp)) {
+                if (!prevSpace) {
+                    if (codePoints >= 239) {
+                        break;
+                    }
+                    sb.append(' ');
+                    codePoints++;
+                    prevSpace = true;
+                }
+                continue;
+            }
+            if (codePoints >= 239) {
+                while (sb.length() > 0 && sb.charAt(sb.length() - 1) == ' ') {
+                    sb.setLength(sb.length() - 1);
+                }
+                sb.append('\u2026');
+                return sb.toString();
+            }
+            sb.appendCodePoint(cp);
+            codePoints++;
+            prevSpace = false;
+        }
+        while (sb.length() > 0 && sb.charAt(sb.length() - 1) == ' ') {
+            sb.setLength(sb.length() - 1);
+        }
+        return sb.toString();
     }
 
     private boolean notificationsEnabled() {

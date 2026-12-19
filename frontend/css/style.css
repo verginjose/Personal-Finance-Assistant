@@ -405,7 +405,7 @@ img { max-width: 100%; }
   margin-bottom: var(--s3);
 }
 .notif-unread-count { flex-basis: 100%; }
-.notif-list { display: flex; flex-direction: column; gap: var(--s2); max-height: 55vh; overflow-y: auto; list-style: none; padding: 0; }
+.notif-list { display: flex; flex-direction: column; gap: var(--s2); max-height: 60dvh; overflow-y: auto; list-style: none; padding: 0; }
 .notif-item {
   display: flex;
   align-items: center;
@@ -436,7 +436,8 @@ button.notif-content:hover { background: var(--hover); border-radius: var(--r-co
 .notif-item.is-unread .notif-dot { opacity: 1; }
 .notif-dot.is-pos { background: var(--pos); }
 .notif-dot.is-neg { background: var(--neg); }
-.notif-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.notif-content svg { flex-shrink: 0; margin-top: 2px; }
+.notif-body { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .notif-msg { font-size: var(--fs-sm); line-height: 1.35; overflow-wrap: anywhere; }
 .notif-time { font-size: var(--fs-xs); color: var(--text-2); }
 
@@ -1331,6 +1332,7 @@ html.overlay-open { overflow: hidden; }
   display: flex;
   align-items: center;
   gap: 14px;
+  max-width: 100%;
   padding: 12px 16px;
   background: var(--raised);
   border: 1px solid var(--line);
@@ -1348,7 +1350,7 @@ html.overlay-open { overflow: hidden; }
 .toast-success .toast-message::before { background: var(--pos); }
 .toast-error .toast-message::before { background: var(--neg); }
 .toast-info .toast-message::before { background: var(--brand); }
-.toast-message { flex: 1; }
+.toast-message { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .toast-action {
   color: var(--brand);
   font-weight: 600;

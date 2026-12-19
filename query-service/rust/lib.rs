@@ -1,6 +1,7 @@
 //! Read-side ledger, analytics and planning service.
 mod analytics;
 mod app;
+mod cache;
 mod categories;
 mod config;
 mod data;

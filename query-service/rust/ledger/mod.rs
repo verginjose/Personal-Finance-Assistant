@@ -23,7 +23,20 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Respons
     let v = if path == "/upsert/ledger/snapshot" {
         snapshot::snapshot(a, id, p).await?
     } else if path == "/upsert/summary" {
-        summary(a, id, p).await?
+        let scopes = [format!("user:{id}")];
+        crate::cache::get_or_compute(
+            a,
+            crate::cache::CacheSpec {
+                scopes: &scopes,
+                route: path,
+                params: p,
+                viewer: None,
+                ttl_secs: crate::cache::ANALYTICS_TTL_SECS,
+                force_refresh: false,
+            },
+            || summary(a, id, p),
+        )
+        .await?
     } else if path == "/upsert/entries" || path == "/upsert/search" {
         entries(a, id, p, None, false, None).await?
     } else if path == "/upsert/recurring" {

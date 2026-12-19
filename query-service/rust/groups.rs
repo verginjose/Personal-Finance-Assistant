@@ -1,16 +1,13 @@
 use crate::app::App;
+use crate::cache::{ANALYTICS_TTL_SECS, CacheSpec, get_or_compute};
 use crate::error::{Error, Result, bad};
 use crate::ledger::money;
-use crate::replica::replica_reached;
 use crate::request::{Params, paging};
 use crate::serialization::{camel, page};
 use axum::http::StatusCode;
-use redis::{AsyncCommands, aio::ConnectionManager};
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
-use std::time::Duration;
-use tokio::time::timeout;
 use uuid::Uuid;
 
 // Both views use the same paid and owed totals, including settlements.
@@ -111,9 +108,6 @@ async fn balance_rows(a: &App, viewer: Uuid, group: Option<i64>) -> Result<Vec<M
         .await?)
 }
 
-const SPENDING_CACHE_TTL: u64 = 60;
-const SPENDING_CACHE_TIMEOUT: Duration = Duration::from_millis(100);
-
 const SPENDING_SQL: &str = r#"
 WITH expenses AS (
     SELECT e.id, e.amount, to_char(CASE WHEN $3::text IS NULL THEN coalesce(e.expense_date, e.created_at) + $4 * interval '1 minute' ELSE timezone($3, coalesce(e.expense_date, e.created_at) AT TIME ZONE 'UTC') END, 'YYYY-MM') AS month,
@@ -145,35 +139,10 @@ LEFT JOIN groups.group_members m ON m.group_id = $1 AND m.user_id = s.user_id
 GROUP BY t.month, t.currency, t.total_spent
 ORDER BY t.month, t.currency
 "#;
-async fn spending_cache_entry(
-    redis: &mut ConnectionManager,
-    group: i64,
-    viewer: Uuid,
-) -> Option<(String, String, Option<Vec<Value>>)> {
-    let (generation, wal): (Option<i64>, Option<String>) = redis
-        .mget(&[
-            format!("finance:gen:group:{group}"),
-            format!("finance:wal:group:{group}"),
-        ])
-        .await
-        .ok()?;
-    let wal = match (generation, wal) {
-        (_, Some(wal)) => wal,
-        (_, None) => return None,
-    };
-    let generation = generation.unwrap_or_default();
-    // Each payload includes the viewer's share and expires under its original tokens.
-    let key = format!("finance:query:v3:group-spending:{group}:{viewer}:{generation}:{wal}");
-    let payload: Option<String> = redis.get(&key).await.ok()?;
-    let rows = payload.and_then(|json| serde_json::from_str(&json).ok());
-    Some((key, wal, rows))
-}
-
 async fn spending(a: &App, viewer: Uuid, group: i64, params: &Params) -> Result<Value> {
-    let mut redis = a.redis.clone();
-    let zone = params.get("timeZone");
+    let zone = params.get("timeZone").cloned();
     let offset = crate::request::integer(params, "tzOffsetMinutes", 0)?.clamp(-1080, 1080) as i32;
-    if let Some(zone) = zone {
+    if let Some(ref zone) = zone {
         let valid: bool =
             sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name=$1)")
                 .bind(zone)
@@ -183,42 +152,30 @@ async fn spending(a: &App, viewer: Uuid, group: i64, params: &Params) -> Result<
             return Err(bad("Invalid time zone"));
         }
     }
-    let bypass =
-        zone.is_some() || offset != 0 || params.get("consistency").is_some_and(|v| v == "primary");
-    let entry = if bypass {
-        None
-    } else {
-        timeout(
-            SPENDING_CACHE_TIMEOUT,
-            spending_cache_entry(&mut redis, group, viewer),
-        )
-        .await
-        .ok()
-        .flatten()
-    };
-    let fill_key = match entry {
-        Some((_, _, Some(rows))) => return Ok(Value::Array(rows)),
-        // A replica that times out in the read-your-writes guard can still answer,
-        // but its result must not populate the cache for the new version.
-        Some((key, wal, None)) if replica_reached(a, &wal).await.unwrap_or(false) => Some(key),
-        _ => None,
-    };
-    let rows: Vec<Value> = sqlx::query_scalar(SPENDING_SQL)
-        .bind(group)
-        .bind(viewer)
-        .bind(zone)
-        .bind(offset)
-        .fetch_all(&a.db)
-        .await?;
-    let value = Value::Array(rows);
-    if let Some(key) = fill_key {
-        let _ = timeout(
-            SPENDING_CACHE_TIMEOUT,
-            redis.set_ex::<_, _, ()>(key, value.to_string(), SPENDING_CACHE_TTL),
-        )
-        .await;
-    }
-    Ok(value)
+    let scopes = [format!("group:{group}")];
+    let route = format!("/upsert/groups/{group}/spending");
+    get_or_compute(
+        a,
+        CacheSpec {
+            scopes: &scopes,
+            route: &route,
+            params,
+            viewer: Some(viewer),
+            ttl_secs: ANALYTICS_TTL_SECS,
+            force_refresh: false,
+        },
+        || async {
+            let rows: Vec<Value> = sqlx::query_scalar(SPENDING_SQL)
+                .bind(group)
+                .bind(viewer)
+                .bind(zone.as_deref())
+                .bind(offset)
+                .fetch_all(&a.db)
+                .await?;
+            Ok(Value::Array(rows))
+        },
+    )
+    .await
 }
 pub async fn membership(a: &App, id: Uuid, g: i64, accepted: bool) -> Result<()> {
     let ok = sqlx::query_scalar::<_, bool>(
@@ -443,8 +400,23 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         ));
     }
     if path == "/upsert/groups/shared-people" {
-        let members = balance_rows(a, id, None).await?;
-        return Ok(Value::Array(shared_people(&members, id)?));
+        let scopes = [format!("user:{id}")];
+        return get_or_compute(
+            a,
+            CacheSpec {
+                scopes: &scopes,
+                route: path,
+                params: p,
+                viewer: None,
+                ttl_secs: ANALYTICS_TTL_SECS,
+                force_refresh: false,
+            },
+            || async {
+                let members = balance_rows(a, id, None).await?;
+                Ok(Value::Array(shared_people(&members, id)?))
+            },
+        )
+        .await;
     }
     if path == "/upsert/groups/members" {
         let raw = p
@@ -489,7 +461,23 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
     }
     match parts[1] {
         "members" => Ok(Value::Array(members(a, id, g).await?)),
-        "balances" => balances(a, id, g).await,
+        "balances" => {
+            let scopes = [format!("group:{g}")];
+            let route = format!("/upsert/groups/{g}/balances");
+            get_or_compute(
+                a,
+                CacheSpec {
+                    scopes: &scopes,
+                    route: &route,
+                    params: p,
+                    viewer: None,
+                    ttl_secs: ANALYTICS_TTL_SECS,
+                    force_refresh: false,
+                },
+                || balances(a, id, g),
+            )
+            .await
+        }
         "spending" => spending(a, id, g, p).await,
         "expenses" | "activity" => {
             let (n, size) = paging(p, 20)?;

@@ -1,13 +1,16 @@
 use crate::app::App;
+use crate::cache::{ANALYTICS_TTL_SECS, CacheSpec, TIME_SENSITIVE_TTL_SECS, get_or_compute};
 use crate::error::{Error, Result, bad};
 use crate::request::{Params, dates, integer};
 use crate::{ledger, planning};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use uuid::Uuid;
+
 fn dataset(label: &str, data: Vec<Value>) -> Value {
     json!({"label":label,"data":data,"backgroundColor":null,"borderColor":null,"borderWidth":1})
 }
+
 async fn categories(a: &App, id: Uuid, p: &Params, currency: &str) -> Result<Vec<Value>> {
     let (start, end) = dates(p, true)?;
     let sql = format!(
@@ -27,9 +30,9 @@ async fn categories(a: &App, id: Uuid, p: &Params, currency: &str) -> Result<Vec
         .fetch_all(&a.db)
         .await?)
 }
-async fn category(a: &App, id: Uuid, p: &Params) -> Result<Value> {
-    let currency = ledger::report_currency(a, id, p).await?;
-    let rows = categories(a, id, p, &currency).await?;
+
+async fn category_with_currency(a: &App, id: Uuid, p: &Params, currency: &str) -> Result<Value> {
+    let rows = categories(a, id, p, currency).await?;
     let negative = rows
         .iter()
         .any(|r| ledger::decimal(&r["amount"]).is_some_and(|d| d.is_sign_negative()));
@@ -43,9 +46,14 @@ async fn category(a: &App, id: Uuid, p: &Params) -> Result<Value> {
         json!({"chartType":if negative{"bar"}else{"pie"},"title":title,"currency":currency,"labels":labels,"datasets":[dataset("Amount",data)]}),
     )
 }
-async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
-    let (start, end) = dates(p, true)?;
+
+async fn category(a: &App, id: Uuid, p: &Params) -> Result<Value> {
     let currency = ledger::report_currency(a, id, p).await?;
+    category_with_currency(a, id, p, &currency).await
+}
+
+async fn timeline_with_currency(a: &App, id: Uuid, p: &Params, currency: &str) -> Result<Value> {
+    let (start, end) = dates(p, true)?;
     let offset = integer(p, "tzOffsetMinutes", 0)?.clamp(-1080, 1080);
     let zone = p.get("timeZone");
     if let Some(zone) = zone {
@@ -78,7 +86,7 @@ async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
         .bind(start)
         .bind(end)
         .bind(offset as i32)
-        .bind(&currency)
+        .bind(currency)
         .bind(zone)
         .fetch_all(&a.db)
         .await?;
@@ -100,22 +108,64 @@ async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
         json!({"chartType":"line","title":format!("{}{name} Transaction Trends",filter.map(|s|format!("{s} ")).unwrap_or_default()),"currency":currency,"labels":rows.iter().map(|r|r["label"].clone()).collect::<Vec<_>>(),"datasets":ds}),
     )
 }
+
+async fn timeline(a: &App, id: Uuid, p: &Params) -> Result<Value> {
+    let currency = ledger::report_currency(a, id, p).await?;
+    timeline_with_currency(a, id, p, &currency).await
+}
+
+async fn comprehensive(a: &App, id: Uuid, p: &Params) -> Result<Value> {
+    let mut params = p.clone();
+    params.remove("transactionFilter");
+    let currency = ledger::report_currency(a, id, &params).await?;
+    let mut income = params.clone();
+    income.insert("transactionFilter".into(), "INCOME".into());
+    let mut expense = params.clone();
+    expense.insert("transactionFilter".into(), "EXPENSE".into());
+    let empty = Params::new();
+    let (totals, income_chart, expense_chart, timeline_chart, rows) = tokio::try_join!(
+        ledger::summary(a, id, &params),
+        category_with_currency(a, id, &income, &currency),
+        category_with_currency(a, id, &expense, &currency),
+        timeline_with_currency(a, id, &params, &currency),
+        ledger::analytics_entries(a, id, &empty, true),
+    )?;
+    Ok(json!({
+        "totalIncome": totals["totalIncome"],
+        "totalExpense": totals["totalExpense"],
+        "netAmount": totals["netBalance"],
+        "currency": totals["currency"],
+        "byCurrency": totals["byCurrency"],
+        "incomeByCategory": income_chart,
+        "expenseByCategory": expense_chart,
+        "timelineTrends": timeline_chart,
+        "recentTransactions": rows,
+        "transactionCount": totals["totalCount"],
+    }))
+}
+
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> {
+    let scopes = [format!("user:{id}")];
+    let spec = |ttl_secs, force_refresh| CacheSpec {
+        scopes: &scopes,
+        route: path,
+        params: p,
+        viewer: None,
+        ttl_secs,
+        force_refresh,
+    };
     match path {
-        "/analytics/category-pie-chart" => category(a, id, p).await,
-        "/analytics/timeline-chart" => timeline(a, id, p).await,
+        "/analytics/category-pie-chart" => {
+            get_or_compute(a, spec(ANALYTICS_TTL_SECS, false), || category(a, id, p)).await
+        }
+        "/analytics/timeline-chart" => {
+            get_or_compute(a, spec(ANALYTICS_TTL_SECS, false), || timeline(a, id, p)).await
+        }
         "/analytics/comprehensive" => {
-            let mut params = p.clone();
-            params.remove("transactionFilter");
-            let totals = ledger::summary(a, id, &params).await?;
-            let mut income = params.clone();
-            income.insert("transactionFilter".into(), "INCOME".into());
-            let mut expense = params.clone();
-            expense.insert("transactionFilter".into(), "EXPENSE".into());
-            let rows = ledger::analytics_entries(a, id, &Params::new(), true).await?;
-            Ok(
-                json!({"totalIncome":totals["totalIncome"],"totalExpense":totals["totalExpense"],"netAmount":totals["netBalance"],"currency":totals["currency"],"byCurrency":totals["byCurrency"],"incomeByCategory":category(a,id,&income).await?,"expenseByCategory":category(a,id,&expense).await?,"timelineTrends":timeline(a,id,&params).await?,"recentTransactions":rows,"transactionCount":totals["totalCount"]}),
-            )
+            get_or_compute(a, spec(ANALYTICS_TTL_SECS, false), || {
+                comprehensive(a, id, p)
+            })
+            .await
         }
         "/analytics/transaction-entries"
         | "/analytics/transactions/by-type"
@@ -126,14 +176,29 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
             }
             ledger::analytics_entries(a, id, &params, false).await
         }
-        "/analytics/budgets/trends" => planning::trends(a, id).await,
-        "/analytics/ai-insights" => planning::insights(a, id, p).await,
+        "/analytics/budgets/trends" => {
+            get_or_compute(a, spec(TIME_SENSITIVE_TTL_SECS, false), || {
+                planning::trends(a, id)
+            })
+            .await
+        }
+        "/analytics/ai-insights" => {
+            let force_refresh = p.get("refresh").is_some_and(|v| v == "true");
+            get_or_compute(a, spec(TIME_SENSITIVE_TTL_SECS, force_refresh), || {
+                planning::insights(a, id, p)
+            })
+            .await
+        }
         _ => {
             if let Some(v) = path
                 .strip_prefix("/analytics/goals/")
                 .and_then(|v| v.strip_suffix("/forecast"))
             {
-                planning::forecast(a, id, v.parse().map_err(|_| bad("Invalid goal ID"))?).await
+                let goal_id = v.parse().map_err(|_| bad("Invalid goal ID"))?;
+                get_or_compute(a, spec(TIME_SENSITIVE_TTL_SECS, false), || {
+                    planning::forecast(a, id, goal_id)
+                })
+                .await
             } else {
                 Err(Error(StatusCode::NOT_FOUND, "Not found".into()))
             }

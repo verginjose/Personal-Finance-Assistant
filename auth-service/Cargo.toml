@@ -16,13 +16,15 @@ base64 = "0.22"
 bcrypt = "0.17"
 chrono = "0.4"
 futures-util = "0.3"
-jsonwebtoken = { version = "10.3", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "10.3", default-features = false, features = ["aws_lc_rs"] }
 metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.17", default-features = false }
 redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "uuid", "derive"] }
+serde_json = "1.0.157"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "derive"] }
+# Enable type support only for the database we ship.
+sqlx-postgres = { version = "0.8", default-features = false, features = ["uuid"] }
 tokio = { version = "1", features = ["full"] }
 tower = { version = "0.5", features = ["limit"] }
 tracing = "0.1"

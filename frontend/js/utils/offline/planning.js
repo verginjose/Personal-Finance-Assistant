@@ -1,3 +1,5 @@
+import { isAlreadyDeletedError, isConflictError } from './merge.js';
+
 const DOMAIN = 'planning';
 const empty = () => ({ goals: null, budgets: null, pending: [], receipts: { goals: {}, budgets: {} }, aliases: {}, nextId: -1, epochs: { goals: 0, budgets: 0 } });
 const field = { create_goal: 'goals', contribute: 'goals', delete_goal: 'goals', create_budget: 'budgets', delete_budget: 'budgets' };
@@ -140,6 +142,7 @@ export function createOfflinePlanning({ store, transport, onChange }) {
       const domain = field[op.type];
       let response;
       let id;
+      let alreadyConverged = false;
       try {
         if (isDelete(op.type)) {
           await transport(owner, 'DELETE', `/upsert/${domain}/${op.target}`, { params: { userId: owner } });
@@ -151,18 +154,25 @@ export function createOfflinePlanning({ store, transport, onChange }) {
           throw new Error('The server did not confirm this planning change.');
         }
       } catch (error) {
-        // Older Command versions don't serve this route. Keep the same intent.
-        if (!error.rejected) throw error;
-        await use(owner, current => {
-          const operation = current.pending.find(value => value.key === op.key);
-          if (operation) {
-            operation.error = error.message;
-            operation.ambiguous = error.status === 409 && /expired|operation key/i.test(error.message);
-          }
-          return { state: current };
-        });
-        onChange(owner);
-        continue;
+        if (error.rejected && isDelete(op.type) && isAlreadyDeletedError(error)) {
+          alreadyConverged = true;
+        } else if (error.rejected && op.type === 'create_budget' && isConflictError(error)
+            && !/expired|operation key/i.test(error.message || '')) {
+          alreadyConverged = true;
+        } else {
+          // Older Command versions don't serve this route. Keep the same intent.
+          if (!error.rejected) throw error;
+          await use(owner, current => {
+            const operation = current.pending.find(value => value.key === op.key);
+            if (operation) {
+              operation.error = error.message;
+              operation.ambiguous = error.status === 409 && /expired|operation key/i.test(error.message);
+            }
+            return { state: current };
+          });
+          onChange(owner);
+          continue;
+        }
       }
       await use(owner, current => {
         current.pending = current.pending.filter(value => value.key !== op.key);
@@ -170,9 +180,9 @@ export function createOfflinePlanning({ store, transport, onChange }) {
           const key = domain === 'goals' ? 'id' : 'budgetId';
           current[domain] = (current[domain] || []).filter(row => row[key] !== op.target);
           delete current.receipts[domain][op.target];
-        } else current.receipts[domain][id] = response;
+        } else if (!alreadyConverged) current.receipts[domain][id] = response;
         current.epochs[domain]++;
-        if (op.type === 'create_goal' || op.type === 'create_budget') {
+        if (!alreadyConverged && (op.type === 'create_goal' || op.type === 'create_budget')) {
           current.aliases[op.target] = id;
           for (const value of current.pending) {
             if (field[value.type] === domain && value.target === op.target) value.target = id;

@@ -16,6 +16,15 @@ if [[ "${1:-}" == --gpu-temperature ]]; then
 else
     rm -f -- "$override"
 fi
+if ! id -u varavu-metrics >/dev/null 2>&1; then
+    useradd --system --no-create-home --shell /usr/sbin/nologin varavu-metrics
+fi
+if [[ -L /run/varavu-laptop-metrics ]]; then
+    rm -f -- /run/varavu-laptop-metrics
+fi
+if [[ -d /run/private/varavu-laptop-metrics && ! -e /run/varavu-laptop-metrics ]]; then
+    mv -- /run/private/varavu-laptop-metrics /run/varavu-laptop-metrics
+fi
 install -D -m 0644 laptop_metrics.py /opt/varavu/laptop_metrics.py
 install -m 0644 varavu-laptop-metrics.service /etc/systemd/system/varavu-laptop-metrics.service
 systemctl daemon-reload

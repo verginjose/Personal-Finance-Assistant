@@ -238,6 +238,7 @@ pub(super) async fn create(
     let response = budget_json(&row, spent);
     idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
+    crate::cache::evict_users(a, &[user]).await;
     tracing::info!(id = row.id, %user, "budget created");
     Ok((StatusCode::CREATED, Json(response)).into_response())
 }
@@ -262,5 +263,6 @@ pub(super) async fn delete_budget(
         .bind(id)
         .execute(&a.db)
         .await?;
+    crate::cache::evict_users(&a, &[user]).await;
     Ok(StatusCode::OK.into_response())
 }

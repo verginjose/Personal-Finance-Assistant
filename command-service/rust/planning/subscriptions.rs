@@ -158,6 +158,7 @@ pub(super) async fn update_subscription(
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
+    crate::cache::evict_users(&a, &[user]).await;
     tracing::info!(id, %user, "subscription updated");
     Ok(Json(subscription_json(&updated)).into_response())
 }
@@ -182,6 +183,7 @@ pub(super) async fn deactivate_subscription(
         .bind(id)
         .execute(&a.db)
         .await?;
+    crate::cache::evict_users(&a, &[user]).await;
     tracing::info!(id, %user, "subscription deactivated");
     Ok(StatusCode::OK.into_response())
 }

@@ -99,11 +99,23 @@ pub(crate) async fn profile(
     {
         return Err(Error::bad("Invalid profile picture URL"));
     }
+    let currency_changed = body
+        .get("defaultCurrency")
+        .and_then(Value::as_str)
+        .is_some_and(|value| value != u.default_currency);
     let currency = match body.get("defaultCurrency").and_then(Value::as_str) {
         Some(value) if value != u.default_currency => currency(value)?,
         _ => u.default_currency,
     };
     sqlx::query("UPDATE auth.users SET username=$1,profile_picture=NULLIF($2,''),default_currency=$3 WHERE id=$4").bind(name).bind(picture).bind(currency).bind(u.id).execute(db(&app)).await.map_err(|e| if e.as_database_error().is_some_and(|e|e.is_unique_violation()) {Error::bad("Username is already taken")} else {Error::internal(e)})?;
+    if currency_changed {
+        let _ = redis::AsyncCommands::incr::<_, _, i64>(
+            &mut app.redis.clone(),
+            format!("finance:gen:user:{}", u.id),
+            1,
+        )
+        .await;
+    }
     Ok(Json(json!({"message":"Profile updated successfully"})))
 }
 pub(crate) async fn change_password(

@@ -42,7 +42,7 @@ pub(crate) async fn wait_replica(a: &App, scopes: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn wal_order(wal: &str) -> u64 {
+pub(crate) fn wal_order(wal: &str) -> u64 {
     let parsed = wal.split_once('/').and_then(|(high, low)| {
         Some(
             (u64::from(u32::from_str_radix(high, 16).ok()?) << 32)

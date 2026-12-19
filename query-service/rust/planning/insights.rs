@@ -6,22 +6,12 @@ use crate::request::Params;
 use chrono::Utc;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::LazyLock;
-use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
 use uuid::Uuid;
 
-const CACHE_TTL: Duration = Duration::from_secs(3600);
-const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
-static REFRESH_LOCKS: LazyLock<[Mutex<()>; 32]> =
-    LazyLock::new(|| std::array::from_fn(|_| Mutex::new(())));
-
-async fn generate_insights(a: &App, id: Uuid, p: &Params) -> Result<Value> {
-    let totals = summary(a, id, p).await?;
+pub async fn insights(a: &App, id: Uuid, p: &Params) -> Result<Value> {
+    let (totals, current_budgets, active_goals) =
+        tokio::try_join!(summary(a, id, p), budgets(a, id), goals(a, id))?;
     let currency = totals["currency"].as_str().unwrap_or_default();
-    let current_budgets = budgets(a, id).await?;
-    let active_goals = goals(a, id).await?;
     Ok(build_insights(
         &totals,
         currency,
@@ -109,59 +99,6 @@ fn build_insights(totals: &Value, currency: &str, budgets: &Value, goals: &[Valu
         )
     };
     json!({"insights":items,"summary":summary,"generatedAt":Utc::now().naive_utc().to_string().replace(' ', "T")})
-}
-
-pub async fn insights(a: &App, id: Uuid, p: &Params) -> Result<Value> {
-    use redis::AsyncCommands;
-    let tokens: redis::RedisResult<(Option<String>, Option<String>)> = a
-        .redis
-        .clone()
-        .mget(&[
-            format!("finance:gen:user:{id}"),
-            format!("finance:wal:user:{id}"),
-        ])
-        .await;
-    let Ok((Some(generation), Some(wal))) = tokens else {
-        return generate_insights(a, id, p).await;
-    };
-    let parameters: Vec<_> = ["startDate", "endDate", "currency", "tzOffsetMinutes"]
-        .map(|name| p.get(name))
-        .into_iter()
-        .collect();
-    let key = json!([id, generation, wal, parameters]).to_string();
-    let ttl = if p.get("refresh").is_some_and(|value| value == "true") {
-        REFRESH_INTERVAL
-    } else {
-        CACHE_TTL
-    };
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    let _refresh = REFRESH_LOCKS[hasher.finish() as usize % REFRESH_LOCKS.len()]
-        .lock()
-        .await;
-    if let Some((at, value)) = a.advice.lock().await.get(&key)
-        && at.elapsed() < ttl
-    {
-        return Ok(value.clone());
-    }
-    let cacheable = crate::replica::replica_reached(a, &wal)
-        .await
-        .unwrap_or(false);
-    let value = generate_insights(a, id, p).await?;
-    if !cacheable {
-        return Ok(value);
-    }
-    let mut cache = a.advice.lock().await;
-    if cache.len() >= 256
-        && let Some(key) = cache
-            .iter()
-            .min_by_key(|(_, (at, _))| *at)
-            .map(|(key, _)| key.clone())
-    {
-        cache.remove(&key);
-    }
-    cache.insert(key, (Instant::now(), value.clone()));
-    Ok(value)
 }
 
 #[cfg(test)]

@@ -144,6 +144,7 @@ pub(super) async fn create(
     let response = goal_json(&row);
     idempotency::finish(&mut tx, user, key, &response).await?;
     tx.commit().await?;
+    cache::evict_users(a, &[user]).await;
     tracing::info!(id = row.id, %user, "goal created");
     Ok((StatusCode::CREATED, Json(response)).into_response())
 }
@@ -288,5 +289,6 @@ pub(super) async fn delete_goal(
         .bind(id)
         .execute(&a.db)
         .await?;
+    cache::evict_users(&a, &[user]).await;
     Ok(StatusCode::OK.into_response())
 }

@@ -93,6 +93,7 @@ async fn handle(
     }
     if p.get("consistency").is_some_and(|v| v == "primary") || path == "/upsert/ledger/snapshot" {
         a.db = a.primary.clone();
+        a.is_primary = true;
     } else {
         wait_replica(&a, &scopes).await?;
     }

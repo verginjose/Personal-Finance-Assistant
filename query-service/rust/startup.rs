@@ -90,8 +90,8 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let app = App {
         db,
         primary,
+        is_primary: false,
         redis,
-        advice: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         http: reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(30))

@@ -3,7 +3,8 @@ Description=Varavu laptop metrics for Prometheus
 
 [Service]
 Type=simple
-DynamicUser=yes
+User=varavu-metrics
+Group=varavu-metrics
 RuntimeDirectory=varavu-laptop-metrics
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes

@@ -1,6 +1,7 @@
 import { pageOf, project } from '../offline-ledger.js';
 import { ledgerSummary } from '../ledger-summary.js';
 import { instant } from '../ledger-time.js';
+import { LOCAL_ANALYTICS_PATHS, localAnalytics } from './analytics.js';
 import {
   isAlreadyDeletedError, isConflictError, mergePersonalEntry, personalEntryMatches,
 } from './merge.js';
@@ -50,6 +51,19 @@ export function createWebLedger({ store, transport, onChange }) {
     if (path === '/upsert/summary') {
       const { content } = pageOf(entries, { ...params, page: 0, size: Number.MAX_SAFE_INTEGER });
       return ledgerSummary(content, params.currency || currency);
+    }
+    if (LOCAL_ANALYTICS_PATHS.has(path)) {
+      const rangeParams = {
+        startDate: params.startDate,
+        endDate: params.endDate,
+        startUtc: params.startUtc,
+        endUtc: params.endUtc,
+        tzOffsetMinutes: params.tzOffsetMinutes,
+        page: 0,
+        size: Number.MAX_SAFE_INTEGER,
+      };
+      const { content } = pageOf(entries, rangeParams);
+      return localAnalytics(path, content, params, currency);
     }
     return pageOf(entries, params);
   }

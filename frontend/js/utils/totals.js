@@ -14,6 +14,7 @@ export const PERIODS = [
   { id: 'month', label: 'This month' },
   { id: 'last', label: 'Last month' },
   { id: 'quarter', label: 'Last 3 months' },
+  { id: 'halfyear', label: 'Last 6 months' },
   { id: 'all', label: 'All time' },
 ];
 
@@ -38,6 +39,9 @@ export function periodRange(period) {
   }
   if (period === 'last') {
     return { startDate: isoDate(startOfMonth(now, -1)), endDate: isoDate(endOfMonth(now, -1)) };
+  }
+  if (period === 'halfyear') {
+    return { startDate: isoDate(startOfMonth(now, -5)), endDate: isoDate(endOfMonth(now, 0)) };
   }
   return { startDate: isoDate(startOfMonth(now, -2)), endDate: isoDate(endOfMonth(now, 0)) };
 }
@@ -74,6 +78,9 @@ export function previousRange(period) {
   if (period === 'last') {
     return { startDate: isoDate(startOfMonth(now, -2)), endDate: isoDate(endOfMonth(now, -2)) };
   }
+  if (period === 'halfyear') {
+    return { startDate: isoDate(startOfMonth(now, -11)), endDate: isoDate(endOfMonth(now, -6)) };
+  }
   return { startDate: isoDate(startOfMonth(now, -5)), endDate: isoDate(endOfMonth(now, -2)) };
 }
 
@@ -85,6 +92,7 @@ export function periodHeading(period) {
       .toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
   }
   if (period === 'quarter') return 'Last 3 months';
+  if (period === 'halfyear') return 'Last 6 months';
   return 'All time';
 }
 
@@ -98,6 +106,7 @@ export function periodScopeLabel(period) {
       .toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
   }
   if (period === 'quarter') return 'the last 3 months';
+  if (period === 'halfyear') return 'the last 6 months';
   return 'all time';
 }
 
@@ -113,6 +122,7 @@ export function comparisonLabel(period) {
       .toLocaleDateString('en-IN', { month: 'long' });
   }
   if (period === 'quarter') return 'the previous 3 months';
+  if (period === 'halfyear') return 'the previous 6 months';
   return 'the previous period';
 }
 

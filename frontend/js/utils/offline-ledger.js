@@ -1,5 +1,6 @@
 import { ledgerSummary, reportType } from './ledger-summary.js';
 import { instant } from './ledger-time.js';
+import { localAnalytics } from './offline/analytics.js';
 import {
   fetchGroupExpense, groupExpenseMatches, isAlreadyDeletedError, isConflictError,
   mergeGroupExpense, mergePersonalEntry, personalEntryMatches,
@@ -260,6 +261,25 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
   async function summary(owner, params, currency) {
     const result = await read(owner, '/upsert/entries', { ...params, page: 0, size: Number.MAX_SAFE_INTEGER });
     return ledgerSummary(result.content, params.currency || currency);
+  }
+
+  async function analytics(owner, path, params = {}, currency) {
+    const synced = await local(async (db) => {
+      assertOwner(owner);
+      const [row] = await db.query('SELECT synced_at FROM ledger_state WHERE owner = ?', [owner]);
+      return !!row?.synced_at;
+    });
+    if (!synced) return undefined;
+    const result = await read(owner, '/upsert/entries', {
+      startDate: params.startDate,
+      endDate: params.endDate,
+      startUtc: params.startUtc,
+      endUtc: params.endUtc,
+      tzOffsetMinutes: params.tzOffsetMinutes,
+      page: 0,
+      size: Number.MAX_SAFE_INTEGER,
+    });
+    return localAnalytics(path, result.content, params, currency);
   }
 
   async function readThrough(owner, key, fetchValue, { cacheFallback = true } = {}) {
@@ -1091,7 +1111,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     });
   }
 
-  return { read, summary, readThrough, write, enqueue, writeGroup, enqueueGroup, projectGroup, status, discard, kick, state };
+  return { read, summary, analytics, readThrough, write, enqueue, writeGroup, enqueueGroup, projectGroup, status, discard, kick, state };
 }
 
 /** Queue a delete from the encrypted cache when its caller has only the ID. */

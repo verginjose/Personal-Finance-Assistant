@@ -9,6 +9,7 @@ import { createWebLedger } from './offline/web-ledger.js';
 import { createOfflinePlanning } from './offline/planning.js';
 import { createNotificationReads } from './offline/notification-reads.js';
 import { createWebReadStore } from './offline/web-store.js';
+import { LOCAL_ANALYTICS_PATHS } from './offline/analytics.js';
 import { nativeNotificationPayload, webNotificationPayload } from './native-notifications.js';
 
 // Only the bundled Android origin uses cross-origin requests. Keep the
@@ -530,8 +531,8 @@ const webReadStore = !isNativeMobile() && globalThis.indexedDB && globalThis.cry
       onLock: () => queueMicrotask(() => window.dispatchEvent(new Event('web-offline-lock'))),
     })
   : null;
-const WEB_CACHED_READ = /^(?:\/upsert\/(?:entries(?:\/\d+)?|search|summary|subscriptions|budgets|goals(?:\/\d+\/transactions)?)|\/analytics\/(?:category-pie-chart|timeline-chart|goals\/\d+\/forecast))$/;
-const WEB_GROUP_READ = /^\/upsert\/groups(?:\/(?:members|shared-people|\d+(?:\/(?:members|balances|expenses|activity))?))?$/;
+const WEB_CACHED_READ = /^(?:\/upsert\/(?:entries(?:\/\d+)?|search|summary|subscriptions|budgets|goals(?:\/\d+\/transactions)?)|\/analytics\/(?:category-pie-chart|timeline-chart|comprehensive|ai-insights|budgets\/trends|goals\/\d+\/forecast)|\/auth\/me)$/;
+const WEB_GROUP_READ = /^\/upsert\/groups(?:\/(?:members|shared-people|\d+(?:\/(?:members|balances|spending|expenses|activity))?))?$/;
 
 export const webOfflineShellAvailable = () => 'serviceWorker' in navigator;
 export const webOfflineSupported = () => !!webReadStore && !!navigator.locks;
@@ -981,10 +982,11 @@ export const api = {
         : readWebSnapshot(notificationsOwner, path, params, cacheFallback, markFresh);
       return inbox.then(value => notificationReads.project(notificationsOwner, value, fresh));
     }
+    const isLocalAnalytics = LOCAL_ANALYTICS_PATHS.has(path) && !params?.timeZone;
     const isPersonalRead = path === '/upsert/entries' || path === '/upsert/search' || path === '/upsert/summary'
       || /^\/upsert\/entries\/-?\d+$/.test(path);
     if (isPersonalRead && !activeOfflineOwner()) params = { ...params, consistency: 'primary' };
-    if (isPersonalRead && browserWriteOwner() && (!params?.userId || params.userId === browserOwner)) {
+    if ((isPersonalRead || isLocalAnalytics) && browserWriteOwner() && (!params?.userId || params.userId === browserOwner)) {
       return webLedger.read(browserOwner, path, params || {}, Auth.getDefaultCurrency()).then(value =>
         value ?? readWebSnapshot(browserOwner, path, params, cacheFallback));
     }
@@ -1014,6 +1016,17 @@ export const api = {
     const isLedger = path === '/upsert/entries' || path === '/upsert/search' || /^\/upsert\/entries\/-?\d+$/.test(path);
     const sameAccount = owner && (!params?.userId || params.userId === owner);
     if (sameAccount && path === '/upsert/summary') return offlineLedger.summary(owner, params || {}, Auth.getDefaultCurrency());
+    if (sameAccount && isLocalAnalytics && !params?.refresh) {
+      return offlineLedger.analytics(owner, path, params || {}, Auth.getDefaultCurrency()).then((value) => {
+        if (value !== undefined) return value;
+        return offlineLedger.readThrough(owner, snapshotKey(path, params), async () => {
+          if (navigator.onLine === false) {
+            throw Object.assign(new Error('No internet connection.'), { transient: true });
+          }
+          return request('GET', path, { params: { ...params, consistency: 'primary' }, cachedRead: true });
+        }, { cacheFallback });
+      });
+    }
     if (sameAccount && isLedger) return offlineLedger.read(owner, path, params);
     const canCache = /^(?:\/upsert\/(?:groups|goals|budgets|subscriptions|summary|notifications)(?:\/|$)|\/analytics\/|\/auth\/me$)/.test(path);
     if (sameAccount && canCache && !params?.refresh) {

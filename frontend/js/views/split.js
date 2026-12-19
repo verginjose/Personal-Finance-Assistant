@@ -579,10 +579,6 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           <div class="side-balance-list" id="sp-settled-list" hidden>
             ${settledMembers.map(settledRowHtml).join('')}
           </div>` : ''}
-        ${myDebts.length > 1 ? `
-          <div class="split-side-foot">
-            <button type="button" class="btn btn-secondary btn-sm" id="sp-settle-all">Settle all</button>
-          </div>` : ''}
       </aside>`;
 
     el.innerHTML = `
@@ -672,10 +668,6 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             ${spendByHtml}
             <div class="sp-mobile-summary">
               <div class="split-side-hero">${sideHero}</div>
-              ${myDebts.length > 1 ? `
-                <div class="split-side-foot">
-                  <button type="button" class="btn btn-secondary btn-sm" id="sp-settle-all-mobile">Settle all</button>
-                </div>` : ''}
             </div>
           </div>
         </div>
@@ -777,8 +769,6 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     });
     setPanel(activePanel);
 
-    document.getElementById('sp-settle-all')?.addEventListener('click', () => settleAll(groupId, userId, myDebts, currency));
-    document.getElementById('sp-settle-all-mobile')?.addEventListener('click', () => settleAll(groupId, userId, myDebts, currency));
     document.getElementById('sp-add-expense').onclick = () => addExpenseModal(groupId, eligibleMembers, userId, null, currency, title);
 
     const memberCount = Math.max(eligibleMembers.length, 1);
@@ -1086,7 +1076,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       warning.append(message, button);
       el.querySelector('.group-header').append(warning);
       // Do not allow settlement using potentially outdated balances.
-      el.querySelectorAll('.settle-btn, #sp-settle-all, #sp-settle-all-mobile').forEach(button => { button.disabled = true; });
+      el.querySelectorAll('.settle-btn').forEach(button => { button.disabled = true; });
       return;
     }
     el.innerHTML = `
@@ -1161,39 +1151,23 @@ function renderInvitation(el, group, groupId, userId) {
   };
 }
 
-async function submitPlan(groupId, userId, debts, currency, all, success) {
-  const payments = debts.map(({ fromUserId, toUserId, amount }) => ({
-    fromUserId, toUserId, amount: String(amount),
-  }));
+async function recordSettlement(groupId, userId, btn, currency) {
+  const { from, to, fromName, toName, amount, value } = btn.dataset;
+  if (!(await confirmModal('Record payment',
+    `Did ${fromName} pay ${amount} to ${toName}? Balances update immediately.`, 'Record payment'))) return;
   try {
-    const result = await api.post(`/upsert/groups/${groupId}/settle-plan`, { payments, currency, all }, {
-      headers: { 'X-Idempotency-Key': crypto.randomUUID() },
-    });
-    if (!Array.isArray(result?.settlementIds) || result.settlementIds.length !== payments.length) {
-      throw new Error('Could not confirm all payments. Check the refreshed balances.');
+    const result = await api.post(`/upsert/groups/${groupId}/settle-plan`, {
+      currency, all: false, payments: [{ fromUserId: from, toUserId: to, amount: value }],
+    }, { headers: { 'X-Idempotency-Key': crypto.randomUUID() } });
+    if (!Array.isArray(result?.settlementIds) || result.settlementIds.length !== 1 || result.settlementIds[0] == null) {
+      throw new Error('Could not confirm the payment. Check the refreshed balances.');
     }
-    toast(success, 'success');
+    const peer = from === userId ? toName : fromName;
+    toast(`Settled with ${displayName(peer)}`, 'success');
   } catch (e) {
     toast(e.message, 'error');
   }
   await loadGroupDetail(groupId, userId, { preserveView: true });
-}
-
-async function recordSettlement(groupId, userId, btn, currency) {
-  if (!(await confirmModal('Record payment',
-    `Did ${btn.dataset.fromName} pay ${btn.dataset.amount || 'the displayed balance'} to ${btn.dataset.toName}? Balances update immediately.`, 'Record payment'))) return;
-  const { from, to, fromName, toName, value } = btn.dataset;
-  const peer = from === userId ? toName : fromName;
-  await submitPlan(groupId, userId, [{ fromUserId: from, toUserId: to, amount: value }],
-    currency, false, `Settled with ${displayName(peer)}`);
-}
-
-async function settleAll(groupId, userId, myDebts, currency) {
-  if (!myDebts.length) return;
-  const payments = myDebts.map(debt =>
-    `${displayName(debt.fromUserName || debt.fromUserId)} → ${displayName(debt.toUserName || debt.toUserId)}: ${formatMoney(debt.amount, currency)}`);
-  if (!(await confirmModal('Settle all', payments.join('\n'), 'Settle all'))) return;
-  await submitPlan(groupId, userId, myDebts, currency, true, 'All settled');
 }
 
 function wireSettlementButtons(groupId, userId, currency) {

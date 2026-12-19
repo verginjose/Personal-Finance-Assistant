@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import time
 
@@ -40,8 +41,31 @@ def filesystem_metrics():
             yield f'laptop_fs_{name}_bytes{{path="{path}"}} {blocks * stat.f_frsize}'
 
 
+def gpu_temperature(sys):
+    """Read only the active NVIDIA display controller on this single-GPU laptop."""
+    if os.environ.get("VARAVU_GPU_TEMPERATURE") != "1":
+        return
+    for device in (sys / "bus/pci/devices").glob("*"):
+        if (read(device / "vendor") != "0x10de"
+                or not read(device / "class").startswith("0x03")
+                or read(device / "power/runtime_status") != "active"):
+            continue
+        try:
+            output = subprocess.check_output(
+                ["/usr/bin/nvidia-smi", "--id=" + device.name,
+                 "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits"],
+                text=True, stderr=subprocess.DEVNULL, timeout=2,
+            )
+            value = float(output.strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if 0 < value < 150:
+            yield f"laptop_gpu_temperature_celsius {value}"
+            return
+
+
 def publish(path=OUTPUT, sys=Path("/sys")):
-    lines = [*network_metrics(sys), *filesystem_metrics(),
+    lines = [*network_metrics(sys), *filesystem_metrics(), *gpu_temperature(sys),
              f"laptop_sample_timestamp_seconds {int(time.time())}"]
     # Only completed snapshots end in .prom. Each update drops unavailable fields.
     with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:

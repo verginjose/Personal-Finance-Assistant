@@ -94,7 +94,7 @@ class LaptopTests(unittest.TestCase):
                     self.assertIn('instance="$laptop"', labels)
                     if metric != 'up':
                         self.assertTrue(re.fullmatch(keep['regex'], metric), metric)
-                if any(prefix in expr for prefix in ('laptop_net_', 'laptop_fs_')):
+                if any(prefix in expr for prefix in ('laptop_net_', 'laptop_fs_', 'laptop_gpu_temperature_celsius')):
                     self.assertIn('laptop_sample_timestamp_seconds', expr)
                     self.assertIn('< 60', expr)
                 if panel['title'] in ('Hottest core', 'Peak core in range'):

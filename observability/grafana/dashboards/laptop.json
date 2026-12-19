@@ -9,7 +9,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "refresh": "30s",
   "graphTooltip": 1,
   "time": {
@@ -498,8 +498,8 @@
     },
     {
       "id": 7,
-      "title": "CPU temperature",
-      "description": "Compare the hottest core with the independent Intel package reading.",
+      "title": "CPU and GPU temperatures",
+      "description": "Hottest Intel core and package temperature. The optional Fedora helper adds the NVIDIA temperature while the GPU is active. Missing readings leave gaps.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -533,6 +533,17 @@
           "legendFormat": "CPU package",
           "instant": false,
           "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "laptop_gpu_temperature_celsius{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "NVIDIA GPU",
+          "instant": false,
+          "range": true
         }
       ],
       "fieldConfig": {
@@ -563,7 +574,7 @@
           "displayMode": "table",
           "placement": "bottom",
           "calcs": [
-            "lastNotNull",
+            "last",
             "max"
           ],
           "showLegend": true

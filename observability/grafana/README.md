@@ -90,3 +90,25 @@ counting. Disk space for `/`, `/home` and the K3s data directory may refer
 to one filesystem. Do not add these values. Inaccessible paths are omitted.
 To turn off the helper, run
 `sudo systemctl disable --now varavu-laptop-metrics.service`.
+
+### Optional NVIDIA temperature
+
+To add a GPU temperature line to **CPU and GPU temperatures**, use the
+following command in place of the standard helper install. It also works
+as an upgrade.
+
+```bash
+sudo bash k8s/host/install-laptop-metrics.sh --gpu-temperature
+```
+
+This enables the host helper to use the NVIDIA control device and
+`/dev/nvidia0` on a single-GPU laptop. It queries only `temperature.gpu`
+with `nvidia-smi` when PCI runtime status is active. A suspended device,
+an unknown power state or an unavailable driver reading leaves a gap.
+The chart shows the latest reading and the maximum in the selected
+time range. Check `laptop_gpu_temperature_celsius{job="laptop"}` in
+Grafana Explore while the GPU is active.
+
+Rerun the installer without the flag to remove the override and restore
+device isolation. No change to the OCR GPU allocation or thermal guard
+is required.

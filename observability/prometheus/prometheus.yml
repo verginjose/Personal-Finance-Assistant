@@ -86,5 +86,5 @@ scrape_configs:
         target_label: instance
     metric_relabel_configs:
       - source_labels: [__name__]
-        regex: 'node_(cpu_(seconds|core_throttles)_total|boot_time_seconds|load(1|5|15)|memory_(MemTotal|MemAvailable|SwapTotal|SwapFree)_bytes|hwmon_(temp_celsius|chip_names|sensor_label|fan_rpm)|pressure_(cpu|io|memory)_waiting_seconds_total|disk_(read_bytes|written_bytes|io_time_seconds|reads_completed|writes_completed)_total|power_supply_(capacity|online|power_watt)|textfile_scrape_error|scrape_collector_success)|laptop_(sample_timestamp_seconds|net_(rx|tx)_(bytes|errors|dropped)_total|fs_(size|available)_bytes)'
+        regex: 'node_(cpu_(seconds|core_throttles)_total|boot_time_seconds|load(1|5|15)|memory_(MemTotal|MemAvailable|SwapTotal|SwapFree)_bytes|hwmon_(temp_celsius|chip_names|sensor_label|fan_rpm)|pressure_(cpu|io|memory)_waiting_seconds_total|disk_(read_bytes|written_bytes|io_time_seconds|reads_completed|writes_completed)_total|power_supply_(capacity|online|power_watt)|textfile_scrape_error|scrape_collector_success)|laptop_(sample_timestamp_seconds|gpu_temperature_celsius|net_(rx|tx)_(bytes|errors|dropped)_total|fs_(size|available)_bytes)'
         action: keep

@@ -264,3 +264,24 @@ kubectl config unset contexts.default 2>/dev/null || true
 ./k8s/cleanup.sh --cluster        # uninstall k3s entirely
 ./k8s/cleanup.sh --all            # everything, asks for confirmation
 ```
+
+---
+
+## Alerting Tests (5xx Fault Injection & Argo CD Auto-Sync)
+
+```bash
+# Enable intentional HTTP 503 + ERROR logs for a test account
+# (Reloader restarts auth-service automatically)
+kubectl -n pfa patch configmap auth-service-config \
+  --type merge -p '{"data":{"ALERT_TEST_5XX_USERS":"your-test-account@example.com"}}'
+
+# Disable after testing
+kubectl -n pfa patch configmap auth-service-config \
+  --type json -p '[{"op":"remove","path":"/data/ALERT_TEST_5XX_USERS"}]'
+
+# Temporarily pause / resume Argo CD auto-sync on pfa-apps or pfa-infra
+kubectl -n argocd patch app pfa-apps --type=json \
+  -p='[{"op":"remove","path":"/spec/syncPolicy/automated"}]'
+kubectl -n argocd patch app pfa-apps --type=merge \
+  -p='{"spec":{"syncPolicy":{"automated":{"prune":true,"selfHeal":true}}}}'
+```

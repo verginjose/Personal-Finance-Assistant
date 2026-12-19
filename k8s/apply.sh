@@ -117,6 +117,9 @@ kubectl create configmap grafana-datasources -n "${NS}" \
 kubectl create configmap grafana-dashboard-provider -n "${NS}" \
   --from-file="${ROOT_DIR}/observability/grafana/provisioning/dashboards" \
   --dry-run=client -o yaml | kubectl apply -f -
+kubectl create configmap grafana-alerting -n "${NS}" \
+  --from-file="${ROOT_DIR}/observability/grafana/provisioning/alerting" \
+  --dry-run=client -o yaml | kubectl apply -f -
 kubectl create configmap grafana-dashboards -n "${NS}" \
   --from-file="${ROOT_DIR}/observability/grafana/dashboards" \
   --dry-run=client -o yaml | kubectl apply -f -

@@ -32,6 +32,9 @@ data:
   JWT_REFRESH_EXPIRATION: '2592000000'
   # Load-test switch: skip the /internal/verify token buckets so a capacity
   # ladder measures the services, not the limiter. Remove to restore limits.
+  # Alert-test switch: comma-separated emails or user IDs that intentionally
+  # receive HTTP 503 on authenticated edge-router ForwardAuth requests.
+  # ALERT_TEST_5XX_USERS: 'alert-test@example.com'
 ---
 apiVersion: apps/v1
 kind: Deployment

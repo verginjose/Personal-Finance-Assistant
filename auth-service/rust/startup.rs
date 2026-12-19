@@ -70,10 +70,21 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if !(1..=50).contains(&home_public_rps) || !(1..=50).contains(&home_active_users) {
         return Err("Home-safe request and user limits must be within 1–50".into());
     }
+    let alert_test_5xx_users = Arc::new(auth::parse_alert_test_5xx_users(&env(
+        "ALERT_TEST_5XX_USERS",
+        "",
+    )));
+    if !alert_test_5xx_users.is_empty() {
+        tracing::warn!(
+            count = alert_test_5xx_users.len(),
+            "ALERT_TEST_5XX_USERS enabled: configured test accounts will receive HTTP 503 via /internal/verify"
+        );
+    }
     let app = App {
         home_safe,
         home_public_rps,
         home_active_users,
+        alert_test_5xx_users,
         redis,
         db,
         key: auth::resolve_key(&required("JWT_SECRET"))?,

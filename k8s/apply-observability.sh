@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Re-render and restart the observability pieces that Argo CD does not manage.
 #
-#   ./k8s/apply-observability.sh                 # dashboards + datasources + prometheus + vector
+#   ./k8s/apply-observability.sh                 # dashboards + alerting + datasources + prometheus + vector
 #   ./k8s/apply-observability.sh dashboards      # Grafana dashboard JSONs
+#   ./k8s/apply-observability.sh alerting        # Grafana alert rule provisioning
 #   ./k8s/apply-observability.sh datasources     # Grafana datasource provisioning
 #   ./k8s/apply-observability.sh prometheus      # scrape config
 #   ./k8s/apply-observability.sh vector          # Vector DaemonSet config
@@ -29,14 +30,14 @@ TARGETS=()
 RESTART=true
 for arg in "$@"; do
   case "${arg}" in
-    dashboards|datasources|prometheus|vector|infra) TARGETS+=("${arg}") ;;
+    dashboards|alerting|datasources|prometheus|vector|infra) TARGETS+=("${arg}") ;;
     --no-restart) RESTART=false ;;
     -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "Unknown argument: ${arg}" >&2; exit 1 ;;
   esac
 done
-# Default: the four observability targets, not "infra" (which is broader).
-[[ ${#TARGETS[@]} -eq 0 ]] && TARGETS=(dashboards datasources prometheus vector)
+# Default: the five observability targets, not "infra" (which is broader).
+[[ ${#TARGETS[@]} -eq 0 ]] && TARGETS=(dashboards alerting datasources prometheus vector)
 
 command -v kubectl >/dev/null 2>&1 || { echo "kubectl is required" >&2; exit 1; }
 command -v envsubst >/dev/null 2>&1 || { echo "envsubst (gettext) is required" >&2; exit 1; }
@@ -82,6 +83,11 @@ for target in "${TARGETS[@]}"; do
     dashboards)
       apply_configmap grafana-dashboards \
         --from-file="${ROOT_DIR}/observability/grafana/dashboards"
+      queue_restart deploy grafana
+      ;;
+    alerting)
+      apply_configmap grafana-alerting \
+        --from-file="${ROOT_DIR}/observability/grafana/provisioning/alerting"
       queue_restart deploy grafana
       ;;
     datasources)

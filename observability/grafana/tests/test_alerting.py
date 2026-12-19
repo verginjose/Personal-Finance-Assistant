@@ -1,0 +1,106 @@
+"""Regression checks for provisioned Grafana production alert rules."""
+from pathlib import Path
+import re
+import unittest
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def read(path):
+    return (ROOT / path).read_text()
+
+
+class AlertingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.raw_rules = read("observability/grafana/provisioning/alerting/rules.yml")
+        cls.rules_doc = yaml.safe_load(cls.raw_rules)
+        cls.cm_doc = yaml.safe_load(read("k8s/config/infra/grafana-alerting.yaml"))
+        cls.grafana_docs = list(yaml.safe_load_all(read("k8s/infrastructure/grafana.yaml")))
+        cls.prom_doc = yaml.safe_load(read("observability/prometheus/prometheus.yml"))
+
+    def all_rules(self):
+        for group in self.rules_doc.get("groups", []):
+            for rule in group.get("rules", []):
+                yield group, rule
+
+    def test_configmap_is_synchronized_with_source_rules(self):
+        self.assertEqual(self.cm_doc["kind"], "ConfigMap")
+        self.assertEqual(self.cm_doc["metadata"]["name"], "grafana-alerting")
+        self.assertEqual(self.cm_doc["metadata"]["namespace"], "pfa")
+        self.assertEqual(
+            yaml.safe_load(self.cm_doc["data"]["rules.yml"]),
+            self.rules_doc,
+        )
+
+    def test_grafana_deployment_mounts_alerting_configmap(self):
+        deployment = next(d for d in self.grafana_docs if d["kind"] == "Deployment")
+        pod_spec = deployment["spec"]["template"]["spec"]
+        container, = pod_spec["containers"]
+
+        mounts = {m["name"]: m for m in container["volumeMounts"]}
+        self.assertIn("alerting", mounts)
+        self.assertEqual(mounts["alerting"]["mountPath"], "/etc/grafana/provisioning/alerting")
+        self.assertTrue(mounts["alerting"]["readOnly"])
+
+        volumes = {v["name"]: v for v in pod_spec["volumes"]}
+        self.assertIn("alerting", volumes)
+        self.assertEqual(volumes["alerting"]["configMap"]["name"], "grafana-alerting")
+
+    def test_rules_do_not_overwrite_ui_contact_points_or_policies(self):
+        self.assertEqual(self.rules_doc.get("apiVersion"), 1)
+        self.assertNotIn("contactPoints", self.rules_doc)
+        self.assertNotIn("policies", self.rules_doc)
+
+    def test_rule_schema_uids_and_categories(self):
+        uids = set()
+        categories = set()
+        for group, rule in self.all_rules():
+            with self.subTest(group=group["name"], rule=rule["title"]):
+                uid = rule["uid"]
+                self.assertLessEqual(len(uid), 40)
+                self.assertRegex(uid, r"^[a-zA-Z0-9_-]+$")
+                self.assertNotIn(uid, uids)
+                uids.add(uid)
+
+                ref_ids = {item["refId"] for item in rule["data"]}
+                self.assertIn(rule["condition"], ref_ids)
+
+                prom_queries = [item for item in rule["data"] if item["datasourceUid"] == "prometheus-ds"]
+                self.assertEqual(len(prom_queries), 1)
+                self.assertTrue(prom_queries[0]["model"].get("instant"))
+                self.assertTrue(prom_queries[0]["model"].get("expr"))
+
+                self.assertIn("summary", rule.get("annotations", {}))
+                self.assertIn(rule.get("labels", {}).get("severity"), {"warning", "critical"})
+                categories.add(rule["labels"]["category"])
+                self.assertFalse(rule.get("isPaused", False))
+
+        self.assertTrue(
+            {"availability", "http-5xx", "http-4xx", "logs", "latency", "pods", "laptop"}
+            .issubset(categories)
+        )
+        self.assertIn("pfa-app-pod-count-low", uids)
+        self.assertIn("pfa-infra-pod-count-low", uids)
+
+    def test_laptop_alert_metrics_survive_prometheus_relabeling(self):
+        laptop_job = next(j for j in self.prom_doc["scrape_configs"] if j["job_name"] == "laptop")
+        keep, = laptop_job["metric_relabel_configs"]
+        self.assertEqual(keep["action"], "keep")
+
+        for group, rule in self.all_rules():
+            if rule["labels"]["category"] != "laptop":
+                continue
+            expr = next(i["model"]["expr"] for i in rule["data"] if i["datasourceUid"] == "prometheus-ds")
+            metrics = re.findall(r"\b(node_\w+|laptop_\w+)\{", expr)
+            self.assertTrue(metrics, rule["title"])
+            for metric in metrics:
+                with self.subTest(rule=rule["title"], metric=metric):
+                    self.assertTrue(re.fullmatch(keep["regex"], metric), metric)
+
+
+if __name__ == "__main__":
+    unittest.main()

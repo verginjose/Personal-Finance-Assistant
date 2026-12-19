@@ -9,7 +9,27 @@ use axum::http::StatusCode;
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::IntoResponse;
 use axum::response::Response;
+use std::collections::HashSet;
 use uuid::Uuid;
+
+pub(crate) fn parse_alert_test_5xx_users(raw: &str) -> HashSet<String> {
+    raw.split(',')
+        .map(|entry| entry.trim().to_ascii_lowercase())
+        .filter(|entry| !entry.is_empty())
+        .collect()
+}
+
+pub(crate) fn should_inject_alert_test_5xx(
+    configured: &HashSet<String>,
+    email: &str,
+    user_id: &str,
+) -> bool {
+    if configured.is_empty() {
+        return false;
+    }
+    configured.contains(&email.to_ascii_lowercase())
+        || configured.contains(&user_id.to_ascii_lowercase())
+}
 
 pub(crate) async fn verify(
     State(app): State<App>,
@@ -103,6 +123,18 @@ pub(crate) async fn verify(
     if headers.get("authorization").is_none() && claims.purpose.as_deref() != Some("stream") {
         return Err(Error::unauthorized().into());
     }
+    if should_inject_alert_test_5xx(&app.alert_test_5xx_users, &claims.sub, &claims.user_id) {
+        tracing::error!(
+            user_id = %claims.user_id,
+            path = %path,
+            method = %method,
+            "intentional 5xx fault injection for alert test account"
+        );
+        return Err(AdmissionError::unavailable(
+            "Intentional 5xx fault injection for alert testing",
+            1,
+        ));
+    }
     let policy = if path.starts_with("/api/analytics/") {
         Some(("analytics", 10., 20.))
     } else if path.starts_with("/api/upsert/") && !path.starts_with("/api/upsert/notifications/") {
@@ -163,4 +195,40 @@ pub(crate) async fn verify(
         HeaderValue::from_str(&claims.user_id).map_err(Error::internal)?,
     );
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_alert_test_5xx_users_trims_and_lowercases() {
+        let parsed = parse_alert_test_5xx_users(" AlertTest@Example.com , , 1234-ABCD ");
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed.contains("alerttest@example.com"));
+        assert!(parsed.contains("1234-abcd"));
+        assert!(parse_alert_test_5xx_users("  , ").is_empty());
+    }
+
+    #[test]
+    fn should_inject_matches_email_or_user_id_only_when_configured() {
+        let empty = parse_alert_test_5xx_users("");
+        assert!(!should_inject_alert_test_5xx(
+            &empty,
+            "alert-test@example.com",
+            "00000000-0000-0000-0000-000000000001"
+        ));
+
+        let configured = parse_alert_test_5xx_users("Alert-Test@Example.com");
+        assert!(should_inject_alert_test_5xx(
+            &configured,
+            "alert-test@example.com",
+            "00000000-0000-0000-0000-000000000001"
+        ));
+        assert!(!should_inject_alert_test_5xx(
+            &configured,
+            "real-user@example.com",
+            "00000000-0000-0000-0000-000000000002"
+        ));
+    }
 }

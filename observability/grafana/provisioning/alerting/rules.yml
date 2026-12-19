@@ -1,0 +1,1010 @@
+apiVersion: 1
+
+# Provisioned Grafana Unified Alerting rules for production monitoring.
+#
+# Contact points (e.g. Telegram) and the default notification policy are
+# intentionally NOT provisioned here so secrets stay out of git and UI-managed
+# notification channels continue receiving all alerts automatically.
+groups:
+  - orgId: 1
+    name: production-http-and-errors
+    folder: Production Alerts
+    interval: 1m
+    rules:
+      - uid: pfa-target-down
+        title: Backend scrape target down
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: min by (job) (up{job=~"edge-router|auth-service|command-service|query-service|vector|laptop"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Scrape target {{ $labels.job }} is down"
+          description: "Prometheus cannot scrape job={{ $labels.job }} (up={{ printf \"%.0f\" $values.A.Value }}) for more than 2 minutes."
+        labels:
+          severity: critical
+          category: availability
+        isPaused: false
+
+      - uid: pfa-gateway-5xx-high
+        title: Gateway 5xx error rate high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: sum(rate(traefik_service_requests_total{job="edge-router",service!="notifications@file",code=~"5.."}[5m])) * 60
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 3
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Edge gateway 5xx rate high ({{ printf \"%.1f\" $values.A.Value }}/min)"
+          description: "Traefik edge-router is returning more than 3 5xx responses per minute over the last 5 minutes."
+        labels:
+          severity: critical
+          category: http-5xx
+        isPaused: false
+
+      - uid: pfa-gateway-4xx-spike
+        title: Gateway 4xx error spike
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: sum(rate(traefik_service_requests_total{job="edge-router",service!="notifications@file",code=~"4.."}[5m])) * 60
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 30
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Edge gateway 4xx spike ({{ printf \"%.1f\" $values.A.Value }}/min)"
+          description: "Traefik edge-router is returning more than 30 4xx responses per minute sustained for 5 minutes."
+        labels:
+          severity: warning
+          category: http-4xx
+        isPaused: false
+
+      - uid: pfa-service-5xx-high
+        title: Service 5xx error rate high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: sum by (job) (rate(http_server_requests_seconds_count{job=~"auth-service|command-service|query-service",status=~"5.."}[5m])) * 60
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 2
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "{{ $labels.job }} 5xx rate high ({{ printf \"%.1f\" $values.A.Value }}/min)"
+          description: "Backend service {{ $labels.job }} is emitting more than 2 HTTP 5xx responses per minute."
+        labels:
+          severity: critical
+          category: http-5xx
+        isPaused: false
+
+      - uid: pfa-service-4xx-spike
+        title: Service 4xx error spike
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: sum by (job) (rate(http_server_requests_seconds_count{job=~"auth-service|command-service|query-service",status=~"4.."}[5m])) * 60
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 30
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "{{ $labels.job }} 4xx spike ({{ printf \"%.1f\" $values.A.Value }}/min)"
+          description: "Backend service {{ $labels.job }} is emitting more than 30 HTTP 4xx responses per minute sustained for 5 minutes."
+        labels:
+          severity: warning
+          category: http-4xx
+        isPaused: false
+
+      - uid: pfa-log-errors-spike
+        title: Application error logs spike
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: sum by (service) (rate(pfa_log_errors_total{job="vector"}[5m])) * 60
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 5
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "ERROR log spike in {{ $labels.service }} ({{ printf \"%.1f\" $values.A.Value }}/min)"
+          description: "Vector counted more than 5 ERROR log lines per minute for service={{ $labels.service }}."
+        labels:
+          severity: warning
+          category: logs
+        isPaused: false
+
+      - uid: pfa-gateway-latency-p99
+        title: Gateway p99 latency high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: histogram_quantile(0.99, sum by (le) (rate(traefik_service_request_duration_seconds_bucket{job="edge-router",service!="notifications@file"}[5m]))) * 1000 and (sum(rate(traefik_service_requests_total{job="edge-router",service!="notifications@file"}[5m])) > 1)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1500
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Gateway p99 latency high ({{ printf \"%.0f\" $values.A.Value }} ms)"
+          description: "Traefik edge-router p99 latency exceeded 1500 ms for 5 minutes while traffic was above 1 req/s."
+        labels:
+          severity: warning
+          category: latency
+        isPaused: false
+
+  - orgId: 1
+    name: production-pods
+    folder: Production Alerts
+    interval: 1m
+    rules:
+      - uid: pfa-app-pod-count-low
+        title: App pod count below expected
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: count(max by (pod) (container_last_seen{namespace="pfa",pod=~"^(frontend|edge-router|auth-service|command-service|query-service|ocr-service)-.*",container!="",container!="POD"}) > time() - 120) or vector(0)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 9
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Running pfa-apps pod count is {{ printf \"%.0f\" $values.A.Value }} (expected 9)"
+          description: "One or more pfa-apps pods (frontend, edge-router, auth-service, command-service, query-service, ocr-service) are missing or not reporting to cAdvisor."
+        labels:
+          severity: critical
+          category: pods
+        isPaused: false
+
+      - uid: pfa-infra-pod-count-low
+        title: Infra pod count below expected
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: count(max by (pod) (container_last_seen{namespace="pfa",pod=~"^(postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse|prometheus|grafana)-.*",container!="",container!="POD"}) > time() - 120) or vector(0)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 8
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Running pfa-infra pod count is {{ printf \"%.0f\" $values.A.Value }} (expected 8)"
+          description: "One or more pfa-infra pods (postgres-primary, postgres-replica, redis, rabbitmq, minio, clickhouse, prometheus, grafana) are missing or not reporting to cAdvisor."
+        labels:
+          severity: critical
+          category: pods
+        isPaused: false
+
+      - uid: pfa-pod-restarts
+        title: Pod restarting frequently
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: sum by (namespace, pod) (changes(container_start_time_seconds{namespace=~"pfa|pfa-system",container!="",container!="POD"}[15m])) and on(namespace, pod) (max by (namespace, pod) (container_last_seen{namespace=~"pfa|pfa-system"}) > time() - 120)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 900
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 1m
+        annotations:
+          summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} restarted {{ printf \"%.0f\" $values.A.Value }} times in 15m"
+          description: "Container restarts detected in {{ $labels.namespace }}/{{ $labels.pod }}."
+        labels:
+          severity: critical
+          category: pods
+        isPaused: false
+
+      - uid: pfa-pod-memory-high
+        title: Pod memory usage high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: (100 * sum by (namespace, pod) (container_memory_working_set_bytes{namespace=~"pfa|pfa-system",container!="",container!="POD"}) / sum by (namespace, pod) (container_spec_memory_limit_bytes{namespace=~"pfa|pfa-system",container!="",container!="POD"} > 0)) and on(namespace, pod) (max by (namespace, pod) (container_last_seen{namespace=~"pfa|pfa-system"}) > time() - 120)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 85
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} memory at {{ printf \"%.1f\" $values.A.Value }}%"
+          description: "Working set memory exceeded 85% of the container limit for 5 minutes."
+        labels:
+          severity: warning
+          category: pods
+        isPaused: false
+
+      - uid: pfa-pod-cpu-high
+        title: Pod CPU usage high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: (100 * sum by (namespace, pod) (rate(container_cpu_usage_seconds_total{namespace=~"pfa|pfa-system",container!="",container!="POD"}[5m])) / sum by (namespace, pod) ((container_spec_cpu_quota{namespace=~"pfa|pfa-system",container!="",container!="POD"} > 0) / container_spec_cpu_period{namespace=~"pfa|pfa-system",container!="",container!="POD"})) and on(namespace, pod) (max by (namespace, pod) (container_last_seen{namespace=~"pfa|pfa-system"}) > time() - 120)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 90
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} CPU at {{ printf \"%.1f\" $values.A.Value }}%"
+          description: "Container CPU usage exceeded 90% of its CPU limit for 5 minutes."
+        labels:
+          severity: warning
+          category: pods
+        isPaused: false
+
+  - orgId: 1
+    name: production-laptop-host
+    folder: Production Alerts
+    interval: 1m
+    rules:
+      - uid: pfa-laptop-cpu-temp
+        title: Laptop CPU temperature high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: max by (instance) (node_hwmon_temp_celsius{job="laptop"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job="laptop",label=~"Package id [0-9]+|Core [0-9]+"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 90
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} CPU temperature high ({{ printf \"%.1f\" $values.A.Value }} C)"
+          description: "CPU package or core temperature exceeded 90 C for 2 minutes."
+        labels:
+          severity: critical
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-nvme-temp
+        title: Laptop NVMe temperature high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: max by (instance, sensor) (node_hwmon_temp_celsius{job="laptop",sensor="temp1"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job="laptop",chip_name="nvme"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 80
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} NVMe composite temp high ({{ printf \"%.1f\" $values.A.Value }} C)"
+          description: "NVMe composite temperature exceeded 80 C for 2 minutes (approaching drive thermal warning limit)."
+        labels:
+          severity: critical
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-ram-temp
+        title: Laptop RAM temperature high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: max by (instance, chip) (node_hwmon_temp_celsius{job="laptop"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job="laptop",chip_name=~"spd5118|jc42"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 70
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} RAM temperature high ({{ printf \"%.1f\" $values.A.Value }} C)"
+          description: "DIMM temperature sensor exceeded 70 C for 2 minutes."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-thermal-throttle
+        title: Laptop sustained thermal throttling
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: sum by (instance) (increase(node_cpu_core_throttles_total{job="laptop"}[5m]))
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 500
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} thermal throttling ({{ printf \"%.0f\" $values.A.Value }} events / 5m)"
+          description: "Sustained CPU thermal throttling above 500 events per 5 minutes for 3 minutes."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-memory-high
+        title: Laptop memory usage high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: 100 * (1 - node_memory_MemAvailable_bytes{job="laptop"} / node_memory_MemTotal_bytes{job="laptop"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 90
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} memory usage at {{ printf \"%.1f\" $values.A.Value }}%"
+          description: "Host available RAM dropped below 10% for 5 minutes."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-disk-low
+        title: Laptop disk space low
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: (100 * (1 - laptop_fs_available_bytes{job="laptop"} / laptop_fs_size_bytes{job="laptop"})) and on(instance) (time() - laptop_sample_timestamp_seconds{job="laptop"} < 60)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 85
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} disk {{ $labels.mountpoint }} at {{ printf \"%.1f\" $values.A.Value }}%"
+          description: "Filesystem usage on {{ $labels.mountpoint }} exceeded 85% for 5 minutes."
+        labels:
+          severity: critical
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-battery-low
+        title: Laptop battery low while discharging
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: node_power_supply_capacity{job="laptop",power_supply=~"BAT.*"} and on(instance) (max by (instance) (node_power_supply_online{job="laptop",power_supply=~"AC.*|ADP.*"}) == 0)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 20
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} battery low ({{ printf \"%.0f\" $values.A.Value }}%)"
+          description: "Laptop is on battery power with less than 20% charge remaining."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false

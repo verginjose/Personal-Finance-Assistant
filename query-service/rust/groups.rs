@@ -153,12 +153,11 @@ async fn spending(a: &App, viewer: Uuid, group: i64, params: &Params) -> Result<
         }
     }
     let scopes = [format!("group:{group}")];
-    let route = format!("/upsert/groups/{group}/spending");
     get_or_compute(
         a,
         CacheSpec {
             scopes: &scopes,
-            route: &route,
+            route: "group-spending",
             params,
             viewer: Some(viewer),
             ttl_secs: ANALYTICS_TTL_SECS,
@@ -463,12 +462,11 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         "members" => Ok(Value::Array(members(a, id, g).await?)),
         "balances" => {
             let scopes = [format!("group:{g}")];
-            let route = format!("/upsert/groups/{g}/balances");
             get_or_compute(
                 a,
                 CacheSpec {
                     scopes: &scopes,
-                    route: &route,
+                    route: "group-balances",
                     params: p,
                     viewer: None,
                     ttl_secs: ANALYTICS_TTL_SECS,

@@ -1951,11 +1951,9 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .side-balance-row .btn { flex-shrink: 0; }
 .sp-settled-toggle { display: flex; align-items: center; gap: 6px; margin-top: var(--s3); font-size: var(--fs-sm); color: var(--text-2); }
 .sp-settled-toggle:hover { color: var(--text); }
-.split-side-foot { margin-top: var(--s4); }
 
 .sp-mobile-summary { display: none; }
 .sp-mobile-summary .split-side-hero { padding-bottom: var(--s4); border-bottom: 1px solid var(--line); margin-bottom: 0; }
-.sp-mobile-summary .split-side-foot .btn { width: 100%; }
 
 .group-spending {
   display: grid;

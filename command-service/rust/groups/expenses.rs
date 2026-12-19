@@ -5,7 +5,7 @@ use super::helpers::{
     Notice, actor, expense_json, lock_group, log_activity, members, require_accepted_member,
     send_notices,
 };
-use super::models::{ExpenseRequest, ExpenseRow, MemberRow, SplitRow};
+use super::models::{ExpenseRequest, ExpenseRow, GroupRow, MemberRow, SplitRow};
 use super::personal_entries::{create_personal_transactions, delete_personal_transactions};
 use super::splits::{insert_splits, receipt_owned};
 use crate::format::parse_amount;
@@ -223,23 +223,28 @@ pub(super) async fn add_expense_core(
         .map(|s| s.user_id)
         .collect();
     evict_users.push(paid_by);
-    let recipient_message = format!("{} added a new expense: {description}", actor_row.name);
-    let notices = splits
-        .iter()
-        .filter(|s| s.user_id != user && s.amount > Decimal::ZERO)
-        .map(|s| s.user_id)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .map(|u| {
-            Notice::new(
-                u,
-                group_id,
-                "expense-added",
-                recipient_message.clone(),
-                "INFO",
-            )
-        })
-        .collect();
+    let notices = if split_type == "SETTLEMENT" {
+        Vec::new()
+    } else {
+        let recipient_message =
+            expense_action_message(&actor_row.name, "added", &description, amount, currency, &g);
+        splits
+            .iter()
+            .filter(|s| s.user_id != user && s.amount > Decimal::ZERO)
+            .map(|s| s.user_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .map(|u| {
+                Notice::new(
+                    u,
+                    group_id,
+                    "expense-added",
+                    recipient_message.clone(),
+                    "INFO",
+                )
+            })
+            .collect()
+    };
     Ok(ExpenseOutcome {
         expense_id: expense.id,
         json: expense_with_splits(&expense, &splits, user),
@@ -508,32 +513,60 @@ pub(crate) async fn update_expense(
         .map(|m| m.name.clone())
         .unwrap_or_default();
     create_personal_transactions(&mut tx, &expense, &splits, &g.name, &payer_name).await?;
+    let old_payer_name = all
+        .iter()
+        .find(|m| m.user_id == old.paid_by)
+        .map(|m| m.name.as_str())
+        .unwrap_or("someone");
+    let changes = expense_update_changes(
+        &old,
+        &expense,
+        old_payer_name,
+        &payer_name,
+        &old_splits,
+        &splits,
+    );
+    let activity_message = if changes.is_empty() {
+        format!(
+            "@{} updated expense \"{}\" ({} {})",
+            actor_row.name,
+            description,
+            amount.normalize(),
+            currency
+        )
+    } else {
+        format!(
+            "@{} updated expense \"{}\": {}",
+            actor_row.name,
+            old.description,
+            changes.join(", ")
+        )
+    };
     log_activity(
         &mut tx,
         group_id,
         user,
         &actor_row.name,
         "EXPENSE_UPDATED",
-        &format!(
-            "@{} updated expense \"{}\" ({} {})",
-            actor_row.name,
-            description,
-            amount.normalize(),
-            currency
-        ),
+        &activity_message,
         expense_id,
     )
     .await?;
     let affected: Vec<Uuid> = all.iter().map(|m| m.user_id).collect();
+    let update_message = expense_update_message(&actor_row.name, &old, &expense, &g, &changes);
     let notices: Vec<Notice> = splits
         .iter()
+        .chain(old_splits.iter())
         .filter(|s| s.user_id != user && s.amount > Decimal::ZERO)
-        .map(|s| {
+        .map(|s| s.user_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .map(|u| {
             Notice::new(
-                s.user_id,
+                u,
                 group_id,
                 "expense-updated",
-                format!("{} updated an expense: {description}", actor_row.name),
+                update_message.clone(),
                 "INFO",
             )
         })
@@ -578,7 +611,7 @@ pub(crate) async fn delete_expense(
         )
         .await?
     };
-    lock_group(&mut tx, group_id).await?;
+    let g = lock_group(&mut tx, group_id).await?;
     let actor_row = require_accepted_member(&mut tx, group_id, user).await?;
     if let Some(response) = replay {
         tx.commit().await?;
@@ -634,6 +667,30 @@ pub(crate) async fn delete_expense(
     )
     .await?;
     let affected: Vec<Uuid> = all.iter().map(|m| m.user_id).collect();
+    let delete_message = expense_action_message(
+        &actor_row.name,
+        "deleted",
+        &expense.description,
+        expense.amount,
+        &expense.currency,
+        &g,
+    );
+    let notices: Vec<Notice> = splits
+        .iter()
+        .filter(|s| s.user_id != user && s.amount > Decimal::ZERO)
+        .map(|s| s.user_id)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .map(|u| {
+            Notice::new(
+                u,
+                group_id,
+                "expense-deleted",
+                delete_message.clone(),
+                "INFO",
+            )
+        })
+        .collect();
     let response = json!({"message":"Expense deleted successfully"});
     idempotency::finish(&mut tx, user, key, &response).await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
@@ -642,6 +699,7 @@ pub(crate) async fn delete_expense(
     evict_users.push(expense.paid_by);
     cache::evict_users(&a, &evict_users).await;
     cache::evict_group(&a, group_id, &affected).await;
+    send_notices(&a, notices).await;
     Ok(Json(response).into_response())
 }
 
@@ -683,6 +741,115 @@ fn check_revision(expense: &ExpenseRow, expected: Option<i64>) -> Result<()> {
     Ok(())
 }
 
+fn expense_action_message(
+    actor: &str,
+    verb: &str,
+    description: &str,
+    amount: Decimal,
+    currency: &str,
+    group: &GroupRow,
+) -> String {
+    if group.is_friend {
+        format!(
+            "{actor} {verb} \"{description}\" ({} {currency})",
+            amount.normalize()
+        )
+    } else {
+        format!(
+            "{actor} {verb} \"{description}\" ({} {currency}) in {}",
+            amount.normalize(),
+            group.name
+        )
+    }
+}
+
+fn expense_update_changes(
+    old: &ExpenseRow,
+    new: &ExpenseRow,
+    old_payer: &str,
+    new_payer: &str,
+    old_splits: &[SplitRow],
+    new_splits: &[SplitRow],
+) -> Vec<String> {
+    let mut changes = Vec::new();
+    if old.description != new.description {
+        changes.push(format!("renamed to \"{}\"", new.description));
+    }
+    if old.amount != new.amount || old.currency != new.currency {
+        changes.push(format!(
+            "amount {} {} → {} {}",
+            old.amount.normalize(),
+            old.currency,
+            new.amount.normalize(),
+            new.currency
+        ));
+    }
+    if old.paid_by != new.paid_by {
+        changes.push(format!("payer {old_payer} → {new_payer}"));
+    }
+    if old.expense_category != new.expense_category
+        && let Some(cat) = new.expense_category.as_deref()
+    {
+        changes.push(format!("category {cat}"));
+    }
+    let old_date = old.expense_date.map(|d| d.date());
+    let new_date = new.expense_date.map(|d| d.date());
+    if old_date != new_date
+        && let Some(date) = new_date
+    {
+        changes.push(format!("date {date}"));
+    }
+    let mut prev_shares: Vec<(Uuid, Decimal)> = old_splits
+        .iter()
+        .map(|s| (s.user_id, s.amount.normalize()))
+        .collect();
+    let mut next_shares: Vec<(Uuid, Decimal)> = new_splits
+        .iter()
+        .map(|s| (s.user_id, s.amount.normalize()))
+        .collect();
+    prev_shares.sort_by_key(|(id, _)| *id);
+    next_shares.sort_by_key(|(id, _)| *id);
+    if old.split_type != new.split_type || prev_shares != next_shares {
+        changes.push("split updated".into());
+    }
+    if old.receipt_url != new.receipt_url {
+        changes.push(if new.receipt_url.is_some() {
+            "receipt updated".into()
+        } else {
+            "receipt removed".into()
+        });
+    }
+    changes
+}
+
+fn expense_update_message(
+    actor: &str,
+    old: &ExpenseRow,
+    new: &ExpenseRow,
+    group: &GroupRow,
+    changes: &[String],
+) -> String {
+    let place = if group.is_friend {
+        String::new()
+    } else {
+        format!(" in {}", group.name)
+    };
+    if changes.is_empty() {
+        format!(
+            "{actor} updated \"{}\" ({} {}){place}",
+            new.description,
+            new.amount.normalize(),
+            new.currency
+        )
+    } else {
+        format!(
+            "{actor} updated \"{}\"{place}: {}",
+            old.description,
+            changes.join(", ")
+        )
+    }
+}
+
 fn expense_with_splits(expense: &ExpenseRow, splits: &[SplitRow], viewer: Uuid) -> Value {
     let mut response = expense_json(expense);
     response["splits"] = json!(splits.iter().map(|split| json!({
@@ -697,4 +864,109 @@ fn expense_with_splits(expense: &ExpenseRow, splits: &[SplitRow], viewer: Uuid) 
             .sum(),
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn sample_group(is_friend: bool) -> GroupRow {
+        let now = NaiveDate::from_ymd_opt(2026, 12, 19)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        GroupRow {
+            id: 5,
+            name: "Trip".into(),
+            description: None,
+            created_by: Uuid::nil(),
+            currency: "INR".into(),
+            created_at: now,
+            is_deleted: false,
+            is_friend,
+        }
+    }
+
+    fn sample_expense(desc: &str, amount: i64, paid_by: Uuid) -> ExpenseRow {
+        let now = NaiveDate::from_ymd_opt(2026, 12, 19)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+        ExpenseRow {
+            revision: 1,
+            id: 10,
+            group_id: 5,
+            description: desc.into(),
+            amount: Decimal::from(amount),
+            currency: "INR".into(),
+            paid_by,
+            created_by: Some(paid_by),
+            split_type: "EQUAL".into(),
+            expense_category: Some("FOOD".into()),
+            expense_date: Some(now),
+            created_at: now,
+            receipt_url: None,
+        }
+    }
+
+    fn sample_split(user_id: Uuid, amount: i64) -> SplitRow {
+        SplitRow {
+            id: 1,
+            shared_expense_id: 10,
+            user_id,
+            user_name: None,
+            amount: Decimal::from(amount),
+            is_settled: false,
+            settled_at: None,
+        }
+    }
+
+    #[test]
+    fn expense_update_message_describes_specific_changes() {
+        let u1 = Uuid::from_u128(1);
+        let u2 = Uuid::from_u128(2);
+        let old = sample_expense("Dinner", 500, u1);
+        let mut updated = sample_expense("Team Dinner", 650, u2);
+        updated.split_type = "EXACT".into();
+        let changes = expense_update_changes(
+            &old,
+            &updated,
+            "Alice",
+            "Bob",
+            &[sample_split(u1, 250), sample_split(u2, 250)],
+            &[sample_split(u1, 300), sample_split(u2, 350)],
+        );
+        let msg = expense_update_message("Alice", &old, &updated, &sample_group(false), &changes);
+        assert_eq!(
+            msg,
+            "Alice updated \"Dinner\" in Trip: renamed to \"Team Dinner\", amount 500 INR → 650 INR, payer Alice → Bob, split updated"
+        );
+    }
+
+    #[test]
+    fn expense_action_message_omits_group_name_for_friends() {
+        assert_eq!(
+            expense_action_message(
+                "Alice",
+                "added",
+                "Coffee",
+                Decimal::from(180),
+                "INR",
+                &sample_group(true)
+            ),
+            "Alice added \"Coffee\" (180 INR)"
+        );
+        assert_eq!(
+            expense_action_message(
+                "Alice",
+                "deleted",
+                "Coffee",
+                Decimal::from(180),
+                "INR",
+                &sample_group(false)
+            ),
+            "Alice deleted \"Coffee\" (180 INR) in Trip"
+        );
+    }
 }

@@ -9,7 +9,7 @@ import { createWebLedger } from './offline/web-ledger.js';
 import { createOfflinePlanning } from './offline/planning.js';
 import { createNotificationReads } from './offline/notification-reads.js';
 import { createWebReadStore } from './offline/web-store.js';
-import { nativeNotificationPayload } from './native-notifications.js';
+import { nativeNotificationPayload, webNotificationPayload } from './native-notifications.js';
 
 // Only the bundled Android origin uses cross-origin requests. Keep the
 // browser deployment same-origin and never accept a caller-provided API host.
@@ -262,9 +262,10 @@ function showSystemNotification(data) {
   // tabs the user cannot see.
   if (document.visibilityState === 'visible') return;
   try {
-    const n = new Notification('Varavu', {
-      body: data.message || 'New notification',
-      tag: 'varavu-' + (data.event || data.type || 'notification'),
+    const { title, body, tag } = webNotificationPayload(data);
+    const n = new Notification(title, {
+      body,
+      tag,
       icon: '/assets/varavu-mark.png',
     });
     n.onclick = () => { window.focus(); n.close(); };

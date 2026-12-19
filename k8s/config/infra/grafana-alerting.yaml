@@ -80,7 +80,7 @@ data:
                   to: 0
                 datasourceUid: prometheus-ds
                 model:
-                  expr: sum(rate(traefik_service_requests_total{job="edge-router",service!="notifications@file",code=~"5.."}[5m])) * 60
+                  expr: sum(rate(traefik_entrypoint_requests_total{job="edge-router",entrypoint=~"web|local-test",code=~"5.."}[5m])) * 60
                   instant: true
                   intervalMs: 15000
                   maxDataPoints: 43200
@@ -132,7 +132,7 @@ data:
                   to: 0
                 datasourceUid: prometheus-ds
                 model:
-                  expr: sum(rate(traefik_service_requests_total{job="edge-router",service!="notifications@file",code=~"4.."}[5m])) * 60
+                  expr: sum(rate(traefik_entrypoint_requests_total{job="edge-router",entrypoint=~"web|local-test",code=~"4.."}[5m])) * 60
                   instant: true
                   intervalMs: 15000
                   maxDataPoints: 43200

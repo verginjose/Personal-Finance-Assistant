@@ -140,7 +140,7 @@ pub(crate) async fn remove_or_leave(
     if settle_first {
         for _ in 0..10 {
             let bals = balances(&mut tx, &group).await?;
-            let involving: Vec<Suggestion> = minimize_debts(&bals)
+            let involving: Vec<Suggestion> = minimize_debts(&bals)?
                 .into_iter()
                 .filter(|s| {
                     (s.from == member_user_id || s.to == member_user_id)

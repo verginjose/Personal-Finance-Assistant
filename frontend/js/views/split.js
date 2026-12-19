@@ -519,7 +519,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
             ${owesMe ? '' : '<span class="side-balance-hint">you owe</span>'}
           </span>
           <button type="button" class="btn btn-secondary btn-sm settle-btn"
-            data-amount="${esc(formatMoney(amount, currency))}" data-from="${owesMe ? member.userId : userId}" data-to="${owesMe ? userId : member.userId}"
+            data-value="${amount}" data-amount="${esc(formatMoney(amount, currency))}" data-from="${owesMe ? member.userId : userId}" data-to="${owesMe ? userId : member.userId}"
             data-from-name="${esc(owesMe ? member.displayName : nameOf(userId))}"
             data-to-name="${esc(owesMe ? nameOf(userId) : member.displayName)}">Settle up</button>
         </div>`;
@@ -654,7 +654,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
                     <span class="balance-person-name">${esc(from)} ${s.fromUserId === userId ? 'owe' : 'owes'} ${esc(to)}</span>
                     <span class="balance-person-amount ${s.toUserId === userId ? 'is-pos' : 'is-owe'}">${formatMoney(s.amount, currency)}</span>
                     <button class="btn btn-secondary btn-sm settle-btn"
-                      data-amount="${esc(formatMoney(s.amount, currency))}" data-from="${s.fromUserId}" data-to="${s.toUserId}"
+                      data-value="${esc(String(s.amount))}" data-amount="${esc(formatMoney(s.amount, currency))}" data-from="${s.fromUserId}" data-to="${s.toUserId}"
                       data-from-name="${esc(s.fromUserName || nameOf(s.fromUserId))}"
                       data-to-name="${esc(s.toUserName || nameOf(s.toUserId))}">Record payment</button>
                   </div>`;
@@ -1060,7 +1060,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     });
 
     wireGroupMenu(group, groupId, userId);
-    wireSettlementButtons(groupId, userId);
+    wireSettlementButtons(groupId, userId, currency);
   } catch (err) {
     if (!isCurrent() || Auth.getUserId() !== userId) return;
     const retry = () => {
@@ -1161,18 +1161,31 @@ function renderInvitation(el, group, groupId, userId) {
   };
 }
 
-async function recordSettlement(groupId, userId, btn) {
-  if (!(await confirmModal('Record payment',
-    `Did ${btn.dataset.fromName} pay ${btn.dataset.amount || 'the displayed balance'} to ${btn.dataset.toName}? Balances update immediately.`, 'Record payment'))) return;
+async function submitPlan(groupId, userId, debts, currency, all, success) {
+  const payments = debts.map(({ fromUserId, toUserId, amount }) => ({
+    fromUserId, toUserId, amount: String(amount),
+  }));
   try {
-    await api.post(`/upsert/groups/${groupId}/settle`, null, {
-      params: { fromUserId: btn.dataset.from, toUserId: btn.dataset.to },
+    const result = await api.post(`/upsert/groups/${groupId}/settle-plan`, { payments, currency, all }, {
       headers: { 'X-Idempotency-Key': crypto.randomUUID() },
     });
-    const withWhom = btn.dataset.from === userId ? btn.dataset.toName : btn.dataset.fromName;
-    toast(`Settled with ${displayName(withWhom)}`, 'success');
-    await loadGroupDetail(groupId, userId, { preserveView: true });
-  } catch (e) { toast(e.message, 'error'); }
+    if (!Array.isArray(result?.settlementIds) || result.settlementIds.length !== payments.length) {
+      throw new Error('Could not confirm all payments. Check the refreshed balances.');
+    }
+    toast(success, 'success');
+  } catch (e) {
+    toast(e.message, 'error');
+  }
+  await loadGroupDetail(groupId, userId, { preserveView: true });
+}
+
+async function recordSettlement(groupId, userId, btn, currency) {
+  if (!(await confirmModal('Record payment',
+    `Did ${btn.dataset.fromName} pay ${btn.dataset.amount || 'the displayed balance'} to ${btn.dataset.toName}? Balances update immediately.`, 'Record payment'))) return;
+  const { from, to, fromName, toName, value } = btn.dataset;
+  const peer = from === userId ? toName : fromName;
+  await submitPlan(groupId, userId, [{ fromUserId: from, toUserId: to, amount: value }],
+    currency, false, `Settled with ${displayName(peer)}`);
 }
 
 async function settleAll(groupId, userId, myDebts, currency) {
@@ -1180,23 +1193,14 @@ async function settleAll(groupId, userId, myDebts, currency) {
   const payments = myDebts.map(debt =>
     `${displayName(debt.fromUserName || debt.fromUserId)} → ${displayName(debt.toUserName || debt.toUserId)}: ${formatMoney(debt.amount, currency)}`);
   if (!(await confirmModal('Settle all', payments.join('\n'), 'Settle all'))) return;
-  try {
-    for (const d of myDebts) {
-      await api.post(`/upsert/groups/${groupId}/settle`, null, {
-        params: { fromUserId: d.fromUserId, toUserId: d.toUserId },
-        headers: { 'X-Idempotency-Key': crypto.randomUUID() },
-      });
-    }
-    toast('All settled', 'success');
-    await loadGroupDetail(groupId, userId, { preserveView: true });
-  } catch (e) { toast(e.message, 'error'); }
+  await submitPlan(groupId, userId, myDebts, currency, true, 'All settled');
 }
 
-function wireSettlementButtons(groupId, userId) {
+function wireSettlementButtons(groupId, userId, currency) {
   document.querySelectorAll('.settle-btn').forEach(btn => {
     if (btn.dataset.wired) return;
     btn.dataset.wired = '1';
-    btn.addEventListener('click', () => recordSettlement(groupId, userId, btn));
+    btn.addEventListener('click', () => recordSettlement(groupId, userId, btn, currency));
   });
 }
 

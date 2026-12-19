@@ -128,9 +128,9 @@ pub(crate) async fn version(app: &App, id: Uuid) -> Result<i64> {
         .map_err(Error::internal)
 }
 pub(crate) fn refresh_ttl() -> u64 {
-    env("JWT_REFRESH_EXPIRATION", "604800000")
+    env("JWT_REFRESH_EXPIRATION", "2592000000")
         .parse::<u64>()
-        .unwrap_or(604800000)
+        .unwrap_or(2592000000)
         / 1000
 }
 pub(crate) fn cookie(token: &str, clear: bool) -> HeaderValue {

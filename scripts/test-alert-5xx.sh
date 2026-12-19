@@ -7,17 +7,20 @@
 #   TEST_EMAIL=alert-test@example.com TEST_PASSWORD='...' ./scripts/test-alert-5xx.sh --toggle
 #
 # Options:
-#   --base-url URL   Target origin (default: https://varavu.verginjose.cloud)
+#   --base-url URL   Target origin (default: https://verginjose.cloud)
 #   --count N        Number of requests to send (default: 30)
 #   --delay SEC      Seconds between requests (default: 5)
 #   --toggle         Patch ALERT_TEST_5XX_USERS on auth-service-config and
 #                    automatically remove it on exit
+#   --register       Ensure the test account is registered before login
 set -euo pipefail
 
-BASE_URL="${BASE_URL:-https://varavu.verginjose.cloud}"
+BASE_URL="${BASE_URL:-https://verginjose.cloud}"
+TEST_USERNAME="${TEST_USERNAME:-alert-test}"
 COUNT=30
 DELAY=5
 TOGGLE=false
+REGISTER=false
 NS="${NS:-pfa}"
 
 while [[ $# -gt 0 ]]; do
@@ -26,7 +29,8 @@ while [[ $# -gt 0 ]]; do
     --count)    COUNT="$2"; shift 2 ;;
     --delay)    DELAY="$2"; shift 2 ;;
     --toggle)   TOGGLE=true; shift ;;
-    -h|--help)  sed -n '2,14p' "$0"; exit 0 ;;
+    --register) REGISTER=true; shift ;;
+    -h|--help)  sed -n '2,15p' "$0"; exit 0 ;;
     *)          echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -50,6 +54,15 @@ if [[ "${TOGGLE}" == "true" ]]; then
   echo "==> Waiting for auth-service rollout"
   kubectl -n "${NS}" rollout restart deployment/auth-service
   kubectl -n "${NS}" rollout status deployment/auth-service --timeout=120s
+fi
+
+if [[ "${REGISTER}" == "true" ]]; then
+  echo "==> Ensuring test account ${TEST_EMAIL} exists on ${BASE_URL}"
+  REG_BODY=$(TEST_USERNAME="${TEST_USERNAME}" python3 -c 'import json,os; print(json.dumps({"username": os.environ["TEST_USERNAME"], "email": os.environ["TEST_EMAIL"], "password": os.environ["TEST_PASSWORD"]}))')
+  reg_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "${BASE_URL}/api/auth/register" \
+    -H 'Content-Type: application/json' \
+    -d "${REG_BODY}")
+  echo "    register -> HTTP ${reg_code} (201=created, 409=already exists)"
 fi
 
 echo "==> Logging in as ${TEST_EMAIL} against ${BASE_URL}"

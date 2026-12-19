@@ -83,6 +83,8 @@ class AlertingTests(unittest.TestCase):
             {"availability", "http-5xx", "http-4xx", "logs", "latency", "pods", "laptop"}
             .issubset(categories)
         )
+        self.assertIn("pfa-app-pod-count-low", uids)
+        self.assertIn("pfa-infra-pod-count-low", uids)
 
     def test_laptop_alert_metrics_survive_prometheus_relabeling(self):
         laptop_job = next(j for j in self.prom_doc["scrape_configs"] if j["job_name"] == "laptop")

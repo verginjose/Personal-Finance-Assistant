@@ -1,6 +1,7 @@
 //! Shared application state cloned cheaply into request handlers.
 
 use redis::aio::ConnectionManager;
+use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
@@ -18,4 +19,8 @@ pub(crate) struct App {
     pub(crate) home_safe: bool,
     pub(crate) home_public_rps: u32,
     pub(crate) home_active_users: u32,
+    // Opt-in fault-injection switch for alert testing: lowercased emails or
+    // user IDs configured via ALERT_TEST_5XX_USERS receive HTTP 503 on
+    // authenticated `/internal/verify` calls without affecting other users.
+    pub(crate) alert_test_5xx_users: Arc<HashSet<String>>,
 }

@@ -387,6 +387,110 @@ data:
         folder: Production Alerts
         interval: 1m
         rules:
+          - uid: pfa-app-pod-count-low
+            title: App pod count below expected
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus-ds
+                model:
+                  expr: count(max by (pod) (container_last_seen{namespace="pfa",pod=~"^(frontend|edge-router|auth-service|command-service|query-service|ocr-service)-.*",container!="",container!="POD"}) > time() - 120) or vector(0)
+                  instant: true
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  refId: A
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 9
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  refId: C
+                  type: threshold
+            noDataState: Alerting
+            execErrState: Error
+            for: 2m
+            annotations:
+              summary: "Running pfa-apps pod count is {{ printf \"%.0f\" $values.A.Value }} (expected 9)"
+              description: "One or more pfa-apps pods (frontend, edge-router, auth-service, command-service, query-service, ocr-service) are missing or not reporting to cAdvisor."
+            labels:
+              severity: critical
+              category: pods
+            isPaused: false
+
+          - uid: pfa-infra-pod-count-low
+            title: Infra pod count below expected
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus-ds
+                model:
+                  expr: count(max by (pod) (container_last_seen{namespace="pfa",pod=~"^(postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse|prometheus|grafana)-.*",container!="",container!="POD"}) > time() - 120) or vector(0)
+                  instant: true
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  refId: A
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 8
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  refId: C
+                  type: threshold
+            noDataState: Alerting
+            execErrState: Error
+            for: 2m
+            annotations:
+              summary: "Running pfa-infra pod count is {{ printf \"%.0f\" $values.A.Value }} (expected 8)"
+              description: "One or more pfa-infra pods (postgres-primary, postgres-replica, redis, rabbitmq, minio, clickhouse, prometheus, grafana) are missing or not reporting to cAdvisor."
+            labels:
+              severity: critical
+              category: pods
+            isPaused: false
+
           - uid: pfa-pod-restarts
             title: Pod restarting frequently
             condition: C

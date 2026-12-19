@@ -126,8 +126,9 @@ Rule groups (folder **Production Alerts**):
   `auth-service`, `command-service`, `query-service`, `vector`, `laptop`),
   gateway 5xx/4xx, service 5xx/4xx, Vector `pfa_log_errors_total` spikes, and
   gateway p99 latency.
-- **production-pods**: container restarts (15m), memory > 85% of limit, and
-  CPU > 90% of limit across `pfa` and `pfa-system`.
+- **production-pods**: running pod count (`pfa-apps` < 9, `pfa-infra` < 8),
+  container restarts (15m), memory > 85% of limit, and CPU > 90% of limit across
+  `pfa` and `pfa-system`.
 - **production-laptop-host**: CPU temp (> 90 °C), NVMe composite temp
   (> 80 °C), RAM temp (> 70 °C), sustained thermal throttling, host memory
   (> 90%), disk space (> 85%), and low battery while discharging (< 20%).
@@ -135,3 +136,24 @@ Rule groups (folder **Production Alerts**):
 Contact points (such as Telegram) and the default notification policy are
 intentionally left UI-managed in Grafana so bot tokens and chat IDs stay out of
 git while all provisioned rules route through the configured default policy.
+
+### Testing 5xx and error-log alerts safely
+
+The edge proxy is Traefik (`edge-router`) backed by `auth-service` ForwardAuth
+(`/internal/verify`). To trigger intentional HTTP 503 responses and `ERROR`
+logs for a single test account without affecting other users, temporarily set
+`ALERT_TEST_5XX_USERS` on `auth-service-config` (Reloader restarts
+`auth-service` automatically):
+
+```bash
+kubectl -n pfa patch configmap auth-service-config \
+  --type merge -p '{"data":{"ALERT_TEST_5XX_USERS":"your-test-account@example.com"}}'
+```
+
+Log in as that test account and make a few API requests; remove the key when
+finished:
+
+```bash
+kubectl -n pfa patch configmap auth-service-config \
+  --type json -p '[{"op":"remove","path":"/data/ALERT_TEST_5XX_USERS"}]'
+```

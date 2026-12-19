@@ -49,6 +49,7 @@ export async function renderAnalytics(container) {
           <option value="MONTH">This month</option>
           <option value="LASTMONTH">Last month</option>
           <option value="QUARTER">Last 3 months</option>
+          <option value="HALF_YEAR">Last 6 months</option>
           <option value="YEAR">This year</option>
           <option value="CUSTOM">Custom range</option>
         </select>
@@ -282,6 +283,9 @@ function applyPreset(value) {
     end = iso(new Date(now.getFullYear(), now.getMonth(), 0));
   } else if (value === 'QUARTER') {
     start = iso(new Date(now.getFullYear(), now.getMonth() - 2, 1));
+    end = iso(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+  } else if (value === 'HALF_YEAR') {
+    start = iso(new Date(now.getFullYear(), now.getMonth() - 5, 1));
     end = iso(new Date(now.getFullYear(), now.getMonth() + 1, 0));
   } else if (value === 'YEAR') {
     start = iso(new Date(now.getFullYear(), 0, 1));

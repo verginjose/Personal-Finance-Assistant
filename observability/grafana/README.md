@@ -33,3 +33,60 @@ Existing dashboard UIDs are preserved so saved links remain valid.
 
 These changes take effect after the normal deployment/provisioning cycle.
 Prometheus scraping is configured separately and is unchanged by dashboard edits.
+
+## Laptop — Temperature & resources
+
+Open **Laptop** from Overview or Pods, or go to `/d/pfa-laptop`. Select the
+K3s node and a time range. The dashboard includes desktop applications,
+background processes and containers on the same Fedora host. It requires
+K3s pod discovery. Docker Compose alone does not provide this target.
+
+- **Hottest core** shows the latest Intel core reading and its label.
+  **Peak core in range** uses every stored core sample in the selected
+  window. The 15-second scrape can miss shorter spikes. The package
+  temperature is independent. Orange at 80 °C and red at 90 °C are visual
+  cues and do not change the thermal guard.
+- **CPU usage** measures non-idle time across logical CPUs. Compare the
+  busiest thread with load, thermal throttling, and Linux pressure stall
+  information to distinguish CPU demand from memory or storage waits.
+- **RAM used** excludes memory Linux estimates is available. Swap can
+  include Fedora zram. NVMe, DIMM, battery, fan and throttling panels depend
+  on what the kernel and firmware expose. Missing sensors stay blank.
+
+### K3s deployment
+
+After merge, Argo CD syncs the exporter and ingress policy in `pfa-system`,
+the Prometheus egress rule in `pfa`, and the two provisioned ConfigMaps.
+Reloader picks up the ConfigMap changes. The exporter uses selected read-only
+host mounts, runs without an API token and has no Service or published port.
+The laptop job discovers the metrics port using Prometheus's existing pod
+list/watch permissions. Check the target in Grafana Explore with
+`up{job="laptop"}`. A value of 1 means a successful scrape. To check individual
+collectors, use `node_scrape_collector_success{job="laptop"}`.
+
+### Optional Fedora helper for disk space and network traffic
+
+Run once on the laptop from the updated repo root. Repeat when the helper
+changes. The main CPU, RAM, thermal, battery and NVMe activity panels work
+without this service.
+
+```bash
+sudo bash k8s/host/install-laptop-metrics.sh
+systemctl status varavu-laptop-metrics.service
+sudo kubectl -n pfa-system rollout status daemonset/laptop-metrics
+```
+
+The service uses a temporary system user to read filesystem capacity and
+physical interface counters every 15 seconds. It opens no network listener.
+It replaces `/run/varavu-laptop-metrics/host.prom` atomically for the
+exporter's textfile collector. The service labels that dedicated runtime
+directory for container access on SELinux systems. The dashboard hides
+snapshots older than a minute. If these panels are empty, check the service
+journal and `node_textfile_scrape_error{job="laptop"}` before changing any
+permissions.
+
+The network panels exclude virtual bridges and tunnels to avoid double
+counting. Disk space for `/`, `/home` and the K3s data directory may refer
+to one filesystem. Do not add these values. Inaccessible paths are omitted.
+To turn off the helper, run
+`sudo systemctl disable --now varavu-laptop-metrics.service`.

@@ -1,0 +1,28 @@
+[Unit]
+Description=Varavu laptop metrics for Prometheus
+
+[Service]
+Type=simple
+DynamicUser=yes
+RuntimeDirectory=varavu-laptop-metrics
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+# Label only the shared runtime directory on SELinux hosts.
+ExecStartPre=-+/usr/bin/chcon -h -t container_file_t /run/varavu-laptop-metrics
+ExecStart=/usr/bin/python3 -IB /opt/varavu/laptop_metrics.py
+Restart=on-failure
+RestartSec=15s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

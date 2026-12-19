@@ -1,13 +1,14 @@
 # Namespace for workloads that legitimately need privileges Pod Security
 # Baseline forbids:
 #
+#   laptop-metrics   read-only host CPU, RAM, load and sensor counters
 #   vector     hostPath /var/log/pods and /var/log/containers (container logs)
 #   buildkitd  seccompProfile: Unconfined + SELinux spc_t (rootless BuildKit on
 #              Fedora; rootlesskit fails to fork under RuntimeDefault)
 #
 # Keeping them here lets `pfa` enforce baseline for everything else. This
-# namespace is deliberately NOT where untrusted workloads run: only these two
-# daemons, both first-party.
+# namespace is deliberately NOT where untrusted workloads run: only infrastructure
+# daemons with reviewed host access.
 apiVersion: v1
 kind: Namespace
 metadata:

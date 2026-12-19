@@ -22,6 +22,8 @@ on:
       - k8s/infrastructure/tests/test_postgres_init.py
       - k8s/config/infra/prometheus-config.yaml
       - k8s/config/infra/grafana-dashboards.yaml
+      - k8s/config/infra/grafana-alerting.yaml
+      - k8s/infrastructure/grafana.yaml
       - observability/**
 permissions:
   contents: read
@@ -104,3 +106,4 @@ jobs:
           exit 1
       - run: python3 -m unittest discover -s ocr-service/tests -p test_object_store.py
       - run: python3 -m unittest discover -s requests -p test_laptop_guard.py
+      - run: python3 -m unittest discover -s observability/grafana/tests -p 'test_*.py'

@@ -676,7 +676,7 @@ data:
                   conditions:
                     - evaluator:
                         params:
-                          - 90
+                          - 85
                         type: gt
                       operator:
                         type: and
@@ -698,7 +698,7 @@ data:
             for: 2m
             annotations:
               summary: "Laptop {{ $labels.instance }} CPU temperature high ({{ printf \"%.1f\" $values.A.Value }} C)"
-              description: "CPU package or core temperature exceeded 90 C for 2 minutes."
+              description: "CPU package or core temperature exceeded 85 C for 2 minutes."
             labels:
               severity: critical
               category: laptop
@@ -884,7 +884,7 @@ data:
                   conditions:
                     - evaluator:
                         params:
-                          - 90
+                          - 85
                         type: gt
                       operator:
                         type: and
@@ -906,7 +906,7 @@ data:
             for: 5m
             annotations:
               summary: "Laptop {{ $labels.instance }} memory usage at {{ printf \"%.1f\" $values.A.Value }}%"
-              description: "Host available RAM dropped below 10% for 5 minutes."
+              description: "Host available RAM dropped below 15% for 5 minutes."
             labels:
               severity: warning
               category: laptop

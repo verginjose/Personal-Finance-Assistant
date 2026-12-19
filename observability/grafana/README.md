@@ -129,9 +129,9 @@ Rule groups (folder **Production Alerts**):
 - **production-pods**: running pod count (`pfa-apps` < 9, `pfa-infra` < 8),
   container restarts (15m), memory > 85% of limit, and CPU > 90% of limit across
   `pfa` and `pfa-system`.
-- **production-laptop-host**: CPU temp (> 90 °C), NVMe composite temp
+- **production-laptop-host**: CPU temp (> 85 °C), NVMe composite temp
   (> 80 °C), RAM temp (> 70 °C), sustained thermal throttling, host memory
-  (> 90%), disk space (> 85%), and low battery while discharging (< 20%).
+  (> 85%), disk space (> 85%), and low battery while discharging (< 20%).
 
 Contact points (such as Telegram) and the default notification policy are
 intentionally left UI-managed in Grafana so bot tokens and chat IDs stay out of

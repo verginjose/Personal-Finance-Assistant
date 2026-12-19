@@ -3,40 +3,39 @@
 # Grafana Gateway 5xx, Service 5xx, and Vector ERROR-log alerts.
 #
 # Usage:
-#   TEST_EMAIL=alert-test@example.com TEST_PASSWORD='...' ./scripts/test-alert-5xx.sh
-#   TEST_EMAIL=alert-test@example.com TEST_PASSWORD='...' ./scripts/test-alert-5xx.sh --toggle
+#   ./scripts/test-alert-5xx.sh
 #
 # Options:
 #   --base-url URL   Target origin (default: https://verginjose.cloud)
 #   --count N        Number of requests to send (default: 30)
 #   --delay SEC      Seconds between requests (default: 5)
-#   --toggle         Patch ALERT_TEST_5XX_USERS on auth-service-config and
-#                    automatically remove it on exit
-#   --register       Ensure the test account is registered before login
+#   --no-toggle      Do not patch/unpatch ALERT_TEST_5XX_USERS automatically
+#   --no-register    Skip calling /api/auth/register before login
 set -euo pipefail
 
 BASE_URL="${BASE_URL:-https://verginjose.cloud}"
-TEST_USERNAME="${TEST_USERNAME:-alert-test}"
+export TEST_USERNAME="${TEST_USERNAME:-alert-test}"
+export TEST_EMAIL="${TEST_EMAIL:-alert-test@example.com}"
+export TEST_PASSWORD="${TEST_PASSWORD:-StrongTestPassword123!}"
 COUNT=30
 DELAY=5
-TOGGLE=false
-REGISTER=false
+TOGGLE=true
+REGISTER=true
 NS="${NS:-pfa}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --base-url) BASE_URL="$2"; shift 2 ;;
-    --count)    COUNT="$2"; shift 2 ;;
-    --delay)    DELAY="$2"; shift 2 ;;
-    --toggle)   TOGGLE=true; shift ;;
-    --register) REGISTER=true; shift ;;
-    -h|--help)  sed -n '2,15p' "$0"; exit 0 ;;
-    *)          echo "Unknown option: $1" >&2; exit 1 ;;
+    --base-url)    BASE_URL="$2"; shift 2 ;;
+    --count)       COUNT="$2"; shift 2 ;;
+    --delay)       DELAY="$2"; shift 2 ;;
+    --toggle)      TOGGLE=true; shift ;;
+    --no-toggle)   TOGGLE=false; shift ;;
+    --register)    REGISTER=true; shift ;;
+    --no-register) REGISTER=false; shift ;;
+    -h|--help)     sed -n '2,13p' "$0"; exit 0 ;;
+    *)             echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
-
-: "${TEST_EMAIL:?Set TEST_EMAIL (test account email)}"
-: "${TEST_PASSWORD:?Set TEST_PASSWORD (test account password)}"
 
 cleanup() {
   if [[ "${TOGGLE}" == "true" ]]; then

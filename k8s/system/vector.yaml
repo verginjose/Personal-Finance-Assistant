@@ -236,7 +236,9 @@ data:
           password: "${CLICKHOUSE_PASSWORD}"
         batch:
           max_bytes: 1048576
-          timeout_secs: 5
+          # 30s batching cuts ClickHouse MergeTree part creation & merge
+          # write amplification by ~6x compared to 5s.
+          timeout_secs: 30
         compression: gzip
 
       prometheus_exporter:

@@ -153,6 +153,20 @@ data:
         <metric_log remove="1"/>
         <asynchronous_metric_log remove="1"/>
         <query_thread_log remove="1"/>
+        <processors_profile_log remove="1"/>
+        <part_log remove="1"/>
+
+        <query_log>
+            <flush_interval_milliseconds>60000</flush_interval_milliseconds>
+            <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>
+        </query_log>
+
+        <!-- Avoid writing hundreds of MB of INFO/TRACE server logs to NVMe. -->
+        <logger>
+            <level>warning</level>
+            <size>10M</size>
+            <count>2</count>
+        </logger>
 
         <!-- One writer (Vector) and a couple of Grafana sessions. -->
         <max_concurrent_queries>16</max_concurrent_queries>

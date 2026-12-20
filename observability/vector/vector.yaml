@@ -133,7 +133,7 @@ sinks:
       password: clickhouse
     batch:
       max_bytes: 1048576
-      timeout_secs: 5
+      timeout_secs: 30
     compression: gzip
 
   prometheus_exporter:

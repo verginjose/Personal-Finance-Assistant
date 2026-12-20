@@ -14,6 +14,7 @@ pub mod storage;
 mod subscriptions;
 
 mod app;
+mod dependency_metrics;
 mod error;
 pub mod format;
 mod health;

@@ -12,8 +12,8 @@ data:
       ],
       "timezone": "browser",
       "schemaVersion": 39,
-      "version": 3,
-      "refresh": "30s",
+      "version": 4,
+      "refresh": "1m",
       "editable": true,
       "graphTooltip": 1,
       "time": {
@@ -261,7 +261,7 @@ data:
             "type": "postgres",
             "uid": "postgres-ds"
           },
-          "description": "Largest replay lag across connected standbys, in seconds. Zero means caught up.",
+          "description": "Streaming replay lag. No data means a missing replica or unknown lag.",
           "targets": [
             {
               "refId": "A",
@@ -272,7 +272,7 @@ data:
               "editorMode": "code",
               "format": "table",
               "rawQuery": true,
-              "rawSql": "SELECT COALESCE(round(max(extract(epoch FROM replay_lag))), 0) AS value FROM pg_stat_replication"
+              "rawSql": "SELECT round(max(CASE WHEN replay_lsn >= pg_current_wal_lsn() THEN 0 ELSE extract(epoch FROM replay_lag) END)) AS value FROM pg_stat_replication WHERE state='streaming'"
             }
           ],
           "fieldConfig": {
@@ -665,6 +665,14 @@ data:
       ],
       "links": [
         {
+          "title": "Health",
+          "type": "link",
+          "url": "/d/pfa-health",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
           "title": "Overview",
           "type": "link",
           "url": "/d/finance-assistant",
@@ -710,7 +718,7 @@ data:
     {
       "timezone": "browser",
       "schemaVersion": 39,
-      "version": 5,
+      "version": 6,
       "refresh": "30s",
       "time": {
         "from": "now-1h",
@@ -747,16 +755,16 @@ data:
       "panels": [
         {
           "id": 1,
-          "title": "Healthy backend scrape targets (expected: 4)",
+          "title": "Backend services with all scrapes up / 4",
           "type": "stat",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "description": "Prometheus scrape targets currently UP (edge-router, auth-service, command-service, query-service). Storage APIs are served by Command and do not have a separate scrape target.",
+          "description": "Each service contributes one only when every discovered pod is scrapeable. See Health for desired and ready replicas.",
           "targets": [
             {
-              "expr": "sum(up{job=~\"edge-router|auth-service|command-service|query-service\"})",
+              "expr": "sum(min by(job) (up{job=~\"edge-router|auth-service|command-service|query-service\"}))",
               "refId": "A",
               "instant": true,
               "format": "table"
@@ -815,7 +823,7 @@ data:
           "description": "HTTP requests per minute handled by all four services.",
           "targets": [
             {
-              "expr": "round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service!=\"notifications@file\"}[$__rate_interval])) * 60) or vector(0)",
+              "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service!=\"notifications@file\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
               "refId": "A",
               "instant": true,
               "format": "table"
@@ -869,7 +877,7 @@ data:
           },
           "targets": [
             {
-              "expr": "round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service!=\"notifications@file\",code=~\"5..\"}[$__rate_interval])) * 60) or vector(0)",
+              "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service!=\"notifications@file\",code=~\"5..\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
               "refId": "A",
               "instant": true,
               "format": "table"
@@ -1165,7 +1173,7 @@ data:
           "description": "Receipt, profile, bill and storage API traffic. These routes are backed by Command after the storage service merge; Traefik keeps the storage route label for visibility.",
           "targets": [
             {
-              "expr": "round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\"}[$__rate_interval])) * 60) or vector(0)",
+              "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
               "refId": "A",
               "instant": true,
               "format": "table"
@@ -1212,7 +1220,7 @@ data:
           "description": "5xx responses from receipt, profile, bill and storage routes backed by Command.",
           "targets": [
             {
-              "expr": "round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\",code=~\"5..\"}[$__rate_interval])) * 60) or vector(0)",
+              "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\",code=~\"5..\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
               "refId": "A",
               "instant": true,
               "format": "table"
@@ -1268,6 +1276,14 @@ data:
       ],
       "description": "Application health, traffic, errors and latency. Command metrics include receipt, profile, bill and storage APIs formerly served by the storage service. Open Pods, Logs or Data for investigation.",
       "links": [
+        {
+          "title": "Health",
+          "type": "link",
+          "url": "/d/pfa-health",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
         {
           "title": "Pods",
           "type": "link",
@@ -1330,7 +1346,7 @@ data:
       ],
       "timezone": "browser",
       "schemaVersion": 39,
-      "version": 3,
+      "version": 4,
       "refresh": "30s",
       "editable": true,
       "graphTooltip": 1,
@@ -1669,6 +1685,37 @@ data:
           }
         },
         {
+          "id": 6,
+          "title": "Recurring errors by service and logger",
+          "type": "table",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse-ds"
+          },
+          "description": "Error groups with at least two occurrences. Service and search filters apply.",
+          "targets": [
+            {
+              "queryType": "sql",
+              "rawSql": "SELECT service, logger, count() AS occurrences, max(timestamp) AS latest, argMax(message, timestamp) AS example FROM default.logs WHERE service ILIKE '$service' AND level = 'ERROR' AND (message ILIKE '%${search}%' OR logger ILIKE '%${search}%') AND $__timeFilter(timestamp) GROUP BY service, logger HAVING occurrences >= 2 ORDER BY occurrences DESC LIMIT 20",
+              "refId": "A",
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "options": {
+            "showHeader": true
+          },
+          "gridPos": {
+            "x": 0,
+            "y": 10,
+            "w": 24,
+            "h": 7
+          }
+        },
+        {
           "id": 1,
           "title": "Matching logs",
           "type": "logs",
@@ -1760,13 +1807,21 @@ data:
           },
           "gridPos": {
             "x": 0,
-            "y": 10,
+            "y": 17,
             "w": 24,
             "h": 16
           }
         }
       ],
       "links": [
+        {
+          "title": "Health",
+          "type": "link",
+          "url": "/d/pfa-health",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
         {
           "title": "Overview",
           "type": "link",
@@ -1821,7 +1876,7 @@ data:
       ],
       "timezone": "browser",
       "schemaVersion": 39,
-      "version": 5,
+      "version": 6,
       "refresh": "30s",
       "editable": true,
       "graphTooltip": 1,
@@ -1994,7 +2049,7 @@ data:
         {
           "type": "stat",
           "title": "Restarts (1h)",
-          "description": "Container restarts in the last hour. Above 0 deserves a `kubectl describe`.",
+          "description": "Kubernetes restart counter increases for pfa. Start-time changes for pfa-system.",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus-ds"
@@ -2045,7 +2100,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus-ds"
               },
-              "expr": "sum((changes(container_start_time_seconds{namespace=~\"pfa|pfa-system\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\",container!=\"\",container!=\"POD\"}[1h])) and on(pod) (max by (pod) (container_last_seen{namespace=~\"pfa|pfa-system\"} @ end()) > scalar(max(timestamp(container_last_seen{namespace=~\"pfa|pfa-system\"} @ end()))) - 120))",
+              "expr": "sum (increase(kube_pod_container_status_restarts_total{namespace=\"pfa\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\"}[1h]) or changes(container_start_time_seconds{namespace=\"pfa-system\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\",container!=\"\",container!=\"POD\"}[1h]))",
               "legendFormat": "",
               "refId": "A",
               "instant": true,
@@ -2174,7 +2229,7 @@ data:
         {
           "type": "timeseries",
           "title": "Container restarts by pod (1h)",
-          "description": "Restarts in the last hour per pod. Both Workload group and Pod filters apply, including when Pod is All.",
+          "description": "Kubernetes restart counter increases for pfa. Start-time changes for pfa-system.",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus-ds"
@@ -2224,7 +2279,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus-ds"
               },
-              "expr": "(sum by (pod) (changes(container_start_time_seconds{namespace=~\"pfa|pfa-system\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\",container!=\"\",container!=\"POD\"}[1h]))) and on(pod) (max by (pod) (container_last_seen{namespace=~\"pfa|pfa-system\"} @ end()) > scalar(max(timestamp(container_last_seen{namespace=~\"pfa|pfa-system\"} @ end()))) - 120)",
+              "expr": "sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace=\"pfa\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\"}[1h]) or changes(container_start_time_seconds{namespace=\"pfa-system\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\",container!=\"\",container!=\"POD\"}[1h]))",
               "legendFormat": "{{pod}}",
               "refId": "A",
               "instant": false,
@@ -2335,6 +2390,14 @@ data:
       ],
       "links": [
         {
+          "title": "Health",
+          "type": "link",
+          "url": "/d/pfa-health",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
           "title": "Overview",
           "type": "link",
           "url": "/d/finance-assistant",
@@ -2395,8 +2458,8 @@ data:
       ],
       "timezone": "browser",
       "schemaVersion": 39,
-      "version": 4,
-      "refresh": "30s",
+      "version": 5,
+      "refresh": "1m",
       "editable": true,
       "graphTooltip": 1,
       "time": {
@@ -2656,7 +2719,7 @@ data:
             "type": "postgres",
             "uid": "postgres-ds"
           },
-          "description": "Largest replay lag across connected standbys, in seconds. Zero means caught up.",
+          "description": "Streaming replay lag. No data means a missing replica or unknown lag.",
           "targets": [
             {
               "refId": "A",
@@ -2667,7 +2730,7 @@ data:
               "editorMode": "code",
               "format": "table",
               "rawQuery": true,
-              "rawSql": "SELECT COALESCE(round(max(extract(epoch FROM replay_lag))), 0) AS value FROM pg_stat_replication"
+              "rawSql": "SELECT round(max(CASE WHEN replay_lsn >= pg_current_wal_lsn() THEN 0 ELSE extract(epoch FROM replay_lag) END)) AS value FROM pg_stat_replication WHERE state='streaming'"
             }
           ],
           "fieldConfig": {
@@ -3588,6 +3651,14 @@ data:
       "description": "Primary database statistics, replica lag, table capacity, sessions, pod resources and logs. Advanced settings and runbook are expandable.",
       "links": [
         {
+          "title": "Health",
+          "type": "link",
+          "url": "/d/pfa-health",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
           "title": "Overview",
           "type": "link",
           "url": "/d/finance-assistant",
@@ -3639,8 +3710,8 @@ data:
       ],
       "timezone": "browser",
       "schemaVersion": 39,
-      "version": 4,
-      "refresh": "30s",
+      "version": 5,
+      "refresh": "1m",
       "editable": true,
       "graphTooltip": 1,
       "time": {
@@ -5125,6 +5196,14 @@ data:
       "description": "Redis memory, keys, throughput, clients, resource use and logs. Prefix counts and the operational runbook are available on demand.",
       "links": [
         {
+          "title": "Health",
+          "type": "link",
+          "url": "/d/pfa-health",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
           "title": "Overview",
           "type": "link",
           "url": "/d/finance-assistant",
@@ -5178,7 +5257,7 @@ data:
       ],
       "timezone": "browser",
       "schemaVersion": 39,
-      "version": 2,
+      "version": 4,
       "refresh": "30s",
       "graphTooltip": 1,
       "time": {
@@ -5186,6 +5265,14 @@ data:
         "to": "now"
       },
       "links": [
+        {
+          "title": "Health",
+          "type": "link",
+          "url": "/d/pfa-health",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
         {
           "title": "Overview",
           "type": "link",
@@ -5975,8 +6062,8 @@ data:
         },
         {
           "id": 11,
-          "title": "NVMe and RAM temperatures",
-          "description": "Optional Linux hwmon readings. NVMe drives may have multiple sensors. Memory modules appear only when exposed by spd5118 or jc42.",
+          "title": "RAM temperatures",
+          "description": "DIMM sensor readings from spd5118 and jc42.",
           "type": "timeseries",
           "gridPos": {
             "x": 0,
@@ -5995,7 +6082,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus-ds"
               },
-              "expr": "node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"nvme|spd5118|jc42\"}",
+              "expr": "node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"spd5118|jc42\"}",
               "legendFormat": "{{chip_name}} / {{chip}} / {{sensor}}",
               "instant": false,
               "range": true
@@ -6282,13 +6369,716 @@ data:
           }
         },
         {
+          "id": 25,
+          "title": "NVMe temperatures by sensor",
+          "description": "Raw readings, including brief spikes. Sensor roles depend on the drive.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 36,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}) * on(instance,chip,sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\"}",
+              "legendFormat": "{{chip}} \u00b7 {{label}}",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "celsius",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 26,
+          "title": "NVMe composite temperature",
+          "description": "The minimum shows whether every sample stayed above 80 \u00b0C for two minutes. The median shows the typical reading.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 36,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"} * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+              "legendFormat": "{{chip}} \u00b7 raw",
+              "instant": false,
+              "range": true
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "quantile_over_time(0.5, node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[5m]) * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+              "legendFormat": "{{chip}} \u00b7 5m median",
+              "instant": false,
+              "range": true
+            },
+            {
+              "refId": "C",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "min_over_time(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[2m]) * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+              "legendFormat": "{{chip}} \u00b7 2m minimum",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "celsius",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 27,
+          "title": "SMART critical warning",
+          "description": "Drive-reported warning flags. Zero means clear.",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 44,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "laptop_nvme_critical_warning{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "{{chip}}",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value_and_name",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 28,
+          "title": "Endurance used",
+          "description": "Estimated lifetime write endurance consumed.",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 44,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "laptop_nvme_percent_used{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "{{chip}}",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 80
+                  },
+                  {
+                    "color": "red",
+                    "value": 100
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value_and_name",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 29,
+          "title": "Available spare",
+          "description": "Remaining spare capacity. Drive threshold shown alongside.",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 44,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "laptop_nvme_avail_spare{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "{{chip}} spare",
+              "instant": true,
+              "range": false
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "laptop_nvme_spare_thresh{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "{{chip}} threshold",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value_and_name",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 30,
+          "title": "Media errors",
+          "description": "Lifetime unrecovered media and integrity errors.",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 44,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "laptop_nvme_media_errors{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "{{chip}}",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value_and_name",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 31,
+          "title": "Unsafe shutdowns",
+          "description": "Lifetime count. Watch for increases.",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 48,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "laptop_nvme_unsafe_shutdowns{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "{{chip}}",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value_and_name",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 32,
+          "title": "Time above warning",
+          "description": "Lifetime minutes in the warning temperature range.",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 48,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "laptop_nvme_warning_temp_time{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "{{chip}}",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "m",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value_and_name",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 33,
+          "title": "Time above critical",
+          "description": "Lifetime minutes at or above the critical temperature.",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 48,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "laptop_nvme_critical_temp_time{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "{{chip}}",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "m",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value_and_name",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 34,
+          "title": "SMART sample age",
+          "description": "UDisks cache age. SMART values expire after 30 minutes or if the host collector stops updating for 60 seconds.",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 48,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}",
+              "legendFormat": "{{chip}}",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1200
+                  },
+                  {
+                    "color": "red",
+                    "value": 1800
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value_and_name",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
           "id": 15,
           "title": "NVMe throughput",
           "description": "Physical namespaces only. Excludes partitions, device mapper and zram.",
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 36,
+            "y": 52,
             "w": 12,
             "h": 8
           },
@@ -6362,7 +7152,7 @@ data:
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 36,
+            "y": 52,
             "w": 12,
             "h": 8
           },
@@ -6464,7 +7254,7 @@ data:
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 44,
+            "y": 60,
             "w": 12,
             "h": 8
           },
@@ -6528,7 +7318,7 @@ data:
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 44,
+            "y": 60,
             "w": 12,
             "h": 8
           },
@@ -6591,7 +7381,7 @@ data:
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 52,
+            "y": 68,
             "w": 12,
             "h": 8
           },
@@ -6665,7 +7455,7 @@ data:
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 52,
+            "y": 68,
             "w": 12,
             "h": 8
           },
@@ -6761,7 +7551,7 @@ data:
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 60,
+            "y": 76,
             "w": 12,
             "h": 8
           },
@@ -6836,7 +7626,7 @@ data:
           "type": "timeseries",
           "gridPos": {
             "x": 12,
-            "y": 60,
+            "y": 76,
             "w": 12,
             "h": 8
           },
@@ -6899,7 +7689,7 @@ data:
           "type": "timeseries",
           "gridPos": {
             "x": 0,
-            "y": 68,
+            "y": 84,
             "w": 12,
             "h": 8
           },
@@ -6962,7 +7752,7 @@ data:
           "type": "stat",
           "gridPos": {
             "x": 12,
-            "y": 68,
+            "y": 84,
             "w": 12,
             "h": 8
           },
@@ -7017,6 +7807,2781 @@ data:
             "textMode": "value",
             "orientation": "auto",
             "justifyMode": "center"
+          }
+        },
+        {
+          "id": 35,
+          "title": "Top 10 processes by CPU",
+          "description": "Grouped by process name. Shared memory may be counted in multiple processes.",
+          "type": "bargauge",
+          "gridPos": {
+            "x": 0,
+            "y": 92,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sort_desc(laptop_process_cpu_cores{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
+              "legendFormat": "{{process}}",
+              "instant": true,
+              "range": false,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "cores",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "orientation": "horizontal",
+            "displayMode": "gradient",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            }
+          }
+        },
+        {
+          "id": 36,
+          "title": "Top 10 processes by resident memory",
+          "description": "Grouped by process name. Shared memory may be counted in multiple processes.",
+          "type": "bargauge",
+          "gridPos": {
+            "x": 12,
+            "y": 92,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sort_desc(laptop_process_rss_bytes{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
+              "legendFormat": "{{process}}",
+              "instant": true,
+              "range": false,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "orientation": "horizontal",
+            "displayMode": "gradient",
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "values": false
+            }
+          }
+        },
+        {
+          "id": 37,
+          "title": "NVMe writes over rolling intervals",
+          "description": "Totals use the available history. The 24h window needs a full day of scrapes.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 100,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "increase(node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}[1h])",
+              "legendFormat": "{{device}} \u00b7 1h",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "increase(node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}[24h])",
+              "legendFormat": "{{device}} \u00b7 24h",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 38,
+          "title": "System journal disk usage",
+          "description": "",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 100,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "laptop_journal_bytes{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "Allocated",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 39,
+          "title": "CPU frequency",
+          "description": "",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 108,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "laptop_cpu_frequency_hertz{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "Mean frequency",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "hertz",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 40,
+          "title": "Power draw",
+          "description": "CPU power requires readable RAPL energy counters. Battery power can be zero while plugged in.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 108,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "laptop_cpu_package_watts{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "CPU {{package}}",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "node_power_supply_power_watt{job=\"laptop\",instance=\"$laptop\",power_supply=~\"BAT.*\"}",
+              "legendFormat": "Battery {{power_supply}}",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "watt",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 41,
+          "title": "Battery health",
+          "description": "Full charge capacity divided by design capacity.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 116,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "laptop_battery_health_percent{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "{{battery}}",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 42,
+          "title": "Battery charging state",
+          "description": "",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 116,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "laptop_battery_state{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+              "legendFormat": "{{battery}}",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              },
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Discharging"
+                    },
+                    "1": {
+                      "text": "Charging"
+                    },
+                    "2": {
+                      "text": "Full"
+                    },
+                    "3": {
+                      "text": "Not charging"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 43,
+          "title": "Unsafe shutdown history",
+          "description": "NVMe lifetime unsafe shutdown count. Increases indicate new events.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 124,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "laptop_nvme_unsafe_shutdowns{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60) and on(instance,chip) (time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"} < 1800)",
+              "legendFormat": "{{chip}}",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 44,
+          "title": "Public endpoint availability",
+          "description": "One for HTTP 200, zero for failure. Probed from the laptop.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 124,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "laptop_website_up{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_website_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 150)",
+              "legendFormat": "{{path}}",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        }
+      ]
+    }
+  health.json: |
+    {
+      "uid": "pfa-health",
+      "title": "Varavu — System health",
+      "tags": [
+        "finance-assistant",
+        "health"
+      ],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "30s",
+      "time": {
+        "from": "now-6h",
+        "to": "now"
+      },
+      "links": [
+        {
+          "title": "Traffic",
+          "type": "link",
+          "url": "/d/finance-assistant",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Pods",
+          "type": "link",
+          "url": "/d/pfa-pods",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Laptop",
+          "type": "link",
+          "url": "/d/pfa-laptop",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Logs",
+          "type": "link",
+          "url": "/d/logs-explorer",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Data overview",
+          "type": "link",
+          "url": "/d/data-explorer",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Postgres",
+          "type": "link",
+          "url": "/d/postgres-debug",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Redis",
+          "type": "link",
+          "url": "/d/redis-debug",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        }
+      ],
+      "panels": [
+        {
+          "id": 1,
+          "title": "Public website and APIs",
+          "description": "All four public routes from the laptop. External checks run in GitHub Actions.",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "min(laptop_website_up{job=\"laptop\"} and on(instance) (time() - laptop_website_timestamp_seconds{job=\"laptop\"} < 150)) and (count(laptop_website_up{job=\"laptop\"}) == 4)",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/finance-assistant?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Critical",
+                      "color": "red"
+                    },
+                    "1": {
+                      "text": "Healthy",
+                      "color": "green"
+                    }
+                  }
+                },
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 2,
+          "title": "Application replica shortfall",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 0,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "sum((kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"} - (kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"} or 0 * kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"})) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"frontend\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"edge-router\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"auth-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"command-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"query-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"ocr-service\"}))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                },
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Healthy · 0",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 3,
+          "title": "Infrastructure replica shortfall",
+          "description": "Ready replica shortfall across monitored infrastructure, including the Cloudflare tunnel.",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 0,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "sum((kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"} - (kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"} or 0 * kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"})) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"prometheus\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"grafana\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"cloudflared\"}) or (kube_statefulset_replicas{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse\"} - (kube_statefulset_status_replicas_ready{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse\"} or 0 * kube_statefulset_replicas{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse\"})) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"postgres-primary\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"postgres-replica\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"redis\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"rabbitmq\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"minio\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"clickhouse\"}))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                },
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Healthy · 0",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 4,
+          "title": "Scrape health",
+          "description": "All ten expected scrape jobs must be present and reachable.",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 0,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "min(min by (job) (up{job=~\"edge-router|auth-service|command-service|query-service|vector|laptop|workload-state|kubelet-cadvisor|grafana|rabbitmq\"}) or (0 * absent(up{job=\"edge-router\"})) or (0 * absent(up{job=\"auth-service\"})) or (0 * absent(up{job=\"command-service\"})) or (0 * absent(up{job=\"query-service\"})) or (0 * absent(up{job=\"vector\"})) or (0 * absent(up{job=\"laptop\"})) or (0 * absent(up{job=\"workload-state\"})) or (0 * absent(up{job=\"kubelet-cadvisor\"})) or (0 * absent(up{job=\"grafana\"})) or (0 * absent(up{job=\"rabbitmq\"})))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Critical",
+                      "color": "red"
+                    },
+                    "1": {
+                      "text": "Healthy",
+                      "color": "green"
+                    }
+                  }
+                },
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 5,
+          "title": "Postgres connections",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(pfa_postgres_connections_percent{job=\"command-service\"} and on(instance) (pfa_postgres_sample_ok{job=\"command-service\"} == 1))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 80
+                  },
+                  {
+                    "color": "red",
+                    "value": 95
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/postgres-debug?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 6,
+          "title": "Replica replay lag",
+          "description": "No data indicates unavailable lag, lost replication or a failed collector.",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "(max(pfa_postgres_replay_lag_seconds{job=\"command-service\"} and on(instance) (pfa_postgres_sample_ok{job=\"command-service\"} == 1)) >= 0) and (max(pfa_postgres_streaming_replicas{job=\"command-service\"} and on(instance) (pfa_postgres_sample_ok{job=\"command-service\"} == 1)) > 0)",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 10
+                  },
+                  {
+                    "color": "red",
+                    "value": 30
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/postgres-debug?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 7,
+          "title": "Redis memory",
+          "description": "Uses maxmemory when configured, otherwise container working set / limit.",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "(100 * max(pfa_redis_used_bytes{job=\"command-service\"} and on(instance) (pfa_redis_sample_ok{job=\"command-service\"} == 1)) / (max(pfa_redis_maxmemory_bytes{job=\"command-service\"} and on(instance) (pfa_redis_sample_ok{job=\"command-service\"} == 1)) > 0)) or max(100 * container_memory_working_set_bytes{namespace=\"pfa\",container=\"redis\"} / (container_spec_memory_limit_bytes{namespace=\"pfa\",container=\"redis\"} > 0))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 85
+                  },
+                  {
+                    "color": "red",
+                    "value": 95
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/redis-debug?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 8,
+          "title": "Redis evictions · 5m",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(increase(pfa_redis_evicted_keys_total{job=\"command-service\"}[5m]) and on(instance) (pfa_redis_sample_ok{job=\"command-service\"} == 1))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/redis-debug?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 9,
+          "title": "RabbitMQ ready messages",
+          "description": "Backlog growth triggers an alert after 10 minutes.",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "sum(rabbitmq_queue_messages_ready{job=\"rabbitmq\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/finance-assistant?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 10,
+          "title": "Oldest eligible outbox event",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(outbox_oldest_eligible_age_seconds{job=\"command-service\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 120
+                  },
+                  {
+                    "color": "red",
+                    "value": 300
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/postgres-debug?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 11,
+          "title": "Container restarts · 15m",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "sum(sum by(namespace,pod) (increase(kube_pod_container_status_restarts_total{namespace=\"pfa\"}[15m])) or sum by(namespace,pod) (changes(container_start_time_seconds{namespace=\"pfa-system\",container!=\"\",container!=\"POD\"}[15m])))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  },
+                  {
+                    "color": "red",
+                    "value": 2
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                },
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Healthy · 0",
+                      "color": "green"
+                    },
+                    "1": {
+                      "text": "Warning · 1",
+                      "color": "orange"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 12,
+          "title": "Last successful backup · age",
+          "description": "Requires a completed backup marker. Missing data triggers the backup alert.",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "(time() - laptop_backup_success_seconds{job=\"laptop\"}) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\"} < 60)",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 79200
+                  },
+                  {
+                    "color": "red",
+                    "value": 86400
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 13,
+          "title": "CPU usage · 5m",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 12,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "100 * (1 - avg by(instance) (rate(node_cpu_seconds_total{job=\"laptop\",mode=\"idle\"}[5m])))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 80
+                  },
+                  {
+                    "color": "red",
+                    "value": 95
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 14,
+          "title": "RAM used",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 12,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "100*(1-node_memory_MemAvailable_bytes{job=\"laptop\"}/node_memory_MemTotal_bytes{job=\"laptop\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 85
+                  },
+                  {
+                    "color": "red",
+                    "value": 95
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 15,
+          "title": "Hottest CPU core",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 12,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(node_hwmon_temp_celsius{job=\"laptop\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",label=~\"Core [0-9]+\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "celsius",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 80
+                  },
+                  {
+                    "color": "red",
+                    "value": 90
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 16,
+          "title": "NVMe critical flags",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 12,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(laptop_nvme_critical_warning{job=\"laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\"} < 60) and on(instance,chip) (time()-laptop_nvme_updated_seconds{job=\"laptop\"} < 1800))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                },
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Healthy · 0",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 17,
+          "title": "AC power",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 16,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(node_power_supply_online{job=\"laptop\",power_supply=~\"AC.*|ADP.*\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Critical",
+                      "color": "red"
+                    },
+                    "1": {
+                      "text": "Healthy",
+                      "color": "green"
+                    }
+                  }
+                },
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 18,
+          "title": "Battery charge",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 16,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "min(node_power_supply_capacity{job=\"laptop\",power_supply=~\"BAT.*\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 20
+                  },
+                  {
+                    "color": "green",
+                    "value": 40
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 19,
+          "title": "Host sample age",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 16,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "time()-laptop_sample_timestamp_seconds{job=\"laptop\"}",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 45
+                  },
+                  {
+                    "color": "red",
+                    "value": 60
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 20,
+          "title": "Firing alert instances",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 16,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "sum(grafana_alerting_alerts{state=\"alerting\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Alert rules",
+                  "url": "/alerting/list"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                },
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Healthy · 0",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 21,
+          "type": "alertlist",
+          "title": "Active critical alerts",
+          "gridPos": {
+            "x": 0,
+            "y": 20,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [],
+          "options": {
+            "alertInstanceLabelFilter": "{severity=\"critical\"}",
+            "showInstances": true,
+            "maxItems": 20,
+            "stateFilter": {
+              "firing": true,
+              "pending": false,
+              "noData": true,
+              "error": true,
+              "normal": false
+            },
+            "viewMode": "list",
+            "groupMode": "default",
+            "sortOrder": 1
+          }
+        },
+        {
+          "id": 22,
+          "type": "alertlist",
+          "title": "Active warning alerts",
+          "gridPos": {
+            "x": 12,
+            "y": 20,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [],
+          "options": {
+            "alertInstanceLabelFilter": "{severity=\"warning\"}",
+            "showInstances": true,
+            "maxItems": 20,
+            "stateFilter": {
+              "firing": true,
+              "pending": false,
+              "noData": true,
+              "error": true,
+              "normal": false
+            },
+            "viewMode": "list",
+            "groupMode": "default",
+            "sortOrder": 1
+          }
+        },
+        {
+          "id": 23,
+          "title": "Ready application replicas",
+          "description": "Open Pods for resource details.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 28,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"}",
+              "legendFormat": "{{deployment}}",
+              "instant": false,
+              "range": true
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"}",
+              "legendFormat": "{{deployment}} desired",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              },
+              "links": [
+                {
+                  "title": "Pods",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 24,
+          "title": "Backend scrape status per pod",
+          "description": "Open Pods for resource details.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 28,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "up{job=~\"edge-router|auth-service|command-service|query-service\"}",
+              "legendFormat": "{{pod}}",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              },
+              "links": [
+                {
+                  "title": "Pods",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
           }
         }
       ]

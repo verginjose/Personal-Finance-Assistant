@@ -22,6 +22,50 @@ class HostMetricsTests(unittest.TestCase):
         self.assertEqual(output.stat().st_mode & 0o777, 0o644)
         self.assertEqual(list(self.sys.glob("*.prom")), [output])
 
+    @patch("laptop_metrics.os.sysconf", side_effect=lambda key: 100 if key == "SC_CLK_TCK" else 4096)
+    def test_process_load_and_pid_reuse(self, _):
+        previous = {}
+
+        def sample(pid, ticks, start):
+            directory = self.sys / str(pid)
+            directory.mkdir(exist_ok=True)
+            fields = ["0"] * 22
+            fields[11], fields[19], fields[21] = str(ticks), str(start), "3"
+            (directory / "stat").write_text(f"{pid} (test worker) " + " ".join(fields))
+
+        sample(1, 10, 1)
+        sample(2, 10, 2)
+        list(metrics.process_metrics(previous, 0, self.sys))
+        sample(1, 110, 1)
+        sample(2, 60, 2)
+        values = list(metrics.process_metrics(previous, 1, self.sys))
+        self.assertIn('laptop_process_cpu_cores{process="test_worker"} 1.5', values)
+        self.assertIn('laptop_process_single_cpu_cores{process="test_worker"} 1.0', values)
+        self.assertIn('laptop_process_rss_bytes{process="test_worker"} 24576', values)
+        sample(1, 600, 3)
+        self.assertFalse(any("cpu_cores" in line for line in metrics.process_metrics(previous, 1, self.sys)))
+
+    @patch("laptop_metrics.udisks")
+    def test_nvme_snapshot_and_unavailable_smart(self, query):
+        (self.sys / "class/block/nvme0n1").mkdir(parents=True)
+        (self.sys / "class/block/nvme0n1p1").mkdir()
+        attrs = {key: {"data": value} for key, value in {
+            "percent_used": 6, "avail_spare": 100, "spare_thresh": 10,
+            "media_errors": 0, "unsafe_shutdowns": 201,
+            "warning_temp_time": 1, "critical_temp_time": 0,
+        }.items()}
+        query.side_effect = [["/drive"], [1234, ["temperature"]], [[attrs]],
+                             subprocess.TimeoutExpired("busctl", 2)]
+        output = self.sys / "host.prom"
+        metrics.publish(output, self.sys, metrics.slow_metrics(self.sys))
+        snapshot = output.read_text()
+        self.assertIn('laptop_nvme_updated_seconds{chip="nvme_nvme0"} 1234', snapshot)
+        self.assertIn('laptop_nvme_critical_warning{chip="nvme_nvme0"} 1', snapshot)
+        self.assertIn('laptop_nvme_percent_used{chip="nvme_nvme0"} 6', snapshot)
+        metrics.publish(output, self.sys, metrics.slow_metrics(self.sys))
+        self.assertNotIn("laptop_nvme_", output.read_text())
+        self.assertIn("laptop_sample_timestamp_seconds", output.read_text())
+
     def nvidia_device(self):
         device = self.sys / "bus/pci/devices/0000:01:00.0"
         (device / "power").mkdir(parents=True)

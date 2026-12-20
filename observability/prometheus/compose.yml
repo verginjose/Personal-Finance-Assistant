@@ -1,0 +1,41 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: edge-router
+    metrics_path: /metrics
+    # Prometheus 3 rejects missing or nonstandard Content-Type headers.
+    fallback_scrape_protocol: PrometheusText0.0.4
+    static_configs:
+      - targets: ['edge-router:9090']
+
+  - job_name: auth-service
+    metrics_path: /actuator/prometheus
+    fallback_scrape_protocol: PrometheusText0.0.4
+    static_configs:
+      - targets: ['auth-service:9090']
+
+  - job_name: command-service
+    metrics_path: /actuator/prometheus
+    fallback_scrape_protocol: PrometheusText0.0.4
+    static_configs:
+      - targets: ['command-service:8081']
+    metric_relabel_configs:
+      # Same reasoning as the gateway SSE route: a stream's duration is how
+      # long the browser stayed connected, so keep it out of the latency
+      # histograms entirely.
+      - source_labels: [uri]
+        regex: /notifications/stream
+        action: drop
+
+  - job_name: query-service
+    metrics_path: /actuator/prometheus
+    fallback_scrape_protocol: PrometheusText0.0.4
+    static_configs:
+      - targets: ['query-service:8084']
+
+  - job_name: vector
+    fallback_scrape_protocol: PrometheusText0.0.4
+    static_configs:
+      - targets: ['vector:9090']

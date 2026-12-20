@@ -7,8 +7,8 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 4,
-  "refresh": "30s",
+  "version": 5,
+  "refresh": "1m",
   "editable": true,
   "graphTooltip": 1,
   "time": {
@@ -1492,6 +1492,14 @@
   ],
   "description": "Redis memory, keys, throughput, clients, resource use and logs. Prefix counts and the operational runbook are available on demand.",
   "links": [
+    {
+      "title": "Health",
+      "type": "link",
+      "url": "/d/pfa-health",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
     {
       "title": "Overview",
       "type": "link",

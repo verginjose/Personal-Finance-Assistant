@@ -9,8 +9,8 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 3,
-  "refresh": "30s",
+  "version": 4,
+  "refresh": "1m",
   "editable": true,
   "graphTooltip": 1,
   "time": {
@@ -258,7 +258,7 @@
         "type": "postgres",
         "uid": "postgres-ds"
       },
-      "description": "Largest replay lag across connected standbys, in seconds. Zero means caught up.",
+      "description": "Streaming replay lag. No data means a missing replica or unknown lag.",
       "targets": [
         {
           "refId": "A",
@@ -269,7 +269,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COALESCE(round(max(extract(epoch FROM replay_lag))), 0) AS value FROM pg_stat_replication"
+          "rawSql": "SELECT round(max(CASE WHEN replay_lsn >= pg_current_wal_lsn() THEN 0 ELSE extract(epoch FROM replay_lag) END)) AS value FROM pg_stat_replication WHERE state='streaming'"
         }
       ],
       "fieldConfig": {
@@ -661,6 +661,14 @@
     }
   ],
   "links": [
+    {
+      "title": "Health",
+      "type": "link",
+      "url": "/d/pfa-health",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
     {
       "title": "Overview",
       "type": "link",

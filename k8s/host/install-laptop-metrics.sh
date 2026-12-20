@@ -26,8 +26,12 @@ if [[ -d /run/private/varavu-laptop-metrics && ! -e /run/varavu-laptop-metrics ]
     mv -- /run/private/varavu-laptop-metrics /run/varavu-laptop-metrics
 fi
 install -D -m 0644 laptop_metrics.py /opt/varavu/laptop_metrics.py
+install -D -m 0644 website_probe.py /opt/varavu/website_probe.py
+install -d -m 0755 -o "${SUDO_USER:-root}" /var/lib/varavu-backup
+install -m 0644 varavu-website-probe.{service,timer} /etc/systemd/system/
 install -m 0644 varavu-laptop-metrics.service /etc/systemd/system/varavu-laptop-metrics.service
 systemctl daemon-reload
 systemctl enable varavu-laptop-metrics.service
 systemctl restart varavu-laptop-metrics.service
 systemctl is-active varavu-laptop-metrics.service
+systemctl enable --now varavu-website-probe.timer

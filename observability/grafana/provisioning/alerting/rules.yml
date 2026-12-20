@@ -12,7 +12,7 @@ groups:
     interval: 1m
     rules:
       - uid: pfa-target-down
-        title: Backend scrape target down
+        title: Scrape target missing or down
         condition: C
         data:
           - refId: A
@@ -21,7 +21,7 @@ groups:
               to: 0
             datasourceUid: prometheus-ds
             model:
-              expr: min by (job) (up{job=~"edge-router|auth-service|command-service|query-service|vector|laptop"})
+              expr: "min by (job) (up{job=~\"edge-router|auth-service|command-service|query-service|vector|laptop|workload-state|kubelet-cadvisor|grafana|rabbitmq\"}) or (0 * absent(up{job=\"edge-router\"})) or (0 * absent(up{job=\"auth-service\"})) or (0 * absent(up{job=\"command-service\"})) or (0 * absent(up{job=\"query-service\"})) or (0 * absent(up{job=\"vector\"})) or (0 * absent(up{job=\"laptop\"})) or (0 * absent(up{job=\"workload-state\"})) or (0 * absent(up{job=\"kubelet-cadvisor\"})) or (0 * absent(up{job=\"grafana\"})) or (0 * absent(up{job=\"rabbitmq\"}))"
               instant: true
               intervalMs: 15000
               maxDataPoints: 43200
@@ -56,8 +56,8 @@ groups:
         execErrState: Error
         for: 2m
         annotations:
-          summary: "Scrape target {{ $labels.job }} is down"
-          description: "Prometheus cannot scrape job={{ $labels.job }} (up={{ printf \"%.0f\" $values.A.Value }}) for more than 2 minutes."
+          summary: "Scrape failure for {{ $labels.job }}"
+          description: "Check discovery, target logs and network access."
         labels:
           severity: critical
           category: availability
@@ -381,7 +381,7 @@ groups:
     interval: 1m
     rules:
       - uid: pfa-app-pod-count-low
-        title: App pod count below expected
+        title: Application workload unavailable
         condition: C
         data:
           - refId: A
@@ -390,7 +390,7 @@ groups:
               to: 0
             datasourceUid: prometheus-ds
             model:
-              expr: count(max by (pod) (container_last_seen{namespace="pfa",pod=~"^(frontend|edge-router|auth-service|command-service|query-service|ocr-service)-.*",container!="",container!="POD"}) > time() - 120) or vector(0)
+              expr: "(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"} - (kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"} or 0 * kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"})) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"frontend\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"edge-router\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"auth-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"command-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"query-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"ocr-service\"})"
               instant: true
               intervalMs: 15000
               maxDataPoints: 43200
@@ -404,8 +404,8 @@ groups:
               conditions:
                 - evaluator:
                     params:
-                      - 9
-                    type: lt
+                      - 0
+                    type: gt
                   operator:
                     type: and
                   query:
@@ -425,15 +425,15 @@ groups:
         execErrState: Error
         for: 2m
         annotations:
-          summary: "Running pfa-apps pod count is {{ printf \"%.0f\" $values.A.Value }} (expected 9)"
-          description: "One or more pfa-apps pods (frontend, edge-router, auth-service, command-service, query-service, ocr-service) are missing or not reporting to cAdvisor."
+          summary: "Missing or unready {{ $labels.deployment }}{{ $labels.statefulset }}"
+          description: "Inspect desired and ready replicas, pod events and readiness probes."
         labels:
           severity: critical
           category: pods
         isPaused: false
 
       - uid: pfa-infra-pod-count-low
-        title: Infra pod count below expected
+        title: Infrastructure workload unavailable
         condition: C
         data:
           - refId: A
@@ -442,7 +442,7 @@ groups:
               to: 0
             datasourceUid: prometheus-ds
             model:
-              expr: count(max by (pod) (container_last_seen{namespace="pfa",pod=~"^(postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse|prometheus|grafana)-.*",container!="",container!="POD"}) > time() - 120) or vector(0)
+              expr: "(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"} - (kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"} or 0 * kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"})) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"prometheus\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"grafana\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"cloudflared\"}) or (kube_statefulset_replicas{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse\"} - (kube_statefulset_status_replicas_ready{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse\"} or 0 * kube_statefulset_replicas{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse\"})) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"postgres-primary\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"postgres-replica\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"redis\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"rabbitmq\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"minio\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"clickhouse\"})"
               instant: true
               intervalMs: 15000
               maxDataPoints: 43200
@@ -456,8 +456,8 @@ groups:
               conditions:
                 - evaluator:
                     params:
-                      - 8
-                    type: lt
+                      - 0
+                    type: gt
                   operator:
                     type: and
                   query:
@@ -477,8 +477,8 @@ groups:
         execErrState: Error
         for: 2m
         annotations:
-          summary: "Running pfa-infra pod count is {{ printf \"%.0f\" $values.A.Value }} (expected 8)"
-          description: "One or more pfa-infra pods (postgres-primary, postgres-replica, redis, rabbitmq, minio, clickhouse, prometheus, grafana) are missing or not reporting to cAdvisor."
+          summary: "Missing or unready {{ $labels.deployment }}{{ $labels.statefulset }}"
+          description: "Inspect desired and ready replicas, pod events and readiness probes."
         labels:
           severity: critical
           category: pods
@@ -494,7 +494,7 @@ groups:
               to: 0
             datasourceUid: prometheus-ds
             model:
-              expr: sum by (namespace, pod) (changes(container_start_time_seconds{namespace=~"pfa|pfa-system",container!="",container!="POD"}[15m])) and on(namespace, pod) (max by (namespace, pod) (container_last_seen{namespace=~"pfa|pfa-system"}) > time() - 120)
+              expr: "sum by(namespace,pod) (increase(kube_pod_container_status_restarts_total{namespace=\"pfa\"}[15m])) or sum by(namespace,pod) (changes(container_start_time_seconds{namespace=\"pfa-system\",container!=\"\",container!=\"POD\"}[15m]))"
               instant: true
               intervalMs: 15000
               maxDataPoints: 43200
@@ -529,10 +529,10 @@ groups:
         execErrState: Error
         for: 1m
         annotations:
-          summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} restarted {{ printf \"%.0f\" $values.A.Value }} times in 15m"
-          description: "Container restarts detected in {{ $labels.namespace }}/{{ $labels.pod }}."
+          summary: "{{ $labels.pod }} restarted repeatedly"
+          description: "Check previous container logs and termination reason."
         labels:
-          severity: critical
+          severity: warning
           category: pods
         isPaused: false
 
@@ -698,7 +698,7 @@ groups:
         isPaused: false
 
       - uid: pfa-laptop-nvme-temp
-        title: Laptop NVMe temperature high
+        title: Laptop NVMe sustained high temperature
         condition: C
         data:
           - refId: A
@@ -707,7 +707,7 @@ groups:
               to: 0
             datasourceUid: prometheus-ds
             model:
-              expr: max by (instance, sensor) (node_hwmon_temp_celsius{job="laptop",sensor="temp1"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job="laptop",chip_name="nvme"})
+              expr: (min_over_time(node_hwmon_temp_celsius{job="laptop",sensor="temp1"}[2m]) and (count_over_time(node_hwmon_temp_celsius{job="laptop",sensor="temp1"}[2m]) >= 8)) * on(instance,chip) group_left() node_hwmon_chip_names{job="laptop",chip_name="nvme"}
               instant: true
               intervalMs: 15000
               maxDataPoints: 43200
@@ -740,12 +740,168 @@ groups:
               type: threshold
         noDataState: OK
         execErrState: Error
-        for: 2m
+        for: 0s
         annotations:
-          summary: "Laptop {{ $labels.instance }} NVMe composite temp high ({{ printf \"%.1f\" $values.A.Value }} C)"
-          description: "NVMe composite temperature exceeded 80 C for 2 minutes (approaching drive thermal warning limit)."
+          summary: "Laptop {{ $labels.instance }} {{ $labels.chip }} sustained high NVMe temperature"
+          description: "Every composite reading exceeded 80 C over two minutes with at least eight samples."
         labels:
           severity: critical
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-nvme-smart
+        title: Laptop NVMe SMART warning
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: (laptop_nvme_critical_warning{job="laptop"} + (laptop_nvme_avail_spare{job="laptop"} < bool laptop_nvme_spare_thresh{job="laptop"}) + (laptop_nvme_percent_used{job="laptop"} >= bool 100)) and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job="laptop"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job="laptop"} < 60)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "Laptop {{ $labels.instance }} {{ $labels.chip }} SMART health warning"
+          description: "Check critical flags, spare capacity and estimated endurance used."
+        labels:
+          severity: critical
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-nvme-errors
+        title: Laptop NVMe new errors or thermal events
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: (increase(laptop_nvme_media_errors{job="laptop"}[30m]) + increase(laptop_nvme_critical_temp_time{job="laptop"}[30m]) + increase(laptop_nvme_warning_temp_time{job="laptop"}[30m])) and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job="laptop"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job="laptop"} < 60)
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "Laptop {{ $labels.instance }} {{ $labels.chip }} new media errors or thermal events"
+          description: "SMART recorded additional media errors or minutes at warning or critical temperature in the past 30 minutes."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-nvme-stale
+        title: Laptop NVMe SMART data stale
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: (node_hwmon_chip_names{job="laptop",chip_name="nvme"} and on(instance) present_over_time(laptop_sample_timestamp_seconds{job="laptop"}[24h])) unless on(instance,chip) ((time() - laptop_nvme_updated_seconds{job="laptop"} < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job="laptop"} < 60))
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} {{ $labels.chip }} SMART data unavailable"
+          description: "NVMe drive has no fresh SMART data. Check UDisks and varavu-laptop-metrics."
+        labels:
+          severity: warning
           category: laptop
         isPaused: false
 
@@ -1007,4 +1163,738 @@ groups:
         labels:
           severity: warning
           category: laptop
+        isPaused: false
+
+  - orgId: 1
+    name: production-health
+    folder: Production Alerts
+    interval: 1m
+    rules:
+
+      - uid: pfa-web-down
+        title: Public endpoint unavailable
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "laptop_website_up{job=\"laptop\"} and on(instance) (time() - laptop_website_timestamp_seconds{job=\"laptop\"} < 150)"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Public endpoint unavailable"
+          description: "Check {{ $labels.path }}, Cloudflare tunnel and gateway."
+        labels:
+          severity: critical
+          category: availability
+        isPaused: false
+
+      - uid: pfa-pg-lag
+        title: Postgres replication lag high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "max((pfa_postgres_replay_lag_seconds{job=\"command-service\"} >= 0) and on(instance) (pfa_postgres_sample_ok{job=\"command-service\"} == 1))"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 30
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Postgres replication lag high"
+          description: "Replay lag exceeded 30 seconds. Check replica throughput."
+        labels:
+          severity: critical
+          category: availability
+        isPaused: false
+
+      - uid: pfa-pg-replica
+        title: Postgres replica disconnected
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "max(pfa_postgres_streaming_replicas{job=\"command-service\"} and on(instance) (pfa_postgres_sample_ok{job=\"command-service\"} == 1))"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Postgres replica disconnected"
+          description: "Check pg_stat_replication and the replica pod."
+        labels:
+          severity: critical
+          category: availability
+        isPaused: false
+
+      - uid: pfa-pg-connections
+        title: Postgres connection pressure
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "max(pfa_postgres_connections_percent{job=\"command-service\"} and on(instance) (pfa_postgres_sample_ok{job=\"command-service\"} == 1))"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 80
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Postgres connection pressure"
+          description: "Over 80% of connections are in use. Inspect pools and long sessions."
+        labels:
+          severity: warning
+          category: availability
+        isPaused: false
+
+      - uid: pfa-redis-memory
+        title: Redis memory pressure
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "(100 * max(pfa_redis_used_bytes{job=\"command-service\"} and on(instance) (pfa_redis_sample_ok{job=\"command-service\"} == 1)) / (max(pfa_redis_maxmemory_bytes{job=\"command-service\"} and on(instance) (pfa_redis_sample_ok{job=\"command-service\"} == 1)) > 0)) or max(100 * container_memory_working_set_bytes{namespace=\"pfa\",container=\"redis\"} / (container_spec_memory_limit_bytes{namespace=\"pfa\",container=\"redis\"} > 0))"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 85
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Redis memory pressure"
+          description: "Above 85% of Redis maxmemory or the container limit when uncapped."
+        labels:
+          severity: warning
+          category: availability
+        isPaused: false
+
+      - uid: pfa-redis-evictions
+        title: Redis evictions detected
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "max(increase(pfa_redis_evicted_keys_total{job=\"command-service\"}[5m]) and on(instance) (pfa_redis_sample_ok{job=\"command-service\"} == 1))"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Redis evictions detected"
+          description: "Redis evicted keys in the last five minutes. Review memory and TTLs."
+        labels:
+          severity: warning
+          category: availability
+        isPaused: false
+
+      - uid: pfa-queue-growth
+        title: RabbitMQ backlog growing
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "deriv(rabbitmq_queue_messages_ready{job=\"rabbitmq\"}[5m])"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "RabbitMQ backlog growing"
+          description: "Ready message count has a positive five-minute slope for ten minutes. Check consumers."
+        labels:
+          severity: warning
+          category: availability
+        isPaused: false
+
+      - uid: pfa-outbox-stalled
+        title: Outbox processing delayed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "max(outbox_oldest_eligible_age_seconds{job=\"command-service\"})"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 300
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "Outbox processing delayed"
+          description: "Oldest eligible pending event is over five minutes old. Check the publisher and broker."
+        labels:
+          severity: critical
+          category: availability
+        isPaused: false
+
+      - uid: pfa-laptop-cpu-load
+        title: Laptop CPU busy
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "100 * (1 - avg by(instance) (rate(node_cpu_seconds_total{job=\"laptop\",mode=\"idle\"}[5m])))"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 80
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 10m
+        annotations:
+          summary: "Laptop CPU busy"
+          description: "Five-minute CPU average exceeds 80%. Check top processes."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-process
+        title: Process using a full CPU core
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "laptop_process_single_cpu_cores{job=\"laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\"} < 60)"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0.9
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        annotations:
+          summary: "Process using a full CPU core"
+          description: "{{ $labels.process }} used over 90% of one core for 15 minutes."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-power
+        title: Laptop AC disconnected
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "max by(instance) (node_power_supply_online{job=\"laptop\",power_supply=~\"AC.*|ADP.*\"})"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Laptop AC disconnected"
+          description: "Check the AC adapter and remaining battery charge."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-collector
+        title: Host collector missing or stale
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "time() - laptop_sample_timestamp_seconds{job=\"laptop\"}"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 60
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Host collector missing or stale"
+          description: "Check varavu-laptop-metrics and node_exporter textfile errors."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-backup-overdue
+        title: Postgres backup missing or overdue
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "(time() - laptop_backup_success_seconds{job=\"laptop\"}) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\"} < 60)"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 86400
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Postgres backup missing or overdue"
+          description: "No successful backup marker within 24 hours. Check the backup command and destination."
+        labels:
+          severity: critical
+          category: database
+        isPaused: false
+
+      - uid: pfa-dependency-samples
+        title: Dependency sampling failed
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: "min(pfa_postgres_sample_ok{job=\"command-service\"}) * min(pfa_redis_sample_ok{job=\"command-service\"})"
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 1
+                    type: lt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: Alerting
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Dependency sampling failed"
+          description: "Check PostgreSQL and Redis access for command-service."
+        labels:
+          severity: warning
+          category: availability
         isPaused: false

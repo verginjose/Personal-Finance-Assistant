@@ -1,4 +1,4 @@
-#Vector log collector and ClickHouse shipper.
+# Vector log collector and VictoriaLogs shipper.
 #
 # Lives in pfa-system, not pfa: it needs hostPath /var/log/pods to read the
 # kubelet's container logs, and that is forbidden by Pod Security Admission's
@@ -123,6 +123,9 @@ data:
              .thread = string(.thread_name) ?? ""
              if exists(.stack_trace) {
                 .stack_trace = string(.stack_trace) ?? ""
+                if .stack_trace != "" {
+                   .message = (string(.message) ?? "") + "\n" + .stack_trace
+                }
              }
              del(.target)
           } else {
@@ -149,7 +152,7 @@ data:
           lvl = replace(lvl, "PANIC", "FATAL")
           .level = lvl
 
-          .timestamp = format_timestamp!(.timestamp, "%Y-%m-%d %H:%M:%S%.3f")
+          .timestamp = format_timestamp!(.timestamp, "%Y-%m-%dT%H:%M:%S%.3fZ")
 
           del(.kubernetes)
           del(.file)
@@ -223,23 +226,20 @@ data:
               service: "{{service}}"
 
     sinks:
-      clickhouse_logs:
-        type: clickhouse
+      victorialogs:
+        type: http
         inputs: ["mask_pii"]
-        endpoint: "http://clickhouse.pfa.svc.cluster.local:8123"
-        database: "default"
-        table: "logs"
-        skip_unknown_fields: true
-        auth:
-          strategy: basic
-          user: default
-          password: "${CLICKHOUSE_PASSWORD}"
+        uri: "http://victorialogs.pfa.svc.cluster.local:9428/insert/jsonline?_stream_fields=service,pod,compose_project,container&_msg_field=message&_time_field=timestamp"
+        compression: gzip
+        encoding:
+          codec: json
+          framing:
+            method: newline_delimited
         batch:
           max_bytes: 1048576
-          # 30s batching cuts ClickHouse MergeTree part creation & merge
-          # write amplification by ~6x compared to 5s.
           timeout_secs: 30
-        compression: gzip
+        healthcheck:
+          enabled: false
 
       prometheus_exporter:
         type: prometheus_exporter
@@ -304,9 +304,6 @@ spec:
                   name: pfa-log-reset-checkpoint
                   key: cutoff
                   optional: true
-            - name: CLICKHOUSE_PASSWORD
-              valueFrom:
-                secretKeyRef: { name: clickhouse-secrets, key: CLICKHOUSE_PASSWORD }
             # Vector runs as root so it can read the kubelet log files.
             - name: VECTOR_SELF_NODE_NAME
               valueFrom:

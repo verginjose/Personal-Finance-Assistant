@@ -106,10 +106,8 @@ for target in "${TARGETS[@]}"; do
         "${render}/grafana-datasources/"
       cp "${K8S_DIR}/config/grafana/redis.yml" \
         "${render}/grafana-datasources/"
-      CLICKHOUSE_PASSWORD="$(env_value CLICKHOUSE_PASSWORD)" \
-        envsubst '${CLICKHOUSE_PASSWORD}' \
-        < "${K8S_DIR}/config/grafana/clickhouse.yml" \
-        > "${render}/grafana-datasources/clickhouse.yml"
+      cp "${K8S_DIR}/config/grafana/victorialogs.yml" \
+        "${render}/grafana-datasources/"
       apply_configmap grafana-datasources --from-file="${render}/grafana-datasources"
       apply_configmap grafana-dashboard-provider \
         --from-file="${ROOT_DIR}/observability/grafana/provisioning/dashboards"

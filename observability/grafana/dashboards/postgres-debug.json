@@ -1052,16 +1052,16 @@
       "title": "Recent logs",
       "type": "logs",
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse-ds"
+        "type": "victoriametrics-logs-datasource",
+        "uid": "victorialogs-ds"
       },
       "description": "Service-scoped logs. Use Search to narrow messages.",
       "targets": [
         {
-          "queryType": "sql",
-          "rawSql": "SELECT timestamp, message, level, service, pod, logger FROM default.logs WHERE service IN ('postgres-primary', 'postgres-replica') AND message ILIKE '%${search}%' AND $__timeFilter(timestamp) ORDER BY timestamp DESC LIMIT 500",
-          "refId": "A",
-          "format": "logs"
+          "queryType": "instant",
+          "editorMode": "code",
+          "expr": "service:in(postgres-primary, postgres-replica) _msg:~\"(?i)${search}\" | limit 500",
+          "refId": "A"
         }
       ],
       "options": {

@@ -85,22 +85,6 @@ kubectl create configmap postgres-init -n "${NS}" \
   --from-file="${ROOT_DIR}/db-init" \
   --dry-run=client -o yaml | kubectl apply -f -
 
-# ── ClickHouse init scripts ──────────────────────────────────────────────────
-echo "==> Rendering clickhouse init ConfigMap"
-# Read .env without sourcing it (values may contain spaces/shell metacharacters).
-env_value() {
-  sed -n "s/^$1=//p" "${ROOT_DIR}/.env" | tail -n 1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
-}
-DB_USER="$(env_value DB_USER)";                     export DB_USER
-DB_PASSWORD="$(env_value DB_PASSWORD)";             export DB_PASSWORD
-AUTH_DB_SCHEMA="$(env_value AUTH_DB_SCHEMA)";       export AUTH_DB_SCHEMA
-FINANCE_DB_SCHEMA="$(env_value FINANCE_DB_SCHEMA)"; export FINANCE_DB_SCHEMA
-CLICKHOUSE_PASSWORD="$(env_value CLICKHOUSE_PASSWORD)"; export CLICKHOUSE_PASSWORD
-cp "${ROOT_DIR}/observability/clickhouse/init/02_logs.sql" "${render_dir}/"
-kubectl create configmap clickhouse-init -n "${NS}" \
-  --from-file="${render_dir}" \
-  --dry-run=client -o yaml | kubectl apply -f -
-
 # ── Grafana provisioning ─────────────────────────────────────────────────────
 echo "==> Rendering Grafana provisioning ConfigMaps"
 grafana_dir="${render_dir}/grafana-datasources"
@@ -110,7 +94,7 @@ cp "${ROOT_DIR}/observability/grafana/provisioning/datasources/prometheus.yml" "
 # Deployment environment ($__env{...}), so their files carry no secrets.
 cp "${K8S_DIR}/config/grafana/postgres.yml" "${grafana_dir}/"
 cp "${K8S_DIR}/config/grafana/redis.yml" "${grafana_dir}/"
-cp "${K8S_DIR}/config/grafana/clickhouse.yml" "${grafana_dir}/"
+cp "${K8S_DIR}/config/grafana/victorialogs.yml" "${grafana_dir}/"
 kubectl create configmap grafana-datasources -n "${NS}" \
   --from-file="${grafana_dir}" \
   --dry-run=client -o yaml | kubectl apply -f -
@@ -142,7 +126,7 @@ python3 "${ROOT_DIR}/scripts/configure-postgres-roles.py" --namespace "${NS}"
 kubectl -n "${NS}" rollout status statefulset/redis --timeout=180s
 kubectl -n "${NS}" rollout status statefulset/rabbitmq --timeout=240s
 kubectl -n "${NS}" rollout status statefulset/minio --timeout=180s
-kubectl -n "${NS}" rollout status statefulset/clickhouse --timeout=240s
+kubectl -n "${NS}" rollout status statefulset/victorialogs --timeout=240s
 # The replica seeds itself from the primary on first boot (pg_basebackup).
 kubectl -n "${NS}" rollout status statefulset/postgres-replica --timeout=300s
 

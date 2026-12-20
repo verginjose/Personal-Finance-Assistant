@@ -43,15 +43,16 @@
         "label": "Service",
         "type": "query",
         "datasource": {
-          "type": "grafana-clickhouse-datasource",
-          "uid": "clickhouse-ds"
+          "type": "victoriametrics-logs-datasource",
+          "uid": "victorialogs-ds"
         },
-        "definition": "SELECT DISTINCT service FROM default.logs WHERE $__timeFilter(timestamp) ORDER BY service",
+        "definition": "*",
         "query": {
-          "queryType": "sql",
-          "rawSql": "SELECT DISTINCT service FROM default.logs WHERE $__timeFilter(timestamp) ORDER BY service",
-          "refId": "serviceVar",
-          "format": "table"
+          "type": "fieldValue",
+          "field": "service",
+          "query": "*",
+          "limit": 100,
+          "refId": "serviceVar"
         },
         "refresh": 2,
         "current": {
@@ -66,7 +67,7 @@
           }
         ],
         "includeAll": true,
-        "allValue": "%",
+        "allValue": ".*",
         "multi": false
       },
       {
@@ -86,7 +87,7 @@
           }
         ],
         "includeAll": true,
-        "allValue": "%",
+        "allValue": ".*",
         "multi": false
       },
       {
@@ -101,23 +102,23 @@
       }
     ]
   },
-  "description": "Searchable ClickHouse logs on their own page: free-text search over message and logger, service/level filters, matched/error/warn counts and volume over time.",
+  "description": "Searchable VictoriaLogs logs on their own page: free-text search over message and logger, service/level filters, matched/error/warn counts and volume over time.",
   "panels": [
     {
       "id": 2,
       "title": "Matched lines",
       "type": "stat",
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse-ds"
+        "type": "victoriametrics-logs-datasource",
+        "uid": "victorialogs-ds"
       },
       "description": "Lines matching the current service, level and search filters.",
       "targets": [
         {
-          "queryType": "sql",
-          "rawSql": "SELECT count() AS value FROM default.logs WHERE service ILIKE '$service' AND level ILIKE '$level' AND (message ILIKE '%${search}%' OR logger ILIKE '%${search}%') AND $__timeFilter(timestamp)",
-          "refId": "A",
-          "format": "table"
+          "queryType": "stats",
+          "editorMode": "code",
+          "expr": "service:~\"^($service)$\" level:~\"^($level)$\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | stats count() value",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -165,16 +166,16 @@
       "title": "Errors",
       "type": "stat",
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse-ds"
+        "type": "victoriametrics-logs-datasource",
+        "uid": "victorialogs-ds"
       },
       "description": "ERROR lines matching Service and Search, independent of the Level filter.",
       "targets": [
         {
-          "queryType": "sql",
-          "rawSql": "SELECT count() AS value FROM default.logs WHERE service ILIKE '$service' AND level = 'ERROR' AND (message ILIKE '%${search}%' OR logger ILIKE '%${search}%') AND $__timeFilter(timestamp)",
-          "refId": "A",
-          "format": "table"
+          "queryType": "stats",
+          "editorMode": "code",
+          "expr": "service:~\"^($service)$\" level:=\"ERROR\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | stats count() value",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -231,16 +232,16 @@
       "title": "Warnings",
       "type": "stat",
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse-ds"
+        "type": "victoriametrics-logs-datasource",
+        "uid": "victorialogs-ds"
       },
       "description": "WARN lines matching Service and Search, independent of the Level filter.",
       "targets": [
         {
-          "queryType": "sql",
-          "rawSql": "SELECT count() AS value FROM default.logs WHERE service ILIKE '$service' AND level = 'WARN' AND (message ILIKE '%${search}%' OR logger ILIKE '%${search}%') AND $__timeFilter(timestamp)",
-          "refId": "A",
-          "format": "table"
+          "queryType": "stats",
+          "editorMode": "code",
+          "expr": "service:~\"^($service)$\" level:=\"WARN\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | stats count() value",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -297,16 +298,16 @@
       "title": "Lines per service",
       "type": "timeseries",
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse-ds"
+        "type": "victoriametrics-logs-datasource",
+        "uid": "victorialogs-ds"
       },
       "description": "Log volume per service for the current filters.",
       "targets": [
         {
-          "queryType": "sql",
-          "rawSql": "SELECT $__timeInterval(timestamp) AS time, service, count() AS lines FROM default.logs WHERE service ILIKE '$service' AND level ILIKE '$level' AND (message ILIKE '%${search}%' OR logger ILIKE '%${search}%') AND $__timeFilter(timestamp) GROUP BY time, service ORDER BY time",
-          "refId": "A",
-          "format": "table"
+          "queryType": "statsRange",
+          "editorMode": "code",
+          "expr": "service:~\"^($service)$\" level:~\"^($level)$\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | stats by (service) count() lines",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -351,16 +352,16 @@
       "title": "Recurring errors by service and logger",
       "type": "table",
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse-ds"
+        "type": "victoriametrics-logs-datasource",
+        "uid": "victorialogs-ds"
       },
       "description": "Error groups with at least two occurrences. Service and search filters apply.",
       "targets": [
         {
-          "queryType": "sql",
-          "rawSql": "SELECT service, logger, count() AS occurrences, max(timestamp) AS latest, argMax(message, timestamp) AS example FROM default.logs WHERE service ILIKE '$service' AND level = 'ERROR' AND (message ILIKE '%${search}%' OR logger ILIKE '%${search}%') AND $__timeFilter(timestamp) GROUP BY service, logger HAVING occurrences >= 2 ORDER BY occurrences DESC LIMIT 20",
-          "refId": "A",
-          "format": "table"
+          "queryType": "stats",
+          "editorMode": "code",
+          "expr": "service:~\"^($service)$\" level:=\"ERROR\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | stats by (service, logger) count() occurrences, max(_time) latest, any(_msg) example | filter occurrences:>=2 | sort by (occurrences desc) | limit 20",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -382,16 +383,16 @@
       "title": "Matching logs",
       "type": "logs",
       "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse-ds"
+        "type": "victoriametrics-logs-datasource",
+        "uid": "victorialogs-ds"
       },
       "description": "Matching lines, newest first. $search looks in message and logger. Expand a line to see pod, logger, thread and trace id.",
       "targets": [
         {
-          "queryType": "sql",
-          "rawSql": "SELECT timestamp, if(stack_trace != '', concat(message, char(10), stack_trace), message) AS message, level, service, pod, logger, trace_id FROM default.logs WHERE service ILIKE '$service' AND level ILIKE '$level' AND (message ILIKE '%${search}%' OR logger ILIKE '%${search}%') AND $__timeFilter(timestamp) ORDER BY timestamp DESC LIMIT 1000",
-          "refId": "A",
-          "format": "logs"
+          "queryType": "instant",
+          "editorMode": "code",
+          "expr": "service:~\"^($service)$\" level:~\"^($level)$\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | limit 1000",
+          "refId": "A"
         }
       ],
       "options": {

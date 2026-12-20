@@ -64,24 +64,16 @@ data:
           timescaledb: false
         secureJsonData:
           password: $__env{POSTGRES_DS_PASSWORD}
-  clickhouse.yml: |
+  victorialogs.yml: |
     apiVersion: 1
 
     datasources:
-      - name: ClickHouse
-        type: grafana-clickhouse-datasource
-        uid: clickhouse-ds
+      - name: VictoriaLogs
+        type: victoriametrics-logs-datasource
+        uid: victorialogs-ds
         access: proxy
+        url: http://victorialogs:9428
         editable: true
-        jsonData:
-          host: clickhouse
-          port: 8123
-          protocol: http
-          defaultDatabase: default
-          username: default
-          tlsSkipVerify: true
-        secureJsonData:
-          password: $__env{CLICKHOUSE_PASSWORD}
   prometheus.yml: |
     apiVersion: 1
 

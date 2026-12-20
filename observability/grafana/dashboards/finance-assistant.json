@@ -1,7 +1,7 @@
 {
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 5,
+  "version": 6,
   "refresh": "30s",
   "time": {
     "from": "now-1h",
@@ -38,16 +38,16 @@
   "panels": [
     {
       "id": 1,
-      "title": "Healthy backend scrape targets (expected: 4)",
+      "title": "Backend services with all scrapes up / 4",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus-ds"
       },
-      "description": "Prometheus scrape targets currently UP (edge-router, auth-service, command-service, query-service). Storage APIs are served by Command and do not have a separate scrape target.",
+      "description": "Each service contributes one only when every discovered pod is scrapeable. See Health for desired and ready replicas.",
       "targets": [
         {
-          "expr": "sum(up{job=~\"edge-router|auth-service|command-service|query-service\"})",
+          "expr": "sum(min by(job) (up{job=~\"edge-router|auth-service|command-service|query-service\"}))",
           "refId": "A",
           "instant": true,
           "format": "table"
@@ -106,7 +106,7 @@
       "description": "HTTP requests per minute handled by all four services.",
       "targets": [
         {
-          "expr": "round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service!=\"notifications@file\"}[$__rate_interval])) * 60) or vector(0)",
+          "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service!=\"notifications@file\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
           "refId": "A",
           "instant": true,
           "format": "table"
@@ -160,7 +160,7 @@
       },
       "targets": [
         {
-          "expr": "round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service!=\"notifications@file\",code=~\"5..\"}[$__rate_interval])) * 60) or vector(0)",
+          "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service!=\"notifications@file\",code=~\"5..\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
           "refId": "A",
           "instant": true,
           "format": "table"
@@ -456,7 +456,7 @@
       "description": "Receipt, profile, bill and storage API traffic. These routes are backed by Command after the storage service merge; Traefik keeps the storage route label for visibility.",
       "targets": [
         {
-          "expr": "round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\"}[$__rate_interval])) * 60) or vector(0)",
+          "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
           "refId": "A",
           "instant": true,
           "format": "table"
@@ -503,7 +503,7 @@
       "description": "5xx responses from receipt, profile, bill and storage routes backed by Command.",
       "targets": [
         {
-          "expr": "round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\",code=~\"5..\"}[$__rate_interval])) * 60) or vector(0)",
+          "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\",code=~\"5..\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
           "refId": "A",
           "instant": true,
           "format": "table"
@@ -559,6 +559,14 @@
   ],
   "description": "Application health, traffic, errors and latency. Command metrics include receipt, profile, bill and storage APIs formerly served by the storage service. Open Pods, Logs or Data for investigation.",
   "links": [
+    {
+      "title": "Health",
+      "type": "link",
+      "url": "/d/pfa-health",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
     {
       "title": "Pods",
       "type": "link",

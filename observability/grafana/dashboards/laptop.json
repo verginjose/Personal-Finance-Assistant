@@ -9,7 +9,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 2,
+  "version": 4,
   "refresh": "30s",
   "graphTooltip": 1,
   "time": {
@@ -17,6 +17,14 @@
     "to": "now"
   },
   "links": [
+    {
+      "title": "Health",
+      "type": "link",
+      "url": "/d/pfa-health",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
     {
       "title": "Overview",
       "type": "link",
@@ -806,8 +814,8 @@
     },
     {
       "id": 11,
-      "title": "NVMe and RAM temperatures",
-      "description": "Optional Linux hwmon readings. NVMe drives may have multiple sensors. Memory modules appear only when exposed by spd5118 or jc42.",
+      "title": "RAM temperatures",
+      "description": "DIMM sensor readings from spd5118 and jc42.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -826,7 +834,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"nvme|spd5118|jc42\"}",
+          "expr": "node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"spd5118|jc42\"}",
           "legendFormat": "{{chip_name}} / {{chip}} / {{sensor}}",
           "instant": false,
           "range": true
@@ -1113,13 +1121,716 @@
       }
     },
     {
+      "id": 25,
+      "title": "NVMe temperatures by sensor",
+      "description": "Raw readings, including brief spikes. Sensor roles depend on the drive.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}) * on(instance,chip,sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\"}",
+          "legendFormat": "{{chip}} \u00b7 {{label}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 26,
+      "title": "NVMe composite temperature",
+      "description": "The minimum shows whether every sample stayed above 80 \u00b0C for two minutes. The median shows the typical reading.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"} * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+          "legendFormat": "{{chip}} \u00b7 raw",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "quantile_over_time(0.5, node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[5m]) * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+          "legendFormat": "{{chip}} \u00b7 5m median",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "min_over_time(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[2m]) * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+          "legendFormat": "{{chip}} \u00b7 2m minimum",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 27,
+      "title": "SMART critical warning",
+      "description": "Drive-reported warning flags. Zero means clear.",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "laptop_nvme_critical_warning{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "{{chip}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 28,
+      "title": "Endurance used",
+      "description": "Estimated lifetime write endurance consumed.",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 44,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "laptop_nvme_percent_used{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "{{chip}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 100
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 29,
+      "title": "Available spare",
+      "description": "Remaining spare capacity. Drive threshold shown alongside.",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 44,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "laptop_nvme_avail_spare{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "{{chip}} spare",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "laptop_nvme_spare_thresh{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "{{chip}} threshold",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 30,
+      "title": "Media errors",
+      "description": "Lifetime unrecovered media and integrity errors.",
+      "type": "stat",
+      "gridPos": {
+        "x": 18,
+        "y": 44,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "laptop_nvme_media_errors{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "{{chip}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 31,
+      "title": "Unsafe shutdowns",
+      "description": "Lifetime count. Watch for increases.",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "laptop_nvme_unsafe_shutdowns{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "{{chip}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 32,
+      "title": "Time above warning",
+      "description": "Lifetime minutes in the warning temperature range.",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 48,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "laptop_nvme_warning_temp_time{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "{{chip}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 33,
+      "title": "Time above critical",
+      "description": "Lifetime minutes at or above the critical temperature.",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 48,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "laptop_nvme_critical_temp_time{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "{{chip}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 34,
+      "title": "SMART sample age",
+      "description": "UDisks cache age. SMART values expire after 30 minutes or if the host collector stops updating for 60 seconds.",
+      "type": "stat",
+      "gridPos": {
+        "x": 18,
+        "y": 48,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "expr": "time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}",
+          "legendFormat": "{{chip}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1200
+              },
+              {
+                "color": "red",
+                "value": 1800
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto",
+        "justifyMode": "center"
+      }
+    },
+    {
       "id": 15,
       "title": "NVMe throughput",
       "description": "Physical namespaces only. Excludes partitions, device mapper and zram.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 52,
         "w": 12,
         "h": 8
       },
@@ -1193,7 +1904,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 36,
+        "y": 52,
         "w": 12,
         "h": 8
       },
@@ -1295,7 +2006,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 60,
         "w": 12,
         "h": 8
       },
@@ -1359,7 +2070,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 44,
+        "y": 60,
         "w": 12,
         "h": 8
       },
@@ -1422,7 +2133,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 52,
+        "y": 68,
         "w": 12,
         "h": 8
       },
@@ -1496,7 +2207,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 52,
+        "y": 68,
         "w": 12,
         "h": 8
       },
@@ -1592,7 +2303,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 76,
         "w": 12,
         "h": 8
       },
@@ -1667,7 +2378,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 12,
-        "y": 60,
+        "y": 76,
         "w": 12,
         "h": 8
       },
@@ -1730,7 +2441,7 @@
       "type": "timeseries",
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 84,
         "w": 12,
         "h": 8
       },
@@ -1793,7 +2504,7 @@
       "type": "stat",
       "gridPos": {
         "x": 12,
-        "y": 68,
+        "y": 84,
         "w": 12,
         "h": 8
       },
@@ -1848,6 +2559,653 @@
         "textMode": "value",
         "orientation": "auto",
         "justifyMode": "center"
+      }
+    },
+    {
+      "id": 35,
+      "title": "Top 10 processes by CPU",
+      "description": "Grouped by process name. Shared memory may be counted in multiple processes.",
+      "type": "bargauge",
+      "gridPos": {
+        "x": 0,
+        "y": 92,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sort_desc(laptop_process_cpu_cores{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
+          "legendFormat": "{{process}}",
+          "instant": true,
+          "range": false,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "cores",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 36,
+      "title": "Top 10 processes by resident memory",
+      "description": "Grouped by process name. Shared memory may be counted in multiple processes.",
+      "type": "bargauge",
+      "gridPos": {
+        "x": 12,
+        "y": 92,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sort_desc(laptop_process_rss_bytes{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
+          "legendFormat": "{{process}}",
+          "instant": true,
+          "range": false,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 37,
+      "title": "NVMe writes over rolling intervals",
+      "description": "Totals use the available history. The 24h window needs a full day of scrapes.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 100,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "increase(node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}[1h])",
+          "legendFormat": "{{device}} \u00b7 1h",
+          "instant": false,
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "increase(node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}[24h])",
+          "legendFormat": "{{device}} \u00b7 24h",
+          "instant": false,
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 38,
+      "title": "System journal disk usage",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 100,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "laptop_journal_bytes{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "Allocated",
+          "instant": false,
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 39,
+      "title": "CPU frequency",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 108,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "laptop_cpu_frequency_hertz{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "Mean frequency",
+          "instant": false,
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "hertz",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 40,
+      "title": "Power draw",
+      "description": "CPU power requires readable RAPL energy counters. Battery power can be zero while plugged in.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 108,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "laptop_cpu_package_watts{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "CPU {{package}}",
+          "instant": false,
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "node_power_supply_power_watt{job=\"laptop\",instance=\"$laptop\",power_supply=~\"BAT.*\"}",
+          "legendFormat": "Battery {{power_supply}}",
+          "instant": false,
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 41,
+      "title": "Battery health",
+      "description": "Full charge capacity divided by design capacity.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 116,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "laptop_battery_health_percent{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "{{battery}}",
+          "instant": false,
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 42,
+      "title": "Battery charging state",
+      "description": "",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 116,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "laptop_battery_state{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "legendFormat": "{{battery}}",
+          "instant": false,
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Discharging"
+                },
+                "1": {
+                  "text": "Charging"
+                },
+                "2": {
+                  "text": "Full"
+                },
+                "3": {
+                  "text": "Not charging"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 43,
+      "title": "Unsafe shutdown history",
+      "description": "NVMe lifetime unsafe shutdown count. Increases indicate new events.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 124,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "laptop_nvme_unsafe_shutdowns{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60) and on(instance,chip) (time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"} < 1800)",
+          "legendFormat": "{{chip}}",
+          "instant": false,
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 44,
+      "title": "Public endpoint availability",
+      "description": "One for HTTP 200, zero for failure. Probed from the laptop.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 124,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "laptop_website_up{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_website_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 150)",
+          "legendFormat": "{{path}}",
+          "instant": false,
+          "range": true,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1,
+          "min": 0,
+          "noValue": "No data",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 7,
+            "showPoints": "never",
+            "spanNulls": false,
+            "lineInterpolation": "linear"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "showLegend": true
+        }
       }
     }
   ]

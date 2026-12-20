@@ -1,11 +1,18 @@
 # Grafana dashboards
 
-Start with **Finance Assistant — Production Overview**: backend scrape health,
-incoming gateway traffic, gateway errors and latency, then service trends.
-The four expected backend targets are edge-router, auth-service, command-service
-and query-service. Storage handler metrics are included in Command. Scrape health indicates metric endpoint reachability, not
-end-to-end application availability. No traffic or missing metrics can display
-“No data”; this is not a healthy zero.
+K3s opens **Varavu — System health** at `/d/pfa-health`. Check public route
+availability, replica shortfalls, dependency pressure, the laptop, and active
+alerts here. Select a value for details. **No data** means the check has no
+usable sample. **Traffic** opens the production overview for gateway errors,
+latency and service trends. Each of the four backend services contributes
+one to scrape health when every discovered pod answers Prometheus.
+
+K3s uses `observability/prometheus/prometheus.yml` with pod discovery,
+and a namespace-scoped kube-state-metrics sidecar listening on loopback.
+Compose uses `observability/prometheus/compose.yml` with service DNS.
+Deploy the command-service image with the dependency sampler alongside the
+infrastructure and network policy changes. Redis uses container memory
+pressure when maxmemory is zero. Database and Redis probes run once a minute.
 
 The overview separates **Traefik-to-service p99** from **application handler
 p95/p99**. The former is measured by Traefik while processing the backend
@@ -64,7 +71,44 @@ list/watch permissions. Check the target in Grafana Explore with
 `up{job="laptop"}`. A value of 1 means a successful scrape. To check individual
 collectors, use `node_scrape_collector_success{job="laptop"}`.
 
-### Optional Fedora helper for disk space and network traffic
+### Fedora helper for hardware, processes and website monitoring
+
+The process panels aggregate by short process name. The single-process
+alert takes the maximum individual load for each name. PID and command
+arguments are excluded. CPU power requires readable package energy counters.
+The installer also enables a separate systemd timer for public HTTP probes
+every minute. Run `systemctl status varavu-website-probe.timer` to check it.
+
+The independent `.github/workflows/uptime.yml` workflow uses a GitHub-hosted
+runner every five minutes on the default branch. It retries failures after
+two minutes. Failed runs use GitHub Actions notifications. Delivery depends
+on workflow notifications and the hosted runner allowance. Scheduled runs
+can be delayed. The dashboard shows probes from the laptop.
+
+### Backup freshness
+
+After installing the helper, run `bash k8s/host/backup-postgres.sh` from the
+repository root as the installer user with kubectl access. An optional first
+argument selects a private output directory (default `~/pfa-backups`).
+The command publishes `/var/lib/varavu-backup/last-success` after pg_dump
+exits successfully, the completion footer is present, and the file is saved.
+The age check uses a 24-hour deadline. Scheduling, retention, and restore
+testing are separate operational tasks. The helper only reads the timestamp.
+
+### NVMe SMART and installation
+
+The NVMe charts keep all raw sensor readings, including brief spikes.
+Compare the composite reading with its five-minute median and two-minute
+minimum. The temperature alert requires at least eight samples in the last
+two minutes, all above 80 °C.
+
+The helper reads cached SMART data through UDisks2 using `busctl`. It
+requires no raw disk access. Check **SMART sample age** for the drive's
+update time. SMART values expire after 30 minutes or when the host snapshot
+is 60 seconds old. A drive with missing data shows **No data**. On hosts
+that reported helper metrics in the last day, missing SMART data triggers
+a warning after two minutes. Use the GPU install command below when
+upgrading an existing GPU-enabled helper.
 
 Run once on the laptop from the updated repo root. Repeat when the helper
 changes. The main CPU, RAM, thermal, battery and NVMe activity panels work
@@ -122,16 +166,20 @@ at `/etc/grafana/provisioning/alerting` in `k8s/infrastructure/grafana.yaml`.
 
 Rule groups (folder **Production Alerts**):
 
-- **production-http-and-errors**: scrape target down (`edge-router`,
-  `auth-service`, `command-service`, `query-service`, `vector`, `laptop`),
+- **production-http-and-errors**: missing or failing scrape jobs,
   gateway 5xx/4xx, service 5xx/4xx, Vector `pfa_log_errors_total` spikes, and
   gateway p99 latency.
-- **production-pods**: running pod count (`pfa-apps` < 9, `pfa-infra` < 8),
+- **production-pods**: missing workloads and per-workload replica shortfalls,
   container restarts (15m), memory > 85% of limit, and CPU > 90% of limit across
   `pfa` and `pfa-system`.
 - **production-laptop-host**: CPU temp (> 85 °C), NVMe composite temp
-  (> 80 °C), RAM temp (> 70 °C), sustained thermal throttling, host memory
+  (> 80 °C sustained), NVMe SMART warnings, depleted spare or endurance,
+  new media errors or thermal minutes, stale SMART data, RAM temp (> 70 °C),
+  sustained thermal throttling, host memory
   (> 85%), disk space (> 85%), and low battery while discharging (< 20%).
+- **production-health**: public availability, PostgreSQL replication and
+  connections, Redis memory and evictions, queue growth, outbox age,
+  host and process CPU, AC loss, collector freshness and backup age.
 
 Contact points (such as Telegram) and the default notification policy are
 intentionally left UI-managed in Grafana so bot tokens and chat IDs stay out of

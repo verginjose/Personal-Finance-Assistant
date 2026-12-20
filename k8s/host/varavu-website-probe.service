@@ -1,0 +1,19 @@
+[Unit]
+Description=Varavu public HTTP health checks
+After=network-online.target varavu-laptop-metrics.service
+Requires=varavu-laptop-metrics.service
+
+[Service]
+Type=oneshot
+User=varavu-metrics
+Group=varavu-metrics
+ExecStart=/usr/bin/python3 -IB /opt/varavu/website_probe.py
+TimeoutStartSec=25s
+ProtectSystem=strict
+ReadWritePaths=/run/varavu-laptop-metrics
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

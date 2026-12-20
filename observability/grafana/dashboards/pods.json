@@ -9,7 +9,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 5,
+  "version": 6,
   "refresh": "30s",
   "editable": true,
   "graphTooltip": 1,
@@ -182,7 +182,7 @@
     {
       "type": "stat",
       "title": "Restarts (1h)",
-      "description": "Container restarts in the last hour. Above 0 deserves a `kubectl describe`.",
+      "description": "Kubernetes restart counter increases for pfa. Start-time changes for pfa-system.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus-ds"
@@ -233,7 +233,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "sum((changes(container_start_time_seconds{namespace=~\"pfa|pfa-system\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\",container!=\"\",container!=\"POD\"}[1h])) and on(pod) (max by (pod) (container_last_seen{namespace=~\"pfa|pfa-system\"} @ end()) > scalar(max(timestamp(container_last_seen{namespace=~\"pfa|pfa-system\"} @ end()))) - 120))",
+          "expr": "sum (increase(kube_pod_container_status_restarts_total{namespace=\"pfa\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\"}[1h]) or changes(container_start_time_seconds{namespace=\"pfa-system\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\",container!=\"\",container!=\"POD\"}[1h]))",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -362,7 +362,7 @@
     {
       "type": "timeseries",
       "title": "Container restarts by pod (1h)",
-      "description": "Restarts in the last hour per pod. Both Workload group and Pod filters apply, including when Pod is All.",
+      "description": "Kubernetes restart counter increases for pfa. Start-time changes for pfa-system.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus-ds"
@@ -412,7 +412,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "(sum by (pod) (changes(container_start_time_seconds{namespace=~\"pfa|pfa-system\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\",container!=\"\",container!=\"POD\"}[1h]))) and on(pod) (max by (pod) (container_last_seen{namespace=~\"pfa|pfa-system\"} @ end()) > scalar(max(timestamp(container_last_seen{namespace=~\"pfa|pfa-system\"} @ end()))) - 120)",
+          "expr": "sum by (pod) (increase(kube_pod_container_status_restarts_total{namespace=\"pfa\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\"}[1h]) or changes(container_start_time_seconds{namespace=\"pfa-system\",pod=~\"${pod:regex}\",pod=~\"${app_group:raw}\",container!=\"\",container!=\"POD\"}[1h]))",
           "legendFormat": "{{pod}}",
           "refId": "A",
           "instant": false,
@@ -522,6 +522,14 @@
     }
   ],
   "links": [
+    {
+      "title": "Health",
+      "type": "link",
+      "url": "/d/pfa-health",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
     {
       "title": "Overview",
       "type": "link",

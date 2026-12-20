@@ -8,7 +8,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 3,
+  "version": 4,
   "refresh": "30s",
   "editable": true,
   "graphTooltip": 1,
@@ -347,6 +347,37 @@
       }
     },
     {
+      "id": 6,
+      "title": "Recurring errors by service and logger",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-ds"
+      },
+      "description": "Error groups with at least two occurrences. Service and search filters apply.",
+      "targets": [
+        {
+          "queryType": "sql",
+          "rawSql": "SELECT service, logger, count() AS occurrences, max(timestamp) AS latest, argMax(message, timestamp) AS example FROM default.logs WHERE service ILIKE '$service' AND level = 'ERROR' AND (message ILIKE '%${search}%' OR logger ILIKE '%${search}%') AND $__timeFilter(timestamp) GROUP BY service, logger HAVING occurrences >= 2 ORDER BY occurrences DESC LIMIT 20",
+          "refId": "A",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 7
+      }
+    },
+    {
       "id": 1,
       "title": "Matching logs",
       "type": "logs",
@@ -438,13 +469,21 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 10,
+        "y": 17,
         "w": 24,
         "h": 16
       }
     }
   ],
   "links": [
+    {
+      "title": "Health",
+      "type": "link",
+      "url": "/d/pfa-health",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
     {
       "title": "Overview",
       "type": "link",

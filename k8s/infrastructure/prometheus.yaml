@@ -29,6 +29,30 @@ subjects:
     name: prometheus
     namespace: pfa
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pfa-workload-state
+  namespace: pfa
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pfa-workload-state
+  namespace: pfa
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: pfa-workload-state
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: pfa
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -122,6 +146,22 @@ spec:
               drop:
                 - ALL
             readOnlyRootFilesystem: true
+        - name: workload-state
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.16.0@sha256:e750cd4b43f782e3106537026c2995cac85d921aedea334e1d16caad7877c360
+          args:
+            - --host=127.0.0.1
+            - --telemetry-host=127.0.0.1
+            - --namespaces=pfa
+            - --resources=deployments,statefulsets,pods
+            - --metric-allowlist=kube_deployment_spec_replicas,kube_deployment_status_replicas_ready,kube_statefulset_replicas,kube_statefulset_status_replicas_ready,kube_pod_container_status_restarts_total,kube_pod_status_ready
+          resources:
+            requests: {cpu: 5m, memory: 24Mi}
+            limits: {cpu: 100m, memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
       volumes:
         - name: config
           configMap:

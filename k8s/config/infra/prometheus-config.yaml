@@ -1,15 +1,7 @@
 apiVersion: v1
 data:
   prometheus.yml: |
-    # Single source of truth for Prometheus.
-    #
-    #   docker compose: mounted at /etc/prometheus/prometheus.yml
-    #   k3s:            k8s/apply.sh renders it into the prometheus-config ConfigMap
-    #
-    # Editing this file + `./k8s/apply.sh` (or `kubectl -n pfa rollout restart
-    # deploy/prometheus`) is the only way to change scraping. Prometheus does not
-    # watch its config file.
-
+    # K3s scrape configuration. Docker Compose uses compose.yml.
     global:
       scrape_interval: 15s
       evaluation_interval: 15s
@@ -19,20 +11,53 @@ data:
         metrics_path: /metrics
         # Prometheus 3 rejects missing or nonstandard Content-Type headers.
         fallback_scrape_protocol: PrometheusText0.0.4
-        static_configs:
-          - targets: ['edge-router:9090']
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [pfa]
+            selectors:
+              - role: pod
+                label: app=edge-router
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
+            regex: Running;9090
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
 
       - job_name: auth-service
         metrics_path: /actuator/prometheus
         fallback_scrape_protocol: PrometheusText0.0.4
-        static_configs:
-          - targets: ['auth-service:9090']
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [pfa]
+            selectors:
+              - role: pod
+                label: app=auth-service
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
+            regex: Running;9090
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
 
       - job_name: command-service
         metrics_path: /actuator/prometheus
         fallback_scrape_protocol: PrometheusText0.0.4
-        static_configs:
-          - targets: ['command-service:8081']
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [pfa]
+            selectors:
+              - role: pod
+                label: app=command-service
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
+            regex: Running;8081
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
         metric_relabel_configs:
           # Same reasoning as the gateway SSE route: a stream's duration is how
           # long the browser stayed connected, so keep it out of the latency
@@ -44,8 +69,42 @@ data:
       - job_name: query-service
         metrics_path: /actuator/prometheus
         fallback_scrape_protocol: PrometheusText0.0.4
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [pfa]
+            selectors:
+              - role: pod
+                label: app=query-service
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
+            regex: Running;8084
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+
+      - job_name: workload-state
+        scrape_interval: 30s
         static_configs:
-          - targets: ['query-service:8084']
+          - targets: ['127.0.0.1:8080']
+
+      - job_name: grafana
+        scrape_interval: 30s
+        static_configs:
+          - targets: ['grafana:3000']
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: grafana_alerting_alerts
+            action: keep
+
+      - job_name: rabbitmq
+        scrape_interval: 30s
+        static_configs:
+          - targets: ['rabbitmq:15692']
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: rabbitmq_queue_messages_ready
+            action: keep
 
       - job_name: vector
         # Vector counters retain the timestamp of the last matching log.
@@ -91,7 +150,7 @@ data:
             target_label: instance
         metric_relabel_configs:
           - source_labels: [__name__]
-            regex: 'node_(cpu_(seconds|core_throttles)_total|boot_time_seconds|load(1|5|15)|memory_(MemTotal|MemAvailable|SwapTotal|SwapFree)_bytes|hwmon_(temp_celsius|chip_names|sensor_label|fan_rpm)|pressure_(cpu|io|memory)_waiting_seconds_total|disk_(read_bytes|written_bytes|io_time_seconds|reads_completed|writes_completed)_total|power_supply_(capacity|online|power_watt)|textfile_scrape_error|scrape_collector_success)|laptop_(sample_timestamp_seconds|gpu_temperature_celsius|net_(rx|tx)_(bytes|errors|dropped)_total|fs_(size|available)_bytes)'
+            regex: 'node_(cpu_(seconds|core_throttles)_total|boot_time_seconds|load(1|5|15)|memory_(MemTotal|MemAvailable|SwapTotal|SwapFree)_bytes|hwmon_(temp_celsius|chip_names|sensor_label|fan_rpm)|pressure_(cpu|io|memory)_waiting_seconds_total|disk_(read_bytes|written_bytes|io_time_seconds|reads_completed|writes_completed)_total|power_supply_(capacity|online|power_watt)|textfile_scrape_error|scrape_collector_success)|laptop_(website_(timestamp_seconds|up)|battery_(health_percent|state)|process_(cpu_cores|single_cpu_cores|rss_bytes)|cpu_frequency_hertz|cpu_package_watts|journal_bytes|backup_success_seconds|nvme_(updated_seconds|critical_warning|percent_used|avail_spare|spare_thresh|media_errors|unsafe_shutdowns|warning_temp_time|critical_temp_time)|sample_timestamp_seconds|gpu_temperature_celsius|net_(rx|tx)_(bytes|errors|dropped)_total|fs_(size|available)_bytes)'
             action: keep
 kind: ConfigMap
 metadata:

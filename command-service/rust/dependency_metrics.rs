@@ -1,4 +1,4 @@
-//! Sample dependencies off the request path using existing connections.
+//! Sample Redis off the request path using the existing connection.
 use crate::App;
 use std::time::Duration;
 
@@ -7,39 +7,13 @@ pub(crate) async fn collect(app: App) {
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         timer.tick().await;
-        let database = tokio::time::timeout(Duration::from_secs(5), postgres(&app));
-        let cache = tokio::time::timeout(Duration::from_secs(5), redis_stats(&app));
-        let (db, redis) = tokio::join!(database, cache);
-        metrics::gauge!("pfa_postgres_sample_ok").set(if matches!(db, Ok(Ok(()))) {
-            1.0
-        } else {
-            0.0
-        });
+        let redis = tokio::time::timeout(Duration::from_secs(5), redis_stats(&app)).await;
         metrics::gauge!("pfa_redis_sample_ok").set(if matches!(redis, Ok(true)) {
             1.0
         } else {
             0.0
         });
     }
-}
-
-async fn postgres(app: &App) -> sqlx::Result<()> {
-    // replay_lag can be NULL on an idle, fully caught-up replica.
-    let (connections, streaming, lag): (f64, i64, Option<f64>) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend')
-                    * 100.0::float8 / current_setting('max_connections')::int,
-                count(*) FILTER (WHERE state='streaming'),
-                max(CASE WHEN replay_lsn >= pg_current_wal_lsn() THEN 0
-                         ELSE extract(epoch FROM replay_lag) END)
-                  FILTER (WHERE state='streaming')::float8
-         FROM pg_stat_replication",
-    )
-    .fetch_one(&app.db)
-    .await?;
-    metrics::gauge!("pfa_postgres_connections_percent").set(connections);
-    metrics::gauge!("pfa_postgres_streaming_replicas").set(streaming as f64);
-    metrics::gauge!("pfa_postgres_replay_lag_seconds").set(lag.unwrap_or(-1.0));
-    Ok(())
 }
 
 async fn redis_stats(app: &App) -> bool {

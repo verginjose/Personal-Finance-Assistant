@@ -12,7 +12,8 @@ and a namespace-scoped kube-state-metrics sidecar listening on loopback.
 Compose uses `observability/prometheus/compose.yml` with service DNS.
 Deploy the command-service image with the dependency sampler alongside the
 infrastructure and network policy changes. Redis uses container memory
-pressure when maxmemory is zero. Database and Redis probes run once a minute.
+pressure when maxmemory is zero. Database alerts query PostgreSQL directly through the Grafana monitoring role.
+Redis probes and database alert evaluations run once a minute.
 
 The overview separates **Traefik-to-service p99** from **application handler
 p95/p99**. The former is measured by Traefik while processing the backend
@@ -87,13 +88,20 @@ can be delayed. The dashboard shows probes from the laptop.
 
 ### Backup freshness
 
-After installing the helper, run `bash k8s/host/backup-postgres.sh` from the
-repository root as the installer user with kubectl access. An optional first
-argument selects a private output directory (default `~/pfa-backups`).
-The command publishes `/var/lib/varavu-backup/last-success` after pg_dump
-exits successfully, the completion footer is present, and the file is saved.
-The age check uses a 24-hour deadline. Scheduling, retention, and restore
-testing are separate operational tasks. The helper only reads the timestamp.
+After installing the laptop helper, run `bash k8s/host/install-backup.sh`
+as the Fedora user with `~/.kube/k3s.yaml`. This runs a backup immediately
+and installs a user timer for midnight and noon local time. Failed jobs retry
+after 30 minutes. Missed runs catch up when the user manager starts. Check
+`systemctl --user status varavu-backup.timer` and
+`journalctl --user -u varavu-backup.service`.
+
+Dumps stay in `~/pfa-backups` with owner-only permissions. No dumps are
+automatically deleted or copied off the laptop. Plan retention and restore
+tests separately. For a manual dump, run `bash k8s/host/backup-postgres.sh`
+with an optional private directory. The script updates
+`/var/lib/varavu-backup/last-success` only after pg_dump succeeds, the
+completion footer is present and the file is saved. Grafana alerts after
+24 hours without a successful backup.
 
 ### NVMe SMART and installation
 
@@ -180,6 +188,11 @@ Rule groups (folder **Production Alerts**):
 - **production-health**: public availability, PostgreSQL replication and
   connections, Redis memory and evictions, queue growth, outbox age,
   host and process CPU, AC loss, collector freshness and backup age.
+
+The outbox publishes its first measurement after a minute. Redis eviction
+rates need two samples. During startup the delay and eviction rules require
+actual measurements. A separate warning covers Redis probe failures and
+missing Redis or outbox samples lasting two minutes.
 
 Contact points (such as Telegram) and the default notification policy are
 intentionally left UI-managed in Grafana so bot tokens and chat IDs stay out of

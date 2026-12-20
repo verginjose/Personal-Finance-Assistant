@@ -69,10 +69,15 @@ class AlertingTests(unittest.TestCase):
                 ref_ids = {item["refId"] for item in rule["data"]}
                 self.assertIn(rule["condition"], ref_ids)
 
-                prom_queries = [item for item in rule["data"] if item["datasourceUid"] == "prometheus-ds"]
-                self.assertEqual(len(prom_queries), 1)
-                self.assertTrue(prom_queries[0]["model"].get("instant"))
-                self.assertTrue(prom_queries[0]["model"].get("expr"))
+                source, = [item for item in rule["data"] if item["refId"] == "A"]
+                if uid in {"pfa-pg-replica", "pfa-pg-lag", "pfa-pg-connections"}:
+                    self.assertEqual(source["datasourceUid"], "postgres-ds")
+                    self.assertEqual(source["model"]["format"], "table")
+                    self.assertIn("FROM pg_stat_", source["model"]["rawSql"])
+                else:
+                    self.assertEqual(source["datasourceUid"], "prometheus-ds")
+                    self.assertTrue(source["model"].get("instant"))
+                    self.assertTrue(source["model"].get("expr"))
 
                 self.assertIn("summary", rule.get("annotations", {}))
                 self.assertIn(rule.get("labels", {}).get("severity"), {"warning", "critical"})
@@ -85,6 +90,18 @@ class AlertingTests(unittest.TestCase):
         )
         self.assertIn("pfa-app-pod-count-low", uids)
         self.assertIn("pfa-infra-pod-count-low", uids)
+
+    def test_startup_gaps_are_reported_by_the_sampling_rule(self):
+        rules = {r["uid"]: r for _, r in self.all_rules()}
+        for uid in ("pfa-redis-evictions", "pfa-outbox-stalled"):
+            self.assertEqual(rules[uid]["noDataState"], "OK")
+        sampling = rules["pfa-dependency-samples"]
+        self.assertEqual(sampling["for"], "2m")
+        expr = sampling["data"][0]["model"]["expr"]
+        self.assertIn("pfa_redis_sample_ok", expr)
+        self.assertIn("outbox_oldest_eligible_age_seconds", expr)
+        self.assertIn("or vector(0)", expr)
+        self.assertEqual(rules["pfa-backup-overdue"]["noDataState"], "Alerting")
 
     def test_laptop_alert_metrics_survive_prometheus_relabeling(self):
         laptop_job = next(j for j in self.prom_doc["scrape_configs"] if j["job_name"] == "laptop")

@@ -52,7 +52,7 @@ describe('renderTransactions', () => {
     mockFetchJson(empty);
     container.querySelector('#t-filter-apply').click();
     const request = new URL(global.fetch.mock.lastCall[0]);
-    expect(request.pathname).toMatch(/upsert\/search$/);
+    expect(request.pathname).toMatch(/query\/search$/);
     expect(Object.fromEntries(request.searchParams)).toMatchObject({
       groupId: '7', q: 'dinner', type: 'EXPENSE', page: '0',
     });
@@ -206,7 +206,7 @@ describe('renderTransactions', () => {
     mockFetchJson({ id: 43 });
     document.querySelector('#txn-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await vi.waitFor(() => {
-      const call = global.fetch.mock.calls.find(([url, options]) => String(url).includes('/upsert/create') && options?.method === 'POST');
+      const call = global.fetch.mock.calls.find(([url, options]) => String(url).includes('/command/create') && options?.method === 'POST');
       expect(call).toBeTruthy();
       expect(JSON.parse(call[1].body)).toMatchObject({ transactionKind: 'REFUND', originalTransactionId: 42, category: 'GROCERIES', currency: 'USD', amount: 50, subcategory: 'Weekly shop', recurring: false });
     });

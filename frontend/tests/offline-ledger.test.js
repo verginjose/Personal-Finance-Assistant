@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { createOfflineLedger, deleteOfflineEntry } from '../js/utils/offline-ledger.js';
 
 const user = 'test-account';
-const entriesPath = '/upsert/entries';
+const entriesPath = '/query/entries';
 const version = '2026-12-04T12:00:00Z';
 const testEntry = { userId: user, name: 'Coffee', description: 'Decaf', amount: 42, type: 'EXPENSE', category: 'OTHERS', currency: 'INR' };
 const page = (...entries) => ({ content: entries.sort((a, b) => a.id - b.id), totalElements: entries.length, outboxProtocol: 1, snapshot: 'stable', next: null });
@@ -114,7 +114,7 @@ it('persists a draft, replays the same create key after response loss, and resol
   setOwner(null);
   const reopened = restart();
   setOwner(user);
-  expect((await reopened.read(user, '/upsert/search', { q: 'decaf' })).content).toMatchObject([draft]);
+  expect((await reopened.read(user, '/query/search', { q: 'decaf' })).content).toMatchObject([draft]);
   await reopened.enqueue(user, 'update', { ...draft, amount: 45 });
   const server = { ...testEntry, id: 10, amount: 45, updatedAt: version };
   transport.mockImplementation(async (_owner, method, _path, opts) => {
@@ -182,7 +182,7 @@ it('keeps rejected changes for review, syncs unrelated deletes and protects the 
 
 it('retains group reads across process restarts and uses them only for transient errors', async () => {
   const { ledger, restart, setOwner } = setup();
-  const key = '/upsert/groups?';
+  const key = '/query/groups?';
   const saved = [{ id: 41, name: 'Shared account' }];
   await expect(ledger.readThrough(user, key, async () => saved)).resolves.toEqual(saved);
 
@@ -244,16 +244,16 @@ it('syncs a queued shared expense and remaps its temporary ID', async () => {
 
   const posts = [];
   transport.mockImplementation(async (_owner, method, path, opts) => {
-    if (method === 'POST' && path === '/upsert/groups/5/expenses') {
+    if (method === 'POST' && path === '/command/groups/5/expenses') {
       posts.push(opts);
       return { id: 77, description: opts.body.description, amount: 300, paidBy: user, splitType: 'EQUAL' };
     }
-    if (method === 'PUT' && path === '/upsert/groups/5/expenses/77') {
+    if (method === 'PUT' && path === '/command/groups/5/expenses/77') {
       expect(opts.headers['X-Idempotency-Key']).toBeTruthy();
       expect(opts.body.id).toBe(77);
       return { id: 77, description: opts.body.description, amount: 300, paidBy: user, splitType: 'EQUAL' };
     }
-    if (method === 'GET' && path === '/upsert/ledger/snapshot') {
+    if (method === 'GET' && path === '/query/ledger/snapshot') {
       return page();
     }
     throw new Error(`Unexpected ${method} ${path}`);
@@ -291,7 +291,7 @@ it('filters cached dates in the user local timezone', async () => {
     createdAt: '2026-11-30T18:30:00Z',
   };
   transport.mockImplementation(async (_owner, method, path) => {
-    if (method === 'GET' && path === '/upsert/ledger/snapshot') {
+    if (method === 'GET' && path === '/query/ledger/snapshot') {
       return page(salary);
     }
     throw new Error(`Unexpected ${method} ${path}`);
@@ -299,13 +299,13 @@ it('filters cached dates in the user local timezone', async () => {
   ledger.kick();
   await vi.waitFor(async () => expect((await ledger.status(user)).phase).toBe('ready'));
 
-  const local = await ledger.read(user, '/upsert/entries', {
+  const local = await ledger.read(user, '/query/entries', {
     startDate: '2026-12-01', endDate: '2026-12-31', tzOffsetMinutes: 330,
   });
   expect(local.content.map((row) => row.name)).toEqual(['Salary']);
 
   // Without the offset the same filter is UTC and the entry is November.
-  const utc = await ledger.read(user, '/upsert/entries', {
+  const utc = await ledger.read(user, '/query/entries', {
     startDate: '2026-12-01', endDate: '2026-12-31',
   });
   expect(utc.content).toEqual([]);
@@ -339,7 +339,7 @@ it('freezes an attempted group create through response loss, dependent edits/del
       return { id: 77, revision: 0, ...opts.body };
     }
     if (method === 'PUT' || method === 'DELETE') {
-      expect(path).toBe('/upsert/groups/5/expenses/77');
+      expect(path).toBe('/command/groups/5/expenses/77');
       expect(opts.headers['X-Expense-Revision']).toBeUndefined();
       sent.push(opts.headers['X-Idempotency-Key']);
       return { id: 77, revision: 1, description: 'Dinner edited' };
@@ -498,7 +498,7 @@ it('holds a queued amount edit until the capability is available and replays its
   ledger.kick();
   await vi.waitFor(async () => expect((await ledger.status(user)).pending).toBe(0));
   const [, , path, options] = transport.mock.calls.find(([, method]) => method === 'PATCH');
-  expect(path).toBe('/upsert/entries/24/amount');
+  expect(path).toBe('/command/entries/24/amount');
   expect(options.body).toEqual({ amount: '13.25' });
   expect(options.headers).toMatchObject({
     'X-Entry-Version': version,
@@ -516,7 +516,7 @@ it('retries a cold group read that overlaps an acknowledged expense instead of r
   const first = new Promise(resolve => { release = resolve; });
   const latest = { simplifiedDebts: [], memberBalances: [{ userId: user, totalPaid: 50 }] };
   const fetchValue = vi.fn().mockReturnValueOnce(first).mockResolvedValue(latest);
-  const key = '/upsert/groups/5/balances?';
+  const key = '/query/groups/5/balances?';
   const reading = ledger.readThrough(user, key, fetchValue);
   await vi.waitFor(() => expect(fetchValue).toHaveBeenCalledTimes(1));
   await ledger.writeGroup(user, 'create', 5, { description: 'Lunch', amount: 50, currency: 'INR',
@@ -530,7 +530,7 @@ it('retries a cold group read that overlaps an acknowledged expense instead of r
 
 it('keeps a genuine cold offline cache miss distinguishable from access denial', async () => {
   const { ledger } = setup();
-  const key = '/upsert/groups/5/balances?';
+  const key = '/query/groups/5/balances?';
   await expect(ledger.readThrough(user, key, async () => {
     throw Object.assign(new Error('Offline'), { transient: true });
   })).rejects.toMatchObject({ transient: true, code: 'OFFLINE_CACHE_MISS' });

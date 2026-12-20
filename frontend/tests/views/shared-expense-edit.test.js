@@ -28,7 +28,7 @@ it.each([
   expect(values()).toEqual(edited);
   form.dispatchEvent(new Event('submit', { cancelable: true }));
   await vi.waitFor(() => expect(put).toHaveBeenCalledExactlyOnceWith(
-    '/upsert/groups/5/expenses/10',
+    '/command/groups/5/expenses/10',
     expect.objectContaining({
       amount: 150, splitType,
       splitDetails: members.map((member, i) => expect.objectContaining({ userId: member.userId, value: edited[i] })),

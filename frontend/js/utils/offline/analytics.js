@@ -7,9 +7,9 @@ import { formatCents, isRecovery, ledgerSummary, parseCents, reportType } from '
 import { instant } from '../ledger-time.js';
 
 export const LOCAL_ANALYTICS_PATHS = new Set([
-  '/analytics/category-pie-chart',
-  '/analytics/timeline-chart',
-  '/analytics/comprehensive',
+  '/query/analytics/category-pie-chart',
+  '/query/analytics/timeline-chart',
+  '/query/analytics/comprehensive',
 ]);
 
 function dataset(label, data) {
@@ -135,8 +135,8 @@ export function comprehensiveAnalytics(entries, params = {}, defaultCurrency = '
 }
 
 export function localAnalytics(path, entries, params = {}, defaultCurrency = 'INR') {
-  if (path === '/analytics/category-pie-chart') return categoryPieChart(entries, params, defaultCurrency);
-  if (path === '/analytics/timeline-chart') return timelineChart(entries, params, defaultCurrency);
-  if (path === '/analytics/comprehensive') return comprehensiveAnalytics(entries, params, defaultCurrency);
+  if (path === '/query/analytics/category-pie-chart') return categoryPieChart(entries, params, defaultCurrency);
+  if (path === '/query/analytics/timeline-chart') return timelineChart(entries, params, defaultCurrency);
+  if (path === '/query/analytics/comprehensive') return comprehensiveAnalytics(entries, params, defaultCurrency);
   return undefined;
 }

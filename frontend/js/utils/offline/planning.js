@@ -145,8 +145,8 @@ export function createOfflinePlanning({ store, transport, onChange }) {
       let alreadyConverged = false;
       try {
         if (isDelete(op.type)) {
-          await transport(owner, 'DELETE', `/upsert/${domain}/${op.target}`, { params: { userId: owner } });
-        } else response = await transport(owner, 'POST', '/upsert/planning/replay', {
+          await transport(owner, 'DELETE', `/command/${domain}/${op.target}`, { params: { userId: owner } });
+        } else response = await transport(owner, 'POST', '/command/planning/replay', {
           headers: { 'X-Idempotency-Key': op.key }, body: op.envelope,
         });
         id = domain === 'goals' ? response?.id : response?.budgetId;

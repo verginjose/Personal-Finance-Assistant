@@ -9,7 +9,7 @@ it('builds a recovered update request without a version it cannot trust', () => 
     kind: 'update', target: 5, key: 'varavu-offline:update:fixed',
     body: { id: 5, name: 'Edited during outage' }, version: null,
   })).toEqual([
-    'PUT', '/upsert/update',
+    'PUT', '/command/update',
     { headers: { 'X-Idempotency-Key': 'varavu-offline:update:fixed' }, body: { id: 5, name: 'Edited during outage' } },
   ]);
 });
@@ -109,7 +109,7 @@ it('replays an immutable create after a lost acknowledgement and uses the canoni
       expect(options).toEqual(createEnvelope);
       return { ...rows[0], offlineAppliedVersion: revision };
     }
-    expect(path).toBe('/upsert/update');
+    expect(path).toBe('/command/update');
     expect(options.headers['X-Entry-Version']).toBe(revision);
     expect(options.body).toMatchObject({ id: 23, name: 'Coffee and milk' });
     rows = [{ ...options.body, updatedAt: '2026-12-06T11:00:00Z' }];
@@ -125,7 +125,7 @@ it('replays an immutable create after a lost acknowledgement and uses the canoni
   await reopened.enqueue(owner, 'update', { ...saved, name: 'Coffee and milk' });
   await reopened.sync(owner);
   expect(await reopened.status(owner)).toMatchObject({ pending: 0, complete: true });
-  expect(await reopened.read(owner, '/upsert/entries/' + saved.id, {}, 'INR')).toMatchObject({ id: 23, name: 'Coffee and milk' });
+  expect(await reopened.read(owner, '/query/entries/' + saved.id, {}, 'INR')).toMatchObject({ id: 23, name: 'Coffee and milk' });
   expect(commits).toBe(1);
 });
 
@@ -149,7 +149,7 @@ it('hides a queued contribution deletion from cached history and refreshes goals
         outboxProtocol: 1, snapshot: deleted ? '2' : '1', content: deleted ? [] : [contribution], next: null,
       };
       expect(method).toBe('DELETE');
-      expect(path).toBe('/upsert/delete/5');
+      expect(path).toBe('/command/delete/5');
       deleted = true;
       return { message: 'Entry deleted successfully' };
     },

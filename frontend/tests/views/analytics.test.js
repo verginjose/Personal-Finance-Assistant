@@ -11,20 +11,20 @@ function mockAnalyticsApis() {
   global.fetch.mockImplementation((url) => {
     const u = new URL(String(url));
     const path = u.pathname;
-    if (path.endsWith('/analytics/category-pie-chart')) {
+    if (path.endsWith('/query/analytics/category-pie-chart')) {
       const income = u.searchParams.get('transactionFilter') === 'INCOME';
       return Promise.resolve(jsonResponse({
         labels: income ? ['SALARY'] : ['FOOD_DELIVERY'],
         datasets: [{ data: income ? [50000] : [12000] }],
       }));
     }
-    if (path.endsWith('/analytics/timeline-chart')) {
+    if (path.endsWith('/query/analytics/timeline-chart')) {
       return Promise.resolve(jsonResponse({
         labels: ['2026-10'],
         datasets: [{ label: 'Income', data: [50000] }, { label: 'Expense', data: [12000] }],
       }));
     }
-    if (path.endsWith('/analytics/ai-insights')) {
+    if (path.endsWith('/query/analytics/ai-insights')) {
       return Promise.resolve(jsonResponse({ summary: 'All good', insights: [] }));
     }
     return Promise.resolve(jsonResponse([]));
@@ -68,7 +68,7 @@ describe('renderAnalytics', () => {
     await vi.waitFor(() => {
       const timelineCall = global.fetch.mock.calls
         .map(c => new URL(String(c[0])))
-        .find(u => u.pathname.endsWith('/analytics/timeline-chart'));
+        .find(u => u.pathname.endsWith('/query/analytics/timeline-chart'));
       expect(timelineCall).toBeTruthy();
       expect(timelineCall.searchParams.get('timelineType')).toBe('WEEKLY');
       expect(timelineCall.searchParams.get('startDate')).toBe('2026-11-01T00:00:00');
@@ -120,7 +120,7 @@ describe('renderAnalytics', () => {
       await renderTransactions(container);
       await vi.waitFor(() => {
         const request = global.fetch.mock.calls.map(([url]) => new URL(String(url)))
-          .find(url => url.pathname.endsWith('/upsert/entries'));
+          .find(url => url.pathname.endsWith('/query/entries'));
         expect(Object.fromEntries(request.searchParams)).toMatchObject({
           category: 'FOOD_DELIVERY', type: 'EXPENSE', currency: 'USD',
           startDate: '2026-11-01', endDate: '2026-11-30', reportable: 'true',
@@ -158,7 +158,7 @@ describe('renderAnalytics', () => {
     const fallback = global.fetch.getMockImplementation();
     global.fetch.mockImplementation(url => {
       const u = new URL(String(url));
-      if (u.pathname.endsWith('/analytics/category-pie-chart') && u.searchParams.get('transactionFilter') === 'EXPENSE') {
+      if (u.pathname.endsWith('/query/analytics/category-pie-chart') && u.searchParams.get('transactionFilter') === 'EXPENSE') {
         return Promise.resolve(jsonResponse({ labels: ['GROCERIES'], datasets: [{ data: [-50] }] }));
       }
       return fallback(url);

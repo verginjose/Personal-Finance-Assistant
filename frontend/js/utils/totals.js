@@ -48,7 +48,7 @@ export function periodRange(period) {
 
 /**
  * The same range, formatted for endpoints that bind LocalDateTime (for
- * example /analytics/category-pie-chart). periodRange() returns bare dates,
+ * example /query/analytics/category-pie-chart). periodRange() returns bare dates,
  * which those endpoints reject with 400.
  */
 export function periodRangeDateTime(period) {
@@ -177,7 +177,7 @@ export async function getTotals({ period = null, startDate = null, endDate = nul
   if (currency) params.currency = currency;
   if (start) params.startDate = start;
   if (end) params.endDate = end;
-  const promise = api.get('/upsert/summary', params)
+  const promise = api.get('/query/summary', params)
     .then(summary => normalizeTotals(summary))
     .catch(err => {
       cache.delete(key);

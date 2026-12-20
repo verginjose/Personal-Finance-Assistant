@@ -25,7 +25,7 @@ async fn handle(
     Query(mut p): Query<Params>,
 ) -> Result<Response> {
     let path = uri.path();
-    if path == "/upsert/groups/members" {
+    if path == "/query/groups/members" {
         let ids: Vec<_> = url::form_urlencoded::parse(uri.query().unwrap_or("").as_bytes())
             .filter(|(k, _)| k == "groupIds")
             .map(|(_, v)| v.into_owned())
@@ -35,29 +35,30 @@ async fn handle(
         }
     }
 
-    if path.ends_with("/health") {
+    if matches!(path, "/query/health" | "/query/analytics/health") {
         return Ok(Json(json!({"status":"UP","service":"query-service"})).into_response());
     }
     let id = user(&h, &p)?;
     // Spring requires ?userId on every ledger/planning read, plus these
     // analytics reads; group reads are header-only. Mirror that contract so a
     // caller that omits the parameter gets the same 400 in both services.
-    let needs_user_param = (path.starts_with("/upsert/") && !path.starts_with("/upsert/groups"))
-        || path == "/analytics/transaction-entries"
-        || path.starts_with("/analytics/transactions/")
-        || path == "/analytics/budgets/trends"
-        || path == "/analytics/ai-insights"
-        || (path.starts_with("/analytics/goals/") && path.ends_with("/forecast"));
+    let analytics_read = path.starts_with("/query/analytics/");
+    let needs_user_param = (!analytics_read && !path.starts_with("/query/groups"))
+        || path == "/query/analytics/transaction-entries"
+        || path.starts_with("/query/analytics/transactions/")
+        || path == "/query/analytics/budgets/trends"
+        || path == "/query/analytics/ai-insights"
+        || (path.starts_with("/query/analytics/goals/") && path.ends_with("/forecast"));
     if needs_user_param {
         required(&p, &["userId"])?;
     }
-    if path == "/upsert/search" {
+    if path == "/query/search" {
         required(&p, &["q"])?;
     }
-    if path == "/analytics/transactions/income-by-category" {
+    if path == "/query/analytics/transactions/income-by-category" {
         required(&p, &["categoryName", "startDate", "endDate"])?;
     }
-    if path == "/analytics/transactions/by-type" {
+    if path == "/query/analytics/transactions/by-type" {
         required(&p, &["transactionType", "startDate", "endDate"])?;
     }
     for key in ["type", "transactionType", "transactionFilter"] {
@@ -76,13 +77,13 @@ async fn handle(
     }
     let mut scopes = vec![format!("user:{id}")];
     if let Some(group) = path
-        .strip_prefix("/upsert/groups/")
+        .strip_prefix("/query/groups/")
         .and_then(|s| s.split('/').next())
         .and_then(|v| v.parse::<i64>().ok())
     {
         scopes.push(format!("group:{group}"));
     }
-    if path == "/upsert/groups/members"
+    if path == "/query/groups/members"
         && let Some(ids) = p.get("groupIds")
     {
         for id in ids.split(',').take(50) {
@@ -91,19 +92,19 @@ async fn handle(
             }
         }
     }
-    if p.get("consistency").is_some_and(|v| v == "primary") || path == "/upsert/ledger/snapshot" {
+    if p.get("consistency").is_some_and(|v| v == "primary") || path == "/query/ledger/snapshot" {
         a.db = a.primary.clone();
         a.is_primary = true;
     } else {
         wait_replica(&a, &scopes).await?;
     }
-    let result = if path.starts_with("/upsert/groups") {
+    let result = if path.starts_with("/query/groups") {
         groups::handle(&a, id, path, &p).await?
-    } else if path.starts_with("/analytics") {
+    } else if analytics_read {
         analytics::handle(&a, id, path, &p).await?
-    } else if path.starts_with("/upsert/goals")
-        || path == "/upsert/budgets"
-        || path == "/upsert/subscriptions"
+    } else if path.starts_with("/query/goals")
+        || path == "/query/budgets"
+        || path == "/query/subscriptions"
     {
         planning::handle(&a, id, path, &p).await?
     } else {
@@ -125,7 +126,7 @@ pub(crate) fn routers(app: App) -> (Router, Router) {
             "/actuator/prometheus",
             get(|State(a): State<App>| async move { a.metrics.render() }),
         )
-        .route("/{*path}", get(handle))
+        .route("/query/{*path}", get(handle))
         .layer(middleware::from_fn(observe))
         .layer(tower::limit::ConcurrencyLimitLayer::new(200))
         .with_state(app.clone());

@@ -46,7 +46,7 @@ export async function openDashboardTransaction(onSaved) {
     submit.disabled = true;
     status.textContent = 'Loading group members…';
     try {
-      const members = await api.get(`/upsert/groups/${group.id}/members`);
+      const members = await api.get(`/query/groups/${group.id}/members`);
       if (!overlay.isConnected) return;
       const accepted = members.filter(member => member.status === 'ACCEPTED');
       if (!accepted.length) throw new Error('This group has no active members.');
@@ -60,7 +60,7 @@ export async function openDashboardTransaction(onSaved) {
   };
 
   try {
-    const result = await api.get('/upsert/groups', { userId });
+    const result = await api.get('/query/groups', { userId });
     if (!overlay.isConnected) return;
     for (const group of result) {
       if (group.isArchived || group.currentUserStatus !== 'ACCEPTED') continue;
@@ -80,7 +80,7 @@ function loadRecentTransactions(userId) {
   const request = ++recentRequest;
   const current = () => container?.isConnected && request === recentRequest;
   const range = periodRange(currentPeriod);
-  api.get('/upsert/entries', {
+  api.get('/query/entries', {
     userId, page: 0, size: RECENT_LIMIT, ...range,
     tzOffsetMinutes: -new Date().getTimezoneOffset(),
   })
@@ -216,7 +216,7 @@ export async function renderDashboard(container) {
     // take bare dates.
     const revision = periodRevision;
     const range = periodRangeDateTime(currentPeriod);
-    api.get('/analytics/category-pie-chart', {
+    api.get('/query/analytics/category-pie-chart', {
       userId,
       ...range,
       timelineType: 'MONTHLY',
@@ -245,7 +245,7 @@ export async function renderDashboard(container) {
     button.disabled = refresh;
     const [summary, planning] = await Promise.allSettled([
       totals,
-      api.get('/analytics/ai-insights', {
+      api.get('/query/analytics/ai-insights', {
         userId, ...range, tzOffsetMinutes: -new Date().getTimezoneOffset(),
         ...(refresh ? { refresh: true } : {}),
       }),
@@ -268,7 +268,7 @@ export async function renderDashboard(container) {
   loadComposition();
 
   try {
-    const subscriptions = await api.get('/upsert/subscriptions', {
+    const subscriptions = await api.get('/query/subscriptions', {
       userId,
       tzOffsetMinutes: -new Date().getTimezoneOffset(),
     }).catch(() => []);

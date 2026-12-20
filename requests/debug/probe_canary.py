@@ -80,7 +80,7 @@ def main():
         token, uid = login.get("token"), login.get("userId")
         print(f"login={s} user={uid}")
 
-        s, bal = call("GET", f"/upsert/groups/{a.group}/balances", token=token, uid=uid)
+        s, bal = call("GET", f"/query/groups/{a.group}/balances", token=token, uid=uid)
         base = sig(bal)
         print(f"warm balances={s} members={len(base)}")
 
@@ -89,7 +89,7 @@ def main():
         print("tracking set size :", len(members))
         print("key tracked       :", key in members or key.rsplit(":", 1)[-1] in members)
 
-        s, resp = call("POST", f"/upsert/groups/{a.group}/expenses", token=token, uid=uid, body={
+        s, resp = call("POST", f"/command/groups/{a.group}/expenses", token=token, uid=uid, body={
             "amount": a.amount,
             "description": "probe canary · eviction test",
             "paidBy": uid, "splitType": "EQUAL",
@@ -110,7 +110,7 @@ def main():
         changed = None
         deadline = started + a.poll_seconds
         while time.time() < deadline:
-            s, bal = call("GET", f"/upsert/groups/{a.group}/balances", token=token, uid=uid)
+            s, bal = call("GET", f"/query/groups/{a.group}/balances", token=token, uid=uid)
             if s == 200 and sig(bal) != base:
                 changed = time.time() - started
                 break
@@ -119,13 +119,13 @@ def main():
         print("key exists after poll :", redis("EXISTS", key), "ttl:", redis("TTL", key))
 
         if canary:
-            s, _ = call("DELETE", f"/upsert/groups/{a.group}/expenses/{canary}", token=token, uid=uid)
+            s, _ = call("DELETE", f"/command/groups/{a.group}/expenses/{canary}", token=token, uid=uid)
             print(f"canary DELETE={s}")
             started = time.time()
             back = None
             deadline = started + a.poll_seconds
             while time.time() < deadline:
-                s, bal = call("GET", f"/upsert/groups/{a.group}/balances", token=token, uid=uid)
+                s, bal = call("GET", f"/query/groups/{a.group}/balances", token=token, uid=uid)
                 if s == 200 and sig(bal) == base:
                     back = time.time() - started
                     break

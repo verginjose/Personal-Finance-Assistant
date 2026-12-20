@@ -2,7 +2,7 @@
 
 use crate::{
     App, JsonBody, Params, Result, entries, forbidden, groups,
-    health::{health, health_service, live, metrics_handler},
+    health::{health, live, metrics_handler},
     idempotency, notifications,
     observability::observe,
     planning,
@@ -202,13 +202,12 @@ pub(crate) fn routers(app: App) -> (Router, Router) {
         .merge(groups::routes())
         .merge(planning::routes())
         .merge(notifications::routes())
-        .route("/upsert/create", rt::post(create))
-        .route("/upsert/create/bulk", rt::post(create_bulk))
-        .route("/upsert/update", rt::put(update))
-        .route("/upsert/entries/{id}/amount", rt::patch(patch_amount))
-        .route("/upsert/delete/{id}", rt::delete(delete_entry))
-        .route("/upsert/delete/bulk", rt::post(bulk_delete))
-        .route("/upsert/health", rt::get(health_service))
+        .route("/command/create", rt::post(create))
+        .route("/command/create/bulk", rt::post(create_bulk))
+        .route("/command/update", rt::put(update))
+        .route("/command/entries/{id}/amount", rt::patch(patch_amount))
+        .route("/command/delete/{id}", rt::delete(delete_entry))
+        .route("/command/delete/bulk", rt::post(bulk_delete))
         .route("/actuator/health", rt::get(health))
         .route("/actuator/health/readiness", rt::get(health))
         .route("/actuator/health/liveness", rt::get(live))

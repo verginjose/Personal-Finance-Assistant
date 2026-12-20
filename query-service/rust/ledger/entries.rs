@@ -16,7 +16,7 @@ pub async fn entries(
     recurring: bool,
     goal: Option<i64>,
 ) -> Result<Value> {
-    // /upsert/recurring returns the whole list and ignores page/size in Spring;
+    // /query/recurring returns the whole list and ignores page/size in Spring;
     // a single-entry read likewise has no paging contract.
     let (n, size) = if recurring {
         (0, 100000)

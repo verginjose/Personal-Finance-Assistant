@@ -206,7 +206,7 @@ export async function renderAnalytics(container) {
 
   document.getElementById('a-export').onclick = async () => {
     try {
-      const res = await api.raw('GET', '/upsert/entries/export', { params: { userId } });
+      const res = await api.raw('GET', '/query/entries/export', { params: { userId } });
       if (!res.ok) throw new Error(`Request failed (${res.status})`);
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
@@ -415,10 +415,10 @@ async function loadAnalytics(userId) {
   };
 
   const [expResult, incResult, totalsResult, timelineResult] = await Promise.allSettled([
-    api.get('/analytics/category-pie-chart', { ...params, transactionFilter: 'EXPENSE' }),
-    api.get('/analytics/category-pie-chart', { ...params, transactionFilter: 'INCOME' }),
+    api.get('/query/analytics/category-pie-chart', { ...params, transactionFilter: 'EXPENSE' }),
+    api.get('/query/analytics/category-pie-chart', { ...params, transactionFilter: 'INCOME' }),
     getTotals(rangeForTotals),
-    api.get('/analytics/timeline-chart', params),
+    api.get('/query/analytics/timeline-chart', params),
   ]);
 
   if (token !== loadToken || !document.getElementById('a-kpis')) return;

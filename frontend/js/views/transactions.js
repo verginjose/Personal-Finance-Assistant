@@ -152,13 +152,13 @@ function startCategoryEdit(btn, t, userId, onDone, onChanged) {
     select.disabled = true;
     if (picker) picker.disable();
     try {
-      const result = await api.put('/upsert/update', { ...t, category: value, userId });
+      const result = await api.put('/command/update', { ...t, category: value, userId });
       t.category = value;
       if (isIncome) t.incomeCategory = value;
       else t.expenseCategory = value;
       toast(result?.pendingSync ? 'Category saved on this device' : 'Category updated', 'success', result?.pendingSync ? {} : {
         undo: async () => {
-          await api.put('/upsert/update', { ...t, category: current, userId });
+          await api.put('/command/update', { ...t, category: current, userId });
           toast('Change undone', 'info');
           onChanged();
         },
@@ -324,7 +324,7 @@ export async function renderTransactions(container) {
     groupStatus.hidden = false;
     groupStatus.textContent = 'Loading groups…';
     try {
-      const groups = await api.get('/upsert/groups', { userId });
+      const groups = await api.get('/query/groups', { userId });
       if (!panel.isConnected) return;
       for (const group of groups) {
         if (group.currentUserStatus !== 'ACCEPTED') continue;
@@ -613,7 +613,7 @@ function showBatchModal(userId, transactions, onSuccess, receiptId) {
           createdAt: isoDate
         };
       });
-      await api.post('/upsert/create/bulk', payload, { headers: { 'X-Idempotency-Key': key } });
+      await api.post('/command/create/bulk', payload, { headers: { 'X-Idempotency-Key': key } });
       toast(`Imported ${payload.length} entries`, 'success');
       await onSuccess();
     }
@@ -655,8 +655,8 @@ async function loadTransactions(userId, refresh = false) {
     if (end) params.endDate = end;
 
     const fetchPage = page => search
-      ? api.get('/upsert/search', { ...params, page, q: search })
-      : api.get('/upsert/entries', { ...params, page });
+      ? api.get('/query/search', { ...params, page, q: search })
+      : api.get('/query/entries', { ...params, page });
     const pages = refresh && params.page > 0
       ? await Promise.all(Array.from({ length: params.page + 1 }, (_, page) => fetchPage(page)))
       : [await fetchPage(params.page)];
@@ -1054,10 +1054,10 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
       if (isEdit) {
         payload.id = existing.id;
         if (!existing.pendingSync) payload.updatedAt = existing.updatedAt ?? null;
-        const result = await api.put('/upsert/update', payload);
+        const result = await api.put('/command/update', payload);
         toast(result?.pendingSync ? 'Saved on this device' : 'Saved', 'success');
       } else {
-        const result = await api.post('/upsert/create', payload, {
+        const result = await api.post('/command/create', payload, {
           headers: { 'X-Idempotency-Key': createKey },
           receiptId,
         });
@@ -1155,8 +1155,8 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
     try {
       const params = { userId, page: originalPage, size: 50, type: 'EXPENSE' };
       const result = originalQuery
-        ? await api.get('/upsert/search', { ...params, q: originalQuery })
-        : await api.get('/upsert/entries', params);
+        ? await api.get('/query/search', { ...params, q: originalQuery })
+        : await api.get('/query/entries', params);
       if (token !== originalRequest || !select.isConnected || !isRecovery()) return;
       const selectedExpense = originals.get(String(selected));
       if (reset) {
@@ -1168,7 +1168,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
             && !['TRANSFER', 'INVESTMENT', 'REFUND', 'REIMBURSEMENT'].includes(t.transactionKind)) originals.set(String(t.id), t);
       }
       if (selected && String(selected) === String(existing?.originalTransactionId) && !originals.has(String(selected))) {
-        const original = await api.get(`/upsert/entries/${selected}`, { userId });
+        const original = await api.get(`/query/entries/${selected}`, { userId });
         if (token !== originalRequest || !select.isConnected || !isRecovery()) return;
         originals.set(String(original.id), original);
       }
@@ -1240,7 +1240,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
 
 async function editTransaction(userId, id, onChanged = () => refreshTransactions(userId)) {
   try {
-    const t = await api.get(`/upsert/entries/${id}`, { userId });
+    const t = await api.get(`/query/entries/${id}`, { userId });
     showModal(userId, t, onChanged);
   } catch (err) { toast(err.message, 'error'); }
 }
@@ -1249,7 +1249,7 @@ async function deleteTransaction(userId, id, rowElement) {
   if (!(await confirmModal('Delete entry', 'This entry will be removed permanently. This cannot be undone.', 'Delete'))) return;
   if (rowElement) { rowElement.style.opacity = '0.3'; }
   try {
-    const result = await api.delete(`/upsert/delete/${id}`, { userId }, { id });
+    const result = await api.delete(`/command/delete/${id}`, { userId }, { id });
     toast(result?.pendingSync ? 'Deletion pending sync' : 'Deleted', 'success');
     if (rowElement) rowElement.remove();
     refreshTransactions(userId);
@@ -1261,7 +1261,7 @@ async function deleteTransaction(userId, id, rowElement) {
 
 async function exportCsv(userId) {
   try {
-    const res = await api.raw('GET', '/upsert/entries/export', { params: { userId } });
+    const res = await api.raw('GET', '/query/entries/export', { params: { userId } });
     const blob = await res.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -1275,7 +1275,7 @@ export async function openTransactionDetailsModal(t, userId, { trigger, onChange
   if (!t || (trigger && trigger.getAttribute('aria-busy') === 'true')) return;
   trigger?.setAttribute('aria-busy', 'true');
   try {
-    t = await api.get(`/upsert/entries/${t.id}`, { userId });
+    t = await api.get(`/query/entries/${t.id}`, { userId });
   } catch (err) {
     toast(err.message, 'error');
     return;
@@ -1356,7 +1356,7 @@ export async function openTransactionDetailsModal(t, userId, { trigger, onChange
   overlay.querySelector('#m-del-btn').onclick = async () => {
     if (!(await confirmModal('Delete entry', 'This entry will be removed permanently.', 'Delete'))) return;
     try {
-      const result = await api.delete(`/upsert/delete/${t.id}`, { userId }, t);
+      const result = await api.delete(`/command/delete/${t.id}`, { userId }, t);
       if (result?.pendingSync) {
         toast('Deletion pending sync', 'success');
         close();
@@ -1367,7 +1367,7 @@ export async function openTransactionDetailsModal(t, userId, { trigger, onChange
       delete restore.id;
       toast('Deleted', 'success', {
         undo: async () => {
-          await api.post('/upsert/create', restore);
+          await api.post('/command/create', restore);
           toast('Entry restored', 'info');
           onChanged();
         },

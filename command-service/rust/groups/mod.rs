@@ -31,46 +31,46 @@ mod splitwise;
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/upsert/groups", rt::post(create_group))
-        .route("/upsert/groups/friends", rt::post(friends::add_friend))
+        .route("/command/groups", rt::post(create_group))
+        .route("/command/groups/friends", rt::post(friends::add_friend))
         .route(
-            "/upsert/groups/{group_id}",
+            "/command/groups/{group_id}",
             rt::put(update_group).delete(delete_group),
         )
-        .route("/upsert/groups/{group_id}/archive", rt::put(archive_group))
-        .route("/upsert/groups/{group_id}/members", rt::post(add_member))
+        .route("/command/groups/{group_id}/archive", rt::put(archive_group))
+        .route("/command/groups/{group_id}/members", rt::post(add_member))
         .route(
-            "/upsert/groups/{group_id}/members/{member_user_id}/accept",
+            "/command/groups/{group_id}/members/{member_user_id}/accept",
             rt::post(accept_invitation),
         )
         .route(
-            "/upsert/groups/{group_id}/members/{member_user_id}/reject",
+            "/command/groups/{group_id}/members/{member_user_id}/reject",
             rt::post(reject_invitation),
         )
         .route(
-            "/upsert/groups/{group_id}/members/{member_user_id}",
+            "/command/groups/{group_id}/members/{member_user_id}",
             rt::delete(remove_or_leave),
         )
         .route(
-            "/upsert/groups/{group_id}/members/{member_user_id}/admin",
+            "/command/groups/{group_id}/members/{member_user_id}/admin",
             rt::put(set_admin),
         )
-        .route("/upsert/groups/{group_id}/expenses", rt::post(add_expense))
+        .route("/command/groups/{group_id}/expenses", rt::post(add_expense))
         .route(
-            "/upsert/groups/{group_id}/splitwise/preview",
+            "/command/groups/{group_id}/splitwise/preview",
             rt::post(splitwise::preview),
         )
         .route(
-            "/upsert/groups/{group_id}/splitwise/import",
+            "/command/groups/{group_id}/splitwise/import",
             rt::post(splitwise::import),
         )
         .route(
-            "/upsert/groups/{group_id}/expenses/{expense_id}",
+            "/command/groups/{group_id}/expenses/{expense_id}",
             rt::put(update_expense).delete(delete_expense),
         )
-        .route("/upsert/groups/{group_id}/settle", rt::post(settle_debt))
+        .route("/command/groups/{group_id}/settle", rt::post(settle_debt))
         .route(
-            "/upsert/groups/{group_id}/settle-plan",
+            "/command/groups/{group_id}/settle-plan",
             rt::post(settle_plan),
         )
 }

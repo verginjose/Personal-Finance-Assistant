@@ -243,7 +243,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       const rows = await db.query('SELECT id, body FROM ledger_entries WHERE owner = ?', [owner]);
       const entries = project(rows, await queueRows(db, owner));
       assertOwner(owner);
-      const single = path.match(/^\/upsert\/entries\/(-?\d+)$/);
+      const single = path.match(/^\/query\/entries\/(-?\d+)$/);
       if (!single) {
         const result = pageOf(entries, params);
         metrics.localReadMs += performance.now() - started;
@@ -259,7 +259,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
   }
 
   async function summary(owner, params, currency) {
-    const result = await read(owner, '/upsert/entries', { ...params, page: 0, size: Number.MAX_SAFE_INTEGER });
+    const result = await read(owner, '/query/entries', { ...params, page: 0, size: Number.MAX_SAFE_INTEGER });
     return ledgerSummary(result.content, params.currency || currency);
   }
 
@@ -270,7 +270,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       return !!row?.synced_at;
     });
     if (!synced) return undefined;
-    const result = await read(owner, '/upsert/entries', {
+    const result = await read(owner, '/query/entries', {
       startDate: params.startDate,
       endDate: params.endDate,
       startUtc: params.startUtc,
@@ -664,13 +664,13 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     }
     if (op.kind === 'amount') return {
       method: 'PATCH',
-      path: `/upsert/entries/${op.target}/amount`,
+      path: `/command/entries/${op.target}/amount`,
       options: { headers, params: { userId: owner }, body: storedEntry(op.body) },
     };
     const group = op.kind.startsWith('group-');
     const kind = op.kind.replace('group-', '');
-    const path = group ? `/upsert/groups/${op.group_id}/expenses${kind === 'create' ? '' : `/${op.target}`}`
-      : kind === 'delete' ? `/upsert/delete/${op.target}` : `/upsert/${kind}`;
+    const path = group ? `/command/groups/${op.group_id}/expenses${kind === 'create' ? '' : `/${op.target}`}`
+      : kind === 'delete' ? `/command/delete/${op.target}` : `/command/${kind}`;
     const options = { headers };
     if (kind === 'delete') options.params = { userId: owner };
     else {
@@ -712,7 +712,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         return row ? storedEntry(row.body) : null;
       }
       const rows = await db.query('SELECT request, body FROM cached_reads WHERE owner=?', [owner]);
-      const prefix = `/upsert/groups/${currentOp.group_id}/expenses?`;
+      const prefix = `/query/groups/${currentOp.group_id}/expenses?`;
       for (const row of rows) {
         if (!row.request.startsWith(prefix)) continue;
         const page = storedEntry(row.body);
@@ -781,7 +781,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
             const freshKey = `varavu-group:${kind}:${crypto.randomUUID()}`;
             const headers = { 'X-Idempotency-Key': freshKey };
             if (server.revision != null) headers['X-Expense-Revision'] = String(server.revision);
-            const path = `/upsert/groups/${op.group_id}/expenses/${op.target}`;
+            const path = `/command/groups/${op.group_id}/expenses/${op.target}`;
             let retryReq;
             if (kind === 'delete') {
               retryReq = { method: 'DELETE', path, options: { headers, params: { userId: owner } } };
@@ -805,7 +805,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
           } else {
             let server;
             try {
-              server = await transport(owner, 'GET', `/upsert/entries/${op.target}`, {
+              server = await transport(owner, 'GET', `/query/entries/${op.target}`, {
                 params: { userId: owner, consistency: 'primary' },
               });
             } catch (fetchError) {
@@ -826,12 +826,12 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
             const headers = { 'X-Idempotency-Key': freshKey, 'X-Entry-Version': versionOf(server) };
             let retryReq;
             if (op.kind === 'delete') {
-              retryReq = { method: 'DELETE', path: `/upsert/delete/${op.target}`, options: { headers, params: { userId: owner } } };
+              retryReq = { method: 'DELETE', path: `/command/delete/${op.target}`, options: { headers, params: { userId: owner } } };
             } else if (op.kind === 'amount') {
-              retryReq = { method: 'PATCH', path: `/upsert/entries/${op.target}/amount`, options: { headers, params: { userId: owner }, body: draft } };
+              retryReq = { method: 'PATCH', path: `/command/entries/${op.target}/amount`, options: { headers, params: { userId: owner }, body: draft } };
             } else {
               const merged = mergePersonalEntry(base, draft, server);
-              retryReq = { method: 'PUT', path: '/upsert/update', options: { headers, body: { ...merged, id: op.target } } };
+              retryReq = { method: 'PUT', path: '/command/update', options: { headers, body: { ...merged, id: op.target } } };
             }
             try {
               response = await sendAndVerify(op, retryReq);
@@ -885,12 +885,12 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       // Apply authoritative expense acknowledgements to every saved page in
       // the same SQLCipher transaction. Other group-derived reads must refetch.
       const cached = await db.query('SELECT request,body FROM cached_reads WHERE owner=?', [owner]);
-      const prefix = `/upsert/groups/${op.group_id}/expenses?`;
+      const prefix = `/query/groups/${op.group_id}/expenses?`;
       for (const row of cached) {
         if (!row.request.startsWith(prefix)) {
-          if (row.request.startsWith(`/upsert/groups/${op.group_id}/`) || row.request.startsWith('/upsert/groups?')
-              || row.request.startsWith('/upsert/groups/friends?') || row.request.startsWith('/upsert/groups/shared-people?')
-              || row.request.startsWith('/analytics/')) {
+          if (row.request.startsWith(`/query/groups/${op.group_id}/`) || row.request.startsWith('/query/groups?')
+              || row.request.startsWith('/query/groups/friends?') || row.request.startsWith('/query/groups/shared-people?')
+              || row.request.startsWith('/query/analytics/')) {
             writes.push(sql('DELETE FROM cached_reads WHERE owner=? AND request=?', owner, row.request));
           }
           continue;
@@ -979,7 +979,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     const entries = new Map();
     const started = performance.now();
     const epoch = cacheEpoch;
-    const probe = await transport(owner, 'GET', '/upsert/ledger/snapshot', { params: { userId: owner, probe: true } });
+    const probe = await transport(owner, 'GET', '/query/ledger/snapshot', { params: { userId: owner, probe: true } });
     if (probe?.outboxProtocol !== 1 || typeof probe.snapshot !== 'string') throw new Error('A consistent server ledger is unavailable.');
     const [saved] = await local((db) => db.query('SELECT token FROM ledger_snapshots WHERE owner=?', [owner]));
     if (saved?.token === probe.snapshot) return false;
@@ -988,7 +988,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     metrics.pulls++;
     do {
       assertOwner(owner);
-      const result = await transport(owner, 'GET', '/upsert/ledger/snapshot', {
+      const result = await transport(owner, 'GET', '/query/ledger/snapshot', {
         params: { userId: owner, after, snapshot },
       });
       if (result?.outboxProtocol !== 1 || typeof result.snapshot !== 'string'
@@ -1049,7 +1049,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       if (queue.length || groups.length) {
         // Backend-first rollout: do not send v2 requests to a backend which
         // still deletes group deduplication records or lacks consistent reads.
-        const capability = await transport(owner, 'GET', '/upsert/ledger/snapshot', { params: { userId: owner, probe: true } });
+        const capability = await transport(owner, 'GET', '/query/ledger/snapshot', { params: { userId: owner, probe: true } });
         if (capability?.outboxProtocol !== 1) throw new Error('Server upgrade required for safe replay.');
         amountPatch = capability.amountPatchProtocol === 1;
       }
@@ -1116,6 +1116,6 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
 
 /** Queue a delete from the encrypted cache when its caller has only the ID. */
 export async function deleteOfflineEntry(ledger, owner, id, entry) {
-  const record = entry ?? await ledger.read(owner, `/upsert/entries/${id}`, { userId: owner });
+  const record = entry ?? await ledger.read(owner, `/query/entries/${id}`, { userId: owner });
   return ledger.enqueue(owner, 'delete', { ...record, id: Number(id) });
 }

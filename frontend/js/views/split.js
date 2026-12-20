@@ -112,7 +112,7 @@ async function loadGroups(userId) {
 
   try {
     if (splitMode === 'friends') {
-      const people = await api.get('/upsert/groups/shared-people', { userId });
+      const people = await api.get('/query/groups/shared-people', { userId });
       if (!el.isConnected || requestId !== groupListRequest || currentGroupId) return;
       el.innerHTML = people.length
         ? `<div class="card-grid card-grid-3">${people.map(groupFriendCard).join('')}</div>`
@@ -120,7 +120,7 @@ async function loadGroups(userId) {
       return;
     }
 
-    const groups = await api.get('/upsert/groups', { userId });
+    const groups = await api.get('/query/groups', { userId });
     if (!el.isConnected || requestId !== groupListRequest || currentGroupId) return;
     if (!groups.length) {
       el.innerHTML = emptyState('users', 'No groups yet',
@@ -207,7 +207,7 @@ async function enrichGroupCards(groups, el, cards, userId, requestId) {
     while (chunks.length && current()) {
       const chunk = chunks.shift();
       try {
-        const membersByGroup = await api.get('/upsert/groups/members', {
+        const membersByGroup = await api.get('/query/groups/members', {
           groupIds: chunk.map(g => g.id).join(','),
         });
         if (!current()) return;
@@ -324,7 +324,7 @@ function wireGroupCardActions(el, userId) {
     btn.onclick = async (e) => {
       e.stopPropagation();
       try {
-        await api.post(`/upsert/groups/${btn.dataset.id}/members/${userId}/accept`);
+        await api.post(`/command/groups/${btn.dataset.id}/members/${userId}/accept`);
         toast('Invitation accepted', 'success');
         loadGroups(userId);
       } catch (err) { toast(err.message, 'error'); }
@@ -336,7 +336,7 @@ function wireGroupCardActions(el, userId) {
       e.stopPropagation();
       if (!(await confirmModal('Decline invitation', 'Decline this group invitation?', 'Decline'))) return;
       try {
-        await api.post(`/upsert/groups/${btn.dataset.id}/members/${userId}/reject`);
+        await api.post(`/command/groups/${btn.dataset.id}/members/${userId}/reject`);
         toast('Invitation declined', 'info');
         loadGroups(userId);
       } catch (err) { toast(err.message, 'error'); }
@@ -347,7 +347,7 @@ function wireGroupCardActions(el, userId) {
     btn.onclick = async (e) => {
       e.stopPropagation();
       try {
-        await api.put(`/upsert/groups/${btn.dataset.id}/archive`, null, { params: { archive: false } });
+        await api.put(`/command/groups/${btn.dataset.id}/archive`, null, { params: { archive: false } });
         toast('Group unarchived', 'success');
         loadGroups(userId);
       } catch (err) { toast(err.message, 'error'); }
@@ -410,7 +410,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
   }
 
   try {
-    const group = await api.get(`/upsert/groups/${groupId}`);
+    const group = await api.get(`/query/groups/${groupId}`);
     if (!isCurrent()) return;
     if (group.friend) {
       currentGroupId = null;
@@ -424,12 +424,12 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       return;
     }
 
-    const activityPromise = api.get(`/upsert/groups/${groupId}/activity`, { page: activityPage, size: 8 }).catch(() => null);
+    const activityPromise = api.get(`/query/groups/${groupId}/activity`, { page: activityPage, size: 8 }).catch(() => null);
     const [membersRaw, expensePages, balances] = await Promise.all([
-      api.get(`/upsert/groups/${groupId}/members`),
+      api.get(`/query/groups/${groupId}/members`),
       Promise.all(Array.from({ length: expensesPage + 1 }, (_, page) =>
-        api.get(`/upsert/groups/${groupId}/expenses`, { page, size: 8 }))),
-      api.get(`/upsert/groups/${groupId}/balances`),
+        api.get(`/query/groups/${groupId}/expenses`, { page, size: 8 }))),
+      api.get(`/query/groups/${groupId}/balances`),
     ]);
 
     if (!isCurrent()) return;
@@ -957,7 +957,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
 
     const loadGroupExpenses = async () => {
       try {
-        const res = await api.get(`/upsert/groups/${groupId}/expenses`, { page: expensesPage, size: 8 });
+        const res = await api.get(`/query/groups/${groupId}/expenses`, { page: expensesPage, size: 8 });
         if (!isCurrent()) return;
         expensesTotal = res.totalPages || 1;
         const incoming = res.content || [];
@@ -1018,7 +1018,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
           const expenseId = e.currentTarget.dataset.id;
           if (await confirmModal('Revert settlement', 'The balances will go back to what they were before this payment.', 'Revert')) {
             try {
-              const result = await api.delete(`/upsert/groups/${groupId}/expenses/${expenseId}`, { userId });
+              const result = await api.delete(`/command/groups/${groupId}/expenses/${expenseId}`, { userId });
               toast(result?.pendingSync ? 'Reversal pending sync' : 'Settlement reverted', 'success');
               loadGroupDetail(groupId, userId, { preserveView: true });
             } catch (err) { toast(err.message, 'error'); }
@@ -1030,7 +1030,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
 
     const loadGroupActivity = async () => {
       try {
-        const res = await api.get(`/upsert/groups/${groupId}/activity`, { page: activityPage, size: 8 });
+        const res = await api.get(`/query/groups/${groupId}/activity`, { page: activityPage, size: 8 });
         activityTotal = res.totalPages || 1;
         const incoming = res.content || [];
         renderActivity(activityPage === 0 ? incoming : mergeExpenses(lastActivity, incoming));
@@ -1135,7 +1135,7 @@ function renderInvitation(el, group, groupId, userId) {
   };
   document.getElementById('sp-accept-invite').onclick = async () => {
     try {
-      await api.post(`/upsert/groups/${groupId}/members/${userId}/accept`);
+      await api.post(`/command/groups/${groupId}/members/${userId}/accept`);
       toast('Invitation accepted', 'success');
       loadGroupDetail(groupId, userId);
     } catch (e) { toast(e.message, 'error'); }
@@ -1143,7 +1143,7 @@ function renderInvitation(el, group, groupId, userId) {
   document.getElementById('sp-decline-invite').onclick = async () => {
     if (!(await confirmModal('Decline invitation', 'Decline this group invitation?', 'Decline'))) return;
     try {
-      await api.post(`/upsert/groups/${groupId}/members/${userId}/reject`);
+      await api.post(`/command/groups/${groupId}/members/${userId}/reject`);
       toast('Invitation declined', 'info');
       currentGroupId = null;
       loadGroups(userId);
@@ -1156,7 +1156,7 @@ async function recordSettlement(groupId, userId, btn, currency) {
   if (!(await confirmModal('Record payment',
     `Did ${fromName} pay ${amount} to ${toName}? Balances update immediately.`, 'Record payment'))) return;
   try {
-    const result = await api.post(`/upsert/groups/${groupId}/settle-plan`, {
+    const result = await api.post(`/command/groups/${groupId}/settle-plan`, {
       currency, all: false, payments: [{ fromUserId: from, toUserId: to, amount: value }],
     }, { headers: { 'X-Idempotency-Key': crypto.randomUUID() } });
     if (!Array.isArray(result?.settlementIds) || result.settlementIds.length !== 1 || result.settlementIds[0] == null) {
@@ -1191,7 +1191,7 @@ function wireGroupMenu(group, groupId, userId) {
       group.isArchived ? 'This group will return to your active list.' : 'This group will move to your archived list.',
       group.isArchived ? 'Unarchive' : 'Archive'))) return;
     try {
-      await api.put(`/upsert/groups/${groupId}/archive`, null, { params: { archive: !group.isArchived } });
+      await api.put(`/command/groups/${groupId}/archive`, null, { params: { archive: !group.isArchived } });
       toast(group.isArchived ? 'Group unarchived' : 'Group archived', 'success');
       document.getElementById('sp-back').click();
     } catch (err) { toast(err.message, 'error'); }
@@ -1201,7 +1201,7 @@ function wireGroupMenu(group, groupId, userId) {
     hide();
     if (!(await confirmModal('Leave group', 'You will stop seeing this group and its expenses.', 'Leave group'))) return;
     try {
-      await api.delete(`/upsert/groups/${groupId}/members/${userId}`);
+      await api.delete(`/command/groups/${groupId}/members/${userId}`);
       toast('Left group', 'info');
       document.getElementById('sp-back').click();
     } catch (err) { toast(err.message, 'error'); }
@@ -1211,7 +1211,7 @@ function wireGroupMenu(group, groupId, userId) {
     hide();
     if (!(await confirmModal('Delete group', 'This permanently deletes the group. Every expense must be settled first.', 'Delete group'))) return;
     try {
-      await api.delete(`/upsert/groups/${groupId}`, { userId });
+      await api.delete(`/command/groups/${groupId}`, { userId });
       toast('Group deleted', 'success');
       document.getElementById('sp-back').click();
     } catch (err) { toast(err.message, 'error'); }
@@ -1254,7 +1254,7 @@ function openExpenseDetailsModal(e, groupId, userId, members, isAdmin) {
     let eligible = members.filter(m => m.status === 'ACCEPTED');
     if (!eligible.length) {
       try {
-        const raw = await api.get(`/upsert/groups/${groupId}/members`);
+        const raw = await api.get(`/query/groups/${groupId}/members`);
         eligible = raw.filter(m => m.status === 'ACCEPTED');
       } catch {
         toast('Could not load group members', 'error');
@@ -1267,7 +1267,7 @@ function openExpenseDetailsModal(e, groupId, userId, members, isAdmin) {
   document.getElementById('m-del-exp-btn')?.addEventListener('click', async () => {
     if (!(await confirmModal('Delete expense', 'This shared expense will be removed for everyone in the group.', 'Delete'))) return;
     try {
-      const result = await api.delete(`/upsert/groups/${groupId}/expenses/${e.id}`, { userId }, e);
+      const result = await api.delete(`/command/groups/${groupId}/expenses/${e.id}`, { userId }, e);
       toast(result?.pendingSync ? 'Deletion pending sync' : 'Expense deleted', 'success');
       close();
       loadGroupDetail(groupId, userId, { preserveView: true });
@@ -1348,7 +1348,7 @@ function viewMembersModal(members, groupId, userId, group) {
       btn.onclick = async () => {
         const makeAdmin = btn.dataset.admin === 'true';
         try {
-          await api.put(`/upsert/groups/${groupId}/members/${btn.dataset.adminToggle}/admin`,
+          await api.put(`/command/groups/${groupId}/members/${btn.dataset.adminToggle}/admin`,
             null, { params: { admin: makeAdmin } });
           toast(makeAdmin ? 'Member promoted to admin' : 'Admin role removed', 'success');
           document.querySelector('.modal-close')?.click();
@@ -1370,7 +1370,7 @@ function viewMembersModal(members, groupId, userId, group) {
               'Remove member');
         if (!ok) return;
         try {
-          await api.delete(`/upsert/groups/${groupId}/members/${btn.dataset.removeMember}`, { settle: true });
+          await api.delete(`/command/groups/${groupId}/members/${btn.dataset.removeMember}`, { settle: true });
           toast(pending ? `Invitation to ${name} cancelled` : `${name} removed from the group`, 'success');
           document.querySelector('.modal-close')?.click();
           loadGroupDetail(groupId, userId, { preserveView: true });
@@ -1396,7 +1396,7 @@ function editGroupModal(group, userId) {
       ${modalActions('Cancel', 'Save changes')}
     </form>`, {
     onSubmit: async () => {
-      await api.put(`/upsert/groups/${group.id}`, {
+      await api.put(`/command/groups/${group.id}`, {
         name: document.getElementById('eg-name').value.trim(),
         description: document.getElementById('eg-desc').value.trim() || undefined,
         currency: document.getElementById('eg-currency').value.trim().toUpperCase(),
@@ -1416,7 +1416,7 @@ function createGroupModal(userId) {
       ${modalActions('Cancel', 'New group')}
     </form>`, {
     onSubmit: async () => {
-      const group = await api.post('/upsert/groups', {
+      const group = await api.post('/command/groups', {
         name: document.getElementById('cg-name').value.trim(),
         description: document.getElementById('cg-desc').value.trim() || undefined,
         createdBy: userId,
@@ -1451,7 +1451,7 @@ function addMemberModal(groupId, userId, members) {
       results.hidden = true;
       selection.hidden = true;
       status.textContent = 'Sending invitations…';
-      const path = `/upsert/groups/${groupId}/members`;
+      const path = `/command/groups/${groupId}/members`;
       let sent = 0;
       let failure;
 
@@ -1692,7 +1692,7 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
       const category = fieldValue('ae-cat') || 'OTHERS';
       if (isEdit && otherFieldValues(form) === initialFields) {
         if (category !== defaultCategory) {
-          const result = await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, { expenseCategory: category, ...(initialData.revision != null ? { revision: initialData.revision } : {}) });
+          const result = await api.put(`/command/groups/${groupId}/expenses/${initialData.id}`, { expenseCategory: category, ...(initialData.revision != null ? { revision: initialData.revision } : {}) });
           toast(result?.pendingSync ? 'Saved on this device. Syncs when the server is reachable.' : 'Saved', 'success');
           refreshAfterSave();
         }
@@ -1759,10 +1759,10 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
 
       if (isEdit) {
         payload.id = initialData.id;
-        const result = await api.put(`/upsert/groups/${groupId}/expenses/${initialData.id}`, payload);
+        const result = await api.put(`/command/groups/${groupId}/expenses/${initialData.id}`, payload);
         toast(result?.pendingSync ? 'Saved on this device. Syncs when the server is reachable.' : 'Saved', 'success');
       } else {
-        const result = await api.post(`/upsert/groups/${groupId}/expenses`, payload, {
+        const result = await api.post(`/command/groups/${groupId}/expenses`, payload, {
           headers: { 'X-Idempotency-Key': key },
         });
         toast(result?.pendingSync ? 'Expense saved on this device. Syncs when the server is reachable.' : 'Expense added', 'success');

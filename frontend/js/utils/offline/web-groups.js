@@ -4,7 +4,7 @@ import {
 } from './merge.js';
 
 const empty = () => ({ pending: [], pages: {}, nextId: -1, epoch: 0 });
-const expensePath = group => `/upsert/groups/${group}/expenses`;
+const expensePath = group => `/command/groups/${group}/expenses`;
 const sameExpense = (left, right) => left.group === right.group && left.target === right.target;
 
 export function groupExpenseRequest(owner, { kind, group, target, body, key }) {

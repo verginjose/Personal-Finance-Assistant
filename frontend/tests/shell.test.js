@@ -16,9 +16,9 @@ beforeAll(() => {
 function mockApis() {
   global.fetch.mockImplementation((url) => {
     const u = String(url);
-    if (u.includes('/upsert/notifications')) return Promise.resolve(jsonResponse({ items: [], unread: 3 }));
-    if (u.includes('/analytics/ai-insights')) return Promise.resolve(jsonResponse({ insights: [] }));
-    if (u.includes('/upsert/entries')) return Promise.resolve(jsonResponse({ content: [], totalPages: 1 }));
+    if (u.includes('/command/notifications')) return Promise.resolve(jsonResponse({ items: [], unread: 3 }));
+    if (u.includes('/query/analytics/ai-insights')) return Promise.resolve(jsonResponse({ insights: [] }));
+    if (u.includes('/query/entries')) return Promise.resolve(jsonResponse({ content: [], totalPages: 1 }));
     return Promise.resolve(jsonResponse(u.includes('/auth/me') ? { defaultCurrency: 'INR' } : []));
   });
 }
@@ -42,7 +42,7 @@ describe('app shell navigation', () => {
     global.fetch.mockImplementation((url, opts) => {
       const address = String(url);
       if (address.endsWith('/notifications/11/read')) return Promise.resolve(jsonResponse({}));
-      if (address.includes('/upsert/notifications?')) return Promise.resolve(jsonResponse({
+      if (address.includes('/command/notifications?')) return Promise.resolve(jsonResponse({
         items: [
           { id: 11, groupId: 9, message: 'New expense in a group' },
           { id: 12, message: 'Receipt is ready' },

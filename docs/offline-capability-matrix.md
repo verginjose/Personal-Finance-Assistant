@@ -1,7 +1,7 @@
 # Offline capability matrix
 
 Paths are relative to `/api`. Command and Query normally receive paths with
-`/api` stripped. The notification router receives paths with `/api/upsert`
+`/api` stripped. The notification router receives paths with `/api/command`
 stripped. Auth and Storage receive their full external paths. Health,
 management, ForwardAuth and privileged OCR callbacks are infrastructure only.
 
@@ -14,55 +14,53 @@ authority or credentials even after rollout. The browser personal ledger and sin
 
 | Method | Path | View or caller | Android | Web | Projection, authority or dependency |
 | --- | --- | --- | --- | --- | --- |
-| DELETE | `/upsert/budgets/{id}` | Planning deletion | Online | Online | Current state and ownership |
-| DELETE | `/upsert/delete/{id}` | Transactions and goal history | Durable | Durable after ledger download | Existing version and operation key |
-| DELETE | `/upsert/goals/{id}` | Planning deletion | Online | Online | Current state and ownership |
-| DELETE | `/upsert/groups/{group_id}` | Group deletion | Online | Online | Role, balances and lifecycle |
-| DELETE | `/upsert/groups/{group_id}/expenses/{expense_id}` | Group expense deletion | Durable | Durable (encrypted) | Revision and personal projection cleanup |
-| DELETE | `/upsert/groups/{group_id}/members/{member_user_id}` | Remove member or leave | Online | Online | Role and access revocation |
-| DELETE | `/upsert/notifications` | Clear inbox | Online | Online | Existing unscoped action |
-| DELETE | `/upsert/subscriptions/{id}/deactivate` | Subscription deactivation | Online | Online | Lifecycle and scheduler authority |
-| GET | `/analytics/ai-insights` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
-| GET | `/analytics/budgets/trends` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
-| GET | `/analytics/category-pie-chart` | Dashboard, goals and analytics | Cached | Encrypted snapshot | Exact query cache; recomputation pending |
-| GET | `/analytics/comprehensive` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
-| GET | `/analytics/goals/{id}/forecast` | Dashboard, goals and analytics | Cached | Encrypted snapshot | Exact query cache; recomputation pending |
-| GET | `/analytics/timeline-chart` | Dashboard, goals and analytics | Cached | Encrypted snapshot | Exact query cache; recomputation pending |
-| GET | `/analytics/transaction-entries` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
-| GET | `/analytics/transactions/by-type` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
-| GET | `/analytics/transactions/income-by-category` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
+| DELETE | `/command/budgets/{id}` | Planning deletion | Online | Online | Current state and ownership |
+| DELETE | `/command/delete/{id}` | Transactions and goal history | Durable | Durable after ledger download | Existing version and operation key |
+| DELETE | `/command/goals/{id}` | Planning deletion | Online | Online | Current state and ownership |
+| DELETE | `/command/groups/{group_id}` | Group deletion | Online | Online | Role, balances and lifecycle |
+| DELETE | `/command/groups/{group_id}/expenses/{expense_id}` | Group expense deletion | Durable | Durable (encrypted) | Revision and personal projection cleanup |
+| DELETE | `/command/groups/{group_id}/members/{member_user_id}` | Remove member or leave | Online | Online | Role and access revocation |
+| DELETE | `/command/notifications` | Clear inbox | Online | Online | Existing unscoped action |
+| DELETE | `/command/subscriptions/{id}/deactivate` | Subscription deactivation | Online | Online | Lifecycle and scheduler authority |
+| GET | `/query/analytics/ai-insights` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
+| GET | `/query/analytics/budgets/trends` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
+| GET | `/query/analytics/category-pie-chart` | Dashboard, goals and analytics | Cached | Encrypted snapshot | Exact query cache; recomputation pending |
+| GET | `/query/analytics/comprehensive` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
+| GET | `/query/analytics/goals/{id}/forecast` | Dashboard, goals and analytics | Cached | Encrypted snapshot | Exact query cache; recomputation pending |
+| GET | `/query/analytics/timeline-chart` | Dashboard, goals and analytics | Cached | Encrypted snapshot | Exact query cache; recomputation pending |
+| GET | `/query/analytics/transaction-entries` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
+| GET | `/query/analytics/transactions/by-type` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
+| GET | `/query/analytics/transactions/income-by-category` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
 | GET | `/auth/me` | Profile and session identity | Cached profile | Online | Server identity for vault enable/unlock |
 | GET | `/auth/users/search` | Directory and identity lookup | Online only | Online only | No global directory download |
 | GET | `/auth/users/{id}` | Directory and identity lookup | Online only | Online only | No global directory download |
 | GET | `/storage/{bucket}/{*name}` | Profile and receipt viewer | Online | Online | Storage authorization |
-| GET | `/upsert/budgets` | Planning pages | Cached | Encrypted snapshot | Latest visited query, no pending projection |
-| GET | `/upsert/entries` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
-| GET | `/upsert/entries/export` | Transactions and analytics export | Online | Online | Query response or CSV stream |
-| GET | `/upsert/entries/{id}` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
-| GET | `/upsert/goals` | Planning pages | Cached | Encrypted snapshot | Latest visited query, no pending projection |
-| GET | `/upsert/goals/{id}/transactions` | Planning pages | Cached | Encrypted snapshot | Latest visited query, no pending projection |
-| GET | `/upsert/groups` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
-| GET | `/upsert/groups/friends` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
-| GET | `/upsert/groups/members` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
-| GET | `/upsert/groups/shared-people` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
-| GET | `/upsert/groups/{group_id}` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
-| GET | `/upsert/groups/{group_id}/activity` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
-| GET | `/upsert/groups/{group_id}/balances` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
-| GET | `/upsert/groups/{group_id}/expenses` | Group feed | Cached plus expense overlay | Online | Reconcile expense revisions and alias |
-| GET | `/upsert/groups/{group_id}/members` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
-| GET | `/upsert/groups/{group_id}/spending` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
-| GET | `/upsert/ledger/snapshot` | Ledger sync | Primary bootstrap | Online | Snapshot token and complete-page swap |
-| GET | `/upsert/notifications` | Inbox and badge | Cached with read overlay | Encrypted snapshot with read overlay | Confirmed server snapshot |
-| GET | `/upsert/notifications/stream` | Notification delivery | Online only | Online only | SSE hint with short-lived ticket |
-| GET | `/upsert/notifications/unread-count` | Inbox and badge | Cached | Online | Confirmed server snapshot |
-| GET | `/upsert/recurring` | Transactions and analytics export | Online | Online | Query response or CSV stream |
-| GET | `/upsert/search` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
-| GET | `/upsert/storage-access` | Storage access | Online only | Online only | Never replay temporary access credentials |
-| GET | `/upsert/subscriptions` | Planning pages | Cached | Encrypted snapshot | Latest visited query, no pending projection |
-| GET | `/upsert/summary` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
-| PATCH | `/upsert/entries/{id}/amount` | Command API | Durable | Online | Strict entry version and immutable amount patch |
-| PATCH | `/upsert/goals/{id}/contribute` | Goal contribution | Durable | Durable | Transactional exact increment with goal alias and operation journal |
-| PATCH | `/upsert/notifications` | Observed notification action | Client pending | Client pending | Owner-scoped ID set and atomic journal, requires protocol 1 |
+| GET | `/query/budgets` | Planning pages | Cached | Encrypted snapshot | Latest visited query, no pending projection |
+| GET | `/query/entries` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
+| GET | `/query/entries/export` | Transactions and analytics export | Online | Online | Query response or CSV stream |
+| GET | `/query/entries/{id}` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
+| GET | `/query/goals` | Planning pages | Cached | Encrypted snapshot | Latest visited query, no pending projection |
+| GET | `/query/goals/{id}/transactions` | Planning pages | Cached | Encrypted snapshot | Latest visited query, no pending projection |
+| GET | `/query/groups` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
+| GET | `/query/groups/friends` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
+| GET | `/query/groups/members` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
+| GET | `/query/groups/shared-people` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
+| GET | `/query/groups/{group_id}` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
+| GET | `/query/groups/{group_id}/activity` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
+| GET | `/query/groups/{group_id}/balances` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
+| GET | `/query/groups/{group_id}/expenses` | Group feed | Cached plus expense overlay | Online | Reconcile expense revisions and alias |
+| GET | `/query/groups/{group_id}/members` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
+| GET | `/query/groups/{group_id}/spending` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
+| GET | `/query/ledger/snapshot` | Ledger sync | Primary bootstrap | Online | Snapshot token and complete-page swap |
+| GET | `/command/notifications` | Inbox and badge | Cached with read overlay | Encrypted snapshot with read overlay | Confirmed server snapshot |
+| GET | `/command/notifications/stream` | Notification delivery | Online only | Online only | SSE hint with short-lived ticket |
+| GET | `/query/recurring` | Transactions and analytics export | Online | Online | Query response or CSV stream |
+| GET | `/query/search` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
+| GET | `/query/subscriptions` | Planning pages | Cached | Encrypted snapshot | Latest visited query, no pending projection |
+| GET | `/query/summary` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
+| PATCH | `/command/entries/{id}/amount` | Command API | Durable | Online | Strict entry version and immutable amount patch |
+| PATCH | `/command/goals/{id}/contribute` | Goal contribution | Durable | Durable | Transactional exact increment with goal alias and operation journal |
+| PATCH | `/command/notifications` | Observed notification action | Client pending | Client pending | Owner-scoped ID set and atomic journal, requires protocol 1 |
 | POST | `/auth/change-password` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
 | POST | `/auth/login` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
 | POST | `/auth/logout` | Account and profile menus | Online with local sign-out | Immediate local lock | Remote revocation requires an authenticated Auth request |
@@ -74,31 +72,31 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | POST | `/bill/process/{id}` | Scanner and batch OCR | Online | Online | Remote admission and GPU work; durable file intent pending |
 | POST | `/profile/upload` | Transaction, group and avatar uploads | Online | Online | Encrypted attachment staging and upload dedup pending |
 | POST | `/receipt/upload/{id}` | Transaction, group and avatar uploads | Online | Online | Encrypted attachment staging and upload dedup pending |
-| POST | `/upsert/budgets` | Planning forms | Durable | Durable | Transactional creation with intent keys and budget identity |
-| POST | `/upsert/create` | Transaction editor and OCR confirmation | Durable | Durable after ledger download | Existing operation key and temporary ID alias |
-| POST | `/upsert/create/bulk` | Transaction CSV review and Command API | Online | Online | Atomic Command validation and operation key |
-| POST | `/upsert/delete/bulk` | Transaction CSV review and Command API | Online | Online | Atomic Command validation and operation key |
-| POST | `/upsert/planning/replay` | Planning queue | Durable | Durable | Owner-scoped typed replay with an atomic operation journal |
-| POST | `/upsert/goals` | Planning forms | Durable | Durable | Transactional creation with intent keys and budget identity |
-| POST | `/upsert/groups` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
-| POST | `/upsert/groups/friends` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
-| POST | `/upsert/groups/{group_id}/expenses` | Group expense editor | Durable | Durable (encrypted) | Idempotency, member validation, split rules and fanout |
-| POST | `/upsert/groups/{group_id}/members` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
-| POST | `/upsert/groups/{group_id}/members/{member_user_id}/accept` | Group and inbox actions | Online | Online | Current invitation and recipient |
-| POST | `/upsert/groups/{group_id}/members/{member_user_id}/reject` | Group and inbox actions | Online | Online | Current invitation and recipient |
-| POST | `/upsert/groups/{group_id}/settle` | Record settlement | Online | Online | Current debt, parties and exact amount |
-| POST | `/upsert/groups/{group_id}/settle-plan` | Confirm a single payment | Online | Online | Group lock, current parties, currency and exact amount |
-| POST | `/upsert/groups/{group_id}/splitwise/import` | Splitwise confirmation | Online | Online | Import key, membership, per-row dedupe, atomic batch |
-| POST | `/upsert/groups/{group_id}/splitwise/preview` | Splitwise preview | Online query | Online query | Canonical parsing, participant mapping and new-row counts |
-| POST | `/upsert/notifications/read-all` | Inbox actions | Online | Online | Existing per-ID and unscoped actions |
-| POST | `/upsert/notifications/{id}/read` | Inbox actions | Durable | Durable | Idempotent observed-ID read |
+| POST | `/command/budgets` | Planning forms | Durable | Durable | Transactional creation with intent keys and budget identity |
+| POST | `/command/create` | Transaction editor and OCR confirmation | Durable | Durable after ledger download | Existing operation key and temporary ID alias |
+| POST | `/command/create/bulk` | Transaction CSV review and Command API | Online | Online | Atomic Command validation and operation key |
+| POST | `/command/delete/bulk` | Transaction CSV review and Command API | Online | Online | Atomic Command validation and operation key |
+| POST | `/command/planning/replay` | Planning queue | Durable | Durable | Owner-scoped typed replay with an atomic operation journal |
+| POST | `/command/goals` | Planning forms | Durable | Durable | Transactional creation with intent keys and budget identity |
+| POST | `/command/groups` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
+| POST | `/command/groups/friends` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
+| POST | `/command/groups/{group_id}/expenses` | Group expense editor | Durable | Durable (encrypted) | Idempotency, member validation, split rules and fanout |
+| POST | `/command/groups/{group_id}/members` | Group and friend forms | Online | Online | Temporary group/dependent intent support pending |
+| POST | `/command/groups/{group_id}/members/{member_user_id}/accept` | Group and inbox actions | Online | Online | Current invitation and recipient |
+| POST | `/command/groups/{group_id}/members/{member_user_id}/reject` | Group and inbox actions | Online | Online | Current invitation and recipient |
+| POST | `/command/groups/{group_id}/settle` | Record settlement | Online | Online | Current debt, parties and exact amount |
+| POST | `/command/groups/{group_id}/settle-plan` | Confirm a single payment | Online | Online | Group lock, current parties, currency and exact amount |
+| POST | `/command/groups/{group_id}/splitwise/import` | Splitwise confirmation | Online | Online | Import key, membership, per-row dedupe, atomic batch |
+| POST | `/command/groups/{group_id}/splitwise/preview` | Splitwise preview | Online query | Online query | Canonical parsing, participant mapping and new-row counts |
+| POST | `/command/notifications/read-all` | Inbox actions | Online | Online | Existing per-ID and unscoped actions |
+| POST | `/command/notifications/{id}/read` | Inbox actions | Durable | Durable | Idempotent observed-ID read |
 | PUT | `/auth/profile` | Profile editor | Online | Online | Field validation and uploaded avatar dependency |
-| PUT | `/upsert/groups/{group_id}` | Group settings and archive | Online | Online | Role and lifecycle |
-| PUT | `/upsert/groups/{group_id}/archive` | Group settings and archive | Online | Online | Role and lifecycle |
-| PUT | `/upsert/groups/{group_id}/expenses/{expense_id}` | Group expense and category editor | Durable | Durable (encrypted) | Revision, split rules and fanout |
-| PUT | `/upsert/groups/{group_id}/members/{member_user_id}/admin` | Group administration | Online | Online | Current role |
-| PUT | `/upsert/subscriptions/{id}` | Subscription editor | Online | Online | Billing fields and scheduler authority |
-| PUT | `/upsert/update` | Transaction editor and category change | Durable | Durable after ledger download | Existing version and operation key |
+| PUT | `/command/groups/{group_id}` | Group settings and archive | Online | Online | Role and lifecycle |
+| PUT | `/command/groups/{group_id}/archive` | Group settings and archive | Online | Online | Role and lifecycle |
+| PUT | `/command/groups/{group_id}/expenses/{expense_id}` | Group expense and category editor | Durable | Durable (encrypted) | Revision, split rules and fanout |
+| PUT | `/command/groups/{group_id}/members/{member_user_id}/admin` | Group administration | Online | Online | Current role |
+| PUT | `/command/subscriptions/{id}` | Subscription editor | Online | Online | Billing fields and scheduler authority |
+| PUT | `/command/update` | Transaction editor and category change | Durable | Durable after ledger download | Existing version and operation key |
 
 The CI check compares explicit Rust registrations, Query dispatch and literal
 frontend API calls with this matrix. The dynamic transport cases below are

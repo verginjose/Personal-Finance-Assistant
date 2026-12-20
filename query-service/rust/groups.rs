@@ -356,8 +356,8 @@ fn shared_people(members: &[MemberBalance], viewer: Uuid) -> Result<Vec<Value>> 
 }
 
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> {
-    if matches!(path, "/upsert/groups" | "/upsert/groups/friends") {
-        let friends = path == "/upsert/groups/friends";
+    if matches!(path, "/query/groups" | "/query/groups/friends") {
+        let friends = path == "/query/groups/friends";
         let scopes: Vec<(i64, String, bool)> = sqlx::query_as(&format!(
             "SELECT g.id, m.status::text, {GROUP_CURRENCY_CONFLICT} FROM groups.expense_groups g
              JOIN groups.group_members m ON m.group_id=g.id
@@ -398,7 +398,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
                 .collect(),
         ));
     }
-    if path == "/upsert/groups/shared-people" {
+    if path == "/query/groups/shared-people" {
         let scopes = [format!("user:{id}")];
         return get_or_compute(
             a,
@@ -417,7 +417,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         )
         .await;
     }
-    if path == "/upsert/groups/members" {
+    if path == "/query/groups/members" {
         let raw = p
             .get("groupIds")
             .ok_or_else(|| bad("Supply 1 to 50 positive group IDs"))?;
@@ -439,7 +439,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         return Ok(Value::Object(out));
     }
     let parts: Vec<_> = path
-        .trim_start_matches("/upsert/groups/")
+        .trim_start_matches("/query/groups/")
         .split('/')
         .collect();
     let g = parts[0]

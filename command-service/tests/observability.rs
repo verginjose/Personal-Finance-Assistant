@@ -13,12 +13,12 @@ async fn transaction_ids_do_not_create_metric_series() {
     let address = listener.local_addr().unwrap();
     let router = Router::new()
         .route(
-            "/upsert/delete/{id}",
+            "/command/delete/{id}",
             rt::delete(|| async { StatusCode::NO_CONTENT }),
         )
         .layer(middleware::from_fn(observe));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let known = (90000..90100).map(|id| ("DELETE", format!("/upsert/delete/{id}"), 204));
+    let known = (90000..90100).map(|id| ("DELETE", format!("/command/delete/{id}"), 204));
     let unknown = (91000..91003).map(|id| ("GET", format!("/unknown/{id}"), 404));
     for (method, path, status) in known.chain(unknown) {
         let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
@@ -43,10 +43,10 @@ async fn transaction_ids_do_not_create_metric_series() {
                 .map(|(_, rest)| rest.split('"').next().unwrap())
         })
         .collect();
-    assert!(labels.contains("/upsert/delete/{id}"));
+    assert!(labels.contains("/command/delete/{id}"));
     assert!(
         labels
             .iter()
-            .all(|label| matches!(*label, "/upsert/delete/{id}" | "unmatched"))
+            .all(|label| matches!(*label, "/command/delete/{id}" | "unmatched"))
     );
 }

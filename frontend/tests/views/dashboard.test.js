@@ -13,20 +13,20 @@ function jsonResponse(data) {
 function mockDashboardApis({ aiDelay = 0 } = {}) {
   global.fetch.mockImplementation((url) => {
     const u = String(url);
-    if (u.includes('/analytics/ai-insights')) {
+    if (u.includes('/query/analytics/ai-insights')) {
       const data = { summary: 'All good', insights: [{ title: 'Tip', message: 'Save more', type: 'INFO' }] };
       if (aiDelay) {
         return new Promise((resolve) => setTimeout(() => resolve(jsonResponse(data)), aiDelay));
       }
       return Promise.resolve(jsonResponse(data));
     }
-    if (u.includes('/analytics/category-pie-chart')) {
+    if (u.includes('/query/analytics/category-pie-chart')) {
       return Promise.resolve(jsonResponse({ labels: ['Food'], datasets: [{ data: [100] }] }));
     }
-    if (u.includes('/analytics/timeline-chart')) {
+    if (u.includes('/query/analytics/timeline-chart')) {
       return Promise.resolve(jsonResponse({ labels: ['Jan'], datasets: [{ label: 'Income', data: [1000] }] }));
     }
-    if (u.includes('/upsert/summary')) {
+    if (u.includes('/query/summary')) {
       return Promise.resolve(jsonResponse({ totalIncome: 50000, totalExpense: 30000, netBalance: 20000, totalCount: 12 }));
     }
     // budgets, goals and anything else
@@ -77,7 +77,7 @@ describe('renderDashboard', () => {
     }));
     global.fetch.mockImplementation((url) => {
       const u = String(url);
-      if (u.includes('/upsert/entries')) {
+      if (u.includes('/query/entries')) {
         return Promise.resolve(jsonResponse({ content: entries, totalElements: 5 }));
       }
       return Promise.resolve(jsonResponse([]));
@@ -94,10 +94,10 @@ describe('renderDashboard', () => {
     let income = 143000;
     global.fetch.mockImplementation(async url => {
       const { pathname } = new URL(url);
-      if (pathname.endsWith('/upsert/summary')) {
+      if (pathname.endsWith('/query/summary')) {
         return jsonResponse({ totalIncome: income, totalExpense: 7813, netBalance: income - 7813 });
       }
-      if (pathname.endsWith('/analytics/ai-insights')) {
+      if (pathname.endsWith('/query/analytics/ai-insights')) {
         return jsonResponse({ insights: [
           { title: 'Spending exceeds income', message: 'Net spending exceeded income in INR for the selected dates.', type: 'WARNING' },
           { title: 'Budget nearing its limit', message: 'Food is at 80% of its budget.', type: 'WARNING' },
@@ -118,7 +118,7 @@ describe('renderDashboard', () => {
     const spendingNote = [...notes.children].find(note => note.textContent.includes('Spending exceeds income'));
     expect(spendingNote.querySelector('button').dataset.navTo).toBe('analytics');
     const refreshed = global.fetch.mock.calls.map(([url]) => new URL(url))
-      .find(url => url.pathname.endsWith('/analytics/ai-insights') && url.searchParams.get('refresh') === 'true');
+      .find(url => url.pathname.endsWith('/query/analytics/ai-insights') && url.searchParams.get('refresh') === 'true');
     expect(refreshed.searchParams.get('tzOffsetMinutes')).toBe(String(-new Date().getTimezoneOffset()));
   });
 
@@ -187,7 +187,7 @@ describe('dashboard transaction destination', () => {
 
     await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
     const [url, options] = global.fetch.mock.calls.find(([url]) => url.endsWith('/groups/7/expenses'));
-    expect(url).toContain('/upsert/groups/7/expenses');
+    expect(url).toContain('/command/groups/7/expenses');
     expect(options.method).toBe('POST');
     expect(JSON.parse(options.body)).toMatchObject({
       description: 'Dinner', amount: 24, currency: 'USD', paidBy: userId, splitType: 'EQUAL',

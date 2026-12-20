@@ -35,7 +35,7 @@ try {
     const transport = async (_owner, _method, path, { params }) => {
       requests++;
       let result;
-      if (path === '/upsert/ledger/snapshot') {
+      if (path === '/query/ledger/snapshot') {
         result = params.probe ? { outboxProtocol:1,snapshot:'stable' }
           : { outboxProtocol:1,snapshot:'stable',content:entries.slice(params.after,params.after+200),next:params.after+200<count?params.after+200:null };
       } else result = { content:entries.slice(params.page*params.size,(params.page+1)*params.size),totalElements:count };
@@ -51,7 +51,7 @@ try {
     const times=[];
     for (let i=0;i<12;i++) {
       const at=performance.now();
-      await ledger.read('benchmark','/upsert/entries',{page:i,size:20,q:'synthetic'});
+      await ledger.read('benchmark','/query/entries',{page:i,size:20,q:'synthetic'});
       times.push(performance.now()-at);
     }
     times.sort((a,b)=>a-b);

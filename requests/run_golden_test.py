@@ -500,7 +500,7 @@ def stage_register(client, member, checks):
 def _create_entry(client, member, checks, body, headers=None):
     h = headers or member.headers()
     h.setdefault("X-Idempotency-Key", str(uuid.uuid4()))
-    status, resp, _ = client.request("personal", "/upsert/create", "POST",
+    status, resp, _ = client.request("personal", "/command/create", "POST",
                                      headers=h, body=body)
     return status, resp
 
@@ -588,7 +588,7 @@ def stage_personal(client, member, checks, args, rng):
 
     # ── Savings goal ────────────────────────────────────────────────────────
     status, resp, _ = client.request(
-        "personal", "/upsert/goals", "POST", headers=member.headers(),
+        "personal", "/command/goals", "POST", headers=member.headers(),
         body={"userId": uid, "name": rng.choice(
                   ["Emergency Fund", "Goa trip", "New laptop", "Home down payment"]),
               "targetAmount": 50000.0, "currency": "INR",
@@ -597,14 +597,14 @@ def stage_personal(client, member, checks, args, rng):
     member.goal_id = resp.get("id")
     if member.goal_id:
         status, resp, _ = client.request(
-            "personal", f"/upsert/goals/{member.goal_id}/contribute?userId={uid}",
+            "personal", f"/command/goals/{member.goal_id}/contribute?userId={uid}",
             "PATCH", headers=member.headers(),
             body={"amount": 1000.0, "description": "first contribution"})
         checks.status(200, status, "contribute to goal")
 
     # ── Budget for a category the seed actually uses ────────────────────────
     status, resp, _ = client.request(
-        "personal", "/upsert/budgets", "POST", headers=member.headers(),
+        "personal", "/command/budgets", "POST", headers=member.headers(),
         body={"userId": uid, "expenseCategory": "RESTAURANTS",
               "budgetAmount": 50000.0, "period": "MONTHLY", "currency": "INR"})
     checks.status(201, status, "create budget")
@@ -619,7 +619,7 @@ def stage_personal(client, member, checks, args, rng):
     victims = rng.sample(deletable, k=min(args.deletes, len(deletable)))
     for tx_id, tx_type, amount in victims:
         status, _, _ = client.request(
-            "personal", f"/upsert/delete/{tx_id}?userId={member.user_id}",
+            "personal", f"/command/delete/{tx_id}?userId={member.user_id}",
             "DELETE", headers=member.headers())
         checks.status((200, 204), status, "delete transaction")
         if status in (200, 204):
@@ -670,7 +670,7 @@ def stage_idempotency(client, member, checks):
     headers["X-Idempotency-Key"] = key
 
     def hit(_):
-        return client.request("personal", "/upsert/create", "POST",
+        return client.request("personal", "/command/create", "POST",
                               headers=dict(headers), body=payload)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -695,12 +695,12 @@ def stage_authz(client, member, checks, group):
     uid = member.user_id
 
     status, _, _ = client.request(
-        "personal", f"/upsert/entries/{victim_txn}?userId={uid}", "GET",
+        "personal", f"/query/entries/{victim_txn}?userId={uid}", "GET",
         headers=member.headers())
     checks.ok(status in (403, 404), "foreign entry id not readable", f"got {status}")
 
     status, _, _ = client.request(
-        "personal", f"/upsert/summary?userId={victim.user_id}", "GET",
+        "personal", f"/query/summary?userId={victim.user_id}", "GET",
         headers=member.headers())
     checks.ok(status in (403, 404), "foreign summary not readable", f"got {status}")
 
@@ -715,7 +715,7 @@ def stage_complex(client, member, checks, args, rng):
 
     # ── Subscriptions: every seeded merchant must surface ───────────────────
     (status, subs), seen = poll(
-        lambda: client.request(phase, f"/upsert/subscriptions?userId={uid}", "GET",
+        lambda: client.request(phase, f"/query/subscriptions?userId={uid}", "GET",
                                headers=member.headers())[:2],
         lambda r: isinstance(r[1], list) and all(
             any(s.get("name") == name for s in r[1]) for name in member.subscription_names),
@@ -727,7 +727,7 @@ def stage_complex(client, member, checks, args, rng):
 
     # ── Recurring listing (daily + monthly visible through the read model) ──
     (status, recurring), seen = poll(
-        lambda: client.request(phase, f"/upsert/recurring?userId={uid}", "GET",
+        lambda: client.request(phase, f"/query/recurring?userId={uid}", "GET",
                                headers=member.headers())[:2],
         lambda r: isinstance(r[1], list) and {"DAILY", "MONTHLY"} <= {
             e.get("recurringPeriod") for e in r[1] if e.get("recurring")},
@@ -740,7 +740,7 @@ def stage_complex(client, member, checks, args, rng):
     if member.recurring_ids:
         rid = member.recurring_ids[0]
         (status, _), seen = poll(
-            lambda: client.request(phase, f"/upsert/entries/{rid}?userId={uid}", "GET",
+            lambda: client.request(phase, f"/query/entries/{rid}?userId={uid}", "GET",
                                    headers=member.headers())[:2],
             lambda r: r[0] == 200, timeout=max(10.0, args.verify_timeout))
         checks.ok(seen, "recurring entry replicated to the read model", f"id={rid} got {status}")
@@ -748,7 +748,7 @@ def stage_complex(client, member, checks, args, rng):
 
     # ── Budget utilizations read model ──────────────────────────────────────
     (status, body), seen = poll(
-        lambda: client.request(phase, f"/upsert/budgets?userId={uid}", "GET",
+        lambda: client.request(phase, f"/query/budgets?userId={uid}", "GET",
                                headers=member.headers())[:2],
         lambda r: isinstance(r[1], list) and len(r[1]) > 0,
         timeout=max(10.0, args.verify_timeout))
@@ -757,7 +757,7 @@ def stage_complex(client, member, checks, args, rng):
     _think(args, rng)
 
     status, _, _ = client.request(
-        "analytics", f"/analytics/budgets/trends?userId={uid}", "GET",
+        "analytics", f"/query/analytics/budgets/trends?userId={uid}", "GET",
         headers=member.headers())
     checks.status(200, status, "budget trends")
     _think(args, rng)
@@ -768,7 +768,7 @@ def stage_complex(client, member, checks, args, rng):
              "currency": "INR", "description": "bulk import", "createdAt": iso(now)}
             for k in range(4)]
     status, created, _ = client.request(
-        phase, "/upsert/create/bulk", "POST", headers=member.headers(), body=bulk)
+        phase, "/command/create/bulk", "POST", headers=member.headers(), body=bulk)
     checks.ok(status in (200, 201), "bulk create", f"got {status}")
     bulk_ids = []
     if isinstance(created, list):
@@ -782,7 +782,7 @@ def stage_complex(client, member, checks, args, rng):
     if bulk_ids:
         victims = bulk_ids[:2]
         status, _, _ = client.request(
-            phase, f"/upsert/delete/bulk?userId={uid}", "POST",
+            phase, f"/command/delete/bulk?userId={uid}", "POST",
             headers=member.headers(), body=victims)
         checks.status(200, status, "bulk delete")
         if status == 200:
@@ -799,7 +799,7 @@ def stage_complex(client, member, checks, args, rng):
     end_d = now.strftime("%Y-%m-%d")
     status, body, _ = client.request(
         phase,
-        f"/upsert/entries?userId={uid}&startDate={start_d}&endDate={end_d}&size=200",
+        f"/query/entries?userId={uid}&startDate={start_d}&endDate={end_d}&size=200",
         "GET", headers=member.headers())
     checks.status(200, status, "date-filtered listing")
     rows = body.get("content", []) if isinstance(body, dict) else []
@@ -811,20 +811,20 @@ def stage_complex(client, member, checks, args, rng):
 
     # ── Analytics read model ────────────────────────────────────────────────
     analytics = [
-        ("category pie chart", f"/analytics/category-pie-chart?userId={uid}"),
-        ("timeline chart", f"/analytics/timeline-chart?userId={uid}"),
-        ("comprehensive analytics", f"/analytics/comprehensive?userId={uid}"),
-        ("analytics entries page", f"/analytics/transaction-entries?userId={uid}&page=0&size=20"),
+        ("category pie chart", f"/query/analytics/category-pie-chart?userId={uid}"),
+        ("timeline chart", f"/query/analytics/timeline-chart?userId={uid}"),
+        ("comprehensive analytics", f"/query/analytics/comprehensive?userId={uid}"),
+        ("analytics entries page", f"/query/analytics/transaction-entries?userId={uid}&page=0&size=20"),
         ("income by category",
-         f"/analytics/transactions/income-by-category?userId={uid}"
+         f"/query/analytics/transactions/income-by-category?userId={uid}"
          f"&categoryName=SALARY&startDate={start_d}&endDate={end_d}"),
         ("transactions by type",
-         f"/analytics/transactions/by-type?userId={uid}"
+         f"/query/analytics/transactions/by-type?userId={uid}"
          f"&transactionType=EXPENSE&startDate={start_d}&endDate={end_d}"),
     ]
     if member.goal_id:
         analytics.append(("goal forecast",
-                          f"/analytics/goals/{member.goal_id}/forecast?userId={uid}"))
+                          f"/query/analytics/goals/{member.goal_id}/forecast?userId={uid}"))
     for label, path in analytics:
         status, _, _ = client.request("analytics", path, "GET", headers=member.headers())
         checks.status(200, status, label)
@@ -836,7 +836,7 @@ def stage_complex(client, member, checks, args, rng):
 # ────────────────────────────────────────────────────────────────────────────
 def _summary(client, member):
     status, body, _ = client.request(
-        "personal", f"/upsert/summary?userId={member.user_id}", "GET",
+        "personal", f"/query/summary?userId={member.user_id}", "GET",
         headers=member.headers())
     return status, body if isinstance(body, dict) else {}
 
@@ -876,7 +876,7 @@ def stage_cache(client, member, checks, args, rng):
 
     started = time.time()
     status, body, _ = client.request(
-        "personal", f"/upsert/entries/{entry_id}/amount?userId={uid}",
+        "personal", f"/command/entries/{entry_id}/amount?userId={uid}",
         "PATCH", headers=member.headers(), body={"amount": new_amount})
     checks.status(200, status, "update amount")
     if status == 200:
@@ -899,7 +899,7 @@ def stage_cache(client, member, checks, args, rng):
 
         # The entry itself must show the new amount.
         (status, entry), seen = poll(
-            lambda: client.request("personal", f"/upsert/entries/{entry_id}?userId={uid}",
+            lambda: client.request("personal", f"/query/entries/{entry_id}?userId={uid}",
                                    "GET", headers=member.headers())[:2],
             lambda r: r[0] == 200 and isinstance(r[1], dict)
             and abs(float(r[1].get("amount", 0) or 0) - new_amount) < eps,
@@ -913,7 +913,7 @@ def stage_cache(client, member, checks, args, rng):
         before_delete = _total(fresh, tx_type)
         started = time.time()
         status, _, _ = client.request(
-            "personal", f"/upsert/delete/{entry_id}?userId={uid}",
+            "personal", f"/command/delete/{entry_id}?userId={uid}",
             "DELETE", headers=member.headers())
         checks.status((200, 204), status, "delete mutated transaction")
         if status in (200, 204):
@@ -933,7 +933,7 @@ def stage_cache(client, member, checks, args, rng):
             checks.metrics.note_cache_latency("summary after delete", time.time() - started)
 
             status, _, _ = client.request(
-                "personal", f"/upsert/entries/{entry_id}?userId={uid}", "GET",
+                "personal", f"/query/entries/{entry_id}?userId={uid}", "GET",
                 headers=member.headers())
             checks.ok(status in (403, 404), "deleted entry is not readable", f"got {status}")
 
@@ -949,7 +949,7 @@ def stage_cache(client, member, checks, args, rng):
         q = urllib.parse.quote(probe)
         (status, _), seen = poll(
             lambda: client.request("personal",
-                                   f"/upsert/search?userId={uid}&q={q}", "GET",
+                                   f"/query/search?userId={uid}&q={q}", "GET",
                                    headers=member.headers())[:2],
             lambda r: isinstance(r[1], dict) and any(
                 row.get("name") == probe for row in r[1].get("content", [])),
@@ -958,7 +958,7 @@ def stage_cache(client, member, checks, args, rng):
 
         def read_search(_):
             status, body, _ = client.request(
-                "personal", f"/upsert/search?userId={uid}&q={q}", "GET",
+                "personal", f"/query/search?userId={uid}&q={q}", "GET",
                 headers=member.headers())
             rows = body.get("content", []) if isinstance(body, dict) else []
             return status, sorted((str(r.get("id")), r.get("name"),
@@ -1028,7 +1028,7 @@ def _trace(msg):
 def stage_group_create(client, group, checks, args):
     leader = group.members[0]
     status, body, _ = client.request(
-        "groups", "/upsert/groups", "POST", headers=leader.headers(),
+        "groups", "/command/groups", "POST", headers=leader.headers(),
         body={"name": GROUP_NAMES[group.index % len(GROUP_NAMES)],
               "description": "golden scenario group",
               "createdBy": str(leader.user_id)})
@@ -1041,7 +1041,7 @@ def stage_group_create(client, group, checks, args):
 
     for peer in group.members[1:]:
         status, _, _ = client.request(
-            "groups", f"/upsert/groups/{group.group_id}/members", "POST",
+            "groups", f"/command/groups/{group.group_id}/members", "POST",
             headers=leader.headers(),
             body={"userId": str(peer.user_id), "name": peer.full_name})
         checks.status(201, status, f"invite member {peer.idx}")
@@ -1051,7 +1051,7 @@ def stage_group_accept(client, group, member, checks):
     if group is None or not group.group_id or member is group.members[0]:
         return
     status, _, _ = client.request(
-        "groups", f"/upsert/groups/{group.group_id}/members/{member.user_id}/accept",
+        "groups", f"/command/groups/{group.group_id}/members/{member.user_id}/accept",
         "POST", headers=member.headers())
     checks.status(200, status, "accept invitation")
     if status == 200:
@@ -1096,7 +1096,7 @@ def stage_group_expenses(client, group, member, checks, args, rng):
         if member.receipt_urls and rng.random() < 0.5:
             body["receiptUrl"] = member.receipt_urls.pop()
         status, resp, _ = client.request(
-            "groups", f"/upsert/groups/{group.group_id}/expenses", "POST",
+            "groups", f"/command/groups/{group.group_id}/expenses", "POST",
             headers=member.headers(), body=body)
         checks.status(201, status, f"post shared expense {n}")
         if status == 201 and resp.get("id") is not None:
@@ -1106,18 +1106,18 @@ def stage_group_expenses(client, group, member, checks, args, rng):
         if n == 0:
             uid = member.user_id
             status, _, _ = client.request(
-                "analytics", f"/analytics/timeline-chart?userId={uid}", "GET",
+                "analytics", f"/query/analytics/timeline-chart?userId={uid}", "GET",
                 headers=member.headers())
             checks.status(200, status, "analytics during writes")
             status, _, _ = client.request(
-                "analytics", f"/analytics/comprehensive?userId={uid}", "GET",
+                "analytics", f"/query/analytics/comprehensive?userId={uid}", "GET",
                 headers=member.headers())
             checks.status(200, status, "comprehensive analytics during writes")
 
 
 def _balances(client, group, member):
     status, body, _ = client.request(
-        "groups", f"/upsert/groups/{group.group_id}/balances", "GET",
+        "groups", f"/query/groups/{group.group_id}/balances", "GET",
         headers=member.headers())
     return status, body
 
@@ -1155,7 +1155,7 @@ def stage_group_cache(client, group, checks, args):
     # a late row after the baseline was taken.
     def regular_expense_count():
         status, body, _ = client.request(
-            "groups", f"/upsert/groups/{group.group_id}/expenses?page=0&size=200",
+            "groups", f"/query/groups/{group.group_id}/expenses?page=0&size=200",
             "GET", headers=leader.headers())
         rows = body.get("content", []) if isinstance(body, dict) else []
         return status, len([r for r in rows if r.get("splitType") != "SETTLEMENT"])
@@ -1200,7 +1200,7 @@ def stage_group_cache(client, group, checks, args):
     canary_amount = 2016.00
     _trace(f"CANARY_POST {group.group_id}")
     status, resp, _ = client.request(
-        "groups", f"/upsert/groups/{group.group_id}/expenses", "POST",
+        "groups", f"/command/groups/{group.group_id}/expenses", "POST",
         headers=leader.headers(),
         body={"amount": canary_amount,
               "description": "Cache canary · rooftop dinner",
@@ -1223,7 +1223,7 @@ def stage_group_cache(client, group, checks, args):
     _trace(f"BALANCES_CHANGED {group.group_id} changed={changed} took={time.time()-started:.2f}")
 
     status, _, _ = client.request(
-        "groups", f"/upsert/groups/{group.group_id}/expenses/{canary_id}",
+        "groups", f"/command/groups/{group.group_id}/expenses/{canary_id}",
         "DELETE", headers=leader.headers())
     checks.status(200, status, "delete cache canary expense")
     _trace(f"CANARY_DELETED {group.group_id} status={status}")
@@ -1261,7 +1261,7 @@ def stage_settle_or_archive(client, group, member, checks, args, rng):
             counterparty = next(m for m in group.members if str(m.user_id) == str(target["fromUserId"]))
             s, _, _ = client.request(
                 "groups",
-                f"/upsert/groups/{group.group_id}/settle"
+                f"/command/groups/{group.group_id}/settle"
                 f"?fromUserId={target.get('fromUserId')}&toUserId={target.get('toUserId')}",
                 "POST", headers={**counterparty.headers(), "X-Idempotency-Key": str(uuid.uuid4())})
             checks.status(200, s, "settle debt")
@@ -1273,7 +1273,7 @@ def stage_settle_or_archive(client, group, member, checks, args, rng):
         return
 
     status, _, _ = client.request(
-        "groups", f"/upsert/groups/{group.group_id}/archive?archive=true",
+        "groups", f"/command/groups/{group.group_id}/archive?archive=true",
         "PUT", headers=member.headers())
     checks.status((200, 204), status, "archive membership")
     if status in (200, 204):
@@ -1292,7 +1292,7 @@ def stage_group_deletes(client, group, checks, args, rng):
     for member, expense_id in zip(deleters, victims):
         status, _, _ = client.request(
             "groups",
-            f"/upsert/groups/{group.group_id}/expenses/{expense_id}",
+            f"/command/groups/{group.group_id}/expenses/{expense_id}",
             "DELETE", headers=member.headers())
         checks.status(200, status, "delete shared expense")
         if status == 200:
@@ -1311,7 +1311,7 @@ def _read_listing(client, member):
     listed, income, expense, page = 0, 0.0, 0.0, 0
     while page < 60:
         status, body, _ = client.request(
-            "personal", f"/upsert/entries?userId={uid}&page={page}&size=173",
+            "personal", f"/query/entries?userId={uid}&page={page}&size=173",
             "GET", headers=member.headers())
         if status != 200 or not isinstance(body, dict):
             break
@@ -1398,7 +1398,7 @@ def verify_member(client, member, checks, args):
     def both_totals():
         s1, summ = _summary(client, member)
         s2, comp = client.request(
-            "analytics", f"/analytics/comprehensive?userId={uid}", "GET",
+            "analytics", f"/query/analytics/comprehensive?userId={uid}", "GET",
             headers=member.headers())[:2]
         return s1, s2, summ, comp if isinstance(comp, dict) else {}
 
@@ -1414,16 +1414,16 @@ def verify_member(client, member, checks, args):
               f"analytics=({comp.get('totalIncome')}, {comp.get('totalExpense')}) "
               f"summary=({summ.get('totalIncome')}, {summ.get('totalExpense')})")
 
-    status, body, _ = client.request("personal", f"/upsert/recurring?userId={uid}",
+    status, body, _ = client.request("personal", f"/query/recurring?userId={uid}",
                                      "GET", headers=member.headers())
     checks.status(200, status, "recurring list")
-    status, body, _ = client.request("personal", f"/upsert/goals?userId={uid}",
+    status, body, _ = client.request("personal", f"/query/goals?userId={uid}",
                                      "GET", headers=member.headers())
     checks.status(200, status, "goals list")
 
     for path, label in (
-        (f"/analytics/category-pie-chart?userId={uid}", "category pie chart"),
-        (f"/analytics/timeline-chart?userId={uid}", "timeline chart"),
+        (f"/query/analytics/category-pie-chart?userId={uid}", "category pie chart"),
+        (f"/query/analytics/timeline-chart?userId={uid}", "timeline chart"),
     ):
         status, _, _ = client.request("analytics", path, "GET", headers=member.headers())
         checks.status(200, status, label)
@@ -1476,7 +1476,7 @@ def verify_group(client, group, checks, args):
 
     def expense_counts():
         status, body, _ = client.request(
-            "groups", f"/upsert/groups/{group.group_id}/expenses?page=0&size=200",
+            "groups", f"/query/groups/{group.group_id}/expenses?page=0&size=200",
             "GET", headers=leader.headers())
         rows = body.get("content", []) if isinstance(body, dict) else []
         regular = [r for r in rows if r.get("splitType") != "SETTLEMENT"]
@@ -1494,7 +1494,7 @@ def verify_group(client, group, checks, args):
               f"({args.expenses * len(group.members)} posted, {group.deleted} deleted)")
 
     status, members, _ = client.request(
-        "groups", f"/upsert/groups/{group.group_id}/members", "GET",
+        "groups", f"/query/groups/{group.group_id}/members", "GET",
         headers=leader.headers())
     checks.status(200, status, "list group members")
     archived = [m for m in members if m.get("archived")] if isinstance(members, list) else []
@@ -1503,7 +1503,7 @@ def verify_group(client, group, checks, args):
               f"{len(archived)} archived, {group.archived} requested")
 
     status, balances, _ = client.request(
-        "groups", f"/upsert/groups/{group.group_id}/balances", "GET",
+        "groups", f"/query/groups/{group.group_id}/balances", "GET",
         headers=leader.headers())
     checks.status(200, status, "group balances")
     if status == 200:
@@ -1521,7 +1521,7 @@ def verify_group(client, group, checks, args):
                   f"{len(set(signatures))} distinct over {len(signatures)} readers")
 
     status, _, _ = client.request(
-        "groups", f"/upsert/groups/{group.group_id}/activity?page=0&size=20",
+        "groups", f"/query/groups/{group.group_id}/activity?page=0&size=20",
         "GET", headers=leader.headers())
     checks.status(200, status, "group activity")
 

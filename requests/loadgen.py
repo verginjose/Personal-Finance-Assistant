@@ -173,7 +173,7 @@ async def setup_user(session, base, idx, sem, txns):
                 "description": "load seed",
                 "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
             }
-            await client.request("seed", "POST", "/api/upsert/create",
+            await client.request("seed", "POST", "/api/command/create",
                                  headers={**headers, "X-Idempotency-Key": str(uuid.uuid4())},
                                  json_body=entry, stats=None)
         return {"id": str(user_id), "token": token}
@@ -226,7 +226,7 @@ async def one_request(client, users, rng, stats):
                  "amount": round(rng.uniform(50, 3000), 2), "type": "EXPENSE",
                  "category": rng.choice(CATEGORIES), "currency": "INR",
                  "description": "load", "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S")}
-        await client.request("write", "POST", "/api/upsert/create",
+        await client.request("write", "POST", "/api/command/create",
                              headers={**auth, "X-Idempotency-Key": str(uuid.uuid4())},
                              json_body=entry, stats=stats, retry=())
     elif kind == "me":

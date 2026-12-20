@@ -89,7 +89,7 @@ for wave in $(seq 1 "${WAVES}"); do
   for _ in $(seq 1 "${batch}"); do
     code=$(curl -s -o /dev/null -w '%{http_code}' \
       -H "Authorization: Bearer ${TOKEN}" \
-      "${BASE_URL}/api/upsert/transactions")
+      "${BASE_URL}/api/query/groups")
     if [[ "${code}" == 5* ]]; then
       ok_5xx=$((ok_5xx + 1))
     else

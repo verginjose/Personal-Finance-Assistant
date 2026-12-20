@@ -6,7 +6,7 @@ info:
   description: |
     Comprehensive API for authentication, transaction management,
     split‑bill handling, OCR bill processing, analytics, AI insights,
-    and health checks. Legacy GET aliases under /upsert/ and /analytics/ remain available.
+    and health checks.
 servers:
   - url: http://localhost:8080/api
     description: Development API gateway
@@ -43,7 +43,7 @@ paths:
           description: A primary snapshot page, or a probe result
         '409':
           description: Database changed between pages; restart full reconciliation
-  /upsert/planning/replay:
+  /command/planning/replay:
     post:
       summary: Replay an offline goal or budget operation
       description: |
@@ -75,7 +75,7 @@ paths:
           description: Confirmed goal or budget
         '409':
           description: Archived goal, duplicate budget, or operation key conflict
-  /upsert/notifications:
+  /command/notifications:
     patch:
       summary: Apply a notification action to an explicitly observed set
       description: |
@@ -240,7 +240,7 @@ paths:
                 properties:
                   message:
                     type: string
-  /upsert/create:
+  /command/create:
     post:
       summary: Create a new financial entry
       parameters:
@@ -269,7 +269,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateEntryResponse'
-  /upsert/create/bulk:
+  /command/create/bulk:
     post:
       summary: Create personal entries in one transaction
       parameters:
@@ -289,7 +289,7 @@ paths:
           description: No entries submitted
         '409':
           description: The operation key conflicts
-  /upsert/update:
+  /command/update:
     put:
       summary: Full update of an existing entry
       parameters:
@@ -315,7 +315,7 @@ paths:
                 $ref: '#/components/schemas/CreateEntryResponse'
         '400':
           description: Validation failed, including entries managed by a shared expense
-  /upsert/entries/{id}/amount:
+  /command/entries/{id}/amount:
     patch:
       summary: Patch only the amount of an entry
       parameters:
@@ -346,7 +346,7 @@ paths:
                 $ref: '#/components/schemas/CreateEntryResponse'
         '400':
           description: Validation failed, including entries managed by a shared expense
-  /upsert/delete/{id}:
+  /command/delete/{id}:
     delete:
       summary: Soft‑delete an entry
       parameters:
@@ -374,7 +374,7 @@ paths:
                     type: string
         '400':
           description: Validation failed, including entries managed by a shared expense
-  /upsert/delete/bulk:
+  /command/delete/bulk:
     post:
       summary: Bulk soft‑delete entries
       description: All requested deletions commit together. A rejected entry rolls back the batch.
@@ -591,7 +591,7 @@ paths:
               schema:
                 type: string
                 format: binary
-  /upsert/goals:
+  /command/goals:
     post:
       summary: Create a savings goal
       parameters:
@@ -640,7 +640,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/SavingsGoalResponse'
-  /upsert/goals/{id}/contribute:
+  /command/goals/{id}/contribute:
     patch:
       summary: Contribute to a goal
       parameters:
@@ -675,7 +675,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SavingsGoalResponse'
-  /upsert/goals/{id}:
+  /command/goals/{id}:
     delete:
       summary: Delete (archive) a goal
       parameters:
@@ -699,7 +699,7 @@ paths:
       responses:
         '200':
           description: Goal deleted
-  /upsert/budgets:
+  /command/budgets:
     post:
       summary: Create a category budget
       parameters:
@@ -748,7 +748,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/BudgetUtilizationResponse'
-  /upsert/budgets/{id}:
+  /command/budgets/{id}:
     delete:
       summary: Delete a budget
       parameters:
@@ -772,7 +772,7 @@ paths:
       responses:
         '200':
           description: Budget deleted
-  /upsert/groups:
+  /command/groups:
     post:
       summary: Create a split‑bill group
       requestBody:
@@ -825,7 +825,7 @@ paths:
                 $ref: '#/components/schemas/ExpenseGroup'
         '404':
           description: Not found
-  /upsert/groups/{groupId}/members:
+  /command/groups/{groupId}/members:
     post:
       summary: Add a member to a group
       parameters:
@@ -865,7 +865,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/GroupMember'
-  /upsert/groups/{groupId}/expenses:
+  /command/groups/{groupId}/expenses:
     post:
       summary: Add a shared expense
       description: An accepted group member may add an expense with an accepted member as payer.
@@ -909,7 +909,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/SharedExpense'
-  /upsert/groups/{groupId}/expenses/{expenseId}:
+  /command/groups/{groupId}/expenses/{expenseId}:
     parameters:
       - $ref: '#/components/parameters/OperationKey'
       - name: groupId
@@ -957,7 +957,7 @@ paths:
                 $ref: '#/components/schemas/GroupBalanceResponse'
         '409':
           description: Group currency or balance totals need review
-  /upsert/groups/{groupId}/splitwise/import:
+  /command/groups/{groupId}/splitwise/import:
     post:
       summary: Import an authorized Splitwise statement
       description: Rows already imported for this group are skipped, so a later export may repeat the group's whole history. Expenses edited or deleted in Splitwise after an import are not reconciled.
@@ -1004,7 +1004,7 @@ paths:
                     description: Rows already imported into this group and left untouched.
         '409':
           description: The operation key conflicts
-  /upsert/groups/{groupId}/settle:
+  /command/groups/{groupId}/settle:
     post:
       summary: Record a settlement between two members
       description: Records the full current suggested debt. One of the two accepted counterparties must submit an operation key. Retrying the same request with the same key returns its original result within 24 hours.
@@ -1049,7 +1049,7 @@ paths:
                     description: Null when there was no outstanding suggested debt.
         '409':
           description: The operation key conflicts or the historical group currency needs review
-  /upsert/groups/{groupId}/settle-plan:
+  /command/groups/{groupId}/settle-plan:
     post:
       summary: Record one confirmed payment
       description: The amount, currency and counterparties must match the current suggested payment. A retry with the same key and request returns the original IDs for 24 hours.

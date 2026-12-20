@@ -9,7 +9,7 @@ import {
 const DOMAIN = 'personal-ledger';
 const empty = () => ({ entries: [], pending: [], aliases: {}, nextId: -1, snapshot: null, complete: false });
 const versionOf = entry => entry.updatedAt ?? 'none';
-const detailPath = /^\/upsert\/entries\/(-?\d+)$/;
+const detailPath = /^\/query\/entries\/(-?\d+)$/;
 const projected = state => project(
   state.entries.map(entry => ({ id: entry.id, body: JSON.stringify(entry) })),
   state.pending.map(op => ({ ...op, body: JSON.stringify(op.body) })),
@@ -17,10 +17,10 @@ const projected = state => project(
 
 export function ledgerRequest(owner, { kind, body, target, key, version }) {
   const headers = { 'X-Idempotency-Key': key };
-  if (kind === 'create') return ['POST', '/upsert/create', { headers, body }];
+  if (kind === 'create') return ['POST', '/command/create', { headers, body }];
   if (version != null) headers['X-Entry-Version'] = version;
-  if (kind === 'update') return ['PUT', '/upsert/update', { headers, body: { ...body, id: target } }];
-  return ['DELETE', '/upsert/delete/' + target, { headers, params: { userId: owner } }];
+  if (kind === 'update') return ['PUT', '/command/update', { headers, body: { ...body, id: target } }];
+  return ['DELETE', '/command/delete/' + target, { headers, params: { userId: owner } }];
 }
 
 function requestFor(owner, op) {
@@ -48,7 +48,7 @@ export function createWebLedger({ store, transport, onChange }) {
       return undefined;
     }
     if (!state.complete) return undefined;
-    if (path === '/upsert/summary') {
+    if (path === '/query/summary') {
       const { content } = pageOf(entries, { ...params, page: 0, size: Number.MAX_SAFE_INTEGER });
       return ledgerSummary(content, params.currency || currency);
     }
@@ -139,7 +139,7 @@ export function createWebLedger({ store, transport, onChange }) {
     const entries = [];
     let after = 0;
     while (true) {
-      const page = await transport(owner, 'GET', '/upsert/ledger/snapshot', {
+      const page = await transport(owner, 'GET', '/query/ledger/snapshot', {
         params: { userId: owner, after, snapshot: probe.snapshot },
       });
       if (page?.snapshot !== probe.snapshot || page.outboxProtocol !== 1 || !Array.isArray(page.content)) {
@@ -163,7 +163,7 @@ export function createWebLedger({ store, transport, onChange }) {
   async function sync(owner) {
     await navigator.locks.request('varavu-ledger-replay:' + owner, { ifAvailable: true }, async lock => {
       if (!lock) return;
-      const probe = await transport(owner, 'GET', '/upsert/ledger/snapshot', { params: { userId: owner, probe: true } });
+      const probe = await transport(owner, 'GET', '/query/ledger/snapshot', { params: { userId: owner, probe: true } });
       if (probe?.outboxProtocol !== 1 || typeof probe.snapshot !== 'string') throw new Error('Safe ledger replay is unavailable.');
       let acknowledged = false;
       for (let index = 0; index < 10; index++) {
@@ -204,7 +204,7 @@ export function createWebLedger({ store, transport, onChange }) {
             for (let retry = 0; retry < 2 && !resolved; retry++) {
               let server;
               try {
-                server = await transport(owner, 'GET', `/upsert/entries/${op.target}`, {
+                server = await transport(owner, 'GET', `/query/entries/${op.target}`, {
                   params: { userId: owner, consistency: 'primary' },
                 });
               } catch (fetchError) {
@@ -285,7 +285,7 @@ export function createWebLedger({ store, transport, onChange }) {
         onChange(owner, true, goalChanged);
       }
       // A probe from before a replay cannot describe its committed result.
-      const latest = acknowledged ? await transport(owner, 'GET', '/upsert/ledger/snapshot',
+      const latest = acknowledged ? await transport(owner, 'GET', '/query/ledger/snapshot',
         { params: { userId: owner, probe: true } }) : probe;
       if (latest?.outboxProtocol === 1 && typeof latest.snapshot === 'string') await pull(owner, latest);
     });

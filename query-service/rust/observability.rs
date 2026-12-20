@@ -5,23 +5,16 @@ use axum::{extract::Request, middleware::Next, response::Response};
 pub async fn observe(req: Request, next: Next) -> Response {
     let now = std::time::Instant::now();
     let path = req.uri().path();
-    let normalized = if path.starts_with("/upsert/groups/") {
-        "/upsert/groups/{id}"
-    } else if path.starts_with("/upsert/entries/") {
-        "/upsert/entries/{id}"
-    } else if path.starts_with("/analytics/goals/") {
-        "/analytics/goals/{id}/forecast"
+    let route = if path.starts_with("/query/groups/") {
+        "/query/groups/{id}"
+    } else if path.starts_with("/query/entries/") {
+        "/query/entries/{id}"
+    } else if path.starts_with("/query/analytics/goals/") {
+        "/query/analytics/goals/{id}/forecast"
     } else {
         path
-    };
-    // Use the same label for aliases and canonical requests. Keep IDs masked.
-    let route = if let Some(resource) = normalized.strip_prefix("/upsert/") {
-        format!("/query/{resource}")
-    } else if normalized.starts_with("/analytics/") {
-        format!("/query{normalized}")
-    } else {
-        normalized.to_string()
-    };
+    }
+    .to_string();
     let method = req.method().to_string();
     let r = next.run(req).await;
     let status = r.status().as_u16();

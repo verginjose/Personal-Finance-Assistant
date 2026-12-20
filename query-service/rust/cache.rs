@@ -204,19 +204,19 @@ mod tests {
         let g1 = vec![("user:u1".to_string(), 1)];
         let g2 = vec![("user:u1".to_string(), 2)];
         assert_eq!(
-            cache_key(&g1, "/analytics/timeline-chart", &p1, None),
-            cache_key(&g1, "/analytics/timeline-chart", &p2, None)
+            cache_key(&g1, "/query/analytics/timeline-chart", &p1, None),
+            cache_key(&g1, "/query/analytics/timeline-chart", &p2, None)
         );
         assert_ne!(
-            cache_key(&g1, "/analytics/timeline-chart", &p1, None),
-            cache_key(&g2, "/analytics/timeline-chart", &p1, None)
+            cache_key(&g1, "/query/analytics/timeline-chart", &p1, None),
+            cache_key(&g2, "/query/analytics/timeline-chart", &p1, None)
         );
 
         let mut p3 = p2.clone();
         p3.insert("tzOffsetMinutes".into(), "0".into());
         assert_ne!(
-            cache_key(&g1, "/analytics/timeline-chart", &p1, None),
-            cache_key(&g1, "/analytics/timeline-chart", &p3, None)
+            cache_key(&g1, "/query/analytics/timeline-chart", &p1, None),
+            cache_key(&g1, "/query/analytics/timeline-chart", &p3, None)
         );
     }
 }

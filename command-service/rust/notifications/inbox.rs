@@ -130,17 +130,6 @@ pub(super) async fn inbox(
     })))
 }
 
-pub(super) async fn unread_count(State(a): State<App>, h: HeaderMap) -> Result<Json<Value>> {
-    let user = user_header(&h)?;
-    let unread: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM finance.notifications WHERE user_id=$1 AND read_at IS NULL",
-    )
-    .bind(user)
-    .fetch_one(&a.db)
-    .await?;
-    Ok(Json(json!({"unread":unread})))
-}
-
 pub(super) async fn mark_read(
     State(a): State<App>,
     h: HeaderMap,

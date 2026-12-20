@@ -65,14 +65,14 @@ describe('automatic conflict resolution without user prompts', () => {
     let putCount = 0;
     let savedOnServer = serverLatest;
     const transport = vi.fn(async (_o, method, path, opts) => {
-      if (path === '/upsert/ledger/snapshot' && opts?.params?.probe) {
+      if (path === '/query/ledger/snapshot' && opts?.params?.probe) {
         return { outboxProtocol: 1, snapshot: putCount > 1 ? 's2' : 's1' };
       }
-      if (path === '/upsert/ledger/snapshot') {
+      if (path === '/query/ledger/snapshot') {
         return { outboxProtocol: 1, snapshot: opts.params.snapshot, content: [savedOnServer], next: null };
       }
-      if (method === 'GET' && path === '/upsert/entries/10') return serverLatest;
-      if (method === 'PUT' && path === '/upsert/update') {
+      if (method === 'GET' && path === '/query/entries/10') return serverLatest;
+      if (method === 'PUT' && path === '/command/update') {
         putCount++;
         if (putCount === 1) throw reject('This transaction changed on the server.', 409);
         expect(opts.headers['X-Entry-Version']).toBe('2026-12-19T09:05:00Z');
@@ -113,13 +113,13 @@ describe('automatic conflict resolution without user prompts', () => {
     };
     let deleted = false;
     const transport = vi.fn(async (_o, method, path, opts) => {
-      if (path === '/upsert/ledger/snapshot' && opts?.params?.probe) {
+      if (path === '/query/ledger/snapshot' && opts?.params?.probe) {
         return { outboxProtocol: 1, snapshot: deleted ? 's2' : 's1' };
       }
-      if (path === '/upsert/ledger/snapshot') {
+      if (path === '/query/ledger/snapshot') {
         return { outboxProtocol: 1, snapshot: opts.params.snapshot, content: deleted ? [] : [base], next: null };
       }
-      if (method === 'DELETE' && path === '/upsert/delete/11') {
+      if (method === 'DELETE' && path === '/command/delete/11') {
         deleted = true;
         throw reject('Entry not found', 404);
       }
@@ -153,10 +153,10 @@ describe('automatic conflict resolution without user prompts', () => {
     const serverLatest = { ...base, amount: 420, revision: 3 };
     let putCount = 0;
     const transport = vi.fn(async (_o, method, path, opts) => {
-      if (method === 'GET' && path === '/upsert/groups/5/expenses') {
+      if (method === 'GET' && path === '/query/groups/5/expenses') {
         return { content: [serverLatest], totalPages: 1, totalElements: 1 };
       }
-      if (method === 'PUT' && path === '/upsert/groups/5/expenses/30') {
+      if (method === 'PUT' && path === '/command/groups/5/expenses/30') {
         putCount++;
         if (putCount === 1) throw reject('This shared expense changed on the server.', 409);
         expect(opts.headers['X-Expense-Revision']).toBe('3');
@@ -167,7 +167,7 @@ describe('automatic conflict resolution without user prompts', () => {
       throw new Error(`Unexpected ${method} ${path}`);
     });
     const groups = createWebGroups({ store, transport, onChange: vi.fn() });
-    await groups.read(owner, 5, '/upsert/groups/5/expenses?page=0', { page: 0 },
+    await groups.read(owner, 5, '/query/groups/5/expenses?page=0', { page: 0 },
       async () => ({ content: [base], totalPages: 1, totalElements: 1 }), async () => null, true);
     await groups.enqueue(owner, 'update', 5, { ...base, description: 'Airport Cab' }, 'varavu-group:update:1');
     await groups.sync(owner);

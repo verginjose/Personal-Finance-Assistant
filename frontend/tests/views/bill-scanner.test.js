@@ -36,7 +36,7 @@ describe('scanner accounting handoff', () => {
     container.querySelector('#bs-date').value = '2017-09-27';
     const post = vi.spyOn(api, 'post').mockResolvedValue({});
     container.querySelector('#bs-preview-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/upsert/create', expect.objectContaining({ currency: 'USD', amount: 7.61, name: 'Acme' }), expect.any(Object)));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/command/create', expect.objectContaining({ currency: 'USD', amount: 7.61, name: 'Acme' }), expect.any(Object)));
     expect(window.navigateTo).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(container.querySelector('#bs-upload-stage').hidden).toBe(false));
     post.mockRestore();
@@ -51,7 +51,7 @@ describe('scanner accounting handoff', () => {
     expect(container.querySelector('#bs-confirm-review')).toBeNull();
     const post = vi.spyOn(api, 'post').mockResolvedValue({});
     container.querySelector('#bs-preview-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/upsert/create', expect.objectContaining({ amount: 158.07, currency: 'USD' }), expect.any(Object)));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith('/command/create', expect.objectContaining({ amount: 158.07, currency: 'USD' }), expect.any(Object)));
     expect(window.navigateTo).not.toHaveBeenCalled();
     expect(localStorage.getItem('pfa_pending_scan')).toBeNull();
     post.mockRestore();

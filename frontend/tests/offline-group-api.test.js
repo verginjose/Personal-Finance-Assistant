@@ -3,7 +3,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { beforeAll, expect, it, vi } from 'vitest';
 
 const owner = 'user-42';
-const groupPath = '/upsert/groups/5/expenses';
+const groupPath = '/query/groups/5/expenses';
+const groupWritePath = '/command/groups/5/expenses';
 let api;
 let Auth;
 let mobileLedgerStatus;
@@ -87,20 +88,20 @@ it('queues group create, edit and delete instead of throwing Failed to fetch', a
   network.onLine = false;
   global.fetch = async () => { throw new TypeError('Failed to fetch'); };
 
-  const created = await api.post(groupPath,
+  const created = await api.post(groupWritePath,
     { description: 'Dinner', amount: 300, paidBy: owner, splitType: 'EQUAL', currency: 'INR' },
     { headers: { 'X-Idempotency-Key': 'group-key-1' } });
   expect(created.pendingSync).toBe(true);
   expect(created.id).toBeLessThan(0);
 
   // A create that has not synced can still be edited by its temporary ID.
-  const editedDraft = await api.put(`${groupPath}/${created.id}`, { description: 'Dinner edited', amount: 300 });
+  const editedDraft = await api.put(`${groupWritePath}/${created.id}`, { description: 'Dinner edited', amount: 300 });
   expect(editedDraft).toMatchObject({ id: created.id, description: 'Dinner edited', pendingSync: true });
 
-  const edited = await api.put(`${groupPath}/41`, { description: 'Taxi ride', amount: 120 });
+  const edited = await api.put(`${groupWritePath}/41`, { description: 'Taxi ride', amount: 120 });
   expect(edited.pendingSync).toBe(true);
 
-  const deleted = await api.delete(`${groupPath}/42`, { userId: owner });
+  const deleted = await api.delete(`${groupWritePath}/42`, { userId: owner });
   expect(deleted.pendingSync).toBe(true);
 
   const projected = await api.get(groupPath, { userId: owner, page: 0, size: 8 });
@@ -111,7 +112,7 @@ it('queues group create, edit and delete instead of throwing Failed to fetch', a
   expect(projected.content.find((row) => row.description === 'Dinner edited').pendingSync).toBe(true);
 
   // Cancelling the unsynced create removes it without a server round trip.
-  const cancelled = await api.delete(`${groupPath}/${created.id}`, { userId: owner });
+  const cancelled = await api.delete(`${groupWritePath}/${created.id}`, { userId: owner });
   expect(cancelled.discarded).toBe(true);
   const afterCancel = await api.get(groupPath, { userId: owner, page: 0, size: 8 });
   expect(afterCancel.content.map((row) => row.description)).not.toContain('Dinner edited');
@@ -127,7 +128,7 @@ it('retains a definitive rejection when replaying a change queued offline', asyn
       ? { error: 'Forbidden', message: 'Not a member' }
       : { outboxProtocol: 1, snapshot: 'stable', content: [], next: null }),
   });
-  const queued = await api.post(groupPath,
+  const queued = await api.post(groupWritePath,
     { description: 'Nope', amount: 10, paidBy: owner, splitType: 'EQUAL' });
   expect(queued.pendingSync).toBe(true);
   network.onLine = true;
@@ -138,7 +139,7 @@ it('retains a definitive rejection when replaying a change queued offline', asyn
 
 it('saves a notification read in Android offline storage and replays the exact observed ID on reconnect', async () => {
   signIn();
-  const path = '/upsert/notifications';
+  const path = '/command/notifications';
   const params = { page: 0, size: 25 };
   const items = [{ id: 91, readAt: null }, { id: 92, readAt: null }];
   let marked = 0;
@@ -182,14 +183,14 @@ it('queues goals, contributions to an unsynced goal, and budgets in Android offl
     return { status: 200, ok: true, text: async () => JSON.stringify(response) };
   };
   network.onLine = false;
-  expect(await api.post('/upsert/goals', { userId: owner, name: 'Rainy day', targetAmount: 500, currency: 'INR' }))
+  expect(await api.post('/command/goals', { userId: owner, name: 'Rainy day', targetAmount: 500, currency: 'INR' }))
     .toEqual({ pendingSync: true });
-  const [goal] = await api.get('/upsert/goals', { userId: owner });
+  const [goal] = await api.get('/query/goals', { userId: owner });
   expect(goal.id).toBeLessThan(0);
-  await api.patch(`/upsert/goals/${goal.id}/contribute?userId=${owner}`, { amount: 1.25, currency: 'INR' });
-  await api.post('/upsert/budgets', { userId: owner, expenseCategory: 'GROCERIES', budgetAmount: 500, currency: 'INR' });
-  expect(await api.get('/upsert/goals')).toMatchObject([{ id: goal.id, savedAmount: 1.25, pendingSync: true }]);
-  expect(await api.get('/upsert/budgets')).toMatchObject([{ budgetAmount: 500, spentAmount: null, pendingSync: true }]);
+  await api.patch(`/command/goals/${goal.id}/contribute?userId=${owner}`, { amount: 1.25, currency: 'INR' });
+  await api.post('/command/budgets', { userId: owner, expenseCategory: 'GROCERIES', budgetAmount: 500, currency: 'INR' });
+  expect(await api.get('/query/goals')).toMatchObject([{ id: goal.id, savedAmount: 1.25, pendingSync: true }]);
+  expect(await api.get('/query/budgets')).toMatchObject([{ budgetAmount: 500, spentAmount: null, pendingSync: true }]);
   expect(results).toEqual([]);
   network.onLine = true;
   startMobileLedgerSync();

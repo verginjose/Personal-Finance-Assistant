@@ -9,7 +9,7 @@ function comparableName(name = '') {
 
 export function openSplitwiseImport(groupId, members, onImported) {
   let operationKey = crypto.randomUUID();
-  const path = `/upsert/groups/${groupId}/splitwise`;
+  const path = `/command/groups/${groupId}/splitwise`;
   let csv = '';
   let request = 0;
   const { overlay } = openModal('Import Splitwise CSV', `

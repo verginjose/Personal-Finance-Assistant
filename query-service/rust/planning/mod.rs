@@ -36,9 +36,9 @@ pub async fn trends(a: &App, id: Uuid) -> Result<Value> {
 }
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> {
     match path {
-        "/upsert/goals" => Ok(Value::Array(goals(a, id).await?)),
-        "/upsert/budgets" => budgets(a, id).await,
-        "/upsert/subscriptions" => {
+        "/query/goals" => Ok(Value::Array(goals(a, id).await?)),
+        "/query/budgets" => budgets(a, id).await,
+        "/query/subscriptions" => {
             let offset = integer(p, "tzOffsetMinutes", 0)?.clamp(-1080, 1080);
             let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',id,'name',name,'amount',amount,'currency',currency,'period',period,'nextChargeDate',next_charge_date,'daysUntilCharge',coalesce(next_charge_date-(current_timestamp+$2*interval '1 minute')::date,0),'active',active) FROM finance.subscriptions WHERE user_id=$1 AND active AND source_enabled ORDER BY coalesce(next_charge_date-(current_timestamp+$2*interval '1 minute')::date,0),name").bind(id).bind(offset as i32).fetch_all(&a.db).await?;
             Ok(Value::Array(
@@ -64,7 +64,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         }
         _ => {
             let g = path
-                .strip_prefix("/upsert/goals/")
+                .strip_prefix("/query/goals/")
                 .and_then(|v| v.strip_suffix("/transactions"))
                 .ok_or_else(|| Error(StatusCode::NOT_FOUND, "Not found".into()))?
                 .parse()

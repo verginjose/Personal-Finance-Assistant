@@ -20,9 +20,9 @@ use export::export;
 pub(crate) use reporting::{report_currency, reporting, summary};
 
 pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Response> {
-    let v = if path == "/upsert/ledger/snapshot" {
+    let v = if path == "/query/ledger/snapshot" {
         snapshot::snapshot(a, id, p).await?
-    } else if path == "/upsert/summary" {
+    } else if path == "/query/summary" {
         let scopes = [format!("user:{id}")];
         crate::cache::get_or_compute(
             a,
@@ -37,13 +37,13 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Respons
             || summary(a, id, p),
         )
         .await?
-    } else if path == "/upsert/entries" || path == "/upsert/search" {
+    } else if path == "/query/entries" || path == "/query/search" {
         entries(a, id, p, None, false, None).await?
-    } else if path == "/upsert/recurring" {
+    } else if path == "/query/recurring" {
         entries(a, id, p, None, true, None).await?
-    } else if path == "/upsert/entries/export" {
+    } else if path == "/query/entries/export" {
         return Ok(export(a, id));
-    } else if let Some(v) = path.strip_prefix("/upsert/entries/") {
+    } else if let Some(v) = path.strip_prefix("/query/entries/") {
         entries(
             a,
             id,

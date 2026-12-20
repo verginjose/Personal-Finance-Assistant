@@ -77,7 +77,7 @@ describe('local offline analytics engine', () => {
   it('serves offline analytics from web ledger including unsynced offline edits', async () => {
     const store = memoryStore();
     const transport = vi.fn(async (_o, _m, path, opts) => {
-      if (path === '/upsert/ledger/snapshot' && opts?.params?.probe) {
+      if (path === '/query/ledger/snapshot' && opts?.params?.probe) {
         return { outboxProtocol: 1, snapshot: 'snap-6m' };
       }
       return { outboxProtocol: 1, snapshot: 'snap-6m', content: sixMonthEntries, next: null };
@@ -97,7 +97,7 @@ describe('local offline analytics engine', () => {
         name: 'Offline snack', amount: '200.00', currency: 'INR', type: 'EXPENSE',
         category: 'FOOD', createdAt: '2026-12-12T10:00:00Z',
       });
-      const pie = await ledger.read(owner, '/analytics/category-pie-chart', {
+      const pie = await ledger.read(owner, '/query/analytics/category-pie-chart', {
         startDate: '2026-07-01T00:00:00', endDate: '2026-12-31T23:59:59.999',
         currency: 'INR', transactionFilter: 'EXPENSE', tzOffsetMinutes: 330,
       }, 'INR');
@@ -105,7 +105,7 @@ describe('local offline analytics engine', () => {
       expect(pie.labels).toEqual(['HOUSING', 'TRAVEL', 'FOOD']);
       expect(pie.datasets[0].data).toEqual([15000, 8500, 6000]);
 
-      const timeline = await ledger.read(owner, '/analytics/timeline-chart', {
+      const timeline = await ledger.read(owner, '/query/analytics/timeline-chart', {
         startDate: '2026-07-01T00:00:00', endDate: '2026-12-31T23:59:59.999',
         currency: 'INR', timelineType: 'MONTHLY', tzOffsetMinutes: 330,
       }, 'INR');

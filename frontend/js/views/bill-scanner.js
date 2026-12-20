@@ -125,7 +125,7 @@ export async function renderBillScanner(container) {
 
   let groupsCache = [];
   try {
-    groupsCache = await api.get('/upsert/groups', { userId });
+    groupsCache = await api.get('/query/groups', { userId });
   } catch { /* groups are optional */ }
 
   if (lifetime.signal.aborted) return;
@@ -679,7 +679,7 @@ export async function renderBillScanner(container) {
       if (!fileInput.isConnected || sequence !== uploadSequence || completedReceiptId === receiptId) return;
       try {
         // Results are durable even if the SSE connection briefly drops.
-        const inbox = await api.get('/upsert/notifications', { page: 0, size: 25 });
+        const inbox = await api.get('/command/notifications', { page: 0, size: 25 });
         if (!fileInput.isConnected || sequence !== uploadSequence) return;
         for (const item of inbox.items || []) {
           let detail;
@@ -728,7 +728,7 @@ export async function renderBillScanner(container) {
       if (!category || !transactionCategories(type, kind).includes(category)) throw new Error('Choose a category for this treatment.');
       if (dest === 'PERSONAL' && !['REFUND', 'REIMBURSEMENT'].includes(kind)) {
         // Same write-through/offline ledger and receipt idempotency as Money log.
-        const result = await api.post('/upsert/create', {
+        const result = await api.post('/command/create', {
           userId: uid, name, amount, type, currency, createdAt,
           description, category, transactionKind: kind, originalTransactionId: null,
           subcategory: document.getElementById('bs-subcategory').value.trim() || null,

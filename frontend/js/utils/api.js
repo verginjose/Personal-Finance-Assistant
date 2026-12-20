@@ -113,7 +113,7 @@ export const SseManager = {
         if (this._connecting !== pending || Auth.getUserId() !== userId || !Auth.isLoggedIn()) return;
         if (!data || !data.ticket) throw new Error('No stream ticket');
         this.eventSource = new EventSource(
-          `${apiOrigin()}${API_BASE}/upsert/notifications/stream?ticket=${encodeURIComponent(data.ticket)}`);
+          `${apiOrigin()}${API_BASE}/command/notifications/stream?ticket=${encodeURIComponent(data.ticket)}`);
         this._wireSource(userId);
       })
       .catch(() => {
@@ -418,17 +418,9 @@ document.addEventListener('visibilitychange', () => {
 
 scheduleProactiveRefresh();
 
-// Keep persisted offline keys stable. Translate only at the HTTP boundary.
-function publicApiPath(method, path) {
-  if (method !== 'GET') return path;
-  if (path.startsWith('/analytics/')) return '/query' + path;
-  if (/^\/upsert\/notifications(?:[/?]|$)/.test(path)) return path;
-  return path.replace(/^\/upsert\//, '/query/');
-}
-
 async function request(method, path, { body, params, headers = {}, raw = false, syncOwner, cachedRead = false, timeout } = {}) {
   if (path === '/auth/login' && webLogout) await webLogout;
-  const url = new URL(API_BASE + publicApiPath(method, path), apiOrigin() || location.origin);
+  const url = new URL(API_BASE + path, apiOrigin() || location.origin);
   if (params) Object.entries(params).forEach(([k, v]) => { if (v != null) url.searchParams.set(k, v); });
 
   const native = isNativeMobile();
@@ -539,8 +531,8 @@ const webReadStore = !isNativeMobile() && globalThis.indexedDB && globalThis.cry
       onLock: () => queueMicrotask(() => window.dispatchEvent(new Event('web-offline-lock'))),
     })
   : null;
-const WEB_CACHED_READ = /^(?:\/upsert\/(?:entries(?:\/\d+)?|search|summary|subscriptions|budgets|goals(?:\/\d+\/transactions)?)|\/analytics\/(?:category-pie-chart|timeline-chart|comprehensive|ai-insights|budgets\/trends|goals\/\d+\/forecast)|\/auth\/me)$/;
-const WEB_GROUP_READ = /^\/upsert\/groups(?:\/(?:members|shared-people|\d+(?:\/(?:members|balances|spending|expenses|activity))?))?$/;
+const WEB_CACHED_READ = /^(?:\/query\/(?:entries(?:\/\d+)?|search|summary|subscriptions|budgets|goals(?:\/\d+\/transactions)?)|\/query\/analytics\/(?:category-pie-chart|timeline-chart|comprehensive|ai-insights|budgets\/trends|goals\/\d+\/forecast)|\/auth\/me)$/;
+const WEB_GROUP_READ = /^\/query\/groups(?:\/(?:members|shared-people|\d+(?:\/(?:members|balances|spending|expenses|activity))?))?$/;
 
 export const webOfflineShellAvailable = () => 'serviceWorker' in navigator;
 export const webOfflineSupported = () => !!webReadStore && !!navigator.locks;
@@ -836,8 +828,9 @@ function queueWebLedger(owner, kind, body, base, options) {
   });
 }
 
-const GROUP_EXPENSE_PAGE = /^\/upsert\/groups\/(\d+)\/expenses$/;
-const GROUP_EXPENSE_ONE = /^\/upsert\/groups\/(\d+)\/expenses\/(-?\d+)$/;
+const GROUP_EXPENSE_PAGE = /^\/query\/groups\/(\d+)\/expenses$/;
+const GROUP_EXPENSE_CREATE = /^\/command\/groups\/(\d+)\/expenses$/;
+const GROUP_EXPENSE_ONE = /^\/command\/groups\/(\d+)\/expenses\/(-?\d+)$/;
 
 /** Attach a stable idempotency key so a queued retry cannot duplicate a write. */
 function groupWriteKey(kind, opts) {
@@ -961,9 +954,9 @@ export const api = {
     params = reportBounds(params);
     const browserOwner = webOwner();
     const notificationsOwner = activeOfflineOwner() || browserWriteOwner();
-    if (notificationsOwner && (path === '/upsert/goals' || path === '/upsert/budgets')
+    if (notificationsOwner && (path === '/query/goals' || path === '/query/budgets')
         && (!params?.userId || params.userId === notificationsOwner)) {
-      return planning.read(notificationsOwner, path.slice('/upsert/'.length), async () => {
+      return planning.read(notificationsOwner, path.slice('/query/'.length), async () => {
         if (navigator.onLine === false) throw Object.assign(new Error('Offline'), { transient: true });
         await ensureSession();
         if (!Auth.getToken()) throw Object.assign(new Error('Cannot reach the server.'), { transient: true });
@@ -978,7 +971,7 @@ export const api = {
         }).catch(() => undefined);
       });
     }
-    if (path === '/upsert/notifications' && notificationsOwner) {
+    if (path === '/command/notifications' && notificationsOwner) {
       let fresh = false;
       const markFresh = () => { fresh = true; };
       const inbox = offlineLedger
@@ -991,8 +984,8 @@ export const api = {
       return inbox.then(value => notificationReads.project(notificationsOwner, value, fresh));
     }
     const isLocalAnalytics = LOCAL_ANALYTICS_PATHS.has(path) && !params?.timeZone;
-    const isPersonalRead = path === '/upsert/entries' || path === '/upsert/search' || path === '/upsert/summary'
-      || /^\/upsert\/entries\/-?\d+$/.test(path);
+    const isPersonalRead = path === '/query/entries' || path === '/query/search' || path === '/query/summary'
+      || /^\/query\/entries\/-?\d+$/.test(path);
     if (isPersonalRead && !activeOfflineOwner()) params = { ...params, consistency: 'primary' };
     if ((isPersonalRead || isLocalAnalytics) && browserWriteOwner() && (!params?.userId || params.userId === browserOwner)) {
       return webLedger.read(browserOwner, path, params || {}, Auth.getDefaultCurrency()).then(value =>
@@ -1015,15 +1008,15 @@ export const api = {
         && !params?.refresh && (WEB_CACHED_READ.test(path) || WEB_GROUP_READ.test(path))) {
       let cached = false;
       const read = readWebSnapshot(browserOwner, path, params, cacheFallback, undefined, () => { cached = true; });
-      if (browserWriteOwner() && /^\/upsert\/goals\/\d+\/transactions$/.test(path)) {
+      if (browserWriteOwner() && /^\/query\/goals\/\d+\/transactions$/.test(path)) {
         return read.then(page => cached ? webLedger.projectContributionHistory(browserOwner, page) : page);
       }
       return read;
     }
     const owner = activeOfflineOwner();
-    const isLedger = path === '/upsert/entries' || path === '/upsert/search' || /^\/upsert\/entries\/-?\d+$/.test(path);
+    const isLedger = path === '/query/entries' || path === '/query/search' || /^\/query\/entries\/-?\d+$/.test(path);
     const sameAccount = owner && (!params?.userId || params.userId === owner);
-    if (sameAccount && path === '/upsert/summary') return offlineLedger.summary(owner, params || {}, Auth.getDefaultCurrency());
+    if (sameAccount && path === '/query/summary') return offlineLedger.summary(owner, params || {}, Auth.getDefaultCurrency());
     if (sameAccount && isLocalAnalytics && !params?.refresh) {
       return offlineLedger.analytics(owner, path, params || {}, Auth.getDefaultCurrency()).then((value) => {
         if (value !== undefined) return value;
@@ -1036,7 +1029,7 @@ export const api = {
       });
     }
     if (sameAccount && isLedger) return offlineLedger.read(owner, path, params);
-    const canCache = /^(?:\/upsert\/(?:groups|goals|budgets|subscriptions|summary|notifications)(?:\/|$)|\/analytics\/|\/auth\/me$)/.test(path);
+    const canCache = /^(?:\/query\/(?:groups|goals|budgets|subscriptions|summary)(?:\/|$)|\/command\/notifications(?:\/|$)|\/query\/analytics\/|\/auth\/me$)/.test(path);
     if (sameAccount && canCache && !params?.refresh) {
       const read = offlineLedger.readThrough(owner, snapshotKey(path, params), async () => {
         if (navigator.onLine === false) {
@@ -1054,21 +1047,21 @@ export const api = {
     return request('GET', path, { params, cachedRead: isPersonalRead || groupExpenses });
   },
   post: (path, body, opts) => {
-    if (!activeOfflineOwner() && path === '/upsert/create' && body && body.createdAt == null) body = { ...body, createdAt: new Date().toISOString() };
-    if (path === '/upsert/create/bulk' && Array.isArray(body)) {
+    if (!activeOfflineOwner() && path === '/command/create' && body && body.createdAt == null) body = { ...body, createdAt: new Date().toISOString() };
+    if (path === '/command/create/bulk' && Array.isArray(body)) {
       const captured = new Date().toISOString();
       body = body.map((entry) => ({ ...entry, createdAt: entry.createdAt ?? captured }));
     }
-    if (!activeOfflineOwner() && GROUP_EXPENSE_PAGE.test(path) && body && body.expenseDate == null) body = { ...body, expenseDate: new Date().toISOString() };
+    if (!activeOfflineOwner() && GROUP_EXPENSE_CREATE.test(path) && body && body.expenseDate == null) body = { ...body, expenseDate: new Date().toISOString() };
     const owner = activeOfflineOwner();
     const account = webOwner();
     if (owner && body?.userId === owner && !opts?.raw) {
-      if (path === '/upsert/goals') return savePlanning(owner, 'create_goal', body);
-      if (path === '/upsert/budgets') return savePlanning(owner, 'create_budget', body);
+      if (path === '/command/goals') return savePlanning(owner, 'create_goal', body);
+      if (path === '/command/budgets') return savePlanning(owner, 'create_budget', body);
     }
     if (!owner && account && body?.userId === account && !opts?.raw) {
-      if (path === '/upsert/goals' || path === '/upsert/budgets') {
-        const type = path === '/upsert/goals' ? 'create_goal' : 'create_budget';
+      if (path === '/command/goals' || path === '/command/budgets') {
+        const type = path === '/command/goals' ? 'create_goal' : 'create_budget';
         return writeThroughVault({
           keyPrefix: 'varavu-planning:',
           writeUnlocked: unlocked => savePlanning(unlocked, type, body),
@@ -1080,7 +1073,7 @@ export const api = {
         });
       }
     }
-    const notification = path.match(/^\/upsert\/notifications\/(\d+)\/read$/);
+    const notification = path.match(/^\/command\/notifications\/(\d+)\/read$/);
     if (notification && !opts?.raw) {
       const notificationOwner = owner || account;
       if (notificationOwner) {
@@ -1096,7 +1089,7 @@ export const api = {
         });
       }
     }
-    if (!owner && account && path === '/upsert/create' && body?.userId === account && !opts?.raw && !opts?.receiptId) {
+    if (!owner && account && path === '/command/create' && body?.userId === account && !opts?.raw && !opts?.receiptId) {
       // A queued create must use the offline key namespace: that is what makes
       // the server return offlineAppliedVersion and lets the ledger acknowledge
       // the replayed row. Normalize a caller's online key before either attempt.
@@ -1114,10 +1107,10 @@ export const api = {
         }),
       });
     }
-    if (owner && path === '/upsert/create' && body?.userId === owner && !opts?.raw) {
+    if (owner && path === '/command/create' && body?.userId === owner && !opts?.raw) {
       return offlineLedger.write(owner, 'create', body, opts?.receiptId);
     }
-    const group = path.match(GROUP_EXPENSE_PAGE);
+    const group = path.match(GROUP_EXPENSE_CREATE);
     if (group && body && !opts?.raw) {
       return writeGroup('create', Number(group[1]), body, opts, () => request('POST', path, { body, ...opts }));
     }
@@ -1126,7 +1119,7 @@ export const api = {
   put: (path, body, opts) => {
     const owner = activeOfflineOwner();
     const account = webOwner();
-    if (!owner && account && path === '/upsert/update' && body?.userId === account && !opts?.raw) {
+    if (!owner && account && path === '/command/update' && body?.userId === account && !opts?.raw) {
       const skipOnline = Number(body?.id) < 0;
       const version = capturedEntryVersion(body, body?.id);
       return writeThroughVault({
@@ -1145,7 +1138,7 @@ export const api = {
         }),
       });
     }
-    if (owner && path === '/upsert/update' && body?.userId === owner && !opts?.raw) {
+    if (owner && path === '/command/update' && body?.userId === owner && !opts?.raw) {
       return offlineLedger.write(owner, 'update', body);
     }
     const group = path.match(GROUP_EXPENSE_ONE);
@@ -1159,7 +1152,7 @@ export const api = {
     const owner = activeOfflineOwner();
     const account = webOwner();
     const [pathname, query] = path.split('?');
-    const goal = pathname.match(/^\/upsert\/goals\/(-?\d+)\/contribute$/);
+    const goal = pathname.match(/^\/command\/goals\/(-?\d+)\/contribute$/);
     const requestedOwner = params?.userId ?? new URLSearchParams(query).get('userId');
     if (goal && body && (!requestedOwner || requestedOwner === (owner || account))) {
       const save = (target, key) => savePlanning(target, 'contribute', body, Number(goal[1]), key ? { key } : undefined);
@@ -1174,7 +1167,7 @@ export const api = {
         }),
       });
     }
-    const id = path.match(/^\/upsert\/entries\/(-?\d+)\/amount$/)?.[1];
+    const id = path.match(/^\/command\/entries\/(-?\d+)\/amount$/)?.[1];
     if (owner && id && body && (!params?.userId || params.userId === owner)) {
       return offlineLedger.enqueue(owner, 'amount', { ...body, id: Number(id) });
     }
@@ -1183,8 +1176,8 @@ export const api = {
   delete: (path, params, entry) => {
     const owner = activeOfflineOwner();
     const account = webOwner();
-    const id = path.match(/^\/upsert\/delete\/(-?\d+)$/)?.[1];
-    const planningItem = path.match(/^\/upsert\/(goals|budgets)\/(-?\d+)$/);
+    const id = path.match(/^\/command\/delete\/(-?\d+)$/)?.[1];
+    const planningItem = path.match(/^\/command\/(goals|budgets)\/(-?\d+)$/);
     if (planningItem && (!params?.userId || params.userId === (owner || account))) {
       const type = planningItem[1] === 'goals' ? 'delete_goal' : 'delete_budget';
       const target = Number(planningItem[2]);

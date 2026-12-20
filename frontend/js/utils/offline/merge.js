@@ -127,7 +127,7 @@ export function groupExpenseMatches(draft, server) {
 
 export async function fetchGroupExpense(transport, owner, group, target) {
   for (let page = 0; page < 5; page++) {
-    const res = await transport(owner, 'GET', `/upsert/groups/${group}/expenses`, {
+    const res = await transport(owner, 'GET', `/query/groups/${group}/expenses`, {
       params: { page, size: 50, consistency: 'primary' },
     });
     const list = Array.isArray(res?.content) ? res.content : [];

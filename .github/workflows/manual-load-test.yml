@@ -99,7 +99,7 @@ jobs:
         run: |
           python3 - <<'PYTHON'
           import urllib.request
-          for path in ('/', '/api/upsert/health', '/api/analytics/health', '/api/bill/health'):
+          for path in ('/', '/api/query/health', '/api/query/analytics/health', '/api/bill/health'):
               request = urllib.request.Request(
                   'https://verginjose.cloud' + path,
                   headers={'User-Agent': 'pfa-load-test-preflight/1.0'})
@@ -248,7 +248,7 @@ jobs:
         run: |
           python3 - <<'PYTHON'
           import urllib.request
-          for path in ('/', '/api/upsert/health', '/api/analytics/health', '/api/bill/health'):
+          for path in ('/', '/api/query/health', '/api/query/analytics/health', '/api/bill/health'):
               request = urllib.request.Request(
                   'https://verginjose.cloud' + path,
                   headers={'User-Agent': 'pfa-golden-test-preflight/1.0'})

@@ -37,8 +37,7 @@ For a bill upload, follow this path:
 
 The edge strips client-supplied identity headers before ForwardAuth. Storage,
 like other Command handlers, uses that trusted identity. Receipt downloads call
-the same ownership/group-access function as `/upsert/storage-access`, directly
-inside Command. Auth continues to own JWT verification and session revocation.
+the ownership and group access check directly inside Command. Auth continues to own JWT verification and session revocation.
 
 ## Find a feature
 

@@ -37,7 +37,9 @@ class LedgerTests(unittest.TestCase):
             timeout=15,
         ).strip()
 
-    def request(self, method, path, actor, data=None, base=BASE, headers=None, prefix="/upsert"):
+    def request(self, method, path, actor, data=None, base=BASE, headers=None, prefix=None):
+        if prefix is None:
+            prefix = "/query" if base == QUERY else "/command"
         request = Request(
             base + prefix + path,
             method=method,
@@ -390,9 +392,9 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(status, 201, expense)
         self.wait_for_fanout(expense["id"], 1)
         path = f"/groups/{group}/expenses/{expense['id']}"
-        storage = "/storage-access?" + urlencode({"url": receipt})
+        storage = "/internal/storage-access?" + urlencode({"url": receipt})
         settle = f"/groups/{group}/settle?" + urlencode({"fromUserId": invited, "toUserId": admin})
-        self.assertEqual(self.request("GET", storage, peer)[0], 204)
+        self.assertEqual(self.request("GET", storage, peer, prefix="")[0], 204)
         for membership in ("PENDING", "REJECTED"):
             self.sql(f"UPDATE groups.group_members SET status='{membership}', role='ADMIN' WHERE user_id='{invited}'")
             self.assertEqual(self.create_group_expense(group, invited)[0], 403)
@@ -400,9 +402,9 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(self.request("PUT", path, invited, {"expenseCategory": "GROCERIES"})[0], 403)
             self.assertEqual(self.request("DELETE", path, invited)[0], 403)
             self.assertEqual(self.request("POST", settle, invited, headers={"X-Idempotency-Key": str(uuid.uuid4())})[0], 403)
-            self.assertEqual(self.request("GET", storage, invited)[0], 404)
+            self.assertEqual(self.request("GET", storage, invited, prefix="")[0], 404)
         self.assertEqual(self.request("DELETE", f"/groups/{group}/members/{peer}?settle=false", admin)[0], 200)
-        self.assertEqual(self.request("GET", storage, peer)[0], 404)
+        self.assertEqual(self.request("GET", storage, peer, prefix="")[0], 404)
         self.assertEqual(self.create_group_expense(group, peer)[0], 403)
 
     def test_waiting_mutation_observes_membership_change_after_group_lock(self):
@@ -825,7 +827,7 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual((chosen["currency"], chosen["netBalance"]), ("INR", 1.7))
 
         for route in ("category-pie-chart", "timeline-chart", "comprehensive"):
-            url = f"{QUERY}/analytics/{route}?currency=USD&userId={owner}"
+            url = f"{QUERY}/query/analytics/{route}?currency=USD&userId={owner}"
             with urlopen(Request(url, headers={"X-User-Id": owner}), timeout=10) as response:
                 chart = json.load(response)
             self.assertEqual(chart["currency"], "USD")
@@ -835,7 +837,7 @@ class LedgerTests(unittest.TestCase):
             if route == "comprehensive":
                 self.assertEqual(chart["totalExpense"], 30)
 
-        with urlopen(Request(f"{QUERY}/upsert/entries/export?userId={owner}", headers={"X-User-Id": owner}), timeout=10) as response:
+        with urlopen(Request(f"{QUERY}/query/entries/export?userId={owner}", headers={"X-User-Id": owner}), timeout=10) as response:
             rows = list(csv.DictReader(response.read().decode().splitlines()))
         expected = sorted((Decimal(amount), kind, category, treatment, currency)
                           for amount, kind, category, treatment, currency in facts)
@@ -999,7 +1001,7 @@ class LedgerTests(unittest.TestCase):
         status, rows = self.request("GET", "/entries?"+params, owner, base=QUERY)
         self.assertEqual(status,200,rows)
         self.assertEqual(rows["totalElements"],2)
-        with urlopen(Request(f"{QUERY}/upsert/entries/export?userId={owner}&consistency=primary",headers={"X-User-Id":owner}),timeout=10) as response:
+        with urlopen(Request(f"{QUERY}/query/entries/export?userId={owner}&consistency=primary",headers={"X-User-Id":owner}),timeout=10) as response:
             rows=list(csv.DictReader(response.read().decode().splitlines()))
         self.assertIn("2026-12-04T18:28:00Z",[row["createdAt"] for row in rows])
 

@@ -44,63 +44,63 @@ async function sync(userId, native) {
   });
 
   enqueue('/auth/me');
-  enqueue('/upsert/summary', { ...periodRange('month'), tzOffsetMinutes });
-  enqueue('/upsert/groups', {}, groups => {
+  enqueue('/query/summary', { ...periodRange('month'), tzOffsetMinutes });
+  enqueue('/query/groups', {}, groups => {
     const active = groups.filter(group => group.currentUserStatus === 'ACCEPTED');
     const visible = active.filter(group => !group.isArchived);
     for (let index = 0; index < visible.length; index += 20) {
       const groupIds = visible.slice(index, index + 20).map(group => group.id).join(',');
-      enqueue('/upsert/groups/members', { groupIds });
+      enqueue('/query/groups/members', { groupIds });
     }
     for (const group of active) {
-      const path = `/upsert/groups/${group.id}`;
+      const path = `/query/groups/${group.id}`;
       for (const child of ['', '/members', '/balances']) enqueue(path + child);
       enqueue(path + '/spending', { tzOffsetMinutes });
       paged(path + '/expenses');
       paged(path + '/activity');
     }
   });
-  enqueue('/upsert/groups/shared-people');
-  enqueue('/upsert/notifications', { page: 0, size: 25 });
-  enqueue('/upsert/subscriptions', { tzOffsetMinutes });
-  enqueue('/upsert/budgets');
-  enqueue('/analytics/budgets/trends');
-  enqueue('/upsert/goals', {}, goals => {
+  enqueue('/query/groups/shared-people');
+  enqueue('/command/notifications', { page: 0, size: 25 });
+  enqueue('/query/subscriptions', { tzOffsetMinutes });
+  enqueue('/query/budgets');
+  enqueue('/query/analytics/budgets/trends');
+  enqueue('/query/goals', {}, goals => {
     for (const goal of goals) {
-      if (!goal.completed && goal.deadline) enqueue(`/analytics/goals/${goal.id}/forecast`);
-      paged(`/upsert/goals/${goal.id}/transactions`);
+      if (!goal.completed && goal.deadline) enqueue(`/query/analytics/goals/${goal.id}/forecast`);
+      paged(`/query/goals/${goal.id}/transactions`);
     }
   });
 
   // Prefetch server-derived insights and 3–6 month analytics snapshots for
   // instant offline availability on both Android and unlocked web storage.
   const defaultAnalytics = { timelineType: 'YEARLY', currency, tzOffsetMinutes };
-  enqueue('/analytics/timeline-chart', defaultAnalytics);
+  enqueue('/query/analytics/timeline-chart', defaultAnalytics);
   for (const transactionFilter of ['EXPENSE', 'INCOME']) {
-    enqueue('/analytics/category-pie-chart', { ...defaultAnalytics, transactionFilter });
+    enqueue('/query/analytics/category-pie-chart', { ...defaultAnalytics, transactionFilter });
   }
   for (const windowId of ['quarter', 'halfyear']) {
     const dtRange = periodRangeDateTime(windowId);
     const monthly = { ...dtRange, timelineType: 'MONTHLY', currency, tzOffsetMinutes };
-    enqueue('/analytics/timeline-chart', monthly);
-    enqueue('/analytics/comprehensive', monthly);
+    enqueue('/query/analytics/timeline-chart', monthly);
+    enqueue('/query/analytics/comprehensive', monthly);
     for (const transactionFilter of ['EXPENSE', 'INCOME']) {
-      enqueue('/analytics/category-pie-chart', { ...monthly, transactionFilter });
+      enqueue('/query/analytics/category-pie-chart', { ...monthly, transactionFilter });
     }
-    enqueue('/analytics/ai-insights', { ...periodRange(windowId), currency, tzOffsetMinutes });
+    enqueue('/query/analytics/ai-insights', { ...periodRange(windowId), currency, tzOffsetMinutes });
   }
-  enqueue('/analytics/timeline-chart', {
+  enqueue('/query/analytics/timeline-chart', {
     ...periodRangeDateTime('quarter'), timelineType: 'WEEKLY', currency, tzOffsetMinutes,
   });
-  enqueue('/analytics/ai-insights', { ...periodRange('month'), currency, tzOffsetMinutes });
-  enqueue('/analytics/ai-insights', { currency, tzOffsetMinutes });
+  enqueue('/query/analytics/ai-insights', { ...periodRange('month'), currency, tzOffsetMinutes });
+  enqueue('/query/analytics/ai-insights', { currency, tzOffsetMinutes });
 
   for (const { id } of PERIODS) {
-    if (id !== 'month') enqueue('/upsert/summary', { ...periodRange(id), tzOffsetMinutes });
+    if (id !== 'month') enqueue('/query/summary', { ...periodRange(id), tzOffsetMinutes });
     const comparison = previousRange(id);
-    if (comparison) enqueue('/upsert/summary', { ...comparison, tzOffsetMinutes });
+    if (comparison) enqueue('/query/summary', { ...comparison, tzOffsetMinutes });
     if (id !== 'quarter' && id !== 'halfyear') {
-      enqueue('/analytics/category-pie-chart', {
+      enqueue('/query/analytics/category-pie-chart', {
         ...periodRangeDateTime(id), timelineType: 'MONTHLY', tzOffsetMinutes, transactionFilter: 'EXPENSE',
       });
     }

@@ -22,9 +22,14 @@ def run(base, spring_session=None):
         checks.append(name)
         return response
 
+    for old in ('/api/upsert/health', '/api/analytics/health'):
+        assert client.get(old).status_code == 404, old
     check('auth health', client.get('/api/auth/health'))
-    check('anonymous ledger denied', client.get('/api/upsert/entries'), 401)
-    check('spoofed identity denied', client.get('/api/upsert/entries', headers={'X-User-Id': str(uuid.uuid4())}), 401)
+    for path in ('/api/query/health', '/api/query/analytics/health'):
+        check('health ' + path, client.get(path))
+    check('anonymous query denied', client.get('/api/query/entries'), 401)
+    check('anonymous analytics denied', client.get('/api/query/analytics/comprehensive'), 401)
+    check('spoofed identity denied', client.get('/api/query/entries', headers={'X-User-Id': str(uuid.uuid4())}), 401)
     check('internal auth endpoint hidden', client.get('/internal/verify'), 200)  # SPA fallback; must not authenticate
     assert 'text/html' in client.get('/internal/verify').headers.get('content-type', '')
     if spring_session:
@@ -54,8 +59,8 @@ def run(base, spring_session=None):
     check('me', client.get('/api/auth/me', headers=auth))
     check('partial profile preserves legacy username', client.put('/api/auth/profile', headers=other, json={'defaultCurrency':'USD'}))
     check('malformed JWT rejected',client.get('/api/auth/me',headers={'Authorization':'Bearer a.b.c'}),401)
-    check('malformed UUID rejected',client.get('/api/upsert/entries?userId=bad',headers=auth),400)
-    check('cross-account ledger denied',client.get('/api/upsert/entries',params={'userId':b['id']},headers={**auth,'X-User-Id':b['id']}),403)
+    check('malformed UUID rejected',client.get('/api/query/entries?userId=bad',headers=auth),400)
+    check('cross-account ledger denied',client.get('/api/query/entries',params={'userId':b['id']},headers={**auth,'X-User-Id':b['id']}),403)
     profile = check('peer profile privacy',client.get('/api/auth/users/'+b['id'],headers=auth)).json()
     assert profile['email'] is None
     check('user bulk', client.post('/api/auth/users/bulk',headers=auth,json=[a['id'],b['id']]))
@@ -75,13 +80,13 @@ def run(base, spring_session=None):
     a['token']=rotated[0].json()['token'];a['refresh']=rotated[0].cookies.get('pfa_refresh')
     auth={'Authorization':'Bearer '+a['token']}
     ticket=check('stream ticket',client.post('/api/auth/stream-ticket',headers=auth)).json()['ticket']
-    check('stream ticket cannot authorize REST',client.get('/api/upsert/entries',headers={'Authorization':'Bearer '+ticket}),401)
-    check('access token cannot act as query ticket',client.get('/api/upsert/notifications/stream',params={'ticket':a['token']}),401)
-    with client.stream('GET','/api/upsert/notifications/stream',params={'ticket':ticket},timeout=10) as response:
+    check('stream ticket cannot authorize REST',client.get('/api/query/entries',headers={'Authorization':'Bearer '+ticket}),401)
+    check('access token cannot act as query ticket',client.get('/api/command/notifications/stream',params={'ticket':a['token']}),401)
+    with client.stream('GET','/api/command/notifications/stream',params={'ticket':ticket},timeout=10) as response:
         assert response.status_code==200 and 'text/event-stream' in response.headers.get('content-type','')
         next(response.iter_bytes())
         checks.append('SSE delivers first event')
-    check('notification inbox',client.get('/api/upsert/notifications',headers=auth))
+    check('notification inbox',client.get('/api/command/notifications',headers=auth))
 
     png = bytes.fromhex('89504e470d0a1a0a') + b'native migration smoke payload'
     check('false image rejected',client.post('/api/receipt/upload/'+a['id'],headers=auth,files={'file':('fake.png',b'<script>alert(1)</script>','image/png')}),415)
@@ -98,22 +103,22 @@ def run(base, spring_session=None):
     check('SVG upload denied',client.post('/api/profile/upload',headers=auth,files={'file':('avatar.svg',b'<svg/>','image/svg+xml')}),415)
 
     entry={'userId':a['id'],'name':'Native migration test','amount':12.34,'type':'EXPENSE','category':'OTHERS','currency':'INR','description':'Migration verification','receiptUrl':receipt}
-    response=client.post('/api/upsert/create',headers={**auth,'Idempotency-Key':str(uuid.uuid4())},json=entry)
+    response=client.post('/api/command/create',headers={**auth,'Idempotency-Key':str(uuid.uuid4())},json=entry)
     assert response.status_code in (200,201),response.text
     checks.append('command write routing');entry_id=response.json()['id']
     for _ in range(30):
-        response=client.get('/api/upsert/entries/'+str(entry_id),headers=auth,params={'userId':a['id']})
+        response=client.get('/api/query/entries/'+str(entry_id),headers=auth,params={'userId':a['id']})
         if response.status_code==200:break
         time.sleep(.3)
     check('query read routing',response)
-    check('analytics routing',client.get('/api/analytics/category-pie-chart',headers=auth,params={'userId':a['id']}))
-    check('command delete routing',client.delete('/api/upsert/delete/'+str(entry_id),headers=auth,params={'userId':a['id']}))
+    check('query analytics routing',client.get('/api/query/analytics/category-pie-chart',headers=auth,params={'userId':a['id']}))
+    check('command delete routing',client.delete('/api/command/delete/'+str(entry_id),headers=auth,params={'userId':a['id']}))
 
     check('wrong old password rejected',client.post('/api/auth/change-password',headers=auth,json={'currentPassword':'wrong','newPassword':'Changed-Native-Test-123!'}),400)
     check('change password',client.post('/api/auth/change-password',headers=auth,json={'currentPassword':a['credentials']['password'],'newPassword':'Changed-Native-Test-123!'}))
     check('password change revokes access',client.get('/api/auth/me',headers=auth),401)
     check('password change revokes refresh grace',client.post('/api/auth/refresh',json={'refreshToken':a['refresh']}),401)
-    check('password change revokes stream ticket',client.get('/api/upsert/notifications/stream',params={'ticket':ticket}),401)
+    check('password change revokes stream ticket',client.get('/api/command/notifications/stream',params={'ticket':ticket}),401)
     client.cookies.clear()
     check('old password rejected',client.post('/api/auth/login',json=a['credentials']),401)
     a['credentials']['password']='Changed-Native-Test-123!'

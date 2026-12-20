@@ -114,8 +114,10 @@ The user interface is engineered as a lightning-fast Single Page Application (SP
 
 ### 2. Edge: Traefik + Rust Auth and Storage
 All API traffic passes through **Traefik** (`edge-router:8080`).
-- **Routing**: `/api/auth/**` goes to Rust auth; writes under `/api/upsert/**`
-  go to Command, reads go to Query; `/api/analytics/**` goes to Query.
+- **Routing** sends `/api/auth/**` to Auth, `GET /api/query/**` (including
+  `/api/query/analytics/**`) to Query, and writes and notifications under
+  `/api/command/**` to Command. Update clients and services together.
+  The old read and write routes have been retired.
 - **Authentication**: Traefik strips client identity headers and calls Rust
   ForwardAuth, which checks JWT signatures, expiry, Redis revocation and session
   versions, then provides the trusted `X-User-Id`. Redis rate limits are shared

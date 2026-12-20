@@ -22,7 +22,6 @@ pub fn routes() -> Router<App> {
             "/notifications/stream",
             rt::get(inbox::stream_notifications),
         )
-        .route("/notifications/unread-count", rt::get(inbox::unread_count))
         .route("/notifications/{id}/read", rt::post(inbox::mark_read))
         .route("/notifications/read-all", rt::post(inbox::mark_all_read))
         .route("/internal/ocr-admission", rt::get(ocr::ocr_admission))

@@ -44,7 +44,7 @@ class Scenario:
             data = None if body is None else json.dumps(body).encode()
             if data is not None:
                 headers['Content-Type'] = 'application/json'
-        if method == 'POST' and '/upsert/create' in path:
+        if method == 'POST' and '/command/create' in path:
             headers['X-Idempotency-Key'] = str(uuid.uuid4())
         req = urllib.request.Request(self.args.base_url.rstrip('/') + '/api' + path,
                                      data=data, headers=headers, method=method)
@@ -88,7 +88,7 @@ class Scenario:
         return {'token': user['token'], 'user_id': user['userId'], 'writes': 0}
 
     def transaction(self, member):
-        self.request('add_expense', '/upsert/create', member, 'POST', expected=(201,), body={
+        self.request('add_expense', '/command/create', member, 'POST', expected=(201,), body={
             'userId': member['user_id'], 'name': 'Realistic test groceries', 'amount': '12.50',
             'type': 'EXPENSE', 'category': 'GROCERIES', 'currency': 'INR',
             'description': 'synthetic realistic test', 'createdAt': datetime.now(timezone.utc).isoformat(),
@@ -105,12 +105,12 @@ class Scenario:
                 self.transaction(member)
             else:
                 action, path = rng.choice([
-                    ('dashboard', f'/upsert/summary?userId={uid}'),
-                    ('transactions', f'/upsert/entries?userId={uid}&page=0&size=20'),
-                    ('analytics', f'/analytics/category-pie-chart?userId={uid}'),
-                    ('groups', f'/upsert/groups?userId={uid}'),
-                    ('subscriptions', f'/upsert/subscriptions?userId={uid}'),
-                    ('inbox', '/upsert/notifications?page=0&size=25'),
+                    ('dashboard', f'/query/summary?userId={uid}'),
+                    ('transactions', f'/query/entries?userId={uid}&page=0&size=20'),
+                    ('analytics', f'/query/analytics/category-pie-chart?userId={uid}'),
+                    ('groups', f'/query/groups?userId={uid}'),
+                    ('subscriptions', f'/query/subscriptions?userId={uid}'),
+                    ('inbox', '/command/notifications?page=0&size=25'),
                 ])
                 self.request(action, path, member)
             self.stop.wait(rng.uniform(4, 12))
@@ -138,7 +138,7 @@ class Scenario:
                 raise RuntimeError('upload returned no receipt ID')
             until = min(deadline, time.monotonic() + 180)
             while not self.stop.wait(5) and time.monotonic() < until:
-                _, inbox = self.request('receipt_result', '/upsert/notifications?page=0&size=25', member)
+                _, inbox = self.request('receipt_result', '/command/notifications?page=0&size=25', member)
                 for item in inbox.get('items', []):
                     try:
                         result = json.loads(item['payload']) if isinstance(item.get('payload'), str) else item.get('payload') or {}
@@ -166,13 +166,13 @@ class Scenario:
             # A small shared-expense journey exercises group writes, without
             # the golden test's large fan-out or deliberate refresh races.
             leader = self.members[0]
-            _, group = self.request('create_group', '/upsert/groups', leader, 'POST', expected=(201,),
+            _, group = self.request('create_group', '/command/groups', leader, 'POST', expected=(201,),
                                     body=dict(name='Realistic test household', createdBy=leader['user_id']))
             for member in self.members[1:3]:
-                self.request('invite_member', f'/upsert/groups/{group["id"]}/members', leader, 'POST', expected=(201,),
+                self.request('invite_member', f'/command/groups/{group["id"]}/members', leader, 'POST', expected=(201,),
                              body=dict(userId=member['user_id'], name='Test member'))
-                self.request('accept_invite', f'/upsert/groups/{group["id"]}/members/{member["user_id"]}/accept', member, 'POST')
-            self.request('shared_expense', f'/upsert/groups/{group["id"]}/expenses', leader, 'POST', expected=(201,),
+                self.request('accept_invite', f'/command/groups/{group["id"]}/members/{member["user_id"]}/accept', member, 'POST')
+            self.request('shared_expense', f'/command/groups/{group["id"]}/expenses', leader, 'POST', expected=(201,),
                          body=dict(amount='30.00', description='Test household groceries', paidBy=leader['user_id'],
                                    splitType='EQUAL', expenseCategory='GROCERIES', currency='INR'))
             deadline = time.monotonic() + self.args.duration

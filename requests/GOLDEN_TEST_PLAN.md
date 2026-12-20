@@ -56,7 +56,7 @@ Correctness is unchanged — all assertions still run and the verdict is still
 | 2c. Goal + budget | savings goal, contribution, monthly budget | created, contribution accepted |
 | 3. Security | refresh-token rotation race (4 parallel replays), idempotent double submit, cross-user read probes | exactly one rotation wins; one row per key; foreign reads are 403/404 |
 | 4. Rich reads | subscriptions detection, recurring listing, read-model replication of a recurring entry, bulk create/delete, date filters, every analytics endpoint | 2xx and expected payloads |
-| 5. Cache eviction (per user) | warm `/upsert/summary`, patch an amount, delete the row, six parallel identical searches | cached summary shows the update, drops the delete, the deleted entry is unreadable, all parallel reads agree; convergence latency is reported |
+| 5. Cache eviction (per user) | warm `/query/summary`, patch an amount, delete the row, six parallel identical searches | cached summary shows the update, drops the delete, the deleted entry is unreadable, all parallel reads agree; convergence latency is reported |
 | 6. OCR | ~10 receipts/user sampled at random from the 200-image `large-receipt-image-dataset-SRD` set | every upload is `202` with a `receiptId`; ~60% become personal transactions with the returned `receiptUrl`, the rest are attached to shared expenses |
 | 7–8. Groups | leaders create groups, peers accept their own invitations | 201/200 |
 | 9. Shared expenses | 3/member with realistic descriptions and categories, split **EQUAL / PERCENTAGE / EXACT** | 201; receipts attached to a random subset |

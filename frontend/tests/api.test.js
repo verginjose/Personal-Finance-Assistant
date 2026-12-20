@@ -93,20 +93,31 @@ describe('api client', () => {
 
   it('sends Authorization and X-User-Id headers on GET', async () => {
     mockFetchJson({ totalIncome: 1000 });
-    const result = await api.get('/upsert/summary', { userId: 'user-42' });
+    const result = await api.get('/query/summary', { userId: 'user-42' });
     expect(result.totalIncome).toBe(1000);
 
     const [url, opts] = global.fetch.mock.calls[0];
-    expect(url).toContain('/api/upsert/summary');
+    expect(url).toContain('/api/query/summary');
     expect(opts.headers.Authorization).toBe('Bearer jwt-token');
     expect(opts.headers['X-User-Id']).toBe('user-42');
   });
 
+  it.each([
+    ['/query/analytics/comprehensive', '/api/query/analytics/comprehensive'],
+    ['/query/groups/42', '/api/query/groups/42'],
+    ['/command/notifications', '/api/command/notifications'],
+  ])('routes GET %s to %s', async (path, expected) => {
+    mockFetchJson([]);
+    await api.get(path);
+    expect(new URL(global.fetch.mock.calls[0][0]).pathname).toBe(expected);
+  });
+
   it('posts JSON body with Content-Type', async () => {
     mockFetchJson({ id: 1 }, 201);
-    await api.post('/upsert/create', { name: 'Coffee', amount: 5 });
+    await api.post('/command/create', { name: 'Coffee', amount: 5 });
 
     const [, opts] = global.fetch.mock.calls[0];
+    expect(global.fetch.mock.calls[0][0]).toContain('/api/command/create');
     expect(opts.method).toBe('POST');
     expect(opts.headers['Content-Type']).toBe('application/json');
     expect(JSON.parse(opts.body)).toMatchObject({ name: 'Coffee', amount: 5 });
@@ -118,7 +129,7 @@ describe('api client', () => {
       ok: false,
       text: async () => JSON.stringify({ message: 'Invalid amount' }),
     });
-    await expect(api.get('/upsert/entries')).rejects.toThrow('Invalid amount');
+    await expect(api.get('/query/entries')).rejects.toThrow('Invalid amount');
   });
 
   it('includes validation details in error message', async () => {
@@ -130,7 +141,7 @@ describe('api client', () => {
         details: ['createdBy: must not be null'],
       }),
     });
-    await expect(api.post('/upsert/groups', {})).rejects.toThrow('createdBy: must not be null');
+    await expect(api.post('/command/groups', {})).rejects.toThrow('createdBy: must not be null');
   });
 
   it('retains DELETE 404 as an error without an authoritative replay outcome)', async () => {
@@ -139,7 +150,7 @@ describe('api client', () => {
       ok: false,
       text: async () => JSON.stringify({ message: 'Transaction entry with ID 99 not found' }),
     });
-    await expect(api.delete('/upsert/delete/99', { userId: 'user-42' })).rejects.toThrow('not found');
+    await expect(api.delete('/command/delete/99', { userId: 'user-42' })).rejects.toThrow('not found');
   });
 
   it('keeps the account signed in when a proxy denies session refresh during an outage', async () => {
@@ -147,7 +158,7 @@ describe('api client', () => {
     global.fetch.mockResolvedValueOnce({
       status: 403, ok: false, headers: new Headers({ 'Content-Type': 'text/html' }),
     });
-    await expect(api.get('/upsert/summary')).rejects.toMatchObject({ transient: true });
+    await expect(api.get('/query/summary')).rejects.toMatchObject({ transient: true });
     expect(Auth.isLoggedIn()).toBe(true);
   });
 
@@ -161,7 +172,7 @@ describe('api client', () => {
     global.fetch.mockResolvedValueOnce({
       status: 401, ok: false, headers: new Headers({ 'Content-Type': 'application/json' }), text: async () => '{}',
     });
-    await expect(api.get('/upsert/summary')).rejects.toThrow('Session expired');
+    await expect(api.get('/query/summary')).rejects.toThrow('Session expired');
     expect(Auth.isLoggedIn()).toBe(false);
     expect(handler).toHaveBeenCalled();
   });

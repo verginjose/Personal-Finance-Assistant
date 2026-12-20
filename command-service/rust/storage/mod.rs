@@ -23,7 +23,7 @@ fn storage(app: &App) -> &Storage {
 }
 pub(crate) fn routes() -> Router<App> {
     Router::new()
-        .route("/upsert/storage-access", get(access::storage_access))
+        .route("/internal/storage-access", get(access::storage_access))
         .route("/api/receipt/upload/{id}", post(upload::upload))
         .route("/api/profile/upload", post(upload::upload))
         .route("/api/bill/process/{id}", post(upload::upload))

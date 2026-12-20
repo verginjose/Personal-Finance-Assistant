@@ -26,7 +26,7 @@ export async function renderSubscriptions(container) {
     if (!grid) return;
     grid.innerHTML = '<div class="spinner-center"><span class="spinner"></span></div>';
     try {
-      const data = await api.get('/upsert/subscriptions', {
+      const data = await api.get('/query/subscriptions', {
         userId: uid,
         tzOffsetMinutes: -new Date().getTimezoneOffset(),
       });
@@ -137,7 +137,7 @@ export async function renderSubscriptions(container) {
   async function dismissSub(sub, uid) {
     if (!(await confirmModal('Stop tracking', `${sub.name} stays in your Money log; it just stops appearing here.`, 'Stop tracking'))) return;
     try {
-      await api.delete(`/upsert/subscriptions/${sub.id}/deactivate`, { userId: uid });
+      await api.delete(`/command/subscriptions/${sub.id}/deactivate`, { userId: uid });
       toast('Marked as not a subscription', 'success');
       await loadSubscriptions(uid);
     } catch (err) { toast(err.message, 'error'); }
@@ -171,7 +171,7 @@ export async function renderSubscriptions(container) {
           amount: Number(form.elements.namedItem('amount').value),
           period: form.elements.namedItem('period').value,
         };
-        await api.put(`/upsert/subscriptions/${sub.id}`, body, { params: { userId: uid } });
+        await api.put(`/command/subscriptions/${sub.id}`, body, { params: { userId: uid } });
         toast('Saved', 'success');
         await loadSubscriptions(uid);
       }

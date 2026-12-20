@@ -101,15 +101,15 @@ pub(crate) async fn verify(
     }
     if path.starts_with("/api/storage/profiles/")
         || [
-            "/api/upsert/health",
-            "/api/analytics/health",
+            "/api/query/health",
+            "/api/query/analytics/health",
             "/api/bill/health",
         ]
         .contains(&path)
     {
         return Ok(StatusCode::OK.into_response());
     }
-    let stream = path.starts_with("/api/upsert/notifications/stream");
+    let stream = path.starts_with("/api/command/notifications/stream");
     let query_ticket = url
         .query_pairs()
         .find(|(k, _)| k == "ticket")
@@ -135,9 +135,12 @@ pub(crate) async fn verify(
             1,
         ));
     }
-    let policy = if path.starts_with("/api/analytics/") {
+    let analytics = path.starts_with("/api/query/analytics/");
+    let policy = if analytics {
         Some(("analytics", 10., 20.))
-    } else if path.starts_with("/api/upsert/") && !path.starts_with("/api/upsert/notifications/") {
+    } else if path.starts_with("/api/query/")
+        || (path.starts_with("/api/command/") && !path.starts_with("/api/command/notifications/"))
+    {
         if method == "GET" {
             Some(("read", 50., 100.))
         } else {
@@ -147,7 +150,6 @@ pub(crate) async fn verify(
         None
     };
     if app.home_safe {
-        let analytics = path.starts_with("/api/analytics/");
         let ocr = method == "POST"
             && (path.starts_with("/api/bill/process/")
                 || path.starts_with("/api/bill/batch-process/"));
@@ -181,7 +183,7 @@ pub(crate) async fn verify(
         if analytics {
             rate(&app, "home:analytics", 5., 5.).await?;
         }
-        if !stream && !path.starts_with("/api/upsert/notifications") {
+        if !stream && !path.starts_with("/api/command/notifications") {
             active_user(&app, &claims.user_id).await?;
         }
     } else if let Some((group, r, b)) = policy

@@ -5,12 +5,12 @@ use axum::{extract::Request, middleware::Next, response::Response};
 pub async fn observe(req: Request, next: Next) -> Response {
     let now = std::time::Instant::now();
     let path = req.uri().path();
-    let route = if path.starts_with("/upsert/groups/") {
-        "/upsert/groups/{id}"
-    } else if path.starts_with("/upsert/entries/") {
-        "/upsert/entries/{id}"
-    } else if path.starts_with("/analytics/goals/") {
-        "/analytics/goals/{id}/forecast"
+    let route = if path.starts_with("/query/groups/") {
+        "/query/groups/{id}"
+    } else if path.starts_with("/query/entries/") {
+        "/query/entries/{id}"
+    } else if path.starts_with("/query/analytics/goals/") {
+        "/query/analytics/goals/{id}/forecast"
     } else {
         path
     }

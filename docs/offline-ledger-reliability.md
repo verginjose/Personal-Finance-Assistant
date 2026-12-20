@@ -83,7 +83,7 @@ unknown endpoint/authorization 404s are never treated as success by the client.
 
 ## Reconciliation and P2 scope
 
-`GET /upsert/ledger/snapshot` reads the primary in bounded keyset pages using
+`GET /query/ledger/snapshot` reads the primary in bounded keyset pages using
 repeatable-read transactions. Continuations must match `pg_current_snapshot()`;
 changes, including same-count replacements and concurrent commit visibility,
 return 409. The client replaces its confirmed ledger only after all pages agree.

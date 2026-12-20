@@ -59,7 +59,7 @@ async function refreshNotifications() {
   if (!Auth.isLoggedIn()) return;
   const owner = Auth.getUserId();
   try {
-    const page = await api.get('/upsert/notifications', { page: 0, size: 25 });
+    const page = await api.get('/command/notifications', { page: 0, size: 25 });
     if (!Auth.isLoggedIn() || Auth.getUserId() !== owner) return;
     const items = page.items || [];
     NOTIF.items = items.filter(item => !isFriendRequestNotification(item));
@@ -141,7 +141,7 @@ function openNotificationsPanel() {
     mark.disabled = true;
     if (open) open.disabled = true;
     try {
-      const result = await api.post(`/upsert/notifications/${encodeURIComponent(item.id)}/read`, null);
+      const result = await api.post(`/command/notifications/${encodeURIComponent(item.id)}/read`, null);
       if (result?.pendingSync && navigator.onLine === false) toast('Read status saved on this device.', 'info');
       const current = NOTIF.items.find(n => n.id === item.id);
       if ((!current || !current.readAt) && !item.readAt) NOTIF.unread = Math.max(0, NOTIF.unread - 1);
@@ -174,7 +174,7 @@ function openNotificationsPanel() {
   readAll.onclick = async () => {
     readAll.disabled = true;
     try {
-      await api.post('/upsert/notifications/read-all', null);
+      await api.post('/command/notifications/read-all', null);
       const timestamp = new Date().toISOString();
       for (const item of [...items, ...NOTIF.items]) item.readAt ||= timestamp;
       NOTIF.unread = 0;
@@ -193,7 +193,7 @@ function openNotificationsPanel() {
     if (!(await confirmModal('Clear updates',
         'Every notification in your inbox will be removed. This cannot be undone.', 'Clear all'))) return;
     try {
-      await api.delete('/upsert/notifications');
+      await api.delete('/command/notifications');
     } catch (err) {
       toast(err.message || 'Could not clear notifications', 'error');
       return;
@@ -231,7 +231,7 @@ window.addEventListener('app-notification', async ({ detail }) => {
   if (foregroundReads.has(key)) return;
   foregroundReads.set(key, true);
   try {
-    await api.post(`/upsert/notifications/${encodeURIComponent(id)}/read`, null);
+    await api.post(`/command/notifications/${encodeURIComponent(id)}/read`, null);
   } catch {
     // A failed write must not falsely clear the unread badge.
   } finally {

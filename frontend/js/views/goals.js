@@ -95,11 +95,11 @@ async function loadPlanningSyncReview(owner) {
 async function loadGoals(uid) {
   const el = document.getElementById('goals-list');
   try {
-    const goals = await api.get('/upsert/goals', { userId: uid });
+    const goals = await api.get('/query/goals', { userId: uid });
     const active = goals.filter(g => !g.completed);
     const forecasts = await Promise.allSettled(
       active.map(g => g.deadline && g.id > 0 && !g.pendingSync
-        ? api.get(`/analytics/goals/${g.id}/forecast`, { userId: uid }).catch(() => null)
+        ? api.get(`/query/analytics/goals/${g.id}/forecast`, { userId: uid }).catch(() => null)
         : Promise.resolve(null))
     );
     const forecastById = new Map();
@@ -147,7 +147,7 @@ function bindOverflow(menuId, actionsId) {
 async function loadBudgets(uid) {
   const el = document.getElementById('budgets-list');
   try {
-    const budgets = await api.get('/upsert/budgets', { userId: uid });
+    const budgets = await api.get('/query/budgets', { userId: uid });
     if (!el?.isConnected) return;
     document.getElementById('add-budget-btn').hidden = !budgets.length;
     if (!budgets.length) {
@@ -358,7 +358,7 @@ async function deleteGoal(id, uid, cardElement) {
   if (!(await confirmModal('Delete goal', 'This goal and its contribution history will be removed. This cannot be undone.', 'Delete'))) return;
   if (cardElement) cardElement.style.opacity = '0.4';
   try {
-    const result = await api.delete(`/upsert/goals/${id}`, { userId: uid });
+    const result = await api.delete(`/command/goals/${id}`, { userId: uid });
     toast(result?.pendingSync ? 'Deletion pending sync' : 'Goal deleted', 'success');
     if (cardElement) cardElement.remove();
     loadGoals(uid);
@@ -372,7 +372,7 @@ async function deleteBudget(id, uid, cardElement) {
   if (!(await confirmModal('Delete budget', 'This budget will be removed. Transactions are not affected.', 'Delete'))) return;
   if (cardElement) cardElement.style.opacity = '0.4';
   try {
-    const result = await api.delete(`/upsert/budgets/${id}`, { userId: uid });
+    const result = await api.delete(`/command/budgets/${id}`, { userId: uid });
     toast(result?.pendingSync ? 'Deletion pending sync' : 'Budget deleted', 'success');
     if (cardElement) cardElement.remove();
     loadBudgets(uid);
@@ -420,7 +420,7 @@ function addContribution(goal, uid, onDone) {
         createdAt: isoDate,
         currency: goal.currency,
       };
-      const result = await api.patch(`/upsert/goals/${goal.id}/contribute?userId=${uid}`, payload);
+      const result = await api.patch(`/command/goals/${goal.id}/contribute?userId=${uid}`, payload);
       toast(result?.pendingSync ? 'Contribution saved on this device' : 'Added to goal', 'success');
       if (onDone) onDone();
       else { viewGoalDetails(goal, uid, true); loadGoals(uid); }
@@ -432,7 +432,7 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
   let goal = goalParam;
   if (reloadData) {
     try {
-      const goals = await api.get('/upsert/goals', { userId: uid });
+      const goals = await api.get('/query/goals', { userId: uid });
       goal = goals.find(g => g.id === goalParam.id) || goalParam;
     } catch { /* keep the stale goal rather than empty the modal */ }
   }
@@ -493,7 +493,7 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
 
   const loadTxns = async () => {
     try {
-      const res = await api.get(`/upsert/goals/${goal.id}/transactions`, { userId: uid, page: txnsPage, size: 8 });
+      const res = await api.get(`/query/goals/${goal.id}/transactions`, { userId: uid, page: txnsPage, size: 8 });
       txnsTotal = res.totalPages || 1;
       const incoming = res.content || [];
       if (txnsPage === 0) {
@@ -531,7 +531,7 @@ async function viewGoalDetails(goalParam, uid, reloadData = false) {
     if (!accepted || !overlay.isConnected) return;
     button.disabled = true;
     try {
-      const result = await api.delete(`/upsert/delete/${button.dataset.deleteContribution}`, { userId: uid });
+      const result = await api.delete(`/command/delete/${button.dataset.deleteContribution}`, { userId: uid });
       toast(result?.pendingSync ? 'Contribution deletion pending sync' : 'Contribution deleted', 'success');
       if (overlay.isConnected) {
         close();
@@ -558,7 +558,7 @@ async function loadCategoryAverages(uid) {
   const start = new Date(now.getFullYear(), now.getMonth() - 2, 1);
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   try {
-    const data = await api.get('/analytics/category-pie-chart', {
+    const data = await api.get('/query/analytics/category-pie-chart', {
       userId: uid,
       transactionFilter: 'EXPENSE',
       timelineType: 'MONTHLY',
@@ -600,7 +600,7 @@ function bindEvents(uid) {
           ${modalActions('Cancel', 'Create goal')}
         </form>`, {
         onSubmit: async () => {
-          const result = await api.post('/upsert/goals', {
+          const result = await api.post('/command/goals', {
             userId: uid,
             name: document.getElementById('g-name').value,
             targetAmount: parseFloat(document.getElementById('g-target').value),
@@ -665,7 +665,7 @@ function bindEvents(uid) {
             payload.customStartDate = document.getElementById('b-start').value || null;
             payload.customEndDate = document.getElementById('b-end').value || null;
           }
-          const result = await api.post('/upsert/budgets', payload);
+          const result = await api.post('/command/budgets', payload);
           toast(result?.pendingSync ? 'Budget saved on this device' : 'Budget created', 'success');
           loadBudgets(uid);
         }

@@ -448,13 +448,13 @@ def check_unauthenticated(client: Client, report: Report) -> None:
     other = rand_uuid()
     probes = [
         ("GET", "/api/auth/me", None),
-        ("GET", f"/api/upsert/entries?userId={other}", None),
-        ("GET", f"/api/upsert/summary?userId={other}", None),
-        ("POST", "/api/upsert/create", {"userId": other, "name": "x", "amount": 1,
+        ("GET", f"/api/query/entries?userId={other}", None),
+        ("GET", f"/api/query/summary?userId={other}", None),
+        ("POST", "/api/command/create", {"userId": other, "name": "x", "amount": 1,
                                         "type": "EXPENSE", "currency": "INR"}),
         ("POST", "/api/auth/logout", {}),
         ("POST", "/api/auth/stream-ticket", {}),
-        ("GET", "/api/upsert/notifications/stream", None),
+        ("GET", "/api/command/notifications/stream", None),
     ]
     for method, path, body in probes:
         try:
@@ -541,7 +541,7 @@ def check_authorization(client: Client, report: Report, *, write_tests: bool) ->
 
     # A client-supplied X-User-Id must be overwritten by the gateway from the JWT.
     try:
-        r = client.get(f"/api/upsert/entries?userId={client.user_id}",
+        r = client.get(f"/api/query/entries?userId={client.user_id}",
                        headers={"X-User-Id": other})
         report.check("high", "Client X-User-Id is ignored (gateway stamps the JWT id)",
                      r.status == 200, f"status {r.status}; the spoofed header was trusted")
@@ -550,7 +550,7 @@ def check_authorization(client: Client, report: Report, *, write_tests: bool) ->
 
     # Asking for another user's ledger must be forbidden.
     try:
-        r = client.get(f"/api/upsert/entries?userId={other}")
+        r = client.get(f"/api/query/entries?userId={other}")
         report.check("high", "Query for another user's entries rejected",
                      r.status == 403, f"status {r.status}")
     except TargetUnreachable as e:
@@ -567,7 +567,7 @@ def check_authorization(client: Client, report: Report, *, write_tests: bool) ->
            "type": "EXPENSE", "category": "OTHERS", "currency": "INR"}
     foreign = dict(own, userId=other)
     try:
-        r = client.post("/api/upsert/create/bulk", body=[own, foreign])
+        r = client.post("/api/command/create/bulk", body=[own, foreign])
         if r.status == 403:
             report.add("high", "Bulk create rejects mixed user ids", PASS)
         elif r.status in (200, 201):
@@ -633,7 +633,7 @@ def check_stream_auth(client: Client, report: Report) -> None:
     token_q = urllib.parse.quote(client.access_token)
     # The old design accepted the access token as ?token=; it must now be 401.
     try:
-        r = client.get(f"/api/upsert/notifications/stream?token={token_q}", auth=False, timeout=8)
+        r = client.get(f"/api/command/notifications/stream?token={token_q}", auth=False, timeout=8)
         report.check("high", "Access token in the query string is rejected",
                      r.status == 401, f"status {r.status}")
     except TargetUnreachable as e:
@@ -644,7 +644,7 @@ def check_stream_auth(client: Client, report: Report) -> None:
             report.add("high", "SSE ?token rejection", SKIP, str(e))
 
     try:
-        r = client.get("/api/upsert/notifications/stream?ticket=not-a-ticket",
+        r = client.get("/api/command/notifications/stream?ticket=not-a-ticket",
                        auth=False, timeout=8)
         report.check("high", "Bogus stream ticket is rejected", r.status == 401,
                      f"status {r.status}")

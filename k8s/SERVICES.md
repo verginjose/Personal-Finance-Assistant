@@ -23,8 +23,8 @@ browser
   └─ nginx (frontend)            /  → static files,  /api/ → api-gateway:8080
        └─ api-gateway            JWT check, rate limit, route
             ├─ /api/auth/**      → auth-service:8082      → postgres-primary, redis
-            ├─ /api/upsert/**    → command-service:8081   → postgres-primary, redis, rabbitmq
-            ├─ /api/analytics/** → query-service:8084     → postgres-replica, redis
+            ├─ /api/command/**    → command-service:8081   → postgres-primary, redis, rabbitmq
+            ├─ /api/query/**     → query-service:8084     → postgres-replica, redis
             └─ /api/storage/**   → minio:9000
 upload path:
   api-gateway ──PUT──▶ minio:9000
@@ -117,7 +117,7 @@ covers the presented token).
 
 All writes and business logic: transactions, budgets, goals, subscriptions,
 group splits. Publishes cache-eviction events and the SSE stream the frontend
-subscribes to (`/api/upsert/notifications/**`).
+subscribes to (`/api/command/notifications/**`).
 
 ```bash
 kubectl -n pfa logs deploy/command-service --tail=100
@@ -134,16 +134,16 @@ the service crash-loops after a deploy, check `logs --previous`.
 Read model: analytics, aggregations, insights. Reads the Postgres **replica**,
 caches in Redis and calculates financial insights locally.
 
-Because the gateway sends every `GET /api/upsert/**` and `/api/analytics/**`
-here, this service — not command-service — answers
-`GET /api/upsert/health` and `GET /api/analytics/health`. That is also why
-subscription *detection* cannot run on a read: it happens when a recurring
-expense is written (and nightly at 02:00 UTC).
+Use `GET /api/query/health` and `GET /api/query/analytics/health` for public
+checks. The edge strips `/api` after authentication. Query serves reads under
+`/query/**`, including analytics. Command owns writes and notifications.
+Subscription detection runs on writes
+and nightly at 02:00 UTC.
 
 ```bash
 kubectl -n pfa logs deploy/query-service --tail=100
 kubectl -n pfa exec deploy/query-service -- wget -qO- localhost:8084/actuator/health
-kubectl -n pfa exec deploy/query-service -- wget -qO- localhost:8084/upsert/health
+kubectl -n pfa exec deploy/query-service -- wget -qO- localhost:8084/query/health
 # stale numbers after a write?
 kubectl -n pfa exec redis-0 -- redis-cli -a "$REDIS_PW" --no-auth-warning dbsize
 ```

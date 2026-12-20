@@ -38,7 +38,7 @@ export function createNotificationReads({ store, transport, onChange }) {
   async function sync(owner) {
     const state = await store(owner, DOMAIN);
     for (const [id, item] of Object.entries(state || {}).filter(([, item]) => item.pending).slice(0, 10)) {
-      const result = await transport(owner, 'POST', '/upsert/notifications/' + id + '/read');
+      const result = await transport(owner, 'POST', '/command/notifications/' + id + '/read');
       if (result?.message !== 'Notification marked read') throw new Error('The server did not confirm the read status.');
       await store(owner, DOMAIN, current => {
         if (current?.[id]) current[id].pending = false;

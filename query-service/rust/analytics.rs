@@ -155,34 +155,34 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         force_refresh,
     };
     match path {
-        "/analytics/category-pie-chart" => {
+        "/query/analytics/category-pie-chart" => {
             get_or_compute(a, spec(ANALYTICS_TTL_SECS, false), || category(a, id, p)).await
         }
-        "/analytics/timeline-chart" => {
+        "/query/analytics/timeline-chart" => {
             get_or_compute(a, spec(ANALYTICS_TTL_SECS, false), || timeline(a, id, p)).await
         }
-        "/analytics/comprehensive" => {
+        "/query/analytics/comprehensive" => {
             get_or_compute(a, spec(ANALYTICS_TTL_SECS, false), || {
                 comprehensive(a, id, p)
             })
             .await
         }
-        "/analytics/transaction-entries"
-        | "/analytics/transactions/by-type"
-        | "/analytics/transactions/income-by-category" => {
+        "/query/analytics/transaction-entries"
+        | "/query/analytics/transactions/by-type"
+        | "/query/analytics/transactions/income-by-category" => {
             let mut params = p.clone();
             if path.ends_with("income-by-category") {
                 params.insert("type".into(), "INCOME".into());
             }
             ledger::analytics_entries(a, id, &params, false).await
         }
-        "/analytics/budgets/trends" => {
+        "/query/analytics/budgets/trends" => {
             get_or_compute(a, spec(TIME_SENSITIVE_TTL_SECS, false), || {
                 planning::trends(a, id)
             })
             .await
         }
-        "/analytics/ai-insights" => {
+        "/query/analytics/ai-insights" => {
             let force_refresh = p.get("refresh").is_some_and(|v| v == "true");
             get_or_compute(a, spec(TIME_SENSITIVE_TTL_SECS, force_refresh), || {
                 planning::insights(a, id, p)
@@ -191,7 +191,7 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         }
         _ => {
             if let Some(v) = path
-                .strip_prefix("/analytics/goals/")
+                .strip_prefix("/query/analytics/goals/")
                 .and_then(|v| v.strip_suffix("/forecast"))
             {
                 let goal_id = v.parse().map_err(|_| bad("Invalid goal ID"))?;

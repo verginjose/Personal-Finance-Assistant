@@ -149,7 +149,7 @@ const server = createServer(async (request, response) => {
       budgets.length = 0;
       mutations.push({ kind: 'budget-delete' });
       value = '';
-    } else if (/\/upsert\/(?:create|update|delete\/\d+)$/.test(pathname) && request.method !== 'GET') {
+    } else if (/\/command\/(?:create|update|delete\/\d+)$/.test(pathname) && request.method !== 'GET') {
       const key = request.headers['x-idempotency-key'];
       if (results.has(key)) {
         value = results.get(key);
@@ -465,10 +465,10 @@ try {
   await page.locator('#sidebar-user').click();
   await page.locator('#user-menu-offline').click();
   const offlineReads = [
-    '/upsert/groups/5/expenses',
-    '/analytics/timeline-chart?currency=INR',
-    '/analytics/category-pie-chart?currency=INR&transactionFilter=INCOME',
-    '/analytics/category-pie-chart?currency=INR&transactionFilter=EXPENSE',
+    '/query/groups/5/expenses',
+    '/query/analytics/timeline-chart?currency=INR',
+    '/query/analytics/category-pie-chart?currency=INR&transactionFilter=INCOME',
+    '/query/analytics/category-pie-chart?currency=INR&transactionFilter=EXPENSE',
   ];
   const downloads = offlineReads.map(read => {
     const expected = new URL('/api' + read, url);
@@ -525,23 +525,23 @@ try {
   const savedViews = await callOfflineApi(async api => {
     const filters = { currency: 'INR', timelineType: 'YEARLY', tzOffsetMinutes: -new Date().getTimezoneOffset() };
     return Promise.all([
-      api.get('/upsert/groups'),
-      api.get('/upsert/groups/5'),
-      api.get('/upsert/groups/5/expenses', { page: 0, size: 8 }),
-      api.get('/analytics/timeline-chart', filters),
-      api.get('/analytics/category-pie-chart', { ...filters, transactionFilter: 'INCOME' }),
-      api.get('/analytics/category-pie-chart', { ...filters, transactionFilter: 'EXPENSE' }),
+      api.get('/query/groups'),
+      api.get('/query/groups/5'),
+      api.get('/query/groups/5/expenses', { page: 0, size: 8 }),
+      api.get('/query/analytics/timeline-chart', filters),
+      api.get('/query/analytics/category-pie-chart', { ...filters, transactionFilter: 'INCOME' }),
+      api.get('/query/analytics/category-pie-chart', { ...filters, transactionFilter: 'EXPENSE' }),
     ]);
   });
   assert.equal(savedViews[0][0].name, group.name);
   assert.equal(savedViews[1].name, group.name);
   assert.equal(savedViews[2].content.length, 2);
   const shared = await callOfflineApi(async api => {
-    const path = '/upsert/groups/5/expenses';
+    const path = '/command/groups/5/expenses';
     await api.put(path + '/10', { description: 'Offline shared edit', revision: 2 });
     await api.delete(path + '/11', {}, { revision: 2 });
     const draft = await api.post(path, { description: 'Offline shared create', amount: 42, currency: 'INR' });
-    const page = await api.get(path, { page: 0, size: 8 });
+    const page = await api.get('/query/groups/5/expenses', { page: 0, size: 8 });
     return { draft, page };
   });
   assert(shared.draft.id < 0 && shared.draft.pendingSync);
@@ -549,23 +549,23 @@ try {
   assert(shared.page.content.some(row => row.description === 'Offline shared edit' && row.pendingSync));
   for (const savedChart of savedViews.slice(3)) assert.deepEqual(savedChart, chart);
   const created = await callOfflineApi(async api => {
-    const { content } = await api.get('/upsert/entries', { size: 20 });
+    const { content } = await api.get('/query/entries', { size: 20 });
     const existing = content.find(row => row.id === 42);
-    const draft = await api.post('/upsert/create', {
+    const draft = await api.post('/command/create', {
       userId: existing.userId, name: 'Offline groceries', amount: 12.25, currency: 'USD',
       category: 'GROCERIES', type: 'EXPENSE',
     });
-    await api.put('/upsert/update', { ...existing, name: 'Edited offline' });
-    await api.delete('/upsert/delete/' + existing.id, { userId: existing.userId }, existing);
+    await api.put('/command/update', { ...existing, name: 'Edited offline' });
+    await api.delete('/command/delete/' + existing.id, { userId: existing.userId }, existing);
     return draft;
   });
   assert(created.pendingSync && created.id < 0);
   await callOfflineApi(async api => {
-    const { userId } = (await api.get('/upsert/entries', { size: 20 })).content[0];
-    await api.post('/upsert/goals', { userId, name: 'Offline savings', targetAmount: '100.00', currency: 'INR' });
-    const [draftGoal] = await api.get('/upsert/goals', { userId });
-    await api.patch('/upsert/goals/' + draftGoal.id + '/contribute?userId=' + userId, { amount: '2.30', currency: 'INR' });
-    await api.post('/upsert/budgets', { userId, expenseCategory: 'GROCERIES', budgetAmount: '10.00', currency: 'INR' });
+    const { userId } = (await api.get('/query/entries', { size: 20 })).content[0];
+    await api.post('/command/goals', { userId, name: 'Offline savings', targetAmount: '100.00', currency: 'INR' });
+    const [draftGoal] = await api.get('/query/goals', { userId });
+    await api.patch('/command/goals/' + draftGoal.id + '/contribute?userId=' + userId, { amount: '2.30', currency: 'INR' });
+    await api.post('/command/budgets', { userId, expenseCategory: 'GROCERIES', budgetAmount: '10.00', currency: 'INR' });
   });
   assert.equal(mutations.length, 0);
   await open('/transactions', '#offline-passphrase');
@@ -574,7 +574,7 @@ try {
   await page.getByText('Offline groceries', { exact: true }).first().waitFor();
   assert.equal(await page.getByText('International reimbursement', { exact: true }).count(), 0);
   const planning = await callOfflineApi(async api => ({
-    goals: await api.get('/upsert/goals'), budgets: await api.get('/upsert/budgets'),
+    goals: await api.get('/query/goals'), budgets: await api.get('/query/budgets'),
   }));
   assert.equal(planning.goals[0].savedAmount, 2.3);
   assert(planning.goals[0].pendingSync && planning.budgets[0].pendingSync);
@@ -627,7 +627,7 @@ try {
   await page.locator('#m-name').waitFor();
   await page.locator('#m-name').fill('Edited during API outage');
   apiUnavailable = true;
-  const failedPersonal = page.waitForResponse(response => response.url().endsWith('/upsert/update')
+  const failedPersonal = page.waitForResponse(response => response.url().endsWith('/command/update')
     && response.request().method() === 'PUT' && response.status() === 503);
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await page.getByRole('heading', { name: 'Unlock offline storage to save' }).waitFor();
@@ -647,7 +647,7 @@ try {
   await page.getByText('Edited during API outage', { exact: true }).first().click();
   await page.locator('#m-del-btn').click();
   apiUnavailable = true;
-  const failedDelete = page.waitForResponse(response => response.url().includes('/upsert/delete/44')
+  const failedDelete = page.waitForResponse(response => response.url().includes('/command/delete/44')
     && response.request().method() === 'DELETE' && response.status() === 503);
   await page.getByRole('dialog', { name: 'Delete entry' })
     .getByRole('button', { name: 'Delete', exact: true }).click();
@@ -670,7 +670,7 @@ try {
   await page.locator('#m-name').fill('Created during API outage');
   await page.locator('#m-amount').fill('17.50');
   apiUnavailable = true;
-  const failedCreate = page.waitForResponse(response => response.url().endsWith('/upsert/create')
+  const failedCreate = page.waitForResponse(response => response.url().endsWith('/command/create')
     && response.request().method() === 'POST' && response.status() === 503);
   await page.getByRole('dialog', { name: 'Add entry' })
     .getByRole('button', { name: 'Add entry', exact: true }).click();
@@ -693,7 +693,7 @@ try {
   await page.locator('#add-money-70').click();
   await page.locator('#c-amount').fill('3.30');
   apiUnavailable = true;
-  const failedContribution = page.waitForResponse(response => response.url().includes('/upsert/goals/70/contribute')
+  const failedContribution = page.waitForResponse(response => response.url().includes('/command/goals/70/contribute')
     && response.request().method() === 'PATCH' && response.status() === 503);
   await page.locator('#contrib-form button[type="submit"]').click();
   await page.getByRole('heading', { name: 'Unlock offline storage to save' }).waitFor();
@@ -714,10 +714,10 @@ try {
   await page.getByText('Offline savings', { exact: true }).waitFor();
   await page.context().setOffline(true);
   await callOfflineApi(async api => {
-    const [goal] = await api.get('/upsert/goals');
-    await api.delete('/upsert/budgets/80');
-    if ((await api.get('/upsert/budgets')).length) throw new Error('Queued deletion is still visible.');
-    return api.patch('/upsert/goals/' + goal.id + '/contribute', { amount: '1.20', currency: 'INR' });
+    const [goal] = await api.get('/query/goals');
+    await api.delete('/command/budgets/80');
+    if ((await api.get('/query/budgets')).length) throw new Error('Queued deletion is still visible.');
+    return api.patch('/command/goals/' + goal.id + '/contribute', { amount: '1.20', currency: 'INR' });
   });
   goals.length = 0;
   await page.context().setOffline(false);

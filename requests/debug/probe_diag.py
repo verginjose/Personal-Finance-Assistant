@@ -75,11 +75,11 @@ def main():
     token, uid = login["token"], login["userId"]
     print("user", uid[:8])
 
-    s, bal = call("GET", f"/upsert/groups/{a.group}/balances", token=token, uid=uid)
+    s, bal = call("GET", f"/query/groups/{a.group}/balances", token=token, uid=uid)
     base = nets(bal)
     print("baseline:", base)
 
-    s, resp = call("POST", f"/upsert/groups/{a.group}/expenses", token=token, uid=uid, body={
+    s, resp = call("POST", f"/command/groups/{a.group}/expenses", token=token, uid=uid, body={
         "amount": a.amount, "description": a.description, "paidBy": uid,
         "splitType": "EQUAL", "expenseCategory": "RESTAURANTS", "currency": "INR",
     })
@@ -94,14 +94,14 @@ def main():
     for wait in (0.5, 1.5, 3.0, 6.0):
         time.sleep(wait)
         visible = sql(row)
-        s, bal = call("GET", f"/upsert/groups/{a.group}/balances", token=token, uid=uid)
+        s, bal = call("GET", f"/query/groups/{a.group}/balances", token=token, uid=uid)
         now = nets(bal)
         delta = {k: round(now.get(k, 0) - base.get(k, 0), 2) for k in base}
         print(f"t+{wait}s sql_before={visible} api:", delta,
               "| exists=", redis("EXISTS", key), "ttl=", redis("TTL", key))
 
     if cid:
-        print("DELETE", call("DELETE", f"/upsert/groups/{a.group}/expenses/{cid}",
+        print("DELETE", call("DELETE", f"/command/groups/{a.group}/expenses/{cid}",
                              token=token, uid=uid)[0])
 
 

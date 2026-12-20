@@ -25,7 +25,8 @@ for account in credentials[:2]:
   paths += [f"/upsert/goals/{goal['id']}/transactions", f"/analytics/goals/{goal['id']}/forecast"]
  for path in paths:
   sep='&' if '?' in path else '?';path+=sep+'userId='+uid
-  a=client.get('http://127.0.0.1:28084'+path,headers=h);b=client.get('http://127.0.0.1:28085'+path,headers=h);count+=1
+  a=client.get('http://127.0.0.1:28084'+path,headers=h);candidate=path.replace('/upsert/', '/query/', 1).replace('/analytics/', '/query/analytics/', 1)
+  b=client.get('http://127.0.0.1:28085'+candidate,headers=h);count+=1
   if a.status_code!=b.status_code or (a.status_code==200 and canonical(a.json())!=canonical(b.json())):
    fail.append({'path':path,'old_status':a.status_code,'new_status':b.status_code,'old':a.text[:12000],'new':b.text[:12000]})
 print('Compared',count,'responses; differences',len(fail))

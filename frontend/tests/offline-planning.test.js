@@ -40,7 +40,7 @@ describe('planning sync recovery', () => {
     expect(await planning.read(owner, 'goals', offline)).toEqual([]);
     await planning.sync(owner);
     expect(transport.mock.calls).toEqual(Array(2).fill([
-      owner, 'DELETE', '/upsert/goals/7', { params: { userId: owner } },
+      owner, 'DELETE', '/command/goals/7', { params: { userId: owner } },
     ]));
     expect(await planning.read(owner, 'goals', offline)).toEqual([]);
   });

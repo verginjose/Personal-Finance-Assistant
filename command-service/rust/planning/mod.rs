@@ -13,21 +13,21 @@ const PERIODS: &[&str] = &["DAILY", "WEEKLY", "MONTHLY", "YEARLY"];
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route("/upsert/planning/replay", rt::post(replay))
-        .route("/upsert/goals", rt::post(goals::create_goal))
+        .route("/command/planning/replay", rt::post(replay))
+        .route("/command/goals", rt::post(goals::create_goal))
         .route(
-            "/upsert/goals/{id}/contribute",
+            "/command/goals/{id}/contribute",
             rt::patch(goals::contribute),
         )
-        .route("/upsert/goals/{id}", rt::delete(goals::delete_goal))
-        .route("/upsert/budgets", rt::post(budgets::create_budget))
-        .route("/upsert/budgets/{id}", rt::delete(budgets::delete_budget))
+        .route("/command/goals/{id}", rt::delete(goals::delete_goal))
+        .route("/command/budgets", rt::post(budgets::create_budget))
+        .route("/command/budgets/{id}", rt::delete(budgets::delete_budget))
         .route(
-            "/upsert/subscriptions/{id}",
+            "/command/subscriptions/{id}",
             rt::put(subscriptions::update_subscription),
         )
         .route(
-            "/upsert/subscriptions/{id}/deactivate",
+            "/command/subscriptions/{id}/deactivate",
             rt::delete(subscriptions::deactivate_subscription),
         )
 }

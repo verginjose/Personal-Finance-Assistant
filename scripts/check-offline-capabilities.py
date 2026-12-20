@@ -11,7 +11,7 @@ AXUM = re.compile(
     r'\.route\(\s*"([^"]+)"\s*,\s*((?:rt::)?\w+\([^\n]+)'
     rf'((?:\s*\.(?:{METHODS})\([^\n]+)*)'
 )
-QUERY_PATH = re.compile(r'"(/(?:upsert|analytics)/[^"]+)"')
+QUERY_PATH = re.compile(r'"(/query/[^"]+)"')
 
 
 def source(path):
@@ -28,7 +28,7 @@ def axum_routes():
                 if path.startswith("/api/"):
                     path = path[4:]
                 if path.startswith("/notifications"):
-                    path = "/upsert" + path
+                    path = "/command" + path
                 for method in re.findall(rf'(?:^|\.)\s*(?:rt::)?({METHODS})\(', first + chained):
                     routes.add((method.upper(), path))
     return routes
@@ -43,17 +43,17 @@ def query_routes():
         if not path.endswith("/")
     }
     routes.update({
-        "/upsert/entries/{id}",
-        "/upsert/goals/{id}/transactions",
-        "/analytics/goals/{id}/forecast",
-        "/upsert/groups/{group_id}",
+        "/query/entries/{id}",
+        "/query/goals/{id}/transactions",
+        "/query/analytics/goals/{id}/forecast",
+        "/query/groups/{group_id}",
     })
     groups = source("query-service/rust/groups.rs")
     dispatch = groups.split("match parts[1] {", 1)[1].split("\n        _ =>", 1)[0]
     for branch in dispatch.splitlines():
         if "=>" in branch:
             routes.update(
-                "/upsert/groups/{group_id}/" + suffix
+                "/query/groups/{group_id}/" + suffix
                 for suffix in re.findall(r'"([a-z-]+)"', branch.split("=>", 1)[0])
             )
     return {("GET", path) for path in routes}
@@ -69,7 +69,7 @@ def unclassified_calls(declared):
             method = raw_method or ("POST" if method == "upload" else method.upper())
             path = re.sub(r"\$\{[^}]+\}", "_", path.split("?", 1)[0])
             if file.name == "splitwise-import.js" and path in ("_/import", "_/preview"):
-                path = "/upsert/groups/_/splitwise/" + path.split("/")[1]
+                path = "/command/groups/_/splitwise/" + path.split("/")[1]
             if not path.startswith("/"):
                 continue
             segment_path = re.sub(r"^/api/", "/", path)

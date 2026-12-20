@@ -189,9 +189,9 @@ at `/etc/grafana/provisioning/alerting` in `k8s/infrastructure/grafana.yaml`.
 
 Rule groups (folder **Production Alerts**):
 
-- **production-http-and-errors**: missing or failing scrape jobs,
-  gateway 5xx/4xx, service 5xx/4xx, Vector `pfa_log_errors_total` spikes, and
-  gateway p99 latency.
+- **production-http-and-errors**: metrics endpoint failures, edge-router and
+  backend HTTP 5xx/4xx rates, Vector `pfa_log_errors_total` spikes, and
+  edge-router upstream p99 latency.
 - **production-pods**: missing workloads and per-workload replica shortfalls,
   container restarts (15m), memory > 85% of limit, and CPU > 90% of limit across
   `pfa` and `pfa-system`.
@@ -203,6 +203,13 @@ Rule groups (folder **Production Alerts**):
 - **production-health**: public availability, PostgreSQL replication and
   connections, Redis memory and evictions, queue growth, outbox age,
   host and process CPU, AC loss, collector freshness and backup age.
+
+For edge-router, auth-service, command-service, query-service, Grafana and
+RabbitMQ, the metrics endpoint alert requires a positive desired replica
+count and at least that many ready pods. A shortfall triggers the pod
+availability rule instead. If the workload-state target fails or disappears,
+its own metrics alert covers the gap and pod counts are skipped. Restart
+alerts use container restart data independently of readiness.
 
 The outbox publishes its first measurement after a minute. Redis eviction
 rates need two samples. During startup the delay and eviction rules require

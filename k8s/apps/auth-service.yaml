@@ -46,9 +46,8 @@ metadata:
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   revisionHistoryLimit: 3
-  # 2 replicas: auth is stateless (sessions in Redis), so a login burst is
-  # spread across two accept paths instead of one.
-  replicas: 2
+  # 1 replica for single-node laptop efficiency; raise to 2 for load tests.
+  replicas: 1
   strategy:
     type: RollingUpdate
     rollingUpdate:

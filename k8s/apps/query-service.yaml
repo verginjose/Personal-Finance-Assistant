@@ -41,10 +41,9 @@ metadata:
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   revisionHistoryLimit: 3
-  # 3 replicas: stateless read side. With DB_MAX_CONNECTIONS=50 that is 150
-  # pooled connections (< the replica's max_connections=200), enough for 400+
-  # users without requests queueing on the 10s acquire_timeout.
-  replicas: 3
+  # 1 replica for single-node laptop efficiency; raise to 3 for load tests
+  # (DB_MAX_CONNECTIONS=50 per replica against replica max_connections=200).
+  replicas: 1
   selector:
     matchLabels:
       app: query-service

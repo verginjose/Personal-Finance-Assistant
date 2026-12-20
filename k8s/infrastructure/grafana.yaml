@@ -92,6 +92,16 @@ spec:
               value: "false"
             - name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES
               value: "false"
+            # Reduce SQLite write amplification on Btrfs/NVMe (WAL avoids
+            # per-transaction rollback journal fsyncs during 1m alert evals).
+            - name: GF_DATABASE_WAL
+              value: "true"
+            - name: GF_DATABASE_CACHE_MODE
+              value: "private"
+            - name: GF_UNIFIED_ALERTING_STATE_HISTORY_ENABLED
+              value: "false"
+            - name: GF_LOG_LEVEL
+              value: "warn"
             - name: CLICKHOUSE_PASSWORD
               valueFrom:
                 secretKeyRef:

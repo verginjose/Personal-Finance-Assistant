@@ -91,6 +91,42 @@ class AlertingTests(unittest.TestCase):
         self.assertIn("pfa-app-pod-count-low", uids)
         self.assertIn("pfa-infra-pod-count-low", uids)
 
+    def test_metrics_alert_requires_ready_workloads(self):
+        rules = {r["uid"]: r for _, r in self.all_rules()}
+        expr = rules["pfa-target-down"]["data"][0]["model"]["expr"]
+        self.assertIn("and on(job)", expr)
+        for kind, desired in (("deployment", "kube_deployment_spec_replicas"),
+                              ("statefulset", "kube_statefulset_replicas")):
+            self.assertIn(f"kube_{kind}_status_replicas_ready", expr)
+            self.assertIn(f">= ({desired}", expr)
+            self.assertIn(f'"job", "$1", "{kind}"', expr)
+        for job in self.prom_doc["scrape_configs"]:
+            self.assertIn('absent(up{job="' + job["job_name"] + '"})', expr)
+
+        for uid in ("pfa-app-pod-count-low", "pfa-infra-pod-count-low"):
+            rule = rules[uid]
+            self.assertIn('and on() (up{job="workload-state"} == 1)',
+                          rule["data"][0]["model"]["expr"])
+            self.assertEqual(rule["noDataState"], "OK")
+            self.assertIn("pod availability low", rule["title"])
+            self.assertIn("$values.A.Value", rule["annotations"]["description"])
+        restart = rules["pfa-pod-restarts"]["annotations"]
+        self.assertIn("$labels.namespace", restart["summary"])
+        self.assertIn("$labels.pod", restart["summary"])
+        self.assertIn("15 minutes", restart["description"])
+
+    def test_api_notifications_identify_the_affected_route_or_service(self):
+        for _, rule in self.all_rules():
+            summary = rule["annotations"]["summary"]
+            if rule["uid"].startswith("pfa-gateway-"):
+                self.assertIn("edge-router", summary)
+            elif rule["uid"].startswith("pfa-service-"):
+                self.assertIn("$labels.job", summary)
+            elif rule["uid"] == "pfa-web-down":
+                self.assertIn("$labels.path", summary)
+                self.assertIn("command-service", rule["annotations"]["description"])
+                self.assertIn("query-service", rule["annotations"]["description"])
+
     def test_startup_gaps_are_reported_by_the_sampling_rule(self):
         rules = {r["uid"]: r for _, r in self.all_rules()}
         for uid in ("pfa-redis-evictions", "pfa-outbox-stalled"):

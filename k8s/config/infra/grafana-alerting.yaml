@@ -19,7 +19,7 @@ data:
         interval: 1m
         rules:
           - uid: pfa-target-down
-            title: Scrape target missing or down
+            title: "Metrics endpoint unavailable"
             condition: C
             data:
               - refId: A
@@ -28,7 +28,32 @@ data:
                   to: 0
                 datasourceUid: prometheus-ds
                 model:
-                  expr: "min by (job) (up{job=~\"edge-router|auth-service|command-service|query-service|vector|laptop|workload-state|kubelet-cadvisor|grafana|rabbitmq\"}) or (0 * absent(up{job=\"edge-router\"})) or (0 * absent(up{job=\"auth-service\"})) or (0 * absent(up{job=\"command-service\"})) or (0 * absent(up{job=\"query-service\"})) or (0 * absent(up{job=\"vector\"})) or (0 * absent(up{job=\"laptop\"})) or (0 * absent(up{job=\"workload-state\"})) or (0 * absent(up{job=\"kubelet-cadvisor\"})) or (0 * absent(up{job=\"grafana\"})) or (0 * absent(up{job=\"rabbitmq\"}))"
+                  expr: >-
+                    min by (job) (up{job=~"vector|laptop|workload-state|kubelet-cadvisor"})
+                    or (0 * absent(up{job="vector"}))
+                    or (0 * absent(up{job="laptop"}))
+                    or (0 * absent(up{job="workload-state"}))
+                    or (0 * absent(up{job="kubelet-cadvisor"}))
+                    or (
+                      min by (job) (up{job=~"edge-router|auth-service|command-service|query-service|grafana|rabbitmq"})
+                      or (0 * absent(up{job="edge-router"}))
+                      or (0 * absent(up{job="auth-service"}))
+                      or (0 * absent(up{job="command-service"}))
+                      or (0 * absent(up{job="query-service"}))
+                      or (0 * absent(up{job="grafana"}))
+                      or (0 * absent(up{job="rabbitmq"}))
+                    ) and on(job) (
+                      label_replace(
+                        kube_deployment_status_replicas_ready{job="workload-state",namespace="pfa",deployment=~"edge-router|auth-service|command-service|query-service|grafana"}
+                        >= (kube_deployment_spec_replicas{job="workload-state",namespace="pfa",deployment=~"edge-router|auth-service|command-service|query-service|grafana"} > 0),
+                        "job", "$1", "deployment", "(.+)"
+                      )
+                      or label_replace(
+                        kube_statefulset_status_replicas_ready{job="workload-state",namespace="pfa",statefulset=~"rabbitmq"}
+                        >= (kube_statefulset_replicas{job="workload-state",namespace="pfa",statefulset=~"rabbitmq"} > 0),
+                        "job", "$1", "statefulset", "(.+)"
+                      )
+                    ) and on() (up{job="workload-state"} == 1)
                   instant: true
                   intervalMs: 15000
                   maxDataPoints: 43200
@@ -63,15 +88,15 @@ data:
             execErrState: Error
             for: 2m
             annotations:
-              summary: "Scrape failure for {{ $labels.job }}"
-              description: "Check discovery, target logs and network access."
+              summary: "Metrics unavailable for {{ $labels.job }}"
+              description: "For 2 minutes Prometheus has had a missing or failing target for {{ $labels.job }}. Check its target list, last error and metrics endpoint."
             labels:
               severity: critical
               category: availability
             isPaused: false
 
           - uid: pfa-gateway-5xx-high
-            title: Gateway 5xx error rate high
+            title: "edge-router HTTP 5xx rate high"
             condition: C
             data:
               - refId: A
@@ -115,15 +140,15 @@ data:
             execErrState: Error
             for: 2m
             annotations:
-              summary: "Edge gateway 5xx rate high ({{ printf \"%.1f\" $values.A.Value }}/min)"
-              description: "Traefik edge-router is returning more than 3 5xx responses per minute over the last 5 minutes."
+              summary: "edge-router returned {{ printf \"%.1f\" $values.A.Value }} HTTP 5xx responses/min"
+              description: "The 5-minute average for edge-router exceeded 3 responses/min for 2 minutes. Check upstream status codes and edge-router access logs."
             labels:
               severity: critical
               category: http-5xx
             isPaused: false
 
           - uid: pfa-gateway-4xx-spike
-            title: Gateway 4xx error spike
+            title: "edge-router HTTP 4xx rate high"
             condition: C
             data:
               - refId: A
@@ -167,15 +192,15 @@ data:
             execErrState: Error
             for: 5m
             annotations:
-              summary: "Edge gateway 4xx spike ({{ printf \"%.1f\" $values.A.Value }}/min)"
-              description: "Traefik edge-router is returning more than 30 4xx responses per minute sustained for 5 minutes."
+              summary: "edge-router returned {{ printf \"%.1f\" $values.A.Value }} HTTP 4xx responses/min"
+              description: "The 5-minute average for edge-router exceeded 30 responses/min for 5 minutes. Check upstream status codes and edge-router access logs."
             labels:
               severity: warning
               category: http-4xx
             isPaused: false
 
           - uid: pfa-service-5xx-high
-            title: Service 5xx error rate high
+            title: "Backend API HTTP 5xx rate high"
             condition: C
             data:
               - refId: A
@@ -219,15 +244,15 @@ data:
             execErrState: Error
             for: 2m
             annotations:
-              summary: "{{ $labels.job }} 5xx rate high ({{ printf \"%.1f\" $values.A.Value }}/min)"
-              description: "Backend service {{ $labels.job }} is emitting more than 2 HTTP 5xx responses per minute."
+              summary: "{{ $labels.job }} returned {{ printf \"%.1f\" $values.A.Value }} HTTP 5xx responses/min"
+              description: "The 5-minute average for {{ $labels.job }} exceeded 2 responses/min for 2 minutes. Check failing routes and {{ $labels.job }} logs."
             labels:
               severity: critical
               category: http-5xx
             isPaused: false
 
           - uid: pfa-service-4xx-spike
-            title: Service 4xx error spike
+            title: "Backend API HTTP 4xx rate high"
             condition: C
             data:
               - refId: A
@@ -271,15 +296,15 @@ data:
             execErrState: Error
             for: 5m
             annotations:
-              summary: "{{ $labels.job }} 4xx spike ({{ printf \"%.1f\" $values.A.Value }}/min)"
-              description: "Backend service {{ $labels.job }} is emitting more than 30 HTTP 4xx responses per minute sustained for 5 minutes."
+              summary: "{{ $labels.job }} returned {{ printf \"%.1f\" $values.A.Value }} HTTP 4xx responses/min"
+              description: "The 5-minute average for {{ $labels.job }} exceeded 30 responses/min for 5 minutes. Check failing routes and {{ $labels.job }} logs."
             labels:
               severity: warning
               category: http-4xx
             isPaused: false
 
           - uid: pfa-log-errors-spike
-            title: Application error logs spike
+            title: "Application error log rate high"
             condition: C
             data:
               - refId: A
@@ -323,15 +348,15 @@ data:
             execErrState: Error
             for: 3m
             annotations:
-              summary: "ERROR log spike in {{ $labels.service }} ({{ printf \"%.1f\" $values.A.Value }}/min)"
-              description: "Vector counted more than 5 ERROR log lines per minute for service={{ $labels.service }}."
+              summary: "{{ $labels.service }} logged {{ printf \"%.1f\" $values.A.Value }} errors/min"
+              description: "The 5-minute average exceeded 5 errors/min for 3 minutes. Check {{ $labels.service }} logs for recurring errors."
             labels:
               severity: warning
               category: logs
             isPaused: false
 
           - uid: pfa-gateway-latency-p99
-            title: Gateway p99 latency high
+            title: "edge-router upstream p99 latency high"
             condition: C
             data:
               - refId: A
@@ -375,8 +400,8 @@ data:
             execErrState: Error
             for: 5m
             annotations:
-              summary: "Gateway p99 latency high ({{ printf \"%.0f\" $values.A.Value }} ms)"
-              description: "Traefik edge-router p99 latency exceeded 1500 ms for 5 minutes while traffic was above 1 req/s."
+              summary: "edge-router upstream p99 reached {{ printf \"%.0f\" $values.A.Value }} ms"
+              description: "The 5-minute p99 exceeded 1500 ms for 5 minutes above 1 request/s. Compare upstream timings in edge-router logs. Notification streams are excluded."
             labels:
               severity: warning
               category: latency
@@ -388,7 +413,7 @@ data:
         interval: 1m
         rules:
           - uid: pfa-app-pod-count-low
-            title: Application workload unavailable
+            title: "Application pod availability low"
             condition: C
             data:
               - refId: A
@@ -397,7 +422,16 @@ data:
                   to: 0
                 datasourceUid: prometheus-ds
                 model:
-                  expr: "(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"} - (kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"} or 0 * kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"})) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"frontend\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"edge-router\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"auth-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"command-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"query-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"ocr-service\"})"
+                  expr: >-
+                    (
+                      (kube_deployment_spec_replicas{namespace="pfa",deployment=~"frontend|edge-router|auth-service|command-service|query-service|ocr-service"} - (kube_deployment_status_replicas_ready{namespace="pfa",deployment=~"frontend|edge-router|auth-service|command-service|query-service|ocr-service"} or 0 * kube_deployment_spec_replicas{namespace="pfa",deployment=~"frontend|edge-router|auth-service|command-service|query-service|ocr-service"}))
+                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="frontend"})
+                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="edge-router"})
+                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="auth-service"})
+                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="command-service"})
+                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="query-service"})
+                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="ocr-service"})
+                    ) and on() (up{job="workload-state"} == 1)
                   instant: true
                   intervalMs: 15000
                   maxDataPoints: 43200
@@ -428,19 +462,19 @@ data:
                   expression: A
                   refId: C
                   type: threshold
-            noDataState: Alerting
+            noDataState: OK
             execErrState: Error
             for: 2m
             annotations:
-              summary: "Missing or unready {{ $labels.deployment }}{{ $labels.statefulset }}"
-              description: "Inspect desired and ready replicas, pod events and readiness probes."
+              summary: "Pod availability low for pfa/{{ or $labels.deployment $labels.statefulset }}"
+              description: "{{ if $labels.job }}{{ printf \"%.0f\" $values.A.Value }} fewer pods ready than requested for 2 minutes.{{ else }}Expected workload missing from Kubernetes inventory for 2 minutes.{{ end }} Check rollout status, readiness probes and pod events for {{ or $labels.deployment $labels.statefulset }}."
             labels:
               severity: critical
               category: pods
             isPaused: false
 
           - uid: pfa-infra-pod-count-low
-            title: Infrastructure workload unavailable
+            title: "Infrastructure pod availability low"
             condition: C
             data:
               - refId: A
@@ -449,7 +483,20 @@ data:
                   to: 0
                 datasourceUid: prometheus-ds
                 model:
-                  expr: "(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"} - (kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"} or 0 * kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"})) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"prometheus\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"grafana\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"cloudflared\"}) or (kube_statefulset_replicas{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse\"} - (kube_statefulset_status_replicas_ready{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse\"} or 0 * kube_statefulset_replicas{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse\"})) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"postgres-primary\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"postgres-replica\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"redis\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"rabbitmq\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"minio\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"clickhouse\"})"
+                  expr: >-
+                    (
+                      (kube_deployment_spec_replicas{namespace="pfa",deployment=~"prometheus|grafana|cloudflared"} - (kube_deployment_status_replicas_ready{namespace="pfa",deployment=~"prometheus|grafana|cloudflared"} or 0 * kube_deployment_spec_replicas{namespace="pfa",deployment=~"prometheus|grafana|cloudflared"}))
+                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="prometheus"})
+                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="grafana"})
+                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="cloudflared"})
+                      or (kube_statefulset_replicas{namespace="pfa",statefulset=~"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse"} - (kube_statefulset_status_replicas_ready{namespace="pfa",statefulset=~"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse"} or 0 * kube_statefulset_replicas{namespace="pfa",statefulset=~"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse"}))
+                      or absent(kube_statefulset_replicas{namespace="pfa",statefulset="postgres-primary"})
+                      or absent(kube_statefulset_replicas{namespace="pfa",statefulset="postgres-replica"})
+                      or absent(kube_statefulset_replicas{namespace="pfa",statefulset="redis"})
+                      or absent(kube_statefulset_replicas{namespace="pfa",statefulset="rabbitmq"})
+                      or absent(kube_statefulset_replicas{namespace="pfa",statefulset="minio"})
+                      or absent(kube_statefulset_replicas{namespace="pfa",statefulset="clickhouse"})
+                    ) and on() (up{job="workload-state"} == 1)
                   instant: true
                   intervalMs: 15000
                   maxDataPoints: 43200
@@ -480,19 +527,19 @@ data:
                   expression: A
                   refId: C
                   type: threshold
-            noDataState: Alerting
+            noDataState: OK
             execErrState: Error
             for: 2m
             annotations:
-              summary: "Missing or unready {{ $labels.deployment }}{{ $labels.statefulset }}"
-              description: "Inspect desired and ready replicas, pod events and readiness probes."
+              summary: "Pod availability low for pfa/{{ or $labels.deployment $labels.statefulset }}"
+              description: "{{ if $labels.job }}{{ printf \"%.0f\" $values.A.Value }} fewer pods ready than requested for 2 minutes.{{ else }}Expected workload missing from Kubernetes inventory for 2 minutes.{{ end }} Check rollout status, readiness probes and pod events for {{ or $labels.deployment $labels.statefulset }}."
             labels:
               severity: critical
               category: pods
             isPaused: false
 
           - uid: pfa-pod-restarts
-            title: Pod restarting frequently
+            title: "Repeated container restarts in pod"
             condition: C
             data:
               - refId: A
@@ -536,8 +583,8 @@ data:
             execErrState: Error
             for: 1m
             annotations:
-              summary: "{{ $labels.pod }} restarted repeatedly"
-              description: "Check previous container logs and termination reason."
+              summary: "Repeated restarts in {{ $labels.namespace }}/{{ $labels.pod }}"
+              description: "Estimated {{ printf \"%.1f\" $values.A.Value }} container restarts in 15 minutes. Check the last termination reason and run kubectl -n {{ $labels.namespace }} logs {{ $labels.pod }} --previous."
             labels:
               severity: warning
               category: pods
@@ -1179,7 +1226,7 @@ data:
         rules:
 
           - uid: pfa-web-down
-            title: Public endpoint unavailable
+            title: "Public route check failed"
             condition: C
             data:
               - refId: A
@@ -1223,8 +1270,8 @@ data:
             execErrState: Error
             for: 2m
             annotations:
-              summary: "Public endpoint unavailable"
-              description: "Check {{ $labels.path }}, Cloudflare tunnel and gateway."
+              summary: "{{ if $labels.path }}GET {{ $labels.path }} failed{{ else }}Public probe data unavailable{{ end }}"
+              description: "{{ if $labels.path }}The public check for https://verginjose.cloud{{ $labels.path }} failed for 2 minutes. Expect HTTP 200 without redirects. Check the tunnel and {{ if eq $labels.path \"/\" }}frontend{{ else }}edge-router and {{ if eq $labels.path \"/api/bill/health\" }}command-service{{ else }}query-service{{ end }}{{ end }} logs.{{ else }}Check the website probe and its timestamp on the laptop.{{ end }}"
             labels:
               severity: critical
               category: availability

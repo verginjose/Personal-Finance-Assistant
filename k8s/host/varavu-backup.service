@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up Varavu PostgreSQL using the local K3s context
+
+[Service]
+Type=oneshot
+Environment=KUBECONFIG=%h/.kube/k3s.yaml
+ExecStart=%h/.local/lib/varavu/backup-postgres.sh
+UMask=0077
+TimeoutStartSec=30min
+Restart=on-failure
+RestartSec=30min

@@ -1491,7 +1491,7 @@ data:
                   expression: A
                   refId: C
                   type: threshold
-            noDataState: Alerting
+            noDataState: OK
             execErrState: Error
             for: 2m
             annotations:
@@ -1595,7 +1595,7 @@ data:
                   expression: A
                   refId: C
                   type: threshold
-            noDataState: Alerting
+            noDataState: OK
             execErrState: Error
             for: 0s
             annotations:
@@ -1867,7 +1867,7 @@ data:
             isPaused: false
 
           - uid: pfa-dependency-samples
-            title: Redis sampling failed
+            title: Redis or outbox sampling failed
             condition: C
             data:
               - refId: A
@@ -1876,7 +1876,7 @@ data:
                   to: 0
                 datasourceUid: prometheus-ds
                 model:
-                  expr: "min(pfa_redis_sample_ok{job=\"command-service\"})"
+                  expr: "(min(pfa_redis_sample_ok{job=\"command-service\"}) and count(outbox_oldest_eligible_age_seconds{job=\"command-service\"})) or vector(0)"
                   instant: true
                   intervalMs: 15000
                   maxDataPoints: 43200
@@ -1911,8 +1911,8 @@ data:
             execErrState: Error
             for: 2m
             annotations:
-              summary: "Redis sampling failed"
-              description: "Check Redis access for command-service."
+              summary: "Redis or outbox sampling failed"
+              description: "Check command-service metrics, Redis access and outbox queries."
             labels:
               severity: warning
               category: availability

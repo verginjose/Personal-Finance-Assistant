@@ -2,18 +2,23 @@
 
 *Personal finance, kept straight.*
 
+**Live Website:** [https://verginjose.cloud](https://verginjose.cloud) · **Android APK:** [GitHub Releases](https://github.com/verginjose/Personal-Finance-Assistant/releases) · **API Docs:** [`endpoints.md`](endpoints.md) / [`openapi.yaml`](openapi.yaml)
+
+[![Live Site](https://img.shields.io/badge/live-verginjose.cloud-0F766E?style=for-the-badge&logo=cloudflare&logoColor=white)](https://verginjose.cloud)
 [![Rust](https://img.shields.io/badge/rust-1.100-000000?style=for-the-badge&logo=rust)](https://www.rust-lang.org/)
-[![JavaScript](https://img.shields.io/badge/javascript-ES6+-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
-[![HTML5](https://img.shields.io/badge/html5-Vanilla-E34F26?style=for-the-badge&logo=html5&logoColor=white)](https://developer.mozilla.org/en-US/docs/Web/HTML)
 [![Axum](https://img.shields.io/badge/axum-0.8-1F425F?style=for-the-badge)](https://github.com/tokio-rs/axum)
-[![Docker](https://img.shields.io/badge/docker-24.0.5-2496ED?style=for-the-badge&logo=docker)](https://www.docker.com/)
-[![PostgreSQL]( https://img.shields.io/badge/postgresql-15-336791?style=for-the-badge&logo=postgresql)](https://www.postgresql.org/)
-[![Redis](https://img.shields.io/badge/redis-7-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
-[![RabbitMQ](https://img.shields.io/badge/rabbitmq-3-FF6600?style=for-the-badge&logo=rabbitmq&logoColor=white)](https://www.rabbitmq.com/)
-[![MinIO](https://img.shields.io/badge/minio-RELEASE-C7202C?style=for-the-badge&logo=minio&logoColor=white)](https://minio.io/)
-[![ClickHouse](https://img.shields.io/badge/clickhouse-24.8-FFCC01?style=for-the-badge&logo=clickhouse&logoColor=white)](https://clickhouse.com/)
-[![Vector](https://img.shields.io/badge/vector-0.41.1-000000?style=for-the-badge&logo=vector&logoColor=white)](https://vector.dev/)
-[![Grafana](https://img.shields.io/badge/grafana-11.1.4-F46800?style=for-the-badge&logo=grafana)](https://grafana.com/)
+[![JavaScript](https://img.shields.io/badge/javascript-ES6+-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
+[![Android](https://img.shields.io/badge/android-Capacitor-3DDC84?style=for-the-badge&logo=android&logoColor=black)](https://github.com/verginjose/Personal-Finance-Assistant/releases)
+[![k3s](https://img.shields.io/badge/k3s-Kubernetes-326CE5?style=for-the-badge&logo=kubernetes&logoColor=white)](https://k3s.io/)
+[![Argo CD](https://img.shields.io/badge/argo%20cd-GitOps-EF7B4D?style=for-the-badge&logo=argo&logoColor=white)](https://argo-cd.readthedocs.io/)
+[![PostgreSQL](https://img.shields.io/badge/postgresql-primary%20%2B%20replica-336791?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![Redis](https://img.shields.io/badge/redis-cache%20%26%20sessions-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
+[![RabbitMQ](https://img.shields.io/badge/rabbitmq-4.2-FF6600?style=for-the-badge&logo=rabbitmq&logoColor=white)](https://www.rabbitmq.com/)
+[![MinIO](https://img.shields.io/badge/minio-object%20storage-C7202C?style=for-the-badge&logo=minio&logoColor=white)](https://minio.io/)
+[![ClickHouse](https://img.shields.io/badge/clickhouse-24.8-FFCC01?style=for-the-badge&logo=clickhouse&logoColor=black)](https://clickhouse.com/)
+[![Vector](https://img.shields.io/badge/vector-0.63.0-000000?style=for-the-badge&logo=vector&logoColor=white)](https://vector.dev/)
+[![Prometheus](https://img.shields.io/badge/prometheus-3.17-E6522C?style=for-the-badge&logo=prometheus&logoColor=white)](https://prometheus.io/)
+[![Grafana](https://img.shields.io/badge/grafana-dashboards%20%26%20alerts-F46800?style=for-the-badge&logo=grafana&logoColor=white)](https://grafana.com/)
 
 A comprehensive, production-ready personal finance platform built on a microservices architecture. Varavu (Tamil *varavu*, the credit side of a ledger) enables users to track income and expenses, manage split bills, define savings goals, automatically extract structured data from scanned receipts, and receive AI-generated financial insights. 
 
@@ -26,33 +31,39 @@ with Auth and routes them to Command or Query.
 
 ```mermaid
 flowchart LR
-    Browser["Browser · Home, Groups, ledger"]
-    Cloudflare["Cloudflare"]
-    subgraph Cluster["Local k3s · Finance"]
-        Tunnel["Cloudflare Tunnel connector"]
+    Browser["Web Browser · Vanilla SPA + Offline Vault"]
+    Android["Android App · Capacitor + SQLCipher"]
+    Cloudflare["Cloudflare · verginjose.cloud"]
+    Telegram["Telegram · Alert notifications"]
+    subgraph Cluster["Local k3s · Varavu (pfa + pfa-system)"]
+        Tunnel["Cloudflare Tunnel"]
         Edge["Traefik edge router"]
         Frontend["Nginx frontend"]
-        Auth["Rust Auth"]
-        Command["Rust Command · writes, uploads, SSE"]
-        Query["Rust Query · reads and analytics"]
-        Primary["PostgreSQL primary"]
+        Auth["Rust Auth · ForwardAuth"]
+        Command["Rust Command · writes, outbox, uploads, SSE"]
+        Query["Rust Query · reads, search, analytics"]
+        Primary["PostgreSQL primary + verified backups"]
         Replica["PostgreSQL streaming replica"]
-        Redis["Redis · sessions, WAL markers, spending cache"]
+        Redis["Redis · sessions, WAL markers, cache"]
         Broker["RabbitMQ · OCR jobs"]
-        Objects["MinIO · private receipt storage"]
-        OCR["Python OCR worker"]
+        Objects["MinIO · private receipts"]
+        OCR["Python OCR worker · GPU"]
         Vector["Vector · pod logs"]
-        ClickHouse["ClickHouse"]
-        Prometheus["Prometheus"]
-        Grafana["Grafana"]
-        GitOps["Argo CD"]
+        ClickHouse["ClickHouse · log analytics"]
+        HostMetrics["Host telemetry · node-exporter + SMART"]
+        Prometheus["Prometheus + kube-state-metrics"]
+        Grafana["Grafana · 8 dashboards + alerts"]
+        GitOps["Argo CD + Sealed Secrets + Reloader"]
     end
-    GitHub["GitHub Actions · image builds and promotion"]
-    Browser --> Cloudflare --> Tunnel --> Edge
+    GitHub["GitHub Actions · CI builds, Android APK, uptime"]
+    Browser --> Cloudflare
+    Android --> Cloudflare
+    GitHub -.->|"5m uptime probe"| Cloudflare
+    Cloudflare --> Tunnel --> Edge
     Edge --> Frontend
     Edge -->|"ForwardAuth"| Auth
-    Edge -->|"Mutations, uploads, notifications"| Command
-    Edge -->|"Ledger, group and analytics reads"| Query
+    Edge -->|"Mutations, uploads, SSE"| Command
+    Edge -->|"Ledger, groups, friends, analytics"| Query
     Auth --> Primary
     Auth --> Redis
     Command --> Primary
@@ -61,17 +72,20 @@ flowchart LR
     Query --> Replica
     Query --> Redis
     Command --> Objects
-    Command -->|"OCR upload job"| Broker --> OCR
+    Command -->|"OCR job"| Broker --> OCR
     OCR --> Objects
     OCR -->|"OCR result"| Command
     Command -.->|"SSE via edge"| Browser
+    Command -.->|"SSE via edge"| Android
     Command -.-> Vector
     Query -.-> Vector
     Vector --> ClickHouse --> Grafana
+    HostMetrics --> Prometheus
     Prometheus -->|"Scrape metrics"| Command
     Prometheus -->|"Scrape metrics"| Query
     Prometheus --> Grafana
-    GitHub -->|"Merge image-promotion PR"| GitOps
+    Grafana -.->|"Unified Alerting"| Telegram
+    GitHub -->|"Image promotion PR"| GitOps
     GitOps -->|"Reconcile manifests"| Frontend
 ```
 
@@ -82,9 +96,11 @@ flowchart LR
 - **Subscriptions** track recurring charges and upcoming dates. Compare the next charge with estimated daily and monthly costs, or change the billing frequency.
 - **Savings Goals**: Users can define target amounts and deadlines for specific goals (e.g., "Vacation Fund"). The platform tracks progress and calculates required monthly contributions.
 - **Category Budgets**: Set hard spending limits across different categories (e.g., "Food", "Entertainment"). Real-time analytics track your burn rate to prevent overspending.
-- **Group expenses** support equal, percentage, and exact-amount splits. Spending shows one pie for the selected month or all time, with named shares and a currency selector where needed. The Expenses feed labels recorded settlements, and outstanding amounts you owe are shown in amber.
+- **Group & friend expenses** support equal, percentage, and exact-amount splits across groups and individual friends. Spending shows one pie for the selected month or all time, with named shares and a currency selector where needed. The Expenses feed labels recorded settlements, and outstanding amounts you owe are shown in amber.
 - **Financial insights**: Calculates savings, budget usage, and goal progress from your records in the query service.
 - **OCR Receipt Parsing**: Upload an image of a receipt, and the backend uses PaddleOCR to instantly extract the merchant, total amount, and date for one-click ingestion.
+- **Offline-first Web & Android app**: Opt-in encrypted IndexedDB offline vault in the browser ([`frontend/README.md`](frontend/README.md)) and a Capacitor Android app with an encrypted SQLCipher ledger, offline queued writes/sync, native camera capture, and automated signed [GitHub Releases](https://github.com/verginjose/Personal-Finance-Assistant/releases) ([`mobile/README.md`](mobile/README.md)).
+- **Real-time notifications**: Live in-app inbox over Server-Sent Events (SSE) and privacy-safe Android notifications.
 
 ---
 ## System Architecture & Data Flow
@@ -142,7 +158,7 @@ All API traffic passes through **Traefik** (`edge-router:8080`).
 A robust, enterprise-grade observability stack monitors the entire cluster.
 - **Log Aggregation (Vector & ClickHouse)**: Every microservice outputs structured JSON logs. **Vector** acts as an ultra-fast, lightweight log aggregator that reads Kubernetes pod logs, sanitizes the payloads (redacting PII like emails and passwords), and ships the logs in bulk to **ClickHouse**—a columnar database optimized for massive analytical queries.
 - **Metrics Scraping (Prometheus)**: Every backend service exposes `/actuator/prometheus`. **Prometheus** periodically scrapes these endpoints to collect HTTP latencies, connection-pool statuses and process metrics. It also scrapes kubelet's **cAdvisor** endpoint (`/metrics/cadvisor`), which is where per-pod CPU, memory and restart metrics come from. Additionally, Vector computes real-time error rates from the log streams and exposes them as native Prometheus metrics.
-- **Visualization (Grafana)**: **Grafana** serves as the single pane of glass. It is pre-configured with ClickHouse and Prometheus data sources and four dashboards: *Finance Assistant — Overview & Debug*, *Pods — CPU / memory / restarts*, *Redis — Debug & Runbook*, and *Postgres — Debug & Runbook*.
+- **Visualization & Alerting (Grafana)**: **Grafana** serves as the single pane of glass with Prometheus, ClickHouse, PostgreSQL, and Redis data sources, **eight provisioned dashboards** (*Varavu — System health*, *Finance Assistant — Overview & Debug*, *Pods*, *Laptop — Temperature & resources*, *Logs Explorer*, *Data Explorer*, *Postgres — Debug & Runbook*, and *Redis — Debug & Runbook*), and provisioned **Grafana Unified Alerting** rules (HTTP 5xx/4xx, latency, pod health, PostgreSQL replication & verified backup freshness, Redis, RabbitMQ, and laptop CPU/RAM/NVMe thermals & SMART). External public-route uptime checks also run every 5 minutes via GitHub Actions. See [`observability/grafana/README.md`](observability/grafana/README.md).
 
 ---
 
@@ -155,6 +171,8 @@ A robust, enterprise-grade observability stack monitors the entire cluster.
 | Operate it day to day: deploy, access, debug, Grafana, data queries | [`k8s/RUNBOOK.md`](k8s/RUNBOOK.md) |
 | Start/stop safely and prove no data was lost | [`k8s/START-STOP.md`](k8s/START-STOP.md) |
 | Understand CI/CD and how a push becomes a running pod | [`k8s/README.md`](k8s/README.md) and [`k8s/ci/README.md`](k8s/ci/README.md) |
+| Explore Grafana dashboards, laptop telemetry, backups, and alerting | [`observability/grafana/README.md`](observability/grafana/README.md) |
+| Build, sign, or test the offline-first Android app or web vault | [`mobile/README.md`](mobile/README.md) and [`frontend/README.md`](frontend/README.md) |
 
 ---
 ## Quick Start
@@ -413,7 +431,7 @@ This repository ships with a comprehensive Python-based End-to-End (E2E) test su
 - Authentication, token generation, and secure session handling.
 - Full CRUD operations for transactions, goals, budgets, and split-bill groups.
 - End-to-end OCR bill ingestion using sample images.
-- AI-driven insight generation and cache eviction workflows via Kafka.
+- AI-driven insight generation, transactional outbox, RabbitMQ, and Redis cache-eviction workflows.
 - Analytics generation and complex aggregation workflows.
 
 The suite can be executed locally using the commands outlined above. Continuous Integration pipelines are configured to execute this script on every push to ensure system integrity. The Rust services are checked with `cargo clippy --locked` and `cargo build --locked`; the Python golden suite is the end-to-end gate.

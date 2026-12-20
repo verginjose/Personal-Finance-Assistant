@@ -110,6 +110,21 @@ Compare the composite reading with its five-minute median and two-minute
 minimum. The temperature alert requires at least eight samples in the last
 two minutes, all above 80 °C.
 
+On some OEM Samsung NVMe drives (such as `SAMSUNG MZAL8512HDLU-00BL2` / PM9B1),
+Linux APST deep idle states can cause `temp1` (`Composite`) and `temp3`
+(`Sensor 2`) to intermittently report a false `80.85 °C` (`354 K`) reading even
+while idle or in headless mode. To disable APST live for the current boot:
+
+```bash
+echo 0 | sudo tee /sys/class/nvme/nvme0/power/pm_qos_latency_tolerance_us
+```
+
+To persist it across reboots on Fedora:
+
+```bash
+sudo grubby --update-kernel=ALL --args="nvme_core.default_ps_max_latency_us=0"
+```
+
 The helper reads cached SMART data through UDisks2 using `busctl`. It
 requires no raw disk access. Check **SMART sample age** for the drive's
 update time. SMART values expire after 30 minutes or when the host snapshot

@@ -1,5 +1,7 @@
 # Varavu for Android
 
+**Web App:** [https://verginjose.cloud](https://verginjose.cloud) · **Downloads:** [GitHub Releases](https://github.com/verginjose/Personal-Finance-Assistant/releases)
+
 Varavu packages the shared frontend in a Capacitor WebView. It uses the native
 Camera plugin and an encrypted SQLCipher ledger. The database key is generated
 on the device, wrapped with an Android Keystore key, and saved before the

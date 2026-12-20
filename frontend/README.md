@@ -1,4 +1,8 @@
 
+# Varavu Web Frontend
+
+Live at [https://verginjose.cloud](https://verginjose.cloud). Zero-dependency Vanilla ES6+ SPA served by Nginx behind Traefik and Cloudflare Tunnel.
+
 ## Static asset caching and group list loading
 
 The image build publishes app assets under `/static/<content-version>/`. The

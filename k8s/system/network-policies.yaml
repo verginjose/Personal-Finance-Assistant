@@ -80,14 +80,14 @@ spec:
       ports:
         - { protocol: UDP, port: 53 }
         - { protocol: TCP, port: 53 }
-    # ClickHouse ingestion (HTTP interface).
+    # VictoriaLogs ingestion (HTTP JSONLine interface).
     - to:
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: pfa }
           podSelector:
-            matchLabels: { app: clickhouse }
+            matchLabels: { app: victorialogs }
       ports:
-        - { protocol: TCP, port: 8123 }
+        - { protocol: TCP, port: 9428 }
     # The kubernetes_logs source annotates events with pod/node metadata.
     - to:
         - ipBlock:

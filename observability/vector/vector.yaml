@@ -38,6 +38,9 @@ transforms:
 
          if exists(.stack_trace) {
             .stack_trace = string(.stack_trace) ?? ""
+            if .stack_trace != "" {
+               .message = (string(.message) ?? "") + "\n" + .stack_trace
+            }
          }
       } else {
          # Fallback for plain-text logs (nginx, uvicorn, registry, Postgres, Redis)
@@ -60,7 +63,7 @@ transforms:
       lvl = replace(lvl, "PANIC", "FATAL")
       .level = lvl
 
-      .timestamp = format_timestamp!(.timestamp, "%Y-%m-%d %H:%M:%S%.3f")
+      .timestamp = format_timestamp!(.timestamp, "%Y-%m-%dT%H:%M:%S%.3fZ")
 
       del(.label)
       del(.container_id)
@@ -120,21 +123,20 @@ transforms:
           service: "{{service}}"
 
 sinks:
-  clickhouse_logs:
-    type: clickhouse
+  victorialogs:
+    type: http
     inputs: ["mask_pii"]
-    endpoint: "http://clickhouse:8123"
-    database: "default"
-    table: "logs"
-    skip_unknown_fields: true
-    auth:
-      strategy: basic
-      user: default
-      password: clickhouse
+    uri: "http://victorialogs:9428/insert/jsonline?_stream_fields=service,pod,compose_project,container&_msg_field=message&_time_field=timestamp"
+    compression: gzip
+    encoding:
+      codec: json
+      framing:
+        method: newline_delimited
     batch:
       max_bytes: 1048576
       timeout_secs: 30
-    compression: gzip
+    healthcheck:
+      enabled: false
 
   prometheus_exporter:
     type: prometheus_exporter

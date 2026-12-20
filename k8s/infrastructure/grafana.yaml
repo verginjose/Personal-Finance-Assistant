@@ -59,7 +59,7 @@ spec:
             - name: GF_INSTALL_PLUGINS
               # redis-datasource powers the "Data — Postgres & Redis" dashboard
               # (live DBSIZE / INFO / SCAN queries, no exporter pod needed).
-              value: grafana-clickhouse-datasource,redis-datasource
+              value: victoriametrics-logs-datasource,redis-datasource
             # Read-only Postgres datasource credentials. The Secret is the
             # single source; the provisioning file only references these names.
             - name: POSTGRES_DS_DB
@@ -102,11 +102,6 @@ spec:
               value: "false"
             - name: GF_LOG_LEVEL
               value: "warn"
-            - name: CLICKHOUSE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: clickhouse-secrets
-                  key: CLICKHOUSE_PASSWORD
           ports:
             - name: http
               containerPort: 3000

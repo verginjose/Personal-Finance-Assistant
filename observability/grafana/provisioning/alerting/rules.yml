@@ -482,13 +482,13 @@ groups:
                   or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="prometheus"})
                   or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="grafana"})
                   or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="cloudflared"})
-                  or (kube_statefulset_replicas{namespace="pfa",statefulset=~"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse"} - (kube_statefulset_status_replicas_ready{namespace="pfa",statefulset=~"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse"} or 0 * kube_statefulset_replicas{namespace="pfa",statefulset=~"postgres-primary|postgres-replica|redis|rabbitmq|minio|clickhouse"}))
+                  or (kube_statefulset_replicas{namespace="pfa",statefulset=~"postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs"} - (kube_statefulset_status_replicas_ready{namespace="pfa",statefulset=~"postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs"} or 0 * kube_statefulset_replicas{namespace="pfa",statefulset=~"postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs"}))
                   or absent(kube_statefulset_replicas{namespace="pfa",statefulset="postgres-primary"})
                   or absent(kube_statefulset_replicas{namespace="pfa",statefulset="postgres-replica"})
                   or absent(kube_statefulset_replicas{namespace="pfa",statefulset="redis"})
                   or absent(kube_statefulset_replicas{namespace="pfa",statefulset="rabbitmq"})
                   or absent(kube_statefulset_replicas{namespace="pfa",statefulset="minio"})
-                  or absent(kube_statefulset_replicas{namespace="pfa",statefulset="clickhouse"})
+                  or absent(kube_statefulset_replicas{namespace="pfa",statefulset="victorialogs"})
                 ) and on() (up{job="workload-state"} == 1)
               instant: true
               intervalMs: 15000

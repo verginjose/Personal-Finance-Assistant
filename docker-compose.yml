@@ -306,23 +306,24 @@ services:
     networks:
       - finance-network
 
-  clickhouse:
-    image: clickhouse/clickhouse-server:24.8@sha256:1ffa82edee000a42c09313bd9f1293d94c570aee74babc1b3ca9983a35fa597b
-    container_name: clickhouse
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.56.0@sha256:66f069eca6c23ac2480e4344df62e70875834d90659d54897ab8ab46380ab673
+    container_name: victorialogs
     profiles: [ "observability" ]
     deploy:
       resources:
         limits:
-          memory: 2G
+          memory: 256M
+    command:
+      - -storageDataPath=/victoria-logs-data
+      - -retentionPeriod=7d
+      - -httpListenAddr=:9428
+      - -memory.allowedPercent=60
+      - -loggerLevel=WARN
     ports:
-      - "127.0.0.1:8123:8123"
-      - "127.0.0.1:9000:9000"
-    environment:
-      CLICKHOUSE_USER: default
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      - "127.0.0.1:9428:9428"
     volumes:
-      - clickhouse_data:/var/lib/clickhouse
-      - ./observability/clickhouse/init:/docker-entrypoint-initdb.d:ro
+      - victorialogs_data:/victoria-logs-data
     networks:
       - finance-network
 
@@ -354,7 +355,7 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
-      GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
+      GF_INSTALL_PLUGINS: victoriametrics-logs-datasource
       GF_SECURITY_ALLOW_EMBEDDING: "true"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
@@ -367,7 +368,7 @@ services:
       - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
-      - clickhouse
+      - victorialogs
       - prometheus
       - vector
     networks:
@@ -382,7 +383,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     command: [ "--config", "/etc/vector/vector.yaml" ]
     depends_on:
-      - clickhouse
+      - victorialogs
     restart: on-failure
     networks:
       - finance-network
@@ -411,7 +412,7 @@ services:
 volumes:
   postgres_data_primary:
   postgres_data_replica:
-  clickhouse_data:
+  victorialogs_data:
   grafana_data:
   redis-data:
   paddle-model-cache:

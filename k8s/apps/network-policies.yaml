@@ -488,12 +488,12 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: clickhouse-ingress
+  name: victorialogs-ingress
   namespace: pfa
 spec:
   podSelector:
     matchLabels:
-      app: clickhouse
+      app: victorialogs
   policyTypes:
   - Ingress
   - Egress
@@ -507,16 +507,14 @@ spec:
           app: vector
     ports:
     - protocol: TCP
-      port: 8123
-    - protocol: TCP
-      port: 9000
+      port: 9428
   - from:
     - podSelector:
         matchLabels:
           app: grafana
     ports:
     - protocol: TCP
-      port: 8123
+      port: 9428
   egress:
   - to:
     - namespaceSelector:
@@ -769,10 +767,10 @@ spec:
   - to:
     - podSelector:
         matchLabels:
-          app: clickhouse
+          app: victorialogs
     ports:
     - protocol: TCP
-      port: 8123
+      port: 9428
   - to:
     - podSelector:
         matchLabels:

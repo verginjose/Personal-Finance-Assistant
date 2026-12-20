@@ -418,9 +418,17 @@ document.addEventListener('visibilitychange', () => {
 
 scheduleProactiveRefresh();
 
+// Keep persisted offline keys stable. Translate only at the HTTP boundary.
+function publicApiPath(method, path) {
+  if (method !== 'GET') return path;
+  if (path.startsWith('/analytics/')) return '/query' + path;
+  if (/^\/upsert\/notifications(?:[/?]|$)/.test(path)) return path;
+  return path.replace(/^\/upsert\//, '/query/');
+}
+
 async function request(method, path, { body, params, headers = {}, raw = false, syncOwner, cachedRead = false, timeout } = {}) {
   if (path === '/auth/login' && webLogout) await webLogout;
-  const url = new URL(API_BASE + path, apiOrigin() || location.origin);
+  const url = new URL(API_BASE + publicApiPath(method, path), apiOrigin() || location.origin);
   if (params) Object.entries(params).forEach(([k, v]) => { if (v != null) url.searchParams.set(k, v); });
 
   const native = isNativeMobile();

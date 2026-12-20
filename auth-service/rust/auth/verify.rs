@@ -101,6 +101,8 @@ pub(crate) async fn verify(
     }
     if path.starts_with("/api/storage/profiles/")
         || [
+            "/api/query/health",
+            "/api/query/analytics/health",
             "/api/upsert/health",
             "/api/analytics/health",
             "/api/bill/health",
@@ -135,9 +137,13 @@ pub(crate) async fn verify(
             1,
         ));
     }
-    let policy = if path.starts_with("/api/analytics/") {
+    // Share admission buckets across canonical URLs and older clients.
+    let analytics = path.starts_with("/api/query/analytics/") || path.starts_with("/api/analytics/");
+    let policy = if analytics {
         Some(("analytics", 10., 20.))
-    } else if path.starts_with("/api/upsert/") && !path.starts_with("/api/upsert/notifications/") {
+    } else if path.starts_with("/api/query/")
+        || (path.starts_with("/api/upsert/") && !path.starts_with("/api/upsert/notifications/"))
+    {
         if method == "GET" {
             Some(("read", 50., 100.))
         } else {
@@ -147,7 +153,6 @@ pub(crate) async fn verify(
         None
     };
     if app.home_safe {
-        let analytics = path.starts_with("/api/analytics/");
         let ocr = method == "POST"
             && (path.starts_with("/api/bill/process/")
                 || path.starts_with("/api/bill/batch-process/"));

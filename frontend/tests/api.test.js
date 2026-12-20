@@ -97,9 +97,19 @@ describe('api client', () => {
     expect(result.totalIncome).toBe(1000);
 
     const [url, opts] = global.fetch.mock.calls[0];
-    expect(url).toContain('/api/upsert/summary');
+    expect(url).toContain('/api/query/summary');
     expect(opts.headers.Authorization).toBe('Bearer jwt-token');
     expect(opts.headers['X-User-Id']).toBe('user-42');
+  });
+
+  it.each([
+    ['/analytics/comprehensive', '/api/query/analytics/comprehensive'],
+    ['/upsert/groups/42', '/api/query/groups/42'],
+    ['/upsert/notifications', '/api/upsert/notifications'],
+  ])('routes GET %s to %s', async (path, expected) => {
+    mockFetchJson([]);
+    await api.get(path);
+    expect(new URL(global.fetch.mock.calls[0][0]).pathname).toBe(expected);
   });
 
   it('posts JSON body with Content-Type', async () => {
@@ -107,6 +117,7 @@ describe('api client', () => {
     await api.post('/upsert/create', { name: 'Coffee', amount: 5 });
 
     const [, opts] = global.fetch.mock.calls[0];
+    expect(global.fetch.mock.calls[0][0]).toContain('/api/upsert/create');
     expect(opts.method).toBe('POST');
     expect(opts.headers['Content-Type']).toBe('application/json');
     expect(JSON.parse(opts.body)).toMatchObject({ name: 'Coffee', amount: 5 });

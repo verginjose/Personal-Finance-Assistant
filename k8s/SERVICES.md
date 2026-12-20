@@ -24,7 +24,7 @@ browser
        └─ api-gateway            JWT check, rate limit, route
             ├─ /api/auth/**      → auth-service:8082      → postgres-primary, redis
             ├─ /api/upsert/**    → command-service:8081   → postgres-primary, redis, rabbitmq
-            ├─ /api/analytics/** → query-service:8084     → postgres-replica, redis
+            ├─ /api/query/**     → query-service:8084     → postgres-replica, redis
             └─ /api/storage/**   → minio:9000
 upload path:
   api-gateway ──PUT──▶ minio:9000
@@ -134,11 +134,11 @@ the service crash-loops after a deploy, check `logs --previous`.
 Read model: analytics, aggregations, insights. Reads the Postgres **replica**,
 caches in Redis and calculates financial insights locally.
 
-Because the gateway sends every `GET /api/upsert/**` and `/api/analytics/**`
-here, this service — not command-service — answers
-`GET /api/upsert/health` and `GET /api/analytics/health`. That is also why
-subscription *detection* cannot run on a read: it happens when a recurring
-expense is written (and nightly at 02:00 UTC).
+Use `GET /api/query/health` and `GET /api/query/analytics/health` for public
+checks. The edge translates query reads to internal `/upsert/**` and analytics
+to `/analytics/**` after authentication. The old public GET paths are aliases.
+Notifications stay on command-service. Subscription detection runs on writes
+and nightly at 02:00 UTC.
 
 ```bash
 kubectl -n pfa logs deploy/query-service --tail=100

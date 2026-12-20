@@ -8,7 +8,7 @@ import time
 import urllib.request
 
 
-PATHS = ("/", "/api/upsert/health", "/api/analytics/health", "/api/bill/health")
+PATHS = ("/", "/api/query/health", "/api/query/analytics/health", "/api/bill/health")
 
 
 def probe(path):

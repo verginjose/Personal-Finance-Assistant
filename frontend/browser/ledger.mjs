@@ -465,10 +465,10 @@ try {
   await page.locator('#sidebar-user').click();
   await page.locator('#user-menu-offline').click();
   const offlineReads = [
-    '/upsert/groups/5/expenses',
-    '/analytics/timeline-chart?currency=INR',
-    '/analytics/category-pie-chart?currency=INR&transactionFilter=INCOME',
-    '/analytics/category-pie-chart?currency=INR&transactionFilter=EXPENSE',
+    '/query/groups/5/expenses',
+    '/query/analytics/timeline-chart?currency=INR',
+    '/query/analytics/category-pie-chart?currency=INR&transactionFilter=INCOME',
+    '/query/analytics/category-pie-chart?currency=INR&transactionFilter=EXPENSE',
   ];
   const downloads = offlineReads.map(read => {
     const expected = new URL('/api' + read, url);

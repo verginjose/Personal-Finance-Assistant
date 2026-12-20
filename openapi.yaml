@@ -6,12 +6,12 @@ info:
   description: |
     Comprehensive API for authentication, transaction management,
     split‑bill handling, OCR bill processing, analytics, AI insights,
-    and health checks.
+    and health checks. Legacy GET aliases under /upsert/ and /analytics/ remain available.
 servers:
-  - url: http://localhost:8080
+  - url: http://localhost:8080/api
     description: Development API gateway
 paths:
-  /upsert/ledger/snapshot:
+  /query/ledger/snapshot:
     get:
       summary: Primary ledger snapshot page for encrypted mobile reconciliation
       description: |
@@ -408,7 +408,7 @@ paths:
                     type: integer
         '400':
           description: Validation failed, including entries managed by a shared expense
-  /upsert/entries/{id}:
+  /query/entries/{id}:
     get:
       summary: Retrieve a single entry by ID
       parameters:
@@ -440,7 +440,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateEntryResponse'
-  /upsert/entries:
+  /query/entries:
     get:
       summary: Paginated list of entries for a user
       parameters:
@@ -502,7 +502,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransactionEntryPage'
-  /upsert/search:
+  /query/search:
     get:
       summary: Full‑text search entries
       parameters:
@@ -542,7 +542,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransactionEntryPage'
-  /upsert/summary:
+  /query/summary:
     get:
       description: Summary numeric totals apply to the selected currency. The byCurrency breakdown includes exact decimal strings and lists the preferred currency first when it has activity.
       summary: Financial summary (totals)
@@ -573,7 +573,7 @@ paths:
                     type: number
                   netBalance:
                     type: number
-  /upsert/entries/export:
+  /query/entries/export:
     get:
       summary: Export all entries as CSV
       parameters:
@@ -615,6 +615,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SavingsGoalResponse'
+  /query/goals:
     get:
       summary: List a user's savings goals
       parameters:
@@ -722,6 +723,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BudgetUtilizationResponse'
+  /query/budgets:
     get:
       summary: List a user's budgets with utilization
       parameters:
@@ -786,6 +788,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExpenseGroup'
+  /query/groups:
     get:
       summary: Get groups for a user
       parameters:
@@ -804,7 +807,7 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ExpenseGroup'
-  /upsert/groups/{groupId}:
+  /query/groups/{groupId}:
     get:
       summary: Get a specific group
       parameters:
@@ -844,6 +847,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GroupMember'
+  /query/groups/{groupId}/members:
     get:
       summary: List group members
       parameters:
@@ -887,6 +891,7 @@ paths:
                 $ref: '#/components/schemas/SharedExpense'
         '403':
           description: Accepted membership is required for the creator and payer
+  /query/groups/{groupId}/expenses:
     get:
       summary: List group expenses
       parameters:
@@ -933,7 +938,7 @@ paths:
           description: Expense deleted
         '403':
           description: Caller cannot delete the expense
-  /upsert/groups/{groupId}/balances:
+  /query/groups/{groupId}/balances:
     get:
       summary: Get balances & simplified debts for a group
       description: Up to 16 nonzero balances use a minimum-transfer plan. Larger groups match equal amounts first, then settle remaining balances greedily.
@@ -1123,7 +1128,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreateEntryResponse'
-  /analytics/category-pie-chart:
+  /query/analytics/category-pie-chart:
     get:
       summary: Category distribution pie chart data
       security:
@@ -1165,7 +1170,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChartData'
-  /analytics/timeline-chart:
+  /query/analytics/timeline-chart:
     get:
       summary: Timeline chart (monthly, weekly…) data
       security:
@@ -1213,7 +1218,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChartData'
-  /analytics/comprehensive:
+  /query/analytics/comprehensive:
     get:
       summary: Full analytics package for a user
       security:
@@ -1250,25 +1255,7 @@ paths:
             application/json:
               schema:
                 type: object
-  /analytics/custom-analytics:
-    post:
-      summary: Custom analytics via POST body
-      security:
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AnalyticsRequest'
-      responses:
-        '200':
-          description: Same as comprehensive
-          content:
-            application/json:
-              schema:
-                type: object
-  /analytics/transaction-entries:
+  /query/analytics/transaction-entries:
     get:
       summary: Paginated transaction entries
       security:
@@ -1299,7 +1286,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransactionEntryPage'
-  /analytics/transactions/income-by-category:
+  /query/analytics/transactions/income-by-category:
     get:
       summary: Income transactions filtered by category/date
       security:
@@ -1347,7 +1334,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransactionEntryPage'
-  /analytics/transactions/by-type:
+  /query/analytics/transactions/by-type:
     get:
       summary: Transactions filtered by type/date
       security:
@@ -1395,7 +1382,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TransactionEntryPage'
-  /analytics/ai-insights:
+  /query/analytics/ai-insights:
     get:
       summary: Generate AI‑driven financial insights (cached)
       security:
@@ -1414,9 +1401,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AiInsightResponse'
-  /analytics/health:
+  /query/health:
     get:
-      summary: Analytics service health check
+      summary: Query service health check
+      responses:
+        '200':
+          description: Query service is available
+  /query/analytics/health:
+    get:
+      summary: Query service analytics health check
       responses:
         '200':
           description: Service health

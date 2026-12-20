@@ -16,6 +16,17 @@ http:
       entryPoints: [web]
       service: command
       middlewares: [sanitize, authenticate, strip-api, command-breaker]
+    query:
+      rule: PathPrefix(`/api/query/`) && !PathPrefix(`/api/query/analytics/`) && Method(`GET`)
+      entryPoints: [web]
+      service: query
+      middlewares: [sanitize, authenticate, query-read-path, query-breaker]
+    query-analytics:
+      rule: PathPrefix(`/api/query/analytics/`) && Method(`GET`)
+      entryPoints: [web]
+      service: query
+      middlewares: [sanitize, authenticate, strip-query, query-breaker]
+    # Compatibility routes for clients using the original read URLs.
     reads:
       rule: PathPrefix(`/api/upsert/`) && Method(`GET`)
       entryPoints: [web]
@@ -48,6 +59,17 @@ http:
       entryPoints: [local-test]
       service: command
       middlewares: [sanitize, local-test-marker, authenticate, strip-api, command-breaker]
+    query-local-test:
+      rule: PathPrefix(`/api/query/`) && !PathPrefix(`/api/query/analytics/`) && Method(`GET`)
+      entryPoints: [local-test]
+      service: query
+      middlewares: [sanitize, local-test-marker, authenticate, query-read-path, query-breaker]
+    query-analytics-local-test:
+      rule: PathPrefix(`/api/query/analytics/`) && Method(`GET`)
+      entryPoints: [local-test]
+      service: query
+      middlewares: [sanitize, local-test-marker, authenticate, strip-query, query-breaker]
+    # Compatibility routes for clients using the original read URLs.
     reads-local-test:
       rule: PathPrefix(`/api/upsert/`) && Method(`GET`)
       entryPoints: [local-test]
@@ -88,6 +110,14 @@ http:
         maxResponseBodySize: 65536
         authRequestHeaders: [Authorization, X-Real-IP, X-PFA-Local-Test]
         authResponseHeaders: [X-User-Id]
+    # ForwardAuth sees the public path. Keep the existing handlers and cache keys.
+    query-read-path:
+      replacePathRegex:
+        regex: '^/api/query/(.*)$'
+        replacement: '/upsert/${1}'
+    strip-query:
+      stripPrefix:
+        prefixes: [/api/query]
     strip-api:
       stripPrefix:
         prefixes: [/api]

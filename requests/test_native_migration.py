@@ -23,6 +23,10 @@ def run(base, spring_session=None):
         return response
 
     check('auth health', client.get('/api/auth/health'))
+    for path in ('/api/query/health', '/api/query/analytics/health', '/api/upsert/health', '/api/analytics/health'):
+        check('health ' + path, client.get(path))
+    check('anonymous query denied', client.get('/api/query/entries'), 401)
+    check('anonymous analytics denied', client.get('/api/query/analytics/comprehensive'), 401)
     check('anonymous ledger denied', client.get('/api/upsert/entries'), 401)
     check('spoofed identity denied', client.get('/api/upsert/entries', headers={'X-User-Id': str(uuid.uuid4())}), 401)
     check('internal auth endpoint hidden', client.get('/internal/verify'), 200)  # SPA fallback; must not authenticate
@@ -102,10 +106,14 @@ def run(base, spring_session=None):
     assert response.status_code in (200,201),response.text
     checks.append('command write routing');entry_id=response.json()['id']
     for _ in range(30):
-        response=client.get('/api/upsert/entries/'+str(entry_id),headers=auth,params={'userId':a['id']})
+        response=client.get('/api/query/entries/'+str(entry_id),headers=auth,params={'userId':a['id']})
         if response.status_code==200:break
         time.sleep(.3)
     check('query read routing',response)
+    legacy=client.get('/api/upsert/entries/'+str(entry_id),headers=auth,params={'userId':a['id']})
+    check('legacy ledger read',legacy)
+    assert response.json()==legacy.json()
+    check('query analytics routing',client.get('/api/query/analytics/category-pie-chart',headers=auth,params={'userId':a['id']}))
     check('analytics routing',client.get('/api/analytics/category-pie-chart',headers=auth,params={'userId':a['id']}))
     check('command delete routing',client.delete('/api/upsert/delete/'+str(entry_id),headers=auth,params={'userId':a['id']}))
 

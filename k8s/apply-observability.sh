@@ -54,9 +54,13 @@ env_value() {
 
 apply_configmap() {  # name, source args...
   local name="$1"; shift
+  local flags=()
+  if [[ "$name" == grafana-dashboards ]]; then
+    flags=(--server-side --field-manager=pfa-dashboards --force-conflicts)
+  fi
   echo "==> configmap/${name}"
   kubectl -n "${NS}" create configmap "${name}" "$@" \
-    --dry-run=client -o yaml | kubectl apply -f -
+    --dry-run=client -o yaml | kubectl apply "${flags[@]}" -f -
 }
 
 # Restarts are queued and deduplicated: selecting both Grafana targets should

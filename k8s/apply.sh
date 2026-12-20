@@ -122,7 +122,7 @@ kubectl create configmap grafana-alerting -n "${NS}" \
   --dry-run=client -o yaml | kubectl apply -f -
 kubectl create configmap grafana-dashboards -n "${NS}" \
   --from-file="${ROOT_DIR}/observability/grafana/dashboards" \
-  --dry-run=client -o yaml | kubectl apply -f -
+  --dry-run=client -o yaml | kubectl apply --server-side --field-manager=pfa-dashboards --force-conflicts -f -
 
 # ── Prometheus scrape config ────────────────────────────────────────────────
 echo "==> Rendering Prometheus ConfigMap"

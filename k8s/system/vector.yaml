@@ -233,8 +233,8 @@ data:
         compression: gzip
         encoding:
           codec: json
-          framing:
-            method: newline_delimited
+        framing:
+          method: newline_delimited
         batch:
           max_bytes: 1048576
           timeout_secs: 30

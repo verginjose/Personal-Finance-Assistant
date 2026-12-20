@@ -1231,10 +1231,14 @@ groups:
             relativeTimeRange:
               from: 300
               to: 0
-            datasourceUid: prometheus-ds
+            datasourceUid: postgres-ds
             model:
-              expr: "max((pfa_postgres_replay_lag_seconds{job=\"command-service\"} >= 0) and on(instance) (pfa_postgres_sample_ok{job=\"command-service\"} == 1))"
-              instant: true
+              datasource:
+                type: postgres
+                uid: postgres-ds
+              format: table
+              rawQuery: true
+              rawSql: "SELECT max(CASE WHEN replay_lsn >= pg_current_wal_lsn() THEN 0 ELSE extract(epoch FROM replay_lag) END)::float8 AS value FROM pg_stat_replication WHERE state='streaming'"
               intervalMs: 15000
               maxDataPoints: 43200
               refId: A
@@ -1283,10 +1287,14 @@ groups:
             relativeTimeRange:
               from: 300
               to: 0
-            datasourceUid: prometheus-ds
+            datasourceUid: postgres-ds
             model:
-              expr: "max(pfa_postgres_streaming_replicas{job=\"command-service\"} and on(instance) (pfa_postgres_sample_ok{job=\"command-service\"} == 1))"
-              instant: true
+              datasource:
+                type: postgres
+                uid: postgres-ds
+              format: table
+              rawQuery: true
+              rawSql: "SELECT count(*)::float8 AS value FROM pg_stat_replication WHERE state='streaming'"
               intervalMs: 15000
               maxDataPoints: 43200
               refId: A
@@ -1335,10 +1343,14 @@ groups:
             relativeTimeRange:
               from: 300
               to: 0
-            datasourceUid: prometheus-ds
+            datasourceUid: postgres-ds
             model:
-              expr: "max(pfa_postgres_connections_percent{job=\"command-service\"} and on(instance) (pfa_postgres_sample_ok{job=\"command-service\"} == 1))"
-              instant: true
+              datasource:
+                type: postgres
+                uid: postgres-ds
+              format: table
+              rawQuery: true
+              rawSql: "SELECT count(*) * 100.0::float8 / current_setting('max_connections')::int AS value FROM pg_stat_activity WHERE backend_type='client backend'"
               intervalMs: 15000
               maxDataPoints: 43200
               refId: A
@@ -1848,7 +1860,7 @@ groups:
         isPaused: false
 
       - uid: pfa-dependency-samples
-        title: Dependency sampling failed
+        title: Redis sampling failed
         condition: C
         data:
           - refId: A
@@ -1857,7 +1869,7 @@ groups:
               to: 0
             datasourceUid: prometheus-ds
             model:
-              expr: "min(pfa_postgres_sample_ok{job=\"command-service\"}) * min(pfa_redis_sample_ok{job=\"command-service\"})"
+              expr: "min(pfa_redis_sample_ok{job=\"command-service\"})"
               instant: true
               intervalMs: 15000
               maxDataPoints: 43200
@@ -1892,8 +1904,8 @@ groups:
         execErrState: Error
         for: 2m
         annotations:
-          summary: "Dependency sampling failed"
-          description: "Check PostgreSQL and Redis access for command-service."
+          summary: "Redis sampling failed"
+          description: "Check Redis access for command-service."
         labels:
           severity: warning
           category: availability

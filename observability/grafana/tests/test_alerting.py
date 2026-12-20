@@ -69,10 +69,15 @@ class AlertingTests(unittest.TestCase):
                 ref_ids = {item["refId"] for item in rule["data"]}
                 self.assertIn(rule["condition"], ref_ids)
 
-                prom_queries = [item for item in rule["data"] if item["datasourceUid"] == "prometheus-ds"]
-                self.assertEqual(len(prom_queries), 1)
-                self.assertTrue(prom_queries[0]["model"].get("instant"))
-                self.assertTrue(prom_queries[0]["model"].get("expr"))
+                source, = [item for item in rule["data"] if item["refId"] == "A"]
+                if uid in {"pfa-pg-replica", "pfa-pg-lag", "pfa-pg-connections"}:
+                    self.assertEqual(source["datasourceUid"], "postgres-ds")
+                    self.assertEqual(source["model"]["format"], "table")
+                    self.assertIn("FROM pg_stat_", source["model"]["rawSql"])
+                else:
+                    self.assertEqual(source["datasourceUid"], "prometheus-ds")
+                    self.assertTrue(source["model"].get("instant"))
+                    self.assertTrue(source["model"].get("expr"))
 
                 self.assertIn("summary", rule.get("annotations", {}))
                 self.assertIn(rule.get("labels", {}).get("severity"), {"warning", "critical"})

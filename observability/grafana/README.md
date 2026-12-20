@@ -12,7 +12,8 @@ and a namespace-scoped kube-state-metrics sidecar listening on loopback.
 Compose uses `observability/prometheus/compose.yml` with service DNS.
 Deploy the command-service image with the dependency sampler alongside the
 infrastructure and network policy changes. Redis uses container memory
-pressure when maxmemory is zero. Database and Redis probes run once a minute.
+pressure when maxmemory is zero. Database alerts query PostgreSQL directly through the Grafana monitoring role.
+Redis probes and database alert evaluations run once a minute.
 
 The overview separates **Traefik-to-service p99** from **application handler
 p95/p99**. The former is measured by Traefik while processing the backend

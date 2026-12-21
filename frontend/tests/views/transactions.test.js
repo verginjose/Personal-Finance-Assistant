@@ -310,3 +310,66 @@ it('preserves the original timestamp when editing today without changing the dat
     expect(JSON.parse(call[1].body).createdAt).toBe(original.createdAt);
   });
 });
+
+it('validates entry name and amount client-side, clears error on edit, and shows icon on Add entry button', async () => {
+  Auth.save({ token: 't', userId: 'u1', email: 'a@b.com' });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  mockFetchJson({ content: [], totalPages: 0 });
+  await renderTransactions(container);
+
+  expect(container.querySelector('#t-add .icon-svg svg')).toBeTruthy();
+  container.querySelector('#t-add').click();
+  await vi.waitFor(() => expect(document.querySelector('#txn-form')).toBeTruthy());
+
+  const form = document.querySelector('#txn-form');
+  const nameInput = document.querySelector('#m-name');
+  const amountInput = document.querySelector('#m-amount');
+  expect(nameInput.maxLength).toBe(100);
+  expect(document.querySelector('#m-desc').maxLength).toBe(500);
+
+  global.fetch.mockClear();
+  nameInput.value = 'Coffee';
+  amountInput.value = '-50';
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await vi.waitFor(() => {
+    expect(form.querySelector('[data-modal-error]')?.textContent).toBe('Use a nonnegative amount with at most two decimal places');
+  });
+  expect(global.fetch).not.toHaveBeenCalled();
+
+  // Editing clears the stale inline error immediately.
+  amountInput.value = '0';
+  amountInput.dispatchEvent(new Event('input', { bubbles: true }));
+  expect(form.querySelector('[data-modal-error]')).toBeNull();
+
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await vi.waitFor(() => {
+    expect(form.querySelector('[data-modal-error]')?.textContent).toBe('Amount must be greater than zero');
+  });
+  expect(global.fetch).not.toHaveBeenCalled();
+
+  amountInput.value = '99999999999';
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await vi.waitFor(() => {
+    expect(form.querySelector('[data-modal-error]')?.textContent).toBe('Amount exceeds 9,999,999,999.99');
+  });
+  expect(global.fetch).not.toHaveBeenCalled();
+});
+
+it('uses accurate undo-compatible copy in the delete confirmation modal', async () => {
+  Auth.save({ token: 't', userId: 'u1', email: 'a@b.com' });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const txn = { id: 12, userId: 'u1', name: 'Tea', amount: 20, type: 'EXPENSE', category: 'OTHERS', currency: 'INR', createdAt: new Date().toISOString() };
+  mockFetchJson({ content: [txn], totalPages: 1 });
+  await renderTransactions(container);
+  await vi.waitFor(() => expect(container.querySelector('tr[data-txn]')).toBeTruthy());
+  mockFetchJson(txn);
+  container.querySelector('tr[data-txn] .txn-name').click();
+  await vi.waitFor(() => expect(document.querySelector('#m-del-btn')).toBeTruthy());
+  document.querySelector('#m-del-btn').click();
+  await vi.waitFor(() => expect(document.querySelector('.confirm-message')).toBeTruthy());
+  const text = document.querySelector('.confirm-message').textContent;
+  expect(text).not.toContain('removed permanently');
+  expect(text).toContain('undo');
+});

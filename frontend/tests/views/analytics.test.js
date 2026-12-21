@@ -169,4 +169,32 @@ describe('renderAnalytics', () => {
       expect(container.querySelector('.barlist-row[data-category="GROCERIES"]')?.textContent).toContain('−₹50');
     });
   });
+
+  it('keeps OTHERS labeled "Others", shows decimals when fractional, and anchors bars to baseline', async () => {
+    global.fetch.mockImplementation((url) => {
+      const u = new URL(String(url));
+      const path = u.pathname;
+      if (path.endsWith('/query/analytics/category-pie-chart') && u.searchParams.get('transactionFilter') === 'EXPENSE') {
+        return Promise.resolve(jsonResponse({
+          labels: ['GROCERIES', 'OTHERS'],
+          datasets: [{ data: [1500.5, 850] }],
+        }));
+      }
+      if (path.endsWith('/query/analytics/timeline-chart')) {
+        return Promise.resolve(jsonResponse({
+          labels: ['2026'],
+          datasets: [{ label: 'Income', data: [75000] }, { label: 'Expense', data: [2350.5] }],
+        }));
+      }
+      return Promise.resolve(jsonResponse([]));
+    });
+    await renderAnalytics(container);
+    await vi.waitFor(() => expect(Chart).toHaveBeenCalled());
+    const othersRow = container.querySelector('.barlist-row[data-category="OTHERS"]');
+    expect(othersRow?.querySelector('.barlist-label')?.textContent).toBe('Others');
+    expect(container.querySelector('.barlist-row[data-category="GROCERIES"] .barlist-value')?.textContent).toBe('₹1,500.50');
+    expect(othersRow?.querySelector('.barlist-value')?.textContent).toBe('₹850.00');
+    const datasets = Chart.mock.calls.at(-1)[1].data.datasets;
+    expect(datasets[0]).toMatchObject({ borderSkipped: 'bottom', minBarLength: 4, categoryPercentage: 0.35, barPercentage: 0.75 });
+  });
 });

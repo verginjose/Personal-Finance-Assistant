@@ -146,13 +146,72 @@ describe('dashboard transaction destination', () => {
     Auth.save({ token: 't', refreshToken: 'r', userId, email: 'a@b.com' });
   });
 
-  it('opens personal transactions even when groups cannot load', async () => {
+  it('opens personal transactions directly when groups cannot load', async () => {
     global.fetch.mockRejectedValue(new Error('Offline'));
     await openDashboardTransaction(vi.fn());
-    document.querySelector('.modal form').requestSubmit();
     expect(document.querySelector('#txn-form')).toBeTruthy();
+    expect(document.querySelector('#transaction-destination')).toBeNull();
     expect(document.querySelector('#ae-form')).toBeNull();
     expect(document.querySelectorAll('.modal')).toHaveLength(1);
+  });
+
+  it('opens personal transactions directly when there are no active groups', async () => {
+    global.fetch.mockImplementation(async () => jsonResponse([
+      { id: 8, name: 'Archived', isArchived: true, currentUserStatus: 'ACCEPTED' },
+      { id: 9, name: 'Pending', currentUserStatus: 'PENDING' },
+    ]));
+    await openDashboardTransaction(vi.fn());
+    expect(document.querySelector('#txn-form')).toBeTruthy();
+    expect(document.querySelector('#transaction-destination')).toBeNull();
+  });
+
+  it('includes "spent" in the monthly pace copy and hides it when spending is zero', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 22, 12));
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      let expense = 1234.56;
+      global.fetch.mockImplementation(async url => {
+        if (String(url).includes('/query/summary')) {
+          return jsonResponse({ totalIncome: 0, totalExpense: expense, netBalance: -expense, totalCount: expense > 0 ? 1 : 0 });
+        }
+        return jsonResponse([]);
+      });
+      await renderDashboard(container);
+      await vi.waitFor(() => {
+        expect(container.querySelector('#d-pace')?.textContent).toMatch(/spent by the end of December\.$/);
+      });
+
+      expense = 0;
+      container.innerHTML = '';
+      await renderDashboard(container);
+      await vi.waitFor(() => {
+        expect(container.querySelector('#d-net')?.textContent).toBe('₹0.00');
+      });
+      expect(container.querySelector('#d-pace')?.textContent).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('triggers only one recent-entries fetch on mobile-ledger-change', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    global.fetch.mockImplementation(async url => {
+      if (String(url).includes('/query/entries')) return jsonResponse({ content: [], totalPages: 1 });
+      if (String(url).includes('/query/summary')) return jsonResponse({ totalIncome: 0, totalExpense: 0, netBalance: 0, totalCount: 0 });
+      return jsonResponse([]);
+    });
+    await renderDashboard(container);
+    await vi.waitFor(() => expect(global.fetch.mock.calls.some(([u]) => String(u).includes('/query/entries'))).toBe(true));
+    global.fetch.mockClear();
+
+    window.dispatchEvent(new CustomEvent('mobile-ledger-change', { detail: { entriesChanged: true } }));
+    await vi.waitFor(() => expect(global.fetch.mock.calls.some(([u]) => String(u).includes('/query/entries'))).toBe(true));
+    await new Promise(r => setTimeout(r, 20));
+    const entryCalls = global.fetch.mock.calls.filter(([u]) => String(u).includes('/query/entries'));
+    expect(entryCalls).toHaveLength(1);
   });
 
   it('uses the selected active group and submits through the shared expense form', async () => {

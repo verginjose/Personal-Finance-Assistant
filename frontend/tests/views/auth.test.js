@@ -49,4 +49,36 @@ describe('renderAuth', () => {
     expect(Auth.getEmail()).toBe('user@example.com');
     expect(authChange).toHaveBeenCalled();
   });
+
+  it('shows inline sentence-case validation errors without submitting', () => {
+    renderAuth(container);
+    const form = container.querySelector('#auth-form');
+    const errorEl = container.querySelector('#auth-error');
+
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(errorEl.hidden).toBe(false);
+    expect(errorEl.textContent).toBe('Email is required');
+    expect(global.fetch).not.toHaveBeenCalled();
+
+    container.querySelector('#auth-email').value = 'not-an-email';
+    container.querySelector('#auth-email').dispatchEvent(new Event('input', { bubbles: true }));
+    expect(errorEl.hidden).toBe(true);
+
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(errorEl.textContent).toBe('Enter a valid email address');
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('displays server errors inline with a leading capital', async () => {
+    mockFetchJson({ error: 'email already registered' }, 400);
+    renderAuth(container);
+    container.querySelector('#tab-register').click();
+    container.querySelector('#auth-email').value = 'user@example.com';
+    container.querySelector('#auth-username').value = 'user_one';
+    container.querySelector('#auth-pass').value = 'password123';
+    container.querySelector('#auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+
+    await vi.waitFor(() => expect(container.querySelector('#auth-error').hidden).toBe(false));
+    expect(container.querySelector('#auth-error').textContent).toBe('Email already registered');
+  });
 });

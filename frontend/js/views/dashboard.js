@@ -15,8 +15,27 @@ import {
 import { addPersonalTransaction, openTransactionDetailsModal } from './transactions.js';
 import { addExpenseModal } from './split.js';
 
+let openingTransaction = false;
+
 export async function openDashboardTransaction(onSaved) {
+  if (openingTransaction) return;
+  openingTransaction = true;
   const userId = Auth.getUserId();
+  let activeGroups = [];
+  try {
+    const result = await api.get('/query/groups', { userId });
+    activeGroups = (result || []).filter(group => !group.isArchived && group.currentUserStatus === 'ACCEPTED');
+  } catch {
+    activeGroups = [];
+  } finally {
+    openingTransaction = false;
+  }
+
+  if (!activeGroups.length) {
+    addPersonalTransaction(userId, onSaved);
+    return;
+  }
+
   const { overlay, close } = openModal('Add entry', `
     <form>
       <div class="form-group">
@@ -24,7 +43,7 @@ export async function openDashboardTransaction(onSaved) {
         <select id="transaction-destination" class="form-select" data-searchable-group>
           <option value="">Personal entries</option>
         </select>
-        <p class="meta" role="status">Loading groups…</p>
+        <p class="meta" role="status"></p>
       </div>
       ${modalActions('Cancel', 'Continue')}
     </form>`, { variant: 'centered' });
@@ -33,6 +52,13 @@ export async function openDashboardTransaction(onSaved) {
   const submit = form.querySelector('[type="submit"]');
   const status = form.querySelector('[role="status"]');
   const groups = new Map();
+
+  for (const group of activeGroups) {
+    const value = String(group.id);
+    groups.set(value, group);
+    destination.add(new Option(group.name, value));
+  }
+  setupGroupSearch(destination);
 
   form.onsubmit = async event => {
     event.preventDefault();
@@ -58,21 +84,6 @@ export async function openDashboardTransaction(onSaved) {
       submit.disabled = false;
     }
   };
-
-  try {
-    const result = await api.get('/query/groups', { userId });
-    if (!overlay.isConnected) return;
-    for (const group of result) {
-      if (group.isArchived || group.currentUserStatus !== 'ACCEPTED') continue;
-      const value = String(group.id);
-      groups.set(value, group);
-      destination.add(new Option(group.name, value));
-    }
-    if (groups.size) setupGroupSearch(destination);
-    status.textContent = groups.size ? '' : 'No active groups available.';
-  } catch {
-    status.textContent = 'Could not load groups. Personal entries are still available.';
-  }
 }
 
 function loadRecentTransactions(userId) {
@@ -88,13 +99,14 @@ function loadRecentTransactions(userId) {
     .catch(() => { if (current()) renderRecent(null); });
 }
 
+let summaryReload = null;
+let lastLedgerReloadAt = 0;
+
 window.addEventListener('mobile-ledger-change', ({ detail }) => {
   if (!detail.entriesChanged || !document.getElementById('d-recent')) return;
-  loadRecentTransactions(Auth.getUserId());
+  lastLedgerReloadAt = Date.now();
   summaryReload?.();
 });
-
-let summaryReload = null;
 
 let currentPeriod = 'month';
 let periodRevision = 0;
@@ -267,6 +279,12 @@ export async function renderDashboard(container) {
   summaryReload = loadSummary;
   loadComposition();
 
+  window.addEventListener('view-unmount', () => {
+    periodRevision++;
+    recentRequest++;
+    summaryReload = null;
+  }, { once: true });
+
   try {
     const subscriptions = await api.get('/query/subscriptions', {
       userId,
@@ -331,13 +349,13 @@ function renderFigures(totals, previous) {
   }
   if (pace) {
     pace.textContent = '';
-    if (currentPeriod === 'month') {
+    if (currentPeriod === 'month' && expense > 0) {
       const now = new Date();
       const daysElapsed = now.getDate();
       const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
       if (daysElapsed >= 7) {
         const paceValue = (expense / daysElapsed) * daysInMonth;
-        pace.textContent = `At this pace, ${formatMoney(paceValue, currency)} by the end of ${now.toLocaleDateString('en-IN', { month: 'long' })}.`;
+        pace.textContent = `At this pace, ${formatMoney(paceValue, currency)} spent by the end of ${now.toLocaleDateString('en-IN', { month: 'long' })}.`;
       }
     }
   }
@@ -475,6 +493,7 @@ function renderRecent(result) {
     button.onclick = () => openTransactionDetailsModal(entries.get(row.dataset.txn), Auth.getUserId(), {
       trigger: button,
       onChanged: () => {
+        if (Date.now() - lastLedgerReloadAt < 50) return;
         const root = wrap.closest('#view-root');
         if (root?.isConnected) renderDashboard(root);
       },

@@ -114,7 +114,7 @@ async function loadGoals(uid) {
       el.className = 'goal-list';
       el.innerHTML = emptyState('target', 'No savings goals',
         'Set a goal to start saving toward something specific.',
-        '<button class="btn btn-primary" id="empty-new-goal">New goal</button>');
+        '<button class="btn btn-primary" id="empty-new-goal">New goal</button>', { heading: 'h3' });
       document.getElementById('empty-new-goal').onclick = () => document.getElementById('add-goal-btn').click();
       return;
     }
@@ -154,7 +154,7 @@ async function loadBudgets(uid) {
       el.className = 'goal-list';
       el.innerHTML = emptyState('bar-chart', 'No budgets set',
         'A category budget tells you before a month gets away from you.',
-        '<button class="btn btn-secondary" id="empty-new-budget">New budget</button>');
+        '<button class="btn btn-secondary" id="empty-new-budget">New budget</button>', { heading: 'h3' });
       document.getElementById('empty-new-budget').onclick = () => document.getElementById('add-budget-btn').click();
       return;
     }
@@ -170,6 +170,7 @@ async function loadBudgets(uid) {
 }
 
 function monthsUntil(deadline) {
+  if (!deadline) return null;
   const end = new Date(deadline);
   if (Number.isNaN(end.getTime())) return null;
   const now = new Date();
@@ -610,7 +611,7 @@ function bindEvents(uid) {
             priority: document.getElementById('g-priority').value,
           });
           toast(result?.pendingSync ? 'Goal saved on this device' : 'Goal created', 'success');
-          loadGoals(uid);
+          await loadGoals(uid);
         }
       });
     };
@@ -667,7 +668,7 @@ function bindEvents(uid) {
           }
           const result = await api.post('/command/budgets', payload);
           toast(result?.pendingSync ? 'Budget saved on this device' : 'Budget created', 'success');
-          loadBudgets(uid);
+          await loadBudgets(uid);
         }
       });
 

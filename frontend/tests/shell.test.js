@@ -107,4 +107,26 @@ describe('app shell navigation', () => {
     expect(document.querySelectorAll('#bottom-nav button')).toHaveLength(1);
     expect(document.getElementById('mobile-fab')).toBeNull();
   });
+
+  it('closes the account menu on Escape and returns focus to the button', () => {
+    const trigger = document.getElementById('sidebar-user');
+    const menu = document.getElementById('user-menu');
+    expect(trigger.hasAttribute('aria-label')).toBe(false);
+    trigger.click();
+    expect(menu.hidden).toBe(false);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(menu.hidden).toBe(true);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('resets the URL to / when signed out', async () => {
+    history.replaceState({}, '', '/transactions?type=EXPENSE');
+    Auth.clear();
+    window.dispatchEvent(new Event('auth-change'));
+    await vi.waitFor(() => {
+      expect(location.pathname).toBe('/');
+      expect(location.search).toBe('');
+    });
+  });
 });

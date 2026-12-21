@@ -4,6 +4,7 @@ import {
   esc, pageHeader, emptyState, formatMoney, formatUpcoming, formatDate,
   confirmModal, openModal, modalActions, avatar, asDate, daysUntilDate,
 } from '../utils/ui.js';
+import { addPersonalTransaction } from './transactions.js';
 
 const DAYS_PER_MONTH = 30;
 const MONTHLY_CHARGES = { DAILY: DAYS_PER_MONTH, WEEKLY: 4.345, MONTHLY: 1, YEARLY: 1 / 12 };
@@ -35,7 +36,11 @@ export async function renderSubscriptions(container) {
         if (summary) summary.innerHTML = '';
         if (month) month.innerHTML = '';
         grid.innerHTML = emptyState('repeat', 'No recurring bills detected',
-          'Mark a transaction as recurring to track its next charge here.');
+          'Mark a transaction as recurring to track its next charge here.',
+          '<button type="button" class="btn btn-primary" id="subs-empty-add">Add recurring bill</button>');
+        document.getElementById('subs-empty-add')?.addEventListener('click', () => {
+          addPersonalTransaction(uid, () => loadSubscriptions(uid), { recurring: true, recurringPeriod: 'MONTHLY' });
+        });
         return;
       }
 

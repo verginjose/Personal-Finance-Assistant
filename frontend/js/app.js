@@ -309,6 +309,7 @@ function renderShell() {
     NOTIF.items = [];
     NOTIF.unread = 0;
     NOTIF.announced = false;
+    if (location.pathname !== '/' || location.search) history.replaceState({}, '', '/');
     root.innerHTML = '<div id="view-root"></div>';
     renderAuth(document.getElementById('view-root'));
     return;
@@ -367,12 +368,13 @@ function renderShell() {
             </div>`).join('')}
         </nav>
         <div class="sidebar-user-wrap">
-          <button type="button" class="sidebar-user" id="sidebar-user" aria-haspopup="menu" aria-expanded="false" aria-label="Open account menu">
+          <button type="button" class="sidebar-user" id="sidebar-user" aria-haspopup="menu" aria-expanded="false">
             <span id="shell-avatar">${initial}</span>
             <span class="sidebar-user-info">
               <span class="sidebar-user-name">${esc(name)}</span>
               <span class="sidebar-user-email">${esc(email)}</span>
             </span>
+            <span class="sr-only"> — account menu</span>
           </button>
           <div class="user-menu" id="user-menu" role="menu" hidden>
             <a class="user-menu-item" role="menuitem" href="/profile" data-view="profile">${icon('profile', 'sm')} Profile</a>
@@ -603,6 +605,14 @@ function wireUserMenu() {
   menu.onclick = (e) => e.stopPropagation();
   document.addEventListener('click', () => {
     if (!menu.hidden) { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !menu.hidden && !hasOpenOverlay()) {
+      e.preventDefault();
+      menu.hidden = true;
+      btn.setAttribute('aria-expanded', 'false');
+      btn.focus();
+    }
   });
 
   document.getElementById('user-menu-offline')?.addEventListener('click', () => {

@@ -20,6 +20,7 @@ import {
   renderAiData,
   displayName,
   humanizeHandle,
+  humanizeNamesIn,
   toSentenceCase,
   humanizeSystemText,
   displayAmountFor,
@@ -98,9 +99,10 @@ describe('ui utilities', () => {
 
   it('builds empty state HTML', () => {
     const html = emptyState('receipt', 'No data', 'Try again');
-    expect(html).toContain('No data');
+    expect(html).toContain('<h2>No data</h2>');
     expect(html).toContain('icon-svg');
     expect(html).toContain('Try again');
+    expect(emptyState('target', 'Sub empty', '', '', { heading: 'h3' })).toContain('<h3>Sub empty</h3>');
   });
 
   it('builds progress bar with clamped width', () => {
@@ -158,10 +160,36 @@ describe('ui utilities', () => {
   it('converts generated Title Case and shouting to sentence case', () => {
     expect(toSentenceCase('Emergency Fund Is Behind')).toBe('Emergency fund is behind');
     expect(toSentenceCase('Cut Electronics Spending')).toBe('Cut electronics spending');
+    expect(toSentenceCase('0.0% of the savings target funded in INR. no contributions yet. start saving to see a forecast.'))
+      .toBe('0.0% of the savings target funded in INR. No contributions yet. Start saving to see a forecast.');
     expect(humanizeSystemText('Auto-generated: monthly subscription')).toBe('Monthly subscription');
     expect(humanizeSystemText('Auto-generated (Aggregated 2 missed periods): monthly subscription'))
       .toBe('Monthly subscription · 2 charges caught up');
     expect(humanizeSystemText('RESTAURANTS changed by -77.7%')).toBe('Restaurants changed by -77.7%');
+    expect(humanizeSystemText('Lorem ipsum dolor sit amet. Ut enim ad minim veniam.'))
+      .toBe('Lorem ipsum dolor sit amet. Ut enim ad minim veniam.');
+  });
+
+  it('preserves user-entered mixed-case and underscored text in humanizeNamesIn', () => {
+    const longName = 'SuperLongUnbrokenTransactionNameToTestOverflowAndTruncationBehaviorAcrossLayouts_123456789';
+    expect(humanizeNamesIn(longName)).toBe(longName);
+    expect(humanizeNamesIn('Paid aarav.menon.db241')).toBe('Paid Aarav Menon');
+    expect(humanizeNamesIn('Email user@example.com kept')).toBe('Email user@example.com kept');
+  });
+
+  it('routes goal INFO insights to money plans', () => {
+    document.body.innerHTML = `<p id="g-ai-summary"></p><div id="g-ai-insights-list"></div>`;
+    renderAiData('g', {
+      insights: [{
+        title: 'Emergency fund',
+        message: '0.0% of the savings target funded in INR. no contributions yet. start saving to see a forecast.',
+        type: 'INFO',
+      }],
+    }, null, { scopeLabel: 'December 2026' });
+    const list = document.getElementById('g-ai-insights-list');
+    expect(list.querySelector('button').dataset.navTo).toBe('goals');
+    expect(list.textContent).toContain('Open money plans');
+    expect(list.textContent).toContain('No contributions yet. Start saving to see a forecast.');
   });
 
   it('keeps amounts in the default currency when no conversion exists', () => {

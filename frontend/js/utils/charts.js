@@ -59,6 +59,11 @@ export function createBarChart(ctx, { labels, income, expense, net, currency = '
   const p = applyDefaults();
   if (typeof Chart === 'undefined' || !ctx) return null;
 
+  const fewBuckets = (labels?.length || 0) <= 2;
+  const barSizing = fewBuckets
+    ? { categoryPercentage: 0.35, barPercentage: 0.75, maxBarThickness: 36 }
+    : { maxBarThickness: 28 };
+
   const datasets = [];
   if (showIncome) {
     datasets.push({
@@ -67,8 +72,9 @@ export function createBarChart(ctx, { labels, income, expense, net, currency = '
       data: income,
       backgroundColor: p.income,
       borderRadius: 4,
-      borderSkipped: false,
-      maxBarThickness: 28,
+      borderSkipped: 'bottom',
+      minBarLength: 4,
+      ...barSizing,
       order: 2,
     });
   }
@@ -79,8 +85,9 @@ export function createBarChart(ctx, { labels, income, expense, net, currency = '
       data: expense,
       backgroundColor: p.spending,
       borderRadius: 4,
-      borderSkipped: false,
-      maxBarThickness: 28,
+      borderSkipped: 'bottom',
+      minBarLength: 4,
+      ...barSizing,
       order: 2,
     });
   }

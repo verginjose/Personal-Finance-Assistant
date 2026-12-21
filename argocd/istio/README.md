@@ -97,3 +97,20 @@ labels and the certificate volume. Reconcile Git and verify replacement pods,
 then remove the extra egress rules and accounts. Keep CNI and Istiod until all
 injected workloads have drained. Removing an Argo Application may leave its
 resources behind. Never prune shared CRDs for a workload rollback.
+
+## Public route failures
+
+Nginx and Traefik forward the browser Host header across mesh hops.
+The namespace-local forwarded-hosts VirtualService binds the public name and
+local aliases to registered service names. Its port and source matches keep
+Envoy on authenticated upstream clusters. A missing alias can produce HTTP
+503 with UC on PassthroughCluster even when direct service checks pass.
+Test the actual public routes after changing domains or service ports.
+
+The pfa-istio-routing rule watches source-side upstream failures and
+pfa-istio-missing compares ready pods with discovered Envoy targets.
+The existing target alert covers discovered proxies that fail to scrape.
+Prometheus samples proxies every 30 seconds. It retains HTTP counters,
+TCP bytes sent and destination latency buckets. Request and response size
+histograms are omitted. cAdvisor stores only the selected pod resource
+and network metrics for pfa, pfa-system and istio-system.

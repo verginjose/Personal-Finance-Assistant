@@ -11,3 +11,4 @@ resources:
   - istio-egress.yaml
   - mesh-accounts.yaml
   - mesh-policies.yaml
+  - mesh-routes.yaml

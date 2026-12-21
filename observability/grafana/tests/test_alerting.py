@@ -139,6 +139,34 @@ class AlertingTests(unittest.TestCase):
         self.assertIn("or vector(0)", expr)
         self.assertEqual(rules["pfa-backup-overdue"]["noDataState"], "Alerting")
 
+    def test_mesh_alerts_and_scrape_budget(self):
+        jobs = {j["job_name"]: j for j in self.prom_doc["scrape_configs"]}
+        proxy = jobs["istio-proxy"]
+        self.assertEqual(proxy["scrape_interval"], "30s")
+        keep, = proxy["metric_relabel_configs"]
+        self.assertEqual(keep["source_labels"], ["__name__", "reporter"])
+        for metric in ("istio_requests_total;source", "istio_requests_total;destination",
+                       "istio_tcp_sent_bytes_total;source",
+                       "istio_request_duration_milliseconds_bucket;destination"):
+            self.assertRegex(metric, "^(" + keep["regex"] + ")$")
+        for metric in ("istio_response_bytes_bucket;source", "istio_request_bytes_bucket;destination",
+                       "istio_request_duration_milliseconds_bucket;source"):
+            self.assertIsNone(re.fullmatch(keep["regex"], metric))
+        rules = {r["uid"]: r["data"][0]["model"].get("expr") for _, r in self.all_rules()}
+        self.assertIn('reporter="source"', rules["pfa-istio-routing"])
+        self.assertIn("UC", rules["pfa-istio-routing"])
+        self.assertIn('unless on(pod) up{job="istio-proxy"}', rules["pfa-istio-missing"])
+        self.assertIn("laptop_website_up", rules["pfa-web-down"])
+
+    def test_cadvisor_keeps_dashboard_and_alert_metrics(self):
+        job = next(j for j in self.prom_doc["scrape_configs"] if j["job_name"] == "kubelet-cadvisor")
+        keep = next(rule for rule in job["metric_relabel_configs"] if rule["source_labels"] == ["__name__"])
+        sources = [self.raw_rules, read("k8s/RUNBOOK.md")]
+        for dashboard in ("pods", "postgres-debug", "redis-debug"):
+            sources.append(read(f"observability/grafana/dashboards/{dashboard}.json"))
+        for metric in set(re.findall(r"\bcontainer_\w+(?=\{)", "\n".join(sources))):
+            self.assertTrue(re.fullmatch(keep["regex"], metric), metric)
+
     def test_laptop_alert_metrics_survive_prometheus_relabeling(self):
         laptop_job = next(j for j in self.prom_doc["scrape_configs"] if j["job_name"] == "laptop")
         keep, = laptop_job["metric_relabel_configs"]

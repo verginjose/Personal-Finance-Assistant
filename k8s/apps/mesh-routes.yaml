@@ -1,0 +1,49 @@
+# Nginx and Traefik preserve the original HTTP Host. Match it on the
+# internal service ports so Envoy selects a mesh cluster and uses mTLS.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: forwarded-hosts
+  namespace: pfa
+spec:
+  exportTo: ["."]
+  gateways: [mesh]
+  # Include registered service names so Istiod binds these additional
+  # authorities to the corresponding outbound listeners.
+  hosts:
+    - verginjose.cloud
+    - finance.local
+    - "127.0.0.1"
+    - edge-router.pfa.svc.cluster.local
+    - auth-service.pfa.svc.cluster.local
+    - command-service.pfa.svc.cluster.local
+    - query-service.pfa.svc.cluster.local
+  http:
+    - match:
+        - port: 8080
+          sourceLabels: {app: frontend}
+      route:
+        - destination:
+            host: edge-router.pfa.svc.cluster.local
+            port: {number: 8080}
+    - match:
+        - port: 8082
+          sourceLabels: {app: edge-router}
+      route:
+        - destination:
+            host: auth-service.pfa.svc.cluster.local
+            port: {number: 8082}
+    - match:
+        - port: 8081
+          sourceLabels: {app: edge-router}
+      route:
+        - destination:
+            host: command-service.pfa.svc.cluster.local
+            port: {number: 8081}
+    - match:
+        - port: 8084
+          sourceLabels: {app: edge-router}
+      route:
+        - destination:
+            host: query-service.pfa.svc.cluster.local
+            port: {number: 8084}

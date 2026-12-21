@@ -3,8 +3,29 @@
 **[Istio sidecar runbook](../argocd/istio/README.md)** · The six application pods use Envoy and
 dedicated service accounts. Internal application calls require mTLS. Frontend
 port 80 accepts existing ingress traffic. Prometheus collects Envoy metrics for
-the **Istio • Service traffic** Grafana dashboard and the token-protected Kiali
-graph. Use the runbook for access, installation order and rollback.
+the **Istio • Service traffic** Grafana dashboard and the optional Kiali graph.
+Run `./start.sh --with-kiali` to enable Kiali on localhost port 20001. Use the runbook for access, installation order and rollback.
+
+## Optional Argo CD controllers
+
+The laptop bootstrap sets Dex, ApplicationSet and the notifications controller
+to zero replicas. To introduce SSO, ApplicationSets or Argo notifications,
+remove the corresponding name from the scale command in `argocd/apply.sh`
+and run `kubectl -n argocd scale deployment/<name> --replicas=1`.
+Grafana notifications run independently.
+
+## Checking RabbitMQ CPU at idle
+
+Compare `kubectl -n pfa top pod rabbitmq-0` with queue counters and the
+broker process before attributing high CPU to message traffic. Each readiness
+and liveness check starts an Erlang CLI process. At 10s and 30s intervals
+that is eight pings per minute. Measure one ping under the current CPU limit
+with the following command. Add the user and system times to estimate CPU
+seconds per check.
+
+```bash
+kubectl -n pfa exec rabbitmq-0 -c rabbitmq -- bash -c 'time rabbitmq-diagnostics -q ping'
+```
 
 Everything below assumes:
 

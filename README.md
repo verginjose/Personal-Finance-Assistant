@@ -269,8 +269,8 @@ Progress goes to `golden-soak-<timestamp>.log`; each run writes its own
 **[Istio sidecar runbook](argocd/istio/README.md)** · The six application pods use Envoy and
 dedicated service accounts. Internal application calls require mTLS. Frontend
 port 80 accepts existing ingress traffic. Prometheus collects Envoy metrics for
-the **Istio • Service traffic** Grafana dashboard and the token-protected Kiali
-graph. Use the runbook for access, installation order and rollback.
+the **Istio • Service traffic** Grafana dashboard and the optional Kiali graph.
+Run `./start.sh --with-kiali` to enable Kiali on localhost port 20001. Use the runbook for access, installation order and rollback.
 
 The local [k3s](https://k3s.io) cluster runs one Finance deployment, with
 application workloads in `pfa` and platform services in `pfa-system`. Argo CD
@@ -394,7 +394,7 @@ kubectl -n kube-system rollout status deploy/sealed-secrets-controller
 ./k8s/seal-secrets.sh
 git add k8s/sealed      # commit the regenerated files if you keep this cluster
 
-# 6. bootstrap Argo CD, Istio sidecars and Kiali before infrastructure and apps
+# 6. bootstrap Argo CD, Istio sidecars and the optional Kiali deployment
 ./k8s/apply.sh
 
 # 7. register the repository and hand over to the Argo CD root

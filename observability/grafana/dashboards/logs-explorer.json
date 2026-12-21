@@ -117,7 +117,7 @@
         {
           "queryType": "stats",
           "editorMode": "code",
-          "expr": "service:~\"^($service)$\" level:~\"^($level)$\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | stats count() value",
+          "expr": "service:~\"^(${service:raw})$\" level:~\"^(${level:raw})$\" (_msg:~\"(?i)${search:raw}\" OR logger:~\"(?i)${search:raw}\") | stats count() value",
           "refId": "A"
         }
       ],
@@ -174,7 +174,7 @@
         {
           "queryType": "stats",
           "editorMode": "code",
-          "expr": "service:~\"^($service)$\" level:=\"ERROR\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | stats count() value",
+          "expr": "service:~\"^(${service:raw})$\" level:=\"ERROR\" (_msg:~\"(?i)${search:raw}\" OR logger:~\"(?i)${search:raw}\") | stats count() value",
           "refId": "A"
         }
       ],
@@ -240,7 +240,7 @@
         {
           "queryType": "stats",
           "editorMode": "code",
-          "expr": "service:~\"^($service)$\" level:=\"WARN\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | stats count() value",
+          "expr": "service:~\"^(${service:raw})$\" level:=\"WARN\" (_msg:~\"(?i)${search:raw}\" OR logger:~\"(?i)${search:raw}\") | stats count() value",
           "refId": "A"
         }
       ],
@@ -306,7 +306,7 @@
         {
           "queryType": "statsRange",
           "editorMode": "code",
-          "expr": "service:~\"^($service)$\" level:~\"^($level)$\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | stats by (service) count() lines",
+          "expr": "service:~\"^(${service:raw})$\" level:~\"^(${level:raw})$\" (_msg:~\"(?i)${search:raw}\" OR logger:~\"(?i)${search:raw}\") | stats by (service) count() lines",
           "refId": "A"
         }
       ],
@@ -360,7 +360,7 @@
         {
           "queryType": "stats",
           "editorMode": "code",
-          "expr": "service:~\"^($service)$\" level:=\"ERROR\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | stats by (service, logger) count() occurrences, max(_time) latest, any(_msg) example | filter occurrences:>=2 | sort by (occurrences desc) | limit 20",
+          "expr": "service:~\"^(${service:raw})$\" level:=\"ERROR\" (_msg:~\"(?i)${search:raw}\" OR logger:~\"(?i)${search:raw}\") | stats by (service, logger) count() occurrences | filter occurrences:>=2 | sort by (occurrences desc) | limit 20",
           "refId": "A"
         }
       ],
@@ -391,7 +391,7 @@
         {
           "queryType": "instant",
           "editorMode": "code",
-          "expr": "service:~\"^($service)$\" level:~\"^($level)$\" (_msg:~\"(?i)${search}\" OR logger:~\"(?i)${search}\") | limit 1000",
+          "expr": "service:~\"^(${service:raw})$\" level:~\"^(${level:raw})$\" (_msg:~\"(?i)${search:raw}\" OR logger:~\"(?i)${search:raw}\") | limit 1000",
           "refId": "A"
         }
       ],

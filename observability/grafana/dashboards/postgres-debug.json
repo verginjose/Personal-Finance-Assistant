@@ -1060,7 +1060,7 @@
         {
           "queryType": "instant",
           "editorMode": "code",
-          "expr": "service:in(postgres-primary, postgres-replica) _msg:~\"(?i)${search}\" | limit 500",
+          "expr": "service:in(postgres-primary, postgres-replica) _msg:~\"(?i)${search:raw}\" | limit 500",
           "refId": "A"
         }
       ],

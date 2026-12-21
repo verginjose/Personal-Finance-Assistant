@@ -8,6 +8,12 @@ data:
 
     scrape_configs:
       - job_name: edge-router
+        scheme: https
+        tls_config:
+          cert_file: /etc/prom-certs/cert-chain.pem
+          key_file: /etc/prom-certs/key.pem
+          # Istio presents a SPIFFE URI instead of a pod IP SAN.
+          insecure_skip_verify: true
         metrics_path: /metrics
         # Prometheus 3 rejects missing or nonstandard Content-Type headers.
         fallback_scrape_protocol: PrometheusText0.0.4
@@ -26,6 +32,12 @@ data:
             target_label: pod
 
       - job_name: auth-service
+        scheme: https
+        tls_config:
+          cert_file: /etc/prom-certs/cert-chain.pem
+          key_file: /etc/prom-certs/key.pem
+          # Istio presents a SPIFFE URI instead of a pod IP SAN.
+          insecure_skip_verify: true
         metrics_path: /actuator/prometheus
         fallback_scrape_protocol: PrometheusText0.0.4
         kubernetes_sd_configs:
@@ -43,6 +55,12 @@ data:
             target_label: pod
 
       - job_name: command-service
+        scheme: https
+        tls_config:
+          cert_file: /etc/prom-certs/cert-chain.pem
+          key_file: /etc/prom-certs/key.pem
+          # Istio presents a SPIFFE URI instead of a pod IP SAN.
+          insecure_skip_verify: true
         metrics_path: /actuator/prometheus
         fallback_scrape_protocol: PrometheusText0.0.4
         kubernetes_sd_configs:
@@ -67,6 +85,12 @@ data:
             action: drop
 
       - job_name: query-service
+        scheme: https
+        tls_config:
+          cert_file: /etc/prom-certs/cert-chain.pem
+          key_file: /etc/prom-certs/key.pem
+          # Istio presents a SPIFFE URI instead of a pod IP SAN.
+          insecure_skip_verify: true
         metrics_path: /actuator/prometheus
         fallback_scrape_protocol: PrometheusText0.0.4
         kubernetes_sd_configs:
@@ -82,6 +106,26 @@ data:
             action: keep
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
+
+      - job_name: istio-proxy
+        metrics_path: /stats/prometheus
+        kubernetes_sd_configs:
+          - role: pod
+            namespaces:
+              names: [pfa]
+            selectors:
+              - role: pod
+                label: sidecar.istio.io/inject=true
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
+            regex: Running;15090
+            action: keep
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: istio_.*
+            action: keep
 
       - job_name: workload-state
         scrape_interval: 30s

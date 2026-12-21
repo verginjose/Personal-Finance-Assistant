@@ -15,6 +15,7 @@ spec:
       port: 8082
       targetPort: 8082
     - name: management
+      appProtocol: http
       port: 9090
       targetPort: 9090
 ---
@@ -60,11 +61,13 @@ spec:
     metadata:
       labels:
         app: auth-service
+        sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
         reloader.stakater.com/auto: 'true'
     spec:
       terminationGracePeriodSeconds: 20
+      serviceAccountName: auth-service
       automountServiceAccountToken: false
       securityContext:
         fsGroup: 65534

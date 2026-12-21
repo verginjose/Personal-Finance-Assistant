@@ -1,5 +1,11 @@
 # Runbook — deploy, access, debug
 
+**[Istio sidecar runbook](../argocd/istio/README.md)** · The six application pods use Envoy and
+dedicated service accounts. Internal application calls require mTLS. Frontend
+port 80 accepts existing ingress traffic. Prometheus collects Envoy metrics for
+the **Istio • Service traffic** Grafana dashboard and the token-protected Kiali
+graph. Use the runbook for access, installation order and rollback.
+
 Everything below assumes:
 
 ```bash

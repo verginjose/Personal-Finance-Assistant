@@ -15,6 +15,7 @@ spec:
     port: 8080
     targetPort: 8080
   - name: management
+    appProtocol: http
     port: 9090
     targetPort: 9090
 ---
@@ -41,11 +42,13 @@ spec:
     metadata:
       labels:
         app: edge-router
+        sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
         reloader.stakater.com/auto: 'true'
     spec:
       terminationGracePeriodSeconds: 30
+      serviceAccountName: edge-router
       automountServiceAccountToken: false
       securityContext:
         fsGroup: 65534

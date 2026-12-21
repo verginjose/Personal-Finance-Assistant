@@ -383,7 +383,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "min(min by (job) (up{job=~\"edge-router|auth-service|command-service|query-service|vector|laptop|workload-state|kubelet-cadvisor|grafana|rabbitmq\"}) or (0 * absent(up{job=\"edge-router\"})) or (0 * absent(up{job=\"auth-service\"})) or (0 * absent(up{job=\"command-service\"})) or (0 * absent(up{job=\"query-service\"})) or (0 * absent(up{job=\"vector\"})) or (0 * absent(up{job=\"laptop\"})) or (0 * absent(up{job=\"workload-state\"})) or (0 * absent(up{job=\"kubelet-cadvisor\"})) or (0 * absent(up{job=\"grafana\"})) or (0 * absent(up{job=\"rabbitmq\"})))",
+          "expr": "min(min by (job) (up{job=~\"edge-router|auth-service|command-service|query-service|vector|laptop|workload-state|kubelet-cadvisor|istio-proxy|grafana|rabbitmq\"}) or (0 * absent(up{job=\"edge-router\"})) or (0 * absent(up{job=\"auth-service\"})) or (0 * absent(up{job=\"command-service\"})) or (0 * absent(up{job=\"query-service\"})) or (0 * absent(up{job=\"vector\"})) or (0 * absent(up{job=\"istio-proxy\"})) or (0 * absent(up{job=\"laptop\"})) or (0 * absent(up{job=\"workload-state\"})) or (0 * absent(up{job=\"kubelet-cadvisor\"})) or (0 * absent(up{job=\"grafana\"})) or (0 * absent(up{job=\"rabbitmq\"})))",
           "legendFormat": "",
           "instant": true,
           "range": false

@@ -54,11 +54,13 @@ spec:
     metadata:
       labels:
         app: command-service
+        sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
         reloader.stakater.com/auto: "true"
     spec:
       terminationGracePeriodSeconds: 30
+      serviceAccountName: command-service
       automountServiceAccountToken: false
       # Read-only root filesystem; 65534 is `nobody`, used by the Rust image.
       securityContext:

@@ -41,6 +41,8 @@ spec:
     namespace: pfa
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
+  - group: networking.istio.io
+    kind: VirtualService
   - group: security.istio.io
     kind: PeerAuthentication
   - group: security.istio.io

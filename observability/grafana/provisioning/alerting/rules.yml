@@ -89,6 +89,110 @@ groups:
           category: availability
         isPaused: false
 
+      - uid: pfa-istio-routing
+        title: "Istio upstream routing failures"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: sum by (source_workload, response_flags) (increase(istio_requests_total{job="istio-proxy",reporter="source",source_workload_namespace="pfa",response_code=~"5..",response_flags=~".*(UC|UF|UH|NR|NC|UT).*"}[2m]))
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Envoy upstream failures at {{ $labels.source_workload }} ({{ $labels.response_flags }})"
+          description: "Repeated proxy errors for 2 minutes. Check the outbound Host, mesh routes, service endpoints and mTLS identity. A failed passthrough connection may never reach the edge router."
+        labels:
+          severity: warning
+          category: availability
+        isPaused: false
+
+      - uid: pfa-istio-missing
+        title: "Ready workload missing Envoy target"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: max by (pod) (kube_pod_status_ready{job="workload-state",namespace="pfa",condition="true",pod=~"(frontend|edge-router|auth-service|query-service|command-service|ocr-service|prometheus)-[a-z0-9]+-[a-z0-9]+"} == 1) unless on(pod) up{job="istio-proxy"}
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 0
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Missing Envoy target for {{ $labels.pod }}"
+          description: "A ready pod has no discovered Envoy target. Check injection, the Istiod webhook and Prometheus pod discovery. Failed scrapes are tracked by the metrics endpoint alert."
+        labels:
+          severity: warning
+          category: availability
+        isPaused: false
+
       - uid: pfa-gateway-5xx-high
         title: "edge-router HTTP 5xx rate high"
         condition: C
@@ -1265,7 +1369,7 @@ groups:
         for: 2m
         annotations:
           summary: "{{ if $labels.path }}GET {{ $labels.path }} failed{{ else }}Public probe data unavailable{{ end }}"
-          description: "{{ if $labels.path }}The public check for https://verginjose.cloud{{ $labels.path }} failed for 2 minutes. Expect HTTP 200 without redirects. Check the tunnel and {{ if eq $labels.path \"/\" }}frontend{{ else }}edge-router and {{ if eq $labels.path \"/api/bill/health\" }}command-service{{ else }}query-service{{ end }}{{ end }} logs.{{ else }}Check the website probe and its timestamp on the laptop.{{ end }}"
+          description: "{{ if $labels.path }}The public check for https://verginjose.cloud{{ $labels.path }} failed for 2 minutes. Expect HTTP 200 without redirects. Check the tunnel, the forwarded-hosts VirtualService and {{ if eq $labels.path \"/\" }}frontend{{ else }}edge-router and {{ if eq $labels.path \"/api/bill/health\" }}command-service{{ else }}query-service{{ end }}{{ end }} logs.{{ else }}Check the website probe and its timestamp on the laptop.{{ end }}"
         labels:
           severity: critical
           category: availability

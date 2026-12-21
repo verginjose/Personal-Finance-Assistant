@@ -108,6 +108,7 @@ data:
             target_label: pod
 
       - job_name: istio-proxy
+        scrape_interval: 30s
         metrics_path: /stats/prometheus
         kubernetes_sd_configs:
           - role: pod
@@ -123,8 +124,10 @@ data:
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
         metric_relabel_configs:
-          - source_labels: [__name__]
-            regex: istio_.*
+          # Keep request/error counters on both ends (including passthrough),
+          # Kiali TCP traffic and destination latency buckets for Grafana p95.
+          - source_labels: [__name__, reporter]
+            regex: 'istio_(requests_total|tcp_sent_bytes_total);.*|istio_request_duration_milliseconds_bucket;destination'
             action: keep
 
       - job_name: workload-state
@@ -172,8 +175,17 @@ data:
         relabel_configs:
           - source_labels: [__meta_kubernetes_node_name]
             target_label: node
-          - action: labelmap
-            regex: __meta_kubernetes_node_label_(.+)
+        metric_relabel_configs:
+          # Only store pod metrics used by dashboards, alerts and the runbook.
+          - source_labels: [namespace]
+            regex: 'pfa|pfa-system|istio-system'
+            action: keep
+          - source_labels: [pod]
+            regex: '.+'
+            action: keep
+          - source_labels: [__name__]
+            regex: 'container_(cpu_usage_seconds_total|memory_working_set_bytes|spec_cpu_period|spec_cpu_quota|spec_memory_limit_bytes|start_time_seconds|last_seen|network_(receive|transmit)_bytes_total)'
+            action: keep
 
       # Fedora host counters. Discover only this DaemonSet's metrics port.
       - job_name: laptop

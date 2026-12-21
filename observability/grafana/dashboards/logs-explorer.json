@@ -348,37 +348,6 @@
       }
     },
     {
-      "id": 6,
-      "title": "Recurring errors by service and logger",
-      "type": "table",
-      "datasource": {
-        "type": "victoriametrics-logs-datasource",
-        "uid": "victorialogs-ds"
-      },
-      "description": "Error groups with at least two occurrences. Service and search filters apply.",
-      "targets": [
-        {
-          "queryType": "stats",
-          "editorMode": "code",
-          "expr": "service:~\"^(${service:raw})$\" level:=\"ERROR\" (_msg:~\"(?i)${search:raw}\" OR logger:~\"(?i)${search:raw}\") | stats by (service, logger) count() occurrences | filter occurrences:>=2 | sort by (occurrences desc) | limit 20",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {},
-        "overrides": []
-      },
-      "options": {
-        "showHeader": true
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 10,
-        "w": 24,
-        "h": 7
-      }
-    },
-    {
       "id": 1,
       "title": "Matching logs",
       "type": "logs",
@@ -470,7 +439,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 17,
+        "y": 10,
         "w": 24,
         "h": 16
       }
@@ -497,6 +466,14 @@
       "title": "Pods",
       "type": "link",
       "url": "/d/pfa-pods",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "title": "Laptop",
+      "type": "link",
+      "url": "/d/pfa-laptop",
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false

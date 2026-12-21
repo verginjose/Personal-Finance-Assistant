@@ -1224,6 +1224,14 @@
       "targetBlank": false
     },
     {
+      "title": "Laptop",
+      "type": "link",
+      "url": "/d/pfa-laptop",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
       "title": "Logs",
       "type": "link",
       "url": "/d/logs-explorer",

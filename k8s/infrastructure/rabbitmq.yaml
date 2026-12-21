@@ -20,6 +20,7 @@ data:
     # The management plugin's periodic metrics collector is deprecated and was
     # logging a multi-line warning on every start. Nothing scrapes the RabbitMQ
     # management API metrics, so opt into the "removed" behaviour explicitly.
+    management_agent.disable_metrics_collector = true
     deprecated_features.permit.management_metrics_collection = false
   ensure-service-user.sh: |
     #!/bin/sh

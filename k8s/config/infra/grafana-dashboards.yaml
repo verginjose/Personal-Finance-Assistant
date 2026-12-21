@@ -695,6 +695,14 @@ data:
           "targetBlank": false
         },
         {
+          "title": "Laptop",
+          "type": "link",
+          "url": "/d/pfa-laptop",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
           "title": "Logs",
           "type": "link",
           "url": "/d/logs-explorer",
@@ -1341,13 +1349,2132 @@ data:
       ],
       "graphTooltip": 1
     }
-  health.json: "{\n  \"uid\": \"pfa-health\",\n  \"title\": \"Varavu \u2014 System health\",\n  \"tags\": [\n    \"finance-assistant\",\n    \"health\"\n  ],\n  \"timezone\": \"browser\",\n  \"schemaVersion\": 39,\n  \"version\": 2,\n  \"refresh\": \"30s\",\n  \"time\": {\n    \"from\": \"now-6h\",\n    \"to\": \"now\"\n  },\n  \"links\": [\n    {\n      \"title\": \"Traffic\",\n      \"type\": \"link\",\n      \"url\": \"/d/finance-assistant\",\n      \"keepTime\": true,\n      \"includeVars\": false,\n      \"targetBlank\": false\n    },\n    {\n      \"title\": \"Pods\",\n      \"type\": \"link\",\n      \"url\": \"/d/pfa-pods\",\n      \"keepTime\": true,\n      \"includeVars\": false,\n      \"targetBlank\": false\n    },\n    {\n      \"title\": \"Laptop\",\n      \"type\": \"link\",\n      \"url\": \"/d/pfa-laptop\",\n      \"keepTime\": true,\n      \"includeVars\": false,\n      \"targetBlank\": false\n    },\n    {\n      \"title\": \"Logs\",\n      \"type\": \"link\",\n      \"url\": \"/d/logs-explorer\",\n      \"keepTime\": true,\n      \"includeVars\": false,\n      \"targetBlank\": false\n    },\n    {\n      \"title\": \"Data overview\",\n      \"type\": \"link\",\n      \"url\": \"/d/data-explorer\",\n      \"keepTime\": true,\n      \"includeVars\": false,\n      \"targetBlank\": false\n    },\n    {\n      \"title\": \"Postgres\",\n      \"type\": \"link\",\n      \"url\": \"/d/postgres-debug\",\n      \"keepTime\": true,\n      \"includeVars\": false,\n      \"targetBlank\": false\n    },\n    {\n      \"title\": \"Redis\",\n      \"type\": \"link\",\n      \"url\": \"/d/redis-debug\",\n      \"keepTime\": true,\n      \"includeVars\": false,\n      \"targetBlank\": false\n    }\n  ],\n  \"panels\": [\n    {\n      \"id\": 1,\n      \"title\": \"Public website and APIs\",\n      \"description\": \"All four public routes from the laptop. External checks run in GitHub Actions.\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 0,\n        \"y\": 0,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"min(laptop_website_up{job=\\\"laptop\\\"} and on(instance) (time() - laptop_website_timestamp_seconds{job=\\\"laptop\\\"} < 150)) and (count(laptop_website_up{job=\\\"laptop\\\"}) == 4)\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"red\",\n                \"value\": null\n              },\n              {\n                \"color\": \"green\",\n                \"value\": 1\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/finance-assistant?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"value\",\n              \"options\": {\n                \"0\": {\n                  \"text\": \"Critical\",\n                  \"color\": \"red\"\n                },\n                \"1\": {\n                  \"text\": \"Healthy\",\n                  \"color\": \"green\"\n                }\n              }\n            },\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 2,\n      \"title\": \"Application replica shortfall\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 6,\n        \"y\": 0,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"sum((kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=~\\\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\\\"} - (kube_deployment_status_replicas_ready{namespace=\\\"pfa\\\",deployment=~\\\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\\\"} or 0 * kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=~\\\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\\\"})) or absent(kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=\\\"frontend\\\"}) or absent(kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=\\\"edge-router\\\"}) or absent(kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=\\\"auth-service\\\"}) or absent(kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=\\\"command-service\\\"}) or absent(kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=\\\"query-service\\\"}) or absent(kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=\\\"ocr-service\\\"}))\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 1\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-pods?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            },\n            {\n              \"type\": \"value\",\n              \"options\": {\n                \"0\": {\n                  \"text\": \"Healthy \xB7 0\",\n                  \"color\": \"green\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 3,\n      \"title\": \"Infrastructure replica shortfall\",\n      \"description\": \"Ready replica shortfall across monitored infrastructure, including the Cloudflare tunnel.\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 12,\n        \"y\": 0,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"sum((kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=~\\\"prometheus|grafana|cloudflared\\\"} - (kube_deployment_status_replicas_ready{namespace=\\\"pfa\\\",deployment=~\\\"prometheus|grafana|cloudflared\\\"} or 0 * kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=~\\\"prometheus|grafana|cloudflared\\\"})) or absent(kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=\\\"prometheus\\\"}) or absent(kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=\\\"grafana\\\"}) or absent(kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=\\\"cloudflared\\\"}) or (kube_statefulset_replicas{namespace=\\\"pfa\\\",statefulset=~\\\"postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs\\\"} - (kube_statefulset_status_replicas_ready{namespace=\\\"pfa\\\",statefulset=~\\\"postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs\\\"} or 0 * kube_statefulset_replicas{namespace=\\\"pfa\\\",statefulset=~\\\"postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs\\\"})) or absent(kube_statefulset_replicas{namespace=\\\"pfa\\\",statefulset=\\\"postgres-primary\\\"}) or absent(kube_statefulset_replicas{namespace=\\\"pfa\\\",statefulset=\\\"postgres-replica\\\"}) or absent(kube_statefulset_replicas{namespace=\\\"pfa\\\",statefulset=\\\"redis\\\
-    \"}) or absent(kube_statefulset_replicas{namespace=\\\"pfa\\\",statefulset=\\\"rabbitmq\\\"}) or absent(kube_statefulset_replicas{namespace=\\\"pfa\\\",statefulset=\\\"minio\\\"}) or absent(kube_statefulset_replicas{namespace=\\\"pfa\\\",statefulset=\\\"victorialogs\\\"}))\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 1\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-pods?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            },\n            {\n              \"type\": \"value\",\n              \"options\": {\n                \"0\": {\n                  \"text\": \"Healthy \xB7 0\",\n                  \"color\": \"green\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 4,\n      \"title\": \"Scrape health\",\n      \"description\": \"All ten expected scrape jobs must be present and reachable.\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 18,\n        \"y\": 0,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"min(min by (job) (up{job=~\\\"edge-router|auth-service|command-service|query-service|vector|laptop|workload-state|kubelet-cadvisor|grafana|rabbitmq\\\"}) or (0 * absent(up{job=\\\"edge-router\\\"})) or (0 * absent(up{job=\\\"auth-service\\\"})) or (0 * absent(up{job=\\\"command-service\\\"})) or (0 * absent(up{job=\\\"query-service\\\"})) or (0 * absent(up{job=\\\"vector\\\"})) or (0 * absent(up{job=\\\"laptop\\\"})) or (0 * absent(up{job=\\\"workload-state\\\"})) or (0 * absent(up{job=\\\"kubelet-cadvisor\\\"})) or (0 * absent(up{job=\\\"grafana\\\"})) or (0 * absent(up{job=\\\"rabbitmq\\\"})))\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"red\",\n                \"value\": null\n              },\n              {\n                \"color\": \"green\",\n                \"value\": 1\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-pods?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"value\",\n              \"options\": {\n                \"0\": {\n                  \"text\": \"Critical\",\n                  \"color\": \"red\"\n                },\n                \"1\": {\n                  \"text\": \"Healthy\",\n                  \"color\": \"green\"\n                }\n              }\n            },\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 5,\n      \"title\": \"Postgres connections\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 0,\n        \"y\": 4,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"postgres\",\n        \"uid\": \"postgres-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"postgres\",\n            \"uid\": \"postgres-ds\"\n          },\n          \"format\": \"table\",\n          \"rawQuery\": true,\n          \"rawSql\": \"SELECT count(*) * 100.0::float8 / current_setting('max_connections')::int AS value FROM pg_stat_activity WHERE backend_type='client backend'\"\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"percent\",\n          \"decimals\": 1,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 80\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 95\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/postgres-debug?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 6,\n      \"title\": \"Replica replay lag\",\n      \"description\": \"No data indicates unavailable lag, lost replication or a failed collector.\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 6,\n        \"y\": 4,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"postgres\",\n        \"uid\": \"postgres-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"postgres\",\n            \"uid\": \"postgres-ds\"\n          },\n          \"format\": \"table\",\n          \"rawQuery\": true,\n          \"rawSql\": \"SELECT max(CASE WHEN replay_lsn >= pg_current_wal_lsn() THEN 0 ELSE extract(epoch FROM replay_lag) END)::float8 AS value FROM pg_stat_replication WHERE state='streaming'\"\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"s\",\n          \"decimals\": 1,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 10\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 30\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/postgres-debug?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"\
-    colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 7,\n      \"title\": \"Redis memory\",\n      \"description\": \"Uses maxmemory when configured, otherwise container working set / limit.\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 12,\n        \"y\": 4,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"(100 * max(pfa_redis_used_bytes{job=\\\"command-service\\\"} and on(instance) (pfa_redis_sample_ok{job=\\\"command-service\\\"} == 1)) / (max(pfa_redis_maxmemory_bytes{job=\\\"command-service\\\"} and on(instance) (pfa_redis_sample_ok{job=\\\"command-service\\\"} == 1)) > 0)) or max(100 * container_memory_working_set_bytes{namespace=\\\"pfa\\\",container=\\\"redis\\\"} / (container_spec_memory_limit_bytes{namespace=\\\"pfa\\\",container=\\\"redis\\\"} > 0))\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"percent\",\n          \"decimals\": 1,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 85\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 95\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/redis-debug?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 8,\n      \"title\": \"Redis evictions \xB7 5m\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 18,\n        \"y\": 4,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"max(increase(pfa_redis_evicted_keys_total{job=\\\"command-service\\\"}[5m]) and on(instance) (pfa_redis_sample_ok{job=\\\"command-service\\\"} == 1))\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 1\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/redis-debug?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 9,\n      \"title\": \"RabbitMQ ready messages\",\n      \"description\": \"Backlog growth triggers an alert after 10 minutes.\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 0,\n        \"y\": 8,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"sum(rabbitmq_queue_messages_ready{job=\\\"rabbitmq\\\"})\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/finance-assistant?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 10,\n      \"title\": \"Oldest eligible outbox event\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 6,\n        \"y\": 8,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"max(outbox_oldest_eligible_age_seconds{job=\\\"command-service\\\"})\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"s\",\n          \"decimals\": 1,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 120\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 300\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/postgres-debug?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 11,\n      \"title\": \"Container restarts \xB7 15m\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\"\
-    : 12,\n        \"y\": 8,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"sum(sum by(namespace,pod) (increase(kube_pod_container_status_restarts_total{namespace=\\\"pfa\\\"}[15m])) or sum by(namespace,pod) (changes(container_start_time_seconds{namespace=\\\"pfa-system\\\",container!=\\\"\\\",container!=\\\"POD\\\"}[15m])))\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 1\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 2\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-pods?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            },\n            {\n              \"type\": \"value\",\n              \"options\": {\n                \"0\": {\n                  \"text\": \"Healthy \xB7 0\",\n                  \"color\": \"green\"\n                },\n                \"1\": {\n                  \"text\": \"Warning \xB7 1\",\n                  \"color\": \"orange\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 12,\n      \"title\": \"Last successful backup \xB7 age\",\n      \"description\": \"Requires a completed backup marker. Missing data triggers the backup alert.\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 18,\n        \"y\": 8,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"(time() - laptop_backup_success_seconds{job=\\\"laptop\\\"}) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\\\"laptop\\\"} < 60)\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"s\",\n          \"decimals\": 1,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 79200\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 86400\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-laptop?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 13,\n      \"title\": \"CPU usage \xB7 5m\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 0,\n        \"y\": 12,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"100 * (1 - avg by(instance) (rate(node_cpu_seconds_total{job=\\\"laptop\\\",mode=\\\"idle\\\"}[5m])))\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"percent\",\n          \"decimals\": 1,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 80\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 95\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-laptop?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 14,\n      \"title\": \"RAM used\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 6,\n        \"y\": 12,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"100*(1-node_memory_MemAvailable_bytes{job=\\\"laptop\\\"}/node_memory_MemTotal_bytes{job=\\\"laptop\\\"})\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"percent\",\n          \"decimals\": 1,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 85\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 95\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-laptop?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n   \
-    \   \"id\": 15,\n      \"title\": \"Hottest CPU core\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 12,\n        \"y\": 12,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"max(node_hwmon_temp_celsius{job=\\\"laptop\\\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\\\"laptop\\\",label=~\\\"Core [0-9]+\\\"})\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"celsius\",\n          \"decimals\": 1,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 80\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 90\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-laptop?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 16,\n      \"title\": \"NVMe critical flags\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 18,\n        \"y\": 12,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"max(laptop_nvme_critical_warning{job=\\\"laptop\\\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\\\"laptop\\\"} < 60) and on(instance,chip) (time()-laptop_nvme_updated_seconds{job=\\\"laptop\\\"} < 1800))\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 1\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-laptop?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            },\n            {\n              \"type\": \"value\",\n              \"options\": {\n                \"0\": {\n                  \"text\": \"Healthy \xB7 0\",\n                  \"color\": \"green\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 17,\n      \"title\": \"AC power\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 0,\n        \"y\": 16,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"max(node_power_supply_online{job=\\\"laptop\\\",power_supply=~\\\"AC.*|ADP.*\\\"})\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"red\",\n                \"value\": null\n              },\n              {\n                \"color\": \"green\",\n                \"value\": 1\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-laptop?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"value\",\n              \"options\": {\n                \"0\": {\n                  \"text\": \"Critical\",\n                  \"color\": \"red\"\n                },\n                \"1\": {\n                  \"text\": \"Healthy\",\n                  \"color\": \"green\"\n                }\n              }\n            },\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 18,\n      \"title\": \"Battery charge\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 6,\n        \"y\": 16,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"min(node_power_supply_capacity{job=\\\"laptop\\\",power_supply=~\\\"BAT.*\\\"})\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"percent\",\n          \"decimals\": 1,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"red\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 20\n              },\n              {\n                \"color\": \"green\",\n                \"value\": 40\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-laptop?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\
-    \n      }\n    },\n    {\n      \"id\": 19,\n      \"title\": \"Host sample age\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 12,\n        \"y\": 16,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"time()-laptop_sample_timestamp_seconds{job=\\\"laptop\\\"}\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"s\",\n          \"decimals\": 1,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"orange\",\n                \"value\": 45\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 60\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Details\",\n              \"url\": \"/d/pfa-laptop?${__url_time_range}\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 20,\n      \"title\": \"Firing alert instances\",\n      \"description\": \"\",\n      \"type\": \"stat\",\n      \"gridPos\": {\n        \"x\": 18,\n        \"y\": 16,\n        \"w\": 6,\n        \"h\": 4\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"sum(grafana_alerting_alerts{state=\\\"alerting\\\"})\",\n          \"legendFormat\": \"\",\n          \"instant\": true,\n          \"range\": false\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"thresholds\"\n          },\n          \"thresholds\": {\n            \"mode\": \"absolute\",\n            \"steps\": [\n              {\n                \"color\": \"green\",\n                \"value\": null\n              },\n              {\n                \"color\": \"red\",\n                \"value\": 1\n              }\n            ]\n          },\n          \"links\": [\n            {\n              \"title\": \"Alert rules\",\n              \"url\": \"/alerting/list\"\n            }\n          ],\n          \"mappings\": [\n            {\n              \"type\": \"special\",\n              \"options\": {\n                \"match\": \"null\",\n                \"result\": {\n                  \"text\": \"No data\",\n                  \"color\": \"gray\"\n                }\n              }\n            },\n            {\n              \"type\": \"value\",\n              \"options\": {\n                \"0\": {\n                  \"text\": \"Healthy \xB7 0\",\n                  \"color\": \"green\"\n                }\n              }\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"reduceOptions\": {\n          \"calcs\": [\n            \"lastNotNull\"\n          ],\n          \"fields\": \"\",\n          \"values\": false\n        },\n        \"colorMode\": \"value\",\n        \"graphMode\": \"none\",\n        \"textMode\": \"value\",\n        \"orientation\": \"auto\",\n        \"justifyMode\": \"center\"\n      }\n    },\n    {\n      \"id\": 21,\n      \"type\": \"alertlist\",\n      \"title\": \"Active critical alerts\",\n      \"gridPos\": {\n        \"x\": 0,\n        \"y\": 20,\n        \"w\": 12,\n        \"h\": 8\n      },\n      \"targets\": [],\n      \"options\": {\n        \"alertInstanceLabelFilter\": \"{severity=\\\"critical\\\"}\",\n        \"showInstances\": true,\n        \"maxItems\": 20,\n        \"stateFilter\": {\n          \"firing\": true,\n          \"pending\": false,\n          \"noData\": true,\n          \"error\": true,\n          \"normal\": false\n        },\n        \"viewMode\": \"list\",\n        \"groupMode\": \"default\",\n        \"sortOrder\": 1\n      }\n    },\n    {\n      \"id\": 22,\n      \"type\": \"alertlist\",\n      \"title\": \"Active warning alerts\",\n      \"gridPos\": {\n        \"x\": 12,\n        \"y\": 20,\n        \"w\": 12,\n        \"h\": 8\n      },\n      \"targets\": [],\n      \"options\": {\n        \"alertInstanceLabelFilter\": \"{severity=\\\"warning\\\"}\",\n        \"showInstances\": true,\n        \"maxItems\": 20,\n        \"stateFilter\": {\n          \"firing\": true,\n          \"pending\": false,\n          \"noData\": true,\n          \"error\": true,\n          \"normal\": false\n        },\n        \"viewMode\": \"list\",\n        \"groupMode\": \"default\",\n        \"sortOrder\": 1\n      }\n    },\n    {\n      \"id\": 23,\n      \"title\": \"Ready application replicas\",\n      \"description\": \"Open Pods for resource details.\",\n      \"type\": \"timeseries\",\n      \"gridPos\": {\n        \"x\": 0,\n        \"y\": 28,\n        \"w\": 12,\n        \"h\": 8\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"kube_deployment_status_replicas_ready{namespace=\\\"pfa\\\",deployment=~\\\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\\\"}\",\n          \"legendFormat\": \"{{deployment}}\",\n          \"instant\": false,\n          \"range\": true\n        },\n        {\n          \"refId\": \"B\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"kube_deployment_spec_replicas{namespace=\\\"pfa\\\",deployment=~\\\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\\\"}\",\n          \"legendFormat\": \"{{deployment}} desired\",\n          \"instant\": false,\n          \"range\": true\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"palette-classic\"\n          },\n          \"custom\": {\n            \"lineWidth\": 2,\n            \"fillOpacity\": 7,\n            \"showPoints\": \"never\",\n            \"spanNulls\": false,\n            \"lineInterpolation\": \"linear\"\n          },\n          \"links\": [\n            {\n              \"title\": \"Pods\",\n              \"url\": \"/d/pfa-pods?${__url_time_range}\"\n            }\n          ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"tooltip\": {\n          \"mode\": \"multi\",\n          \"sort\": \"desc\"\n        },\n        \"legend\": {\n          \"displayMode\": \"table\",\n          \"placement\": \"bottom\",\n          \"calcs\": [\n            \"lastNotNull\",\n            \"max\"\n          ],\n          \"showLegend\": true\n        }\n      }\n    },\n    {\n      \"id\": 24,\n      \"title\": \"Backend scrape status per pod\",\n      \"description\": \"Open Pods for resource details.\",\n      \"type\": \"timeseries\",\n      \"gridPos\": {\n        \"x\": 12,\n        \"y\": 28,\n        \"w\": 12,\n        \"h\": 8\n      },\n      \"datasource\": {\n        \"type\": \"prometheus\",\n        \"uid\": \"prometheus-ds\"\n      },\n      \"targets\": [\n        {\n          \"refId\": \"A\",\n          \"datasource\": {\n            \"type\": \"prometheus\",\n            \"uid\": \"prometheus-ds\"\n          },\n          \"expr\": \"up{job=~\\\"edge-router|auth-service|command-service|query-service\\\"}\",\n          \"legendFormat\": \"{{pod}}\",\n          \"instant\": false,\n          \"range\": true\n        }\n      ],\n      \"fieldConfig\": {\n        \"defaults\": {\n          \"unit\": \"none\",\n          \"decimals\": 0,\n          \"min\": 0,\n          \"noValue\": \"No data\",\n          \"color\": {\n            \"mode\": \"palette-classic\"\n          },\n          \"custom\": {\n            \"lineWidth\": 2,\n            \"fillOpacity\": 7,\n            \"showPoints\": \"never\",\n            \"spanNulls\": false,\n            \"lineInterpolation\": \"linear\"\n          },\n          \"links\": [\n            {\n              \"title\": \"Pods\",\n              \"url\": \"/d/pfa-pods?${__url_time_range}\"\n            }\n  \
-    \        ]\n        },\n        \"overrides\": []\n      },\n      \"options\": {\n        \"tooltip\": {\n          \"mode\": \"multi\",\n          \"sort\": \"desc\"\n        },\n        \"legend\": {\n          \"displayMode\": \"table\",\n          \"placement\": \"bottom\",\n          \"calcs\": [\n            \"lastNotNull\",\n            \"max\"\n          ],\n          \"showLegend\": true\n        }\n      }\n    }\n  ]\n}\n"
+  health.json: |
+    {
+      "uid": "pfa-health",
+      "title": "Varavu \u2014 System health",
+      "tags": [
+        "finance-assistant",
+        "health"
+      ],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "version": 2,
+      "refresh": "30s",
+      "time": {
+        "from": "now-6h",
+        "to": "now"
+      },
+      "links": [
+        {
+          "title": "Overview",
+          "type": "link",
+          "url": "/d/finance-assistant",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Pods",
+          "type": "link",
+          "url": "/d/pfa-pods",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Laptop",
+          "type": "link",
+          "url": "/d/pfa-laptop",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Logs",
+          "type": "link",
+          "url": "/d/logs-explorer",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Data overview",
+          "type": "link",
+          "url": "/d/data-explorer",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Postgres",
+          "type": "link",
+          "url": "/d/postgres-debug",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Redis",
+          "type": "link",
+          "url": "/d/redis-debug",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        }
+      ],
+      "panels": [
+        {
+          "id": 1,
+          "title": "Public website and APIs",
+          "description": "All four public routes from the laptop. External checks run in GitHub Actions.",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "min(laptop_website_up{job=\"laptop\"} and on(instance) (time() - laptop_website_timestamp_seconds{job=\"laptop\"} < 150)) and (count(laptop_website_up{job=\"laptop\"}) == 4)",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/finance-assistant?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Critical",
+                      "color": "red"
+                    },
+                    "1": {
+                      "text": "Healthy",
+                      "color": "green"
+                    }
+                  }
+                },
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 2,
+          "title": "Application replica shortfall",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 0,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "sum((kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"} - (kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"} or 0 * kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"})) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"frontend\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"edge-router\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"auth-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"command-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"query-service\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"ocr-service\"}))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                },
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Healthy \u00b7 0",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 3,
+          "title": "Infrastructure replica shortfall",
+          "description": "Ready replica shortfall across monitored infrastructure, including the Cloudflare tunnel.",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 0,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "sum((kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"} - (kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"} or 0 * kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"prometheus|grafana|cloudflared\"})) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"prometheus\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"grafana\"}) or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"cloudflared\"}) or (kube_statefulset_replicas{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs\"} - (kube_statefulset_status_replicas_ready{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs\"} or 0 * kube_statefulset_replicas{namespace=\"pfa\",statefulset=~\"postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs\"})) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"postgres-primary\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"postgres-replica\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"redis\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"rabbitmq\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"minio\"}) or absent(kube_statefulset_replicas{namespace=\"pfa\",statefulset=\"victorialogs\"}))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                },
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Healthy \u00b7 0",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 4,
+          "title": "Scrape health",
+          "description": "All ten expected scrape jobs must be present and reachable.",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 0,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "min(min by (job) (up{job=~\"edge-router|auth-service|command-service|query-service|vector|laptop|workload-state|kubelet-cadvisor|grafana|rabbitmq\"}) or (0 * absent(up{job=\"edge-router\"})) or (0 * absent(up{job=\"auth-service\"})) or (0 * absent(up{job=\"command-service\"})) or (0 * absent(up{job=\"query-service\"})) or (0 * absent(up{job=\"vector\"})) or (0 * absent(up{job=\"laptop\"})) or (0 * absent(up{job=\"workload-state\"})) or (0 * absent(up{job=\"kubelet-cadvisor\"})) or (0 * absent(up{job=\"grafana\"})) or (0 * absent(up{job=\"rabbitmq\"})))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Critical",
+                      "color": "red"
+                    },
+                    "1": {
+                      "text": "Healthy",
+                      "color": "green"
+                    }
+                  }
+                },
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 5,
+          "title": "Postgres connections",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "postgres-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "postgres",
+                "uid": "postgres-ds"
+              },
+              "format": "table",
+              "rawQuery": true,
+              "rawSql": "SELECT count(*) * 100.0::float8 / current_setting('max_connections')::int AS value FROM pg_stat_activity WHERE backend_type='client backend'"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 80
+                  },
+                  {
+                    "color": "red",
+                    "value": 95
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/postgres-debug?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 6,
+          "title": "Replica replay lag",
+          "description": "No data indicates unavailable lag, lost replication or a failed collector.",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "postgres",
+            "uid": "postgres-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "postgres",
+                "uid": "postgres-ds"
+              },
+              "format": "table",
+              "rawQuery": true,
+              "rawSql": "SELECT max(CASE WHEN replay_lsn >= pg_current_wal_lsn() THEN 0 ELSE extract(epoch FROM replay_lag) END)::float8 AS value FROM pg_stat_replication WHERE state='streaming'"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 10
+                  },
+                  {
+                    "color": "red",
+                    "value": 30
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/postgres-debug?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 7,
+          "title": "Redis memory",
+          "description": "Uses maxmemory when configured, otherwise container working set / limit.",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "(100 * max(pfa_redis_used_bytes{job=\"command-service\"} and on(instance) (pfa_redis_sample_ok{job=\"command-service\"} == 1)) / (max(pfa_redis_maxmemory_bytes{job=\"command-service\"} and on(instance) (pfa_redis_sample_ok{job=\"command-service\"} == 1)) > 0)) or max(100 * container_memory_working_set_bytes{namespace=\"pfa\",container=\"redis\"} / (container_spec_memory_limit_bytes{namespace=\"pfa\",container=\"redis\"} > 0))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 85
+                  },
+                  {
+                    "color": "red",
+                    "value": 95
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/redis-debug?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 8,
+          "title": "Redis evictions \u00b7 5m",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 4,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(increase(pfa_redis_evicted_keys_total{job=\"command-service\"}[5m]) and on(instance) (pfa_redis_sample_ok{job=\"command-service\"} == 1))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/redis-debug?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 9,
+          "title": "RabbitMQ ready messages",
+          "description": "Backlog growth triggers an alert after 10 minutes.",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "sum(rabbitmq_queue_messages_ready{job=\"rabbitmq\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/finance-assistant?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 10,
+          "title": "Oldest eligible outbox event",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(outbox_oldest_eligible_age_seconds{job=\"command-service\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 120
+                  },
+                  {
+                    "color": "red",
+                    "value": 300
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/postgres-debug?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 11,
+          "title": "Container restarts \u00b7 15m",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "sum(sum by(namespace,pod) (increase(kube_pod_container_status_restarts_total{namespace=\"pfa\"}[15m])) or sum by(namespace,pod) (changes(container_start_time_seconds{namespace=\"pfa-system\",container!=\"\",container!=\"POD\"}[15m])))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  },
+                  {
+                    "color": "red",
+                    "value": 2
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                },
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Healthy \u00b7 0",
+                      "color": "green"
+                    },
+                    "1": {
+                      "text": "Warning \u00b7 1",
+                      "color": "orange"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 12,
+          "title": "Last successful backup \u00b7 age",
+          "description": "Requires a completed backup marker. Missing data triggers the backup alert.",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 8,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "(time() - laptop_backup_success_seconds{job=\"laptop\"}) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\"} < 60)",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 79200
+                  },
+                  {
+                    "color": "red",
+                    "value": 86400
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 13,
+          "title": "CPU usage \u00b7 5m",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 12,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "100 * (1 - avg by(instance) (rate(node_cpu_seconds_total{job=\"laptop\",mode=\"idle\"}[5m])))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 80
+                  },
+                  {
+                    "color": "red",
+                    "value": 95
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 14,
+          "title": "RAM used",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 12,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "100*(1-node_memory_MemAvailable_bytes{job=\"laptop\"}/node_memory_MemTotal_bytes{job=\"laptop\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 85
+                  },
+                  {
+                    "color": "red",
+                    "value": 95
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 15,
+          "title": "Hottest CPU core",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 12,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(node_hwmon_temp_celsius{job=\"laptop\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",label=~\"Core [0-9]+\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "celsius",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 80
+                  },
+                  {
+                    "color": "red",
+                    "value": 90
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 16,
+          "title": "NVMe critical flags",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 12,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(laptop_nvme_critical_warning{job=\"laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\"} < 60) and on(instance,chip) (time()-laptop_nvme_updated_seconds{job=\"laptop\"} < 1800))",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                },
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Healthy \u00b7 0",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 17,
+          "title": "AC power",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 0,
+            "y": 16,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "max(node_power_supply_online{job=\"laptop\",power_supply=~\"AC.*|ADP.*\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "green",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Critical",
+                      "color": "red"
+                    },
+                    "1": {
+                      "text": "Healthy",
+                      "color": "green"
+                    }
+                  }
+                },
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 18,
+          "title": "Battery charge",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 6,
+            "y": 16,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "min(node_power_supply_capacity{job=\"laptop\",power_supply=~\"BAT.*\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "red",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 20
+                  },
+                  {
+                    "color": "green",
+                    "value": 40
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 19,
+          "title": "Host sample age",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 12,
+            "y": 16,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "time()-laptop_sample_timestamp_seconds{job=\"laptop\"}",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 45
+                  },
+                  {
+                    "color": "red",
+                    "value": 60
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Details",
+                  "url": "/d/pfa-laptop?${__url_time_range}"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 20,
+          "title": "Firing alert instances",
+          "description": "",
+          "type": "stat",
+          "gridPos": {
+            "x": 18,
+            "y": 16,
+            "w": 6,
+            "h": 4
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "sum(grafana_alerting_alerts{state=\"alerting\"})",
+              "legendFormat": "",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "thresholds"
+              },
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              },
+              "links": [
+                {
+                  "title": "Alert rules",
+                  "url": "/alerting/list"
+                }
+              ],
+              "mappings": [
+                {
+                  "type": "special",
+                  "options": {
+                    "match": "null",
+                    "result": {
+                      "text": "No data",
+                      "color": "gray"
+                    }
+                  }
+                },
+                {
+                  "type": "value",
+                  "options": {
+                    "0": {
+                      "text": "Healthy \u00b7 0",
+                      "color": "green"
+                    }
+                  }
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "textMode": "value",
+            "orientation": "auto",
+            "justifyMode": "center"
+          }
+        },
+        {
+          "id": 21,
+          "type": "alertlist",
+          "title": "Active critical alerts",
+          "gridPos": {
+            "x": 0,
+            "y": 20,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [],
+          "options": {
+            "alertInstanceLabelFilter": "{severity=\"critical\"}",
+            "showInstances": true,
+            "maxItems": 20,
+            "stateFilter": {
+              "firing": true,
+              "pending": false,
+              "noData": true,
+              "error": true,
+              "normal": false
+            },
+            "viewMode": "list",
+            "groupMode": "default",
+            "sortOrder": 1
+          }
+        },
+        {
+          "id": 22,
+          "type": "alertlist",
+          "title": "Active warning alerts",
+          "gridPos": {
+            "x": 12,
+            "y": 20,
+            "w": 12,
+            "h": 8
+          },
+          "targets": [],
+          "options": {
+            "alertInstanceLabelFilter": "{severity=\"warning\"}",
+            "showInstances": true,
+            "maxItems": 20,
+            "stateFilter": {
+              "firing": true,
+              "pending": false,
+              "noData": true,
+              "error": true,
+              "normal": false
+            },
+            "viewMode": "list",
+            "groupMode": "default",
+            "sortOrder": 1
+          }
+        },
+        {
+          "id": 23,
+          "title": "Ready application replicas",
+          "description": "Open Pods for resource details.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 28,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"}",
+              "legendFormat": "{{deployment}}",
+              "instant": false,
+              "range": true
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"frontend|edge-router|auth-service|command-service|query-service|ocr-service\"}",
+              "legendFormat": "{{deployment}} desired",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              },
+              "links": [
+                {
+                  "title": "Pods",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 24,
+          "title": "Backend scrape status per pod",
+          "description": "Open Pods for resource details.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 12,
+            "y": 28,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "up{job=~\"edge-router|auth-service|command-service|query-service\"}",
+              "legendFormat": "{{pod}}",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none",
+              "decimals": 0,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              },
+              "links": [
+                {
+                  "title": "Pods",
+                  "url": "/d/pfa-pods?${__url_time_range}"
+                }
+              ]
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        }
+      ]
+    }
   laptop.json: |
     {
       "uid": "pfa-laptop",
@@ -1388,6 +3515,38 @@ data:
           "title": "Pods",
           "type": "link",
           "url": "/d/pfa-pods",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Logs",
+          "type": "link",
+          "url": "/d/logs-explorer",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Data overview",
+          "type": "link",
+          "url": "/d/data-explorer",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Postgres",
+          "type": "link",
+          "url": "/d/postgres-debug",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Redis",
+          "type": "link",
+          "url": "/d/redis-debug",
           "keepTime": true,
           "includeVars": false,
           "targetBlank": false
@@ -4912,37 +7071,6 @@ data:
           }
         },
         {
-          "id": 6,
-          "title": "Recurring errors by service and logger",
-          "type": "table",
-          "datasource": {
-            "type": "victoriametrics-logs-datasource",
-            "uid": "victorialogs-ds"
-          },
-          "description": "Error groups with at least two occurrences. Service and search filters apply.",
-          "targets": [
-            {
-              "queryType": "stats",
-              "editorMode": "code",
-              "expr": "service:~\"^(${service:raw})$\" level:=\"ERROR\" (_msg:~\"(?i)${search:raw}\" OR logger:~\"(?i)${search:raw}\") | stats by (service, logger) count() occurrences | filter occurrences:>=2 | sort by (occurrences desc) | limit 20",
-              "refId": "A"
-            }
-          ],
-          "fieldConfig": {
-            "defaults": {},
-            "overrides": []
-          },
-          "options": {
-            "showHeader": true
-          },
-          "gridPos": {
-            "x": 0,
-            "y": 10,
-            "w": 24,
-            "h": 7
-          }
-        },
-        {
           "id": 1,
           "title": "Matching logs",
           "type": "logs",
@@ -5034,7 +7162,7 @@ data:
           },
           "gridPos": {
             "x": 0,
-            "y": 17,
+            "y": 10,
             "w": 24,
             "h": 16
           }
@@ -5061,6 +7189,14 @@ data:
           "title": "Pods",
           "type": "link",
           "url": "/d/pfa-pods",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Laptop",
+          "type": "link",
+          "url": "/d/pfa-laptop",
           "keepTime": true,
           "includeVars": false,
           "targetBlank": false
@@ -6902,6 +9038,14 @@ data:
           "targetBlank": false
         },
         {
+          "title": "Laptop",
+          "type": "link",
+          "url": "/d/pfa-laptop",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
           "title": "Logs",
           "type": "link",
           "url": "/d/logs-explorer",
@@ -8442,6 +10586,14 @@ data:
           "title": "Pods",
           "type": "link",
           "url": "/d/pfa-pods",
+          "keepTime": true,
+          "includeVars": false,
+          "targetBlank": false
+        },
+        {
+          "title": "Laptop",
+          "type": "link",
+          "url": "/d/pfa-laptop",
           "keepTime": true,
           "includeVars": false,
           "targetBlank": false

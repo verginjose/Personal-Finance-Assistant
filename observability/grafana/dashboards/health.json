@@ -1,6 +1,6 @@
 {
   "uid": "pfa-health",
-  "title": "Varavu — System health",
+  "title": "Varavu \u2014 System health",
   "tags": [
     "finance-assistant",
     "health"
@@ -15,7 +15,7 @@
   },
   "links": [
     {
-      "title": "Traffic",
+      "title": "Overview",
       "type": "link",
       "url": "/d/finance-assistant",
       "keepTime": true,
@@ -242,7 +242,7 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "Healthy · 0",
+                  "text": "Healthy \u00b7 0",
                   "color": "green"
                 }
               }
@@ -337,7 +337,7 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "Healthy · 0",
+                  "text": "Healthy \u00b7 0",
                   "color": "green"
                 }
               }
@@ -730,7 +730,7 @@
     },
     {
       "id": 8,
-      "title": "Redis evictions · 5m",
+      "title": "Redis evictions \u00b7 5m",
       "description": "",
       "type": "stat",
       "gridPos": {
@@ -988,7 +988,7 @@
     },
     {
       "id": 11,
-      "title": "Container restarts · 15m",
+      "title": "Container restarts \u00b7 15m",
       "description": "",
       "type": "stat",
       "gridPos": {
@@ -1061,11 +1061,11 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "Healthy · 0",
+                  "text": "Healthy \u00b7 0",
                   "color": "green"
                 },
                 "1": {
-                  "text": "Warning · 1",
+                  "text": "Warning \u00b7 1",
                   "color": "orange"
                 }
               }
@@ -1091,7 +1091,7 @@
     },
     {
       "id": 12,
-      "title": "Last successful backup · age",
+      "title": "Last successful backup \u00b7 age",
       "description": "Requires a completed backup marker. Missing data triggers the backup alert.",
       "type": "stat",
       "gridPos": {
@@ -1181,7 +1181,7 @@
     },
     {
       "id": 13,
-      "title": "CPU usage · 5m",
+      "title": "CPU usage \u00b7 5m",
       "description": "",
       "type": "stat",
       "gridPos": {
@@ -1520,7 +1520,7 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "Healthy · 0",
+                  "text": "Healthy \u00b7 0",
                   "color": "green"
                 }
               }
@@ -1894,7 +1894,7 @@
               "type": "value",
               "options": {
                 "0": {
-                  "text": "Healthy · 0",
+                  "text": "Healthy \u00b7 0",
                   "color": "green"
                 }
               }

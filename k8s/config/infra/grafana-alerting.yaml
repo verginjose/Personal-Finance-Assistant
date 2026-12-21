@@ -29,7 +29,8 @@ data:
                 datasourceUid: prometheus-ds
                 model:
                   expr: >-
-                    min by (job) (up{job=~"vector|laptop|workload-state|kubelet-cadvisor"})
+                    min by (job) (up{job=~"vector|laptop|workload-state|kubelet-cadvisor|istio-proxy"})
+                    or (0 * absent(up{job="istio-proxy"}))
                     or (0 * absent(up{job="vector"}))
                     or (0 * absent(up{job="laptop"}))
                     or (0 * absent(up{job="workload-state"}))

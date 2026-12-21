@@ -69,7 +69,9 @@ TOKEN="$(env_value ARGOCD_GITHUB_TOKEN)"
 DEPLOY_KEY_FILE="$(env_value ARGO_DEPLOY_KEY_FILE | tr -d '"')"
 SSH_REPO_URL="git@github.com:verginjose/Personal-Finance-Assistant.git"
 
-if [[ -n "${DEPLOY_KEY_FILE}" && -f "${DEPLOY_KEY_FILE}" ]]; then
+if [[ "${1:-}" == "--mesh-only" ]]; then
+  CRED_MODE=none
+elif [[ -n "${DEPLOY_KEY_FILE}" && -f "${DEPLOY_KEY_FILE}" ]]; then
   # Deploy key: read-only, scoped to this one repository, and independent of
   # the runner-registration App.
   perm="$(stat -c '%a' "${DEPLOY_KEY_FILE}" 2>/dev/null || true)"
@@ -103,6 +105,12 @@ fi
 
 kubectl apply -f "${ARGOCD_DIR}/projects.yaml"
 kubectl apply -f "${ARGOCD_DIR}/network-policies.yaml"
+
+kubectl apply -f "${ROOT_DIR}/k8s/00-namespace.yaml"
+"${ARGOCD_DIR}/istio/install.sh"
+if [[ "${1:-}" == "--mesh-only" ]]; then
+  exit 0
+fi
 
 echo "==> Configuring the GitHub webhook secret"
 # Argo CD validates X-Hub-Signature-256 with webhook.github.secret from

@@ -36,6 +36,13 @@ kubectl config current-context >/dev/null 2>&1 || {
   echo "kubectl has no current context. Start k3s/kind first." >&2; exit 1
 }
 
+# Install the injector before creating pods or loading the mTLS scrape config.
+if ! kubectl -n istio-system get deployment/istiod daemonset/istio-cni-node >/dev/null 2>&1; then
+  "${ROOT_DIR}/argocd/apply.sh" --mesh-only
+fi
+kubectl -n istio-system rollout status daemonset/istio-cni-node --timeout=3m
+kubectl -n istio-system rollout status deployment/istiod --timeout=3m
+
 echo "==> Creating namespace"
 kubectl apply -f "${K8S_DIR}/00-namespace.yaml"
 
@@ -139,6 +146,7 @@ if [[ "${OCR_OVERRIDE}" == "skip" || ( "${OCR_OVERRIDE}" != "force" && "${GPU_NO
 fi
 
 echo "==> Applying application services"
+kubectl apply -f "${K8S_DIR}/apps/mesh-accounts.yaml" -f "${K8S_DIR}/apps/istio-egress.yaml"
 if [[ "${APPLY_OCR}" == "true" ]]; then
   kubectl apply -f "${K8S_DIR}/apps/"
 else

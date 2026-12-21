@@ -1,0 +1,44 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pfa-istio-istiod
+  namespace: argocd
+spec:
+  project: pfa-istio
+  source:
+    repoURL: https://blob.istio.io/istio-release/charts
+    targetRevision: 1.32.2
+    chart: istiod
+    helm:
+      releaseName: istiod
+      valuesObject:
+        pilot:
+          cni:
+            enabled: true
+          env:
+            PILOT_ENABLE_AMBIENT: "false"
+        meshConfig:
+          defaultConfig:
+            holdApplicationUntilProxyStarts: true
+        autoscaleEnabled: false
+        replicaCount: 1
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: istio-system
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - '.webhooks[]?.failurePolicy'
+        - '.webhooks[]?.clientConfig.caBundle'
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+      jqPathExpressions:
+        - '.webhooks[]?.clientConfig.caBundle'
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true

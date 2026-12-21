@@ -8,3 +8,6 @@ resources:
   - network-policies.yaml
   - ocr-service.yaml
   - query-service.yaml
+  - istio-egress.yaml
+  - mesh-accounts.yaml
+  - mesh-policies.yaml

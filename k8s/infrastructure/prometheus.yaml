@@ -89,9 +89,17 @@ spec:
     metadata:
       labels:
         app: prometheus
+        sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
         reloader.stakater.com/auto: "true"
+        # Only use the proxy for certificate rotation. Scrapes go directly to pod IPs.
+        traffic.sidecar.istio.io/includeInboundPorts: ""
+        traffic.sidecar.istio.io/includeOutboundIPRanges: ""
+        proxy.istio.io/config: |
+          proxyMetadata:
+            OUTPUT_CERTS: /etc/istio-output-certs
+        sidecar.istio.io/userVolumeMount: '[{"name":"istio-certs","mountPath":"/etc/istio-output-certs"}]'
     spec:
       serviceAccountName: prometheus
       securityContext:
@@ -116,6 +124,9 @@ spec:
             - name: http
               containerPort: 9090
           volumeMounts:
+            - name: istio-certs
+              mountPath: /etc/prom-certs
+              readOnly: true
             - name: config
               mountPath: /etc/prometheus/prometheus.yml
               subPath: prometheus.yml
@@ -163,6 +174,9 @@ spec:
             capabilities:
               drop: ["ALL"]
       volumes:
+        - name: istio-certs
+          emptyDir:
+            medium: Memory
         - name: config
           configMap:
             name: prometheus-config

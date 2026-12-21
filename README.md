@@ -266,6 +266,12 @@ Progress goes to `golden-soak-<timestamp>.log`; each run writes its own
 ---
 ## Kubernetes Deployment (local k3s)
 
+**[Istio sidecar runbook](argocd/istio/README.md)** · The six application pods use Envoy and
+dedicated service accounts. Internal application calls require mTLS. Frontend
+port 80 accepts existing ingress traffic. Prometheus collects Envoy metrics for
+the **Istio • Service traffic** Grafana dashboard and the token-protected Kiali
+graph. Use the runbook for access, installation order and rollback.
+
 The local [k3s](https://k3s.io) cluster runs one Finance deployment, with
 application workloads in `pfa` and platform services in `pfa-system`. Argo CD
 manages both namespaces from `master`.
@@ -388,10 +394,10 @@ kubectl -n kube-system rollout status deploy/sealed-secrets-controller
 ./k8s/seal-secrets.sh
 git add k8s/sealed      # commit the regenerated files if you keep this cluster
 
-# 6. infrastructure, services and ingress
+# 6. bootstrap Argo CD, Istio sidecars and Kiali before infrastructure and apps
 ./k8s/apply.sh
 
-# 7. install Argo CD and hand over
+# 7. register the repository and hand over to the Argo CD root
 ./argocd/apply.sh
 
 # 8. first image build (the manifests pin images in the in-cluster registry)
@@ -402,7 +408,7 @@ gh workflow run build-and-deploy -f service=all
 
 # 9. verify
 ./k8s/ci/debug.sh
-kubectl -n argocd get applications                  # six, all Synced/Healthy
+kubectl -n argocd get applications                  # check PFA, Istio and Kiali sync and health
 ```
 
 Two host-level steps are not Kubernetes objects and stay manual:

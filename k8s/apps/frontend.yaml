@@ -32,8 +32,10 @@ spec:
     metadata:
       labels:
         app: frontend
+        sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
     spec:
+      serviceAccountName: frontend
       automountServiceAccountToken: false
       securityContext:
         fsGroup: 101

@@ -172,7 +172,7 @@ spec:
               mountPath: /home/user/.local/share/buildkit
       containers:
         - name: buildkitd
-          image: ghcr.io/verginjose/pfa-buildkit@sha256:08104e65463c6e3421b76188af84e4e08d8c7fe5d0acfbfb29e40068c0dde251
+          image: ghcr.io/verginjose/pfa-buildkit@sha256:9a09a2921d8837092f1218d5611967894866f43415368332508a626c927fb68f
           imagePullPolicy: IfNotPresent
           args:
             - --addr=tcp://0.0.0.0:1234

@@ -101,7 +101,7 @@ spec:
     spec:
       containers:
         - name: rabbitmq
-          image: ghcr.io/verginjose/pfa-rabbitmq@sha256:ee7cc10c4852a6774106601d11e1dad05c04981b4f33228d3fbd6043dc6031e0
+          image: ghcr.io/verginjose/pfa-rabbitmq@sha256:005a94bab924eb1c4736cc8a2c8abe03e3b0c04dab4394003e66cbea3cc20cd2
           imagePullPolicy: IfNotPresent
           lifecycle:
             postStart:
@@ -172,7 +172,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       initContainers:
         - name: volume-permissions
-          image: ghcr.io/verginjose/pfa-rabbitmq@sha256:ee7cc10c4852a6774106601d11e1dad05c04981b4f33228d3fbd6043dc6031e0
+          image: ghcr.io/verginjose/pfa-rabbitmq@sha256:005a94bab924eb1c4736cc8a2c8abe03e3b0c04dab4394003e66cbea3cc20cd2
           command:
             - /bin/sh
             - -c

@@ -165,6 +165,9 @@ def archive():
 
 
 def stop(state):
+    # Under the deployment lock, before pausing Argo or removing any pods.
+    backup = Path(__file__).resolve().parent / 'host' / 'backup-postgres.sh'
+    subprocess.run(['bash', str(backup), '--before-stop'], check=True)
     pause(state)
     saved = archive()
     if saved is None:

@@ -1,0 +1,9 @@
+[Unit]
+Description=Test restoring the latest Varavu backup every Sunday
+
+[Timer]
+OnCalendar=Sun *-*-* 12:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

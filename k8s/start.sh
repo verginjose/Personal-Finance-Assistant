@@ -493,6 +493,10 @@ while :; do
   fi
   sleep 3
 done
+step "check PostgreSQL backup freshness"
+if ! bash "${K8S_DIR}/host/backup-postgres.sh" --if-overdue; then
+  warn "startup backup failed. Check PostgreSQL and retry with systemctl --user start varavu-backup.service"
+fi
 state="$(workload_state)"; total="${state%% *}"; bad="${state##* }"
 if [[ "${bad}" -eq 0 ]]; then
   ok "${total} workloads Ready"

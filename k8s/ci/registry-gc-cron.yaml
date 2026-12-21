@@ -81,7 +81,7 @@ spec:
               # Minimal helper with kubectl v1.37.3 (within the supported
               # one-minor skew from the v1.36 cluster). The registry binary is
               # not needed here because garbage-collect runs inside its pod.
-              image: ghcr.io/verginjose/pfa-registry-gc-tools@sha256:11ac0e8dbab133dd22ceffbbe87fb4b4ca9e3fd449f488c547cce35796f592ae
+              image: ghcr.io/verginjose/pfa-registry-gc-tools@sha256:cbd8bd68d5d50a44d3d91d1fdbb66069ea3367686da9b059b5e31a4517b471db
               command: ["/bin/sh", "-c"]
               args:
                 - |

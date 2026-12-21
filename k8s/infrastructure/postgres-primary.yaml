@@ -44,7 +44,7 @@ spec:
     spec:
       initContainers:
         - name: local-user
-          image: ghcr.io/verginjose/pfa-postgres@sha256:42870acbef1551dbb570af80cb05a4c3b512a94a3e7e6373eb539e017e3ffcca
+          image: ghcr.io/verginjose/pfa-postgres@sha256:819563eddf8f7bb6bc2f2436be6a5628db113b54222f09373e7390e46794f460
           imagePullPolicy: IfNotPresent
           command: ["sh", "/etc/postgres-security/init-local-user.sh"]
           resources:
@@ -63,7 +63,7 @@ spec:
       containers:
         - name: postgres
           image:
-            ghcr.io/verginjose/pfa-postgres@sha256:42870acbef1551dbb570af80cb05a4c3b512a94a3e7e6373eb539e017e3ffcca
+            ghcr.io/verginjose/pfa-postgres@sha256:819563eddf8f7bb6bc2f2436be6a5628db113b54222f09373e7390e46794f460
           imagePullPolicy: IfNotPresent
           # Each WAL flush on this host costs ~4.6 ms (LUKS + consumer NVMe),
           # so the default commit path measured 9 ms / 110 tps. Turning

@@ -41,7 +41,7 @@ spec:
       # main container starts streaming replication using the -R recovery config.
       initContainers:
         - name: local-user
-          image: ghcr.io/verginjose/pfa-postgres@sha256:42870acbef1551dbb570af80cb05a4c3b512a94a3e7e6373eb539e017e3ffcca
+          image: ghcr.io/verginjose/pfa-postgres@sha256:819563eddf8f7bb6bc2f2436be6a5628db113b54222f09373e7390e46794f460
           imagePullPolicy: IfNotPresent
           command: ["sh", "/etc/postgres-security/init-local-user.sh"]
           resources:
@@ -61,7 +61,7 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: "1", memory: 256Mi}
-          image: ghcr.io/verginjose/pfa-postgres@sha256:42870acbef1551dbb570af80cb05a4c3b512a94a3e7e6373eb539e017e3ffcca
+          image: ghcr.io/verginjose/pfa-postgres@sha256:819563eddf8f7bb6bc2f2436be6a5628db113b54222f09373e7390e46794f460
           imagePullPolicy: IfNotPresent
           env:
             - name: POSTGRES_USER
@@ -108,7 +108,7 @@ spec:
                 - ALL
       containers:
         - name: postgres
-          image: ghcr.io/verginjose/pfa-postgres@sha256:42870acbef1551dbb570af80cb05a4c3b512a94a3e7e6373eb539e017e3ffcca
+          image: ghcr.io/verginjose/pfa-postgres@sha256:819563eddf8f7bb6bc2f2436be6a5628db113b54222f09373e7390e46794f460
           imagePullPolicy: IfNotPresent
           # max_connections must be >= the primary's or the standby refuses to
           # accept connections. Related reads use the same 512 MiB buffer

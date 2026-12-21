@@ -1081,7 +1081,7 @@
         {
           "queryType": "instant",
           "editorMode": "code",
-          "expr": "service:in(redis, redis-replica) _msg:~\"(?i)${search}\" | limit 500",
+          "expr": "service:in(redis, redis-replica) _msg:~\"(?i)${search:raw}\" | limit 500",
           "refId": "A"
         }
       ],

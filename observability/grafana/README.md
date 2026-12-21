@@ -96,8 +96,10 @@ after 30 minutes. Missed runs catch up when the user manager starts. Check
 `journalctl --user -u varavu-backup.service`.
 
 Dumps stay in `~/pfa-backups` with owner-only permissions. No dumps are
-automatically deleted or copied off the laptop. Plan retention and restore
-tests separately. For a manual dump, run `bash k8s/host/backup-postgres.sh`
+automatically deleted or copied off the laptop. Plan off-device retention separately. The [backup lifecycle](../../k8s/START-STOP.md#postgresql-backups-and-restore-checks)
+includes startup catch-up, a pre-stop dump and a weekly rootless Podman
+restore test. Inspect `journalctl --user -u varavu-restore-check.service`
+for restore results. The Grafana freshness metric tracks dump completion only. For a manual dump, run `bash k8s/host/backup-postgres.sh`
 with an optional private directory. The script updates
 `/var/lib/varavu-backup/last-success` only after pg_dump succeeds, the
 completion footer is present and the file is saved. Grafana alerts after

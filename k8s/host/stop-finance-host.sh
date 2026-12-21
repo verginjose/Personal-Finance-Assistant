@@ -9,6 +9,13 @@ step() { printf '\n==> %s\n' "$*"; }
 ok()   { printf '    %s\n' "$*"; }
 warn() { printf '    warn: %s\n' "$*" >&2; }
 
+# Also cover direct calls to this helper. After ./stop.sh the primary
+# StatefulSet is already absent, so no second dump is produced.
+if systemctl is-active --quiet k3s; then
+  export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/k3s.yaml}"
+  bash "$(dirname "${BASH_SOURCE[0]}")/backup-postgres.sh" --before-stop
+fi
+
 # ── legacy Docker containers ─────────────────────────────────────────────────
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   step 'docker containers'

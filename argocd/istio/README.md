@@ -22,7 +22,7 @@ kubectl -n argocd get applications
 ```
 
 The installer applies the standalone Argo applications in order, starting with
-base CRDs, CNI and Istiod, then Kiali. These resources live outside the
+base CRDs, CNI and Istiod, then Kiali at zero replicas. These resources live outside the
 auto-pruned PFA root. Reapply after changes. Keep Istio chart versions aligned.
 Check the actual deployed image and rollout after upgrades. Argo can briefly
 report the preceding revision as synced.
@@ -80,14 +80,25 @@ Open **Istio • Service traffic** in Grafana for request rate, transport securi
 p95 duration, 5xx responses and scrape health. Kiali 2.36.1 queries the internal
 Prometheus service directly. Its viewer is scoped to pfa and istio-system.
 Use a Kubernetes bearer token for a user authorized to view these namespaces.
-Keep the token private. The UI has no public ingress.
+Keep the token private. The UI has no public ingress. Kiali is off by default. Start it with
+`./start.sh --with-kiali` to include the port-forward. A normal
+`./start.sh`, `./stop.sh` or mesh reinstall scales Kiali back to zero.
+The Argo Application, Service and permissions remain installed.
+
+To enable Kiali on an already running cluster without running the startup
+script, use the following commands.
 
 ```sh
+./argocd/istio/kiali.sh on
 kubectl -n istio-system port-forward svc/kiali 20001:20001
 ```
 
 Visit [local Kiali](http://localhost:20001/kiali/) and select pfa. Generate
 traffic and allow at least two scrape intervals before inspecting the graph.
+
+Stop the port-forward with Ctrl+C and run `./argocd/istio/kiali.sh off`.
+The helper updates the Application's desired replica count so Argo CD
+respects it. Envoy, Istiod and Prometheus continue working independently.
 
 ## Roll back
 

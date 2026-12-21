@@ -3,8 +3,8 @@
 **[Istio sidecar runbook](../argocd/istio/README.md)** · The six application pods use Envoy and
 dedicated service accounts. Internal application calls require mTLS. Frontend
 port 80 accepts existing ingress traffic. Prometheus collects Envoy metrics for
-the **Istio • Service traffic** Grafana dashboard and the token-protected Kiali
-graph. Use the runbook for access, installation order and rollback.
+the **Istio • Service traffic** Grafana dashboard and the optional Kiali graph.
+Run `./start.sh --with-kiali` to enable Kiali on localhost port 20001. Use the runbook for access, installation order and rollback.
 
 This directory is an additive Kubernetes overlay for the existing
 `docker-compose.yml`. Docker Compose keeps working; nothing here is referenced
@@ -221,7 +221,7 @@ Caveats:
 | `argocd-application-controller` | `argocd` | Diffs rendered manifests against the live cluster, applies them | k3s API |
 | `argocd-server` | `argocd` | UI / REST API | you |
 | `argocd-redis` | `redis` | Cache for the two above | argocd pods |
-| `argocd-dex-server`, `argocd-applicationset-controller`, `argocd-notifications-controller` | `argocd` | Installed, unused (no SSO, one hand-written app, no notifications) | — |
+| `argocd-dex-server`, `argocd-applicationset-controller`, `argocd-notifications-controller` | `argocd` | Scaled to zero (local login, explicit Applications, Grafana notifications) | — |
 
 **Application pods** — namespace `pfa`: the six services (`frontend`,
 `edge-router`, `auth-service`, `command-service`, `query-service`, `ocr-service`) and their

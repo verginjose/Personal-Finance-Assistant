@@ -430,9 +430,8 @@ Argo-managed Grafana Deployment provides but that are not stored in git:
 - **Postgres** (`postgres-ds`) — built-in datasource pointing at
   `postgres-primary:5432`. It must be the primary: statistics are not
   replicated, so row counts and scan figures on the replica are all zero.
-  Explore can read, insert, update and delete rows in auth, finance, groups
-  and activity. The role setup also grants access to future tables and
-  sequences created by the provisioning role in these schemas.
+  Grafana has read-only access to tables in auth, finance, groups and
+  activity, including future tables created by the provisioning role.
   For existing databases, rerun `python3 scripts/configure-postgres-roles.py`
   and reconnect pooled sessions to pick up the new transaction default.
 - **Redis** (`redis-ds`) — the `redis-datasource` plugin, installed through
@@ -442,8 +441,8 @@ Argo-managed Grafana Deployment provides but that are not stored in git:
   and logs enter through the existing scrape and Vector pipelines.
 
 Restrict datasource query permissions to trusted administrators. Queries
-can reveal password hashes, change account roles and delete application
-data. Disable automatic refresh before running writes.
+can reveal PostgreSQL password hashes. Redis still allows writes. Disable
+automatic refresh before running Redis commands that change data.
 
 Credentials are not in the provisioning files. The Grafana Deployment reads
 `postgres-grafana-secrets` and `redis-secrets` into `POSTGRES_DS_*` / `REDIS_PASSWORD`

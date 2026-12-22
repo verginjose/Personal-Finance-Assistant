@@ -33,11 +33,11 @@ data:
   postgres.yml: |
     apiVersion: 1
 
-    # Write-enabled Postgres datasource used by the "Data — Postgres & Redis"
+    # Read-only Postgres datasource used by the "Data — Postgres & Redis"
     # dashboard. It points at the PRIMARY on purpose: PostgreSQL's statistics
     # collector is per-instance and is not replicated, so on the standby
     # pg_stat_user_tables.n_live_tup is 0 and cache/scan figures are meaningless.
-    # Panels use SELECT. Anyone with datasource query access can modify application rows.
+    # Explore and dashboards can read all application tables, including sensitive columns.
     #
     # Credentials come from the Grafana Deployment's environment, which is fed
     # from the postgres-grafana-secrets Secret (see k8s/infrastructure/grafana.yaml).

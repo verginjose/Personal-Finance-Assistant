@@ -1,4 +1,4 @@
-    //! Authenticated user search and lookup for sharing features.
+//! Authenticated user search and lookup for sharing features.
 
 use super::db;
 use super::models::User;

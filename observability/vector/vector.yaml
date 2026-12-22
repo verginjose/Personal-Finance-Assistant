@@ -61,6 +61,15 @@ transforms:
       lvl = replace(lvl, "LOG", "INFO")
       lvl = replace(lvl, "CRITICAL", "FATAL")
       lvl = replace(lvl, "PANIC", "FATAL")
+      # Keep canceled client requests searchable without counting them as upstream failures.
+      msg = string(.message) ?? ""
+      # cloudflared prints ERR, including on DNS failures with no standalone "error" token.
+      if .service == "cloudflared" && match(msg, r'^\S+ ERR\s+') {
+         lvl = "ERROR"
+         if match(msg, r'^\S+ ERR\s+(Request failed )?error="(Incoming request ended abruptly: context canceled|(Error writing response header: )?stream [0-9]+ canceled by remote with error code 0)" connIndex=') {
+            lvl = "WARN"
+         }
+      }
       .level = lvl
 
       .timestamp = format_timestamp!(.timestamp, "%Y-%m-%dT%H:%M:%S%.3fZ")

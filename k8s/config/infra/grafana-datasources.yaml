@@ -9,8 +9,8 @@ data:
 
     # Redis datasource for the "Data — Postgres & Redis" dashboard. Uses the
     # redis-datasource plugin installed by GF_INSTALL_PLUGINS in the Grafana
-    # Deployment, so panels can run DBSIZE / INFO / SCAN against the live server
-    # instead of relying on an exporter's precomputed metrics.
+    # Deployment, so panels can run DBSIZE / INFO / SCAN against the live server.
+    # Redis CLI queries also allow writes. Restrict datasource access to trusted administrators.
     #
     # The password is injected from the redis-secrets Secret into the Grafana
     # environment and resolved by Grafana at provisioning time.
@@ -33,11 +33,11 @@ data:
   postgres.yml: |
     apiVersion: 1
 
-    # Read-only Postgres datasource used by the "Data — Postgres & Redis"
+    # Write-enabled Postgres datasource used by the "Data — Postgres & Redis"
     # dashboard. It points at the PRIMARY on purpose: PostgreSQL's statistics
     # collector is per-instance and is not replicated, so on the standby
     # pg_stat_user_tables.n_live_tup is 0 and cache/scan figures are meaningless.
-    # Every panel is a SELECT on lightweight catalog/statistics views.
+    # Panels use SELECT. Anyone with datasource query access can modify application rows.
     #
     # Credentials come from the Grafana Deployment's environment, which is fed
     # from the postgres-grafana-secrets Secret (see k8s/infrastructure/grafana.yaml).

@@ -23,11 +23,13 @@ def literal(value):
 
 # Grafana Explore shares these permissions with every datasource user.
 GRAFANA_ACCESS = [
-    'GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA auth,finance,groups,activity TO pfa_grafana;',
-    'GRANT USAGE ON ALL SEQUENCES IN SCHEMA auth,finance,groups,activity TO pfa_grafana;',
-    'ALTER DEFAULT PRIVILEGES IN SCHEMA auth,finance,groups,activity GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO pfa_grafana;',
-    'ALTER DEFAULT PRIVILEGES IN SCHEMA auth,finance,groups,activity GRANT USAGE ON SEQUENCES TO pfa_grafana;',
-    'ALTER ROLE pfa_grafana SET default_transaction_read_only=off;',
+    'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA auth,finance,groups,activity FROM pfa_grafana;',
+    'GRANT SELECT ON ALL TABLES IN SCHEMA auth,finance,groups,activity TO pfa_grafana;',
+    'REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA auth,finance,groups,activity FROM pfa_grafana;',
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA auth,finance,groups,activity REVOKE ALL ON TABLES FROM pfa_grafana;',
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA auth,finance,groups,activity GRANT SELECT ON TABLES TO pfa_grafana;',
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA auth,finance,groups,activity REVOKE ALL ON SEQUENCES FROM pfa_grafana;',
+    'ALTER ROLE pfa_grafana SET default_transaction_read_only=on;',
 ]
 
 

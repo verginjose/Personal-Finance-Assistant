@@ -2,8 +2,8 @@ apiVersion: 1
 
 # Redis datasource for the "Data — Postgres & Redis" dashboard. Uses the
 # redis-datasource plugin installed by GF_INSTALL_PLUGINS in the Grafana
-# Deployment, so panels can run DBSIZE / INFO / SCAN against the live server
-# instead of relying on an exporter's precomputed metrics.
+# Deployment, so panels can run DBSIZE / INFO / SCAN against the live server.
+# Redis CLI queries also allow writes. Restrict datasource access to trusted administrators.
 #
 # The password is injected from the redis-secrets Secret into the Grafana
 # environment and resolved by Grafana at provisioning time.

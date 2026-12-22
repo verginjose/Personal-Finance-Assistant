@@ -150,6 +150,15 @@ data:
           lvl = replace(lvl, "LOG", "INFO")
           lvl = replace(lvl, "CRITICAL", "FATAL")
           lvl = replace(lvl, "PANIC", "FATAL")
+          # Keep canceled client requests searchable without counting them as upstream failures.
+          msg = string(.message) ?? ""
+          # cloudflared prints ERR, including on DNS failures with no standalone "error" token.
+          if .service == "cloudflared" && match(msg, r'^\S+ ERR\s+') {
+             lvl = "ERROR"
+             if match(msg, r'^\S+ ERR\s+(Request failed )?error="(Incoming request ended abruptly: context canceled|(Error writing response header: )?stream [0-9]+ canceled by remote with error code 0)" connIndex=') {
+                lvl = "WARN"
+             }
+          }
           .level = lvl
 
           .timestamp = format_timestamp!(.timestamp, "%Y-%m-%dT%H:%M:%S%.3fZ")
@@ -283,6 +292,7 @@ spec:
         app: vector
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
+        checksum/vector-config: "475033fa030f1f256e8debf45fa4072a0353e2b285fb2d035d374bfa1e41cb85"
         reloader.stakater.com/auto: "true"
     spec:
       serviceAccountName: vector

@@ -1,7 +1,7 @@
 import { signOut, api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
-  esc, escAttr, safeImageUrl, pageHeader, openModal, currencyOptionHtml, formatMoney,
+  esc, escAttr, safeImageUrl, pageHeader, openModal, currencyOptionHtml, formatMoney, createSearchableSelect,
   getThemePreference, setThemePreference, avatar, pictureLightbox,
 } from '../utils/ui.js';
 
@@ -46,7 +46,7 @@ export async function renderProfile(container) {
             <label for="p-username">Display name</label>
             <div class="profile-inline-form">
               <input class="form-input" id="p-username" type="text" value="${esc(currentUsername)}" placeholder="e.g. Nandini Chandra" required minlength="3" maxlength="50">
-              <button type="submit" class="btn btn-primary" id="p-name-save" hidden>Save changes</button>
+              <button type="submit" class="btn btn-primary" id="p-name-save" disabled>Save changes</button>
             </div>
             <p class="profile-help">Use the name people will recognise in split expenses.</p>
           </div>
@@ -98,7 +98,7 @@ export async function renderProfile(container) {
   const nameInput = document.getElementById('p-username');
   const nameSave = document.getElementById('p-name-save');
   nameInput.oninput = () => {
-    nameSave.hidden = nameInput.value.trim() === (currentUsername || '').trim();
+    nameSave.disabled = nameInput.value.trim() === (currentUsername || '').trim();
   };
 
   document.getElementById('p-name-form').onsubmit = async (e) => {
@@ -108,7 +108,7 @@ export async function renderProfile(container) {
       await api.put('/auth/profile', { username: value });
       currentUsername = value;
       localStorage.setItem('pfa_name', value);
-      nameSave.hidden = true;
+      nameSave.disabled = true;
       const sidebarName = document.querySelector('.sidebar-user-name');
       if (sidebarName) sidebarName.textContent = value;
       toast('Saved', 'success');
@@ -117,7 +117,12 @@ export async function renderProfile(container) {
 
   const currencySelect = document.getElementById('p-currency');
   if (window.TomSelect && !currencySelect.tomselect) {
-    new TomSelect(currencySelect, { create: false, maxOptions: 200 });
+    createSearchableSelect(currencySelect, {
+      searchable: true,
+      searchLabel: 'Search currencies',
+      searchPlaceholder: 'Search currencies…',
+      userOptions: { maxOptions: 200 },
+    });
   }
   currencySelect.addEventListener('change', async () => {
     const currency = currencySelect.value;

@@ -986,7 +986,9 @@ export const api = {
     const isLocalAnalytics = LOCAL_ANALYTICS_PATHS.has(path) && !params?.timeZone;
     const isPersonalRead = path === '/query/entries' || path === '/query/search' || path === '/query/summary'
       || /^\/query\/entries\/-?\d+$/.test(path);
-    if (isPersonalRead && !activeOfflineOwner()) params = { ...params, consistency: 'primary' };
+    const isPlanningRead = path === '/query/goals' || path === '/query/budgets' || path === '/query/subscriptions'
+      || /^\/query\/goals\/\d+\/transactions$/.test(path);
+    if ((isPersonalRead || isPlanningRead) && !activeOfflineOwner()) params = { ...params, consistency: 'primary' };
     if ((isPersonalRead || isLocalAnalytics) && browserWriteOwner() && (!params?.userId || params.userId === browserOwner)) {
       return webLedger.read(browserOwner, path, params || {}, Auth.getDefaultCurrency()).then(value =>
         value ?? readWebSnapshot(browserOwner, path, params, cacheFallback));
@@ -1044,7 +1046,7 @@ export const api = {
     }
     const groupExpenses = GROUP_EXPENSE_PAGE.test(path);
     if (groupExpenses) params = { ...params, consistency: 'primary' };
-    return request('GET', path, { params, cachedRead: isPersonalRead || groupExpenses });
+    return request('GET', path, { params, cachedRead: isPersonalRead || isPlanningRead || groupExpenses });
   },
   post: (path, body, opts) => {
     if (!activeOfflineOwner() && path === '/command/create' && body && body.createdAt == null) body = { ...body, createdAt: new Date().toISOString() };

@@ -1,4 +1,4 @@
-import { CURRENCY_OPTIONS, currencyLabel, currencyOptionHtml } from '../utils/ui.js';
+import { CURRENCY_OPTIONS, currencyLabel, currencyOptionHtml, createSearchableSelect, syncFlatpickrA11y } from '../utils/ui.js';
 import { destroyOverlayPickers } from '../utils/overlays.js';
 import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
@@ -127,9 +127,10 @@ export async function renderAnalytics(container) {
   if (window.TomSelect) {
     ['#a-timeline', '#a-preset', '#a-currency'].forEach(sel => {
       const el = container.querySelector(sel);
-      new TomSelect(el, {
-        create: false, maxOptions: null,
-        ...(sel === '#a-currency' ? {} : { controlInput: null }),
+      createSearchableSelect(el, {
+        searchable: sel === '#a-currency',
+        searchLabel: 'Search currencies',
+        searchPlaceholder: 'Search currencies…',
       });
     });
   }
@@ -156,8 +157,11 @@ export async function renderAnalytics(container) {
       },
       onReady: (_, __, fp) => {
         if (fp) {
-          fp.altInput?.setAttribute('aria-label', 'Date range');
-          if (fp.altInput) fp.altInput.placeholder = 'All time';
+          syncFlatpickrA11y(fp);
+          if (fp.altInput) {
+            fp.altInput.setAttribute('aria-label', 'Date range');
+            fp.altInput.placeholder = 'All time';
+          }
         }
       },
     });
@@ -483,7 +487,7 @@ function mountCategoryList(wrapId, data, foldLabel, kind, filters) {
 
   const rows = labels
     .map((label, i) => ({
-      label: String(label).toUpperCase() === 'OTHERS' ? 'Uncategorized' : formatCategory(label),
+      label: formatCategory(label),
       raw: label,
       value: Number(values[i]) || 0,
     }))
@@ -497,6 +501,8 @@ function mountCategoryList(wrapId, data, foldLabel, kind, filters) {
   }
 
   const hasRecoveries = rows.some(r => r.value < 0);
+  const hasFractional = rows.some(r => Math.abs(r.value - Math.round(r.value)) >= 0.005);
+  const decimals = hasFractional ? 2 : 0;
   const max = Math.max(...rows.map(r => Math.abs(r.value)));
   const top = rows.slice(0, 6);
   const rest = rows.slice(6);
@@ -516,7 +522,7 @@ function mountCategoryList(wrapId, data, foldLabel, kind, filters) {
       <div class="barlist-row ${folded ? 'is-folded' : ''}" ${folded ? 'data-fold' : `data-category="${esc(r.raw)}"`} role="button" tabindex="0" aria-label="${esc(`${r.label}, ${formatMoney(r.value, currency)}${description}`)}">
         <div class="barlist-label"><span>${esc(r.label)}</span></div>
         <div class="barlist-track"><div class="barlist-fill${r.value < 0 ? ' barlist-recovered' : ''}" style="width:${width.toFixed(1)}%"></div></div>
-        <div class="barlist-value">${formatMoney(r.value, currency, { decimals: 0 })}</div>
+        <div class="barlist-value">${formatMoney(r.value, currency, { decimals })}</div>
         <div class="barlist-pct">${esc(share)}</div>
       </div>`;
   };
@@ -528,9 +534,9 @@ function mountCategoryList(wrapId, data, foldLabel, kind, filters) {
   const uncatNote = !isIncome && uncatShare >= 40
     ? `<div class="uncat-note">
         <div>
-          <strong>${pctLabel(uncatShare)} of spending is uncategorized.</strong>
+          <strong>${pctLabel(uncatShare)} of spending is in Others.</strong>
           Sort these entries to get a useful breakdown.
-          <button type="button" id="a-uncat-btn">Review uncategorized</button>
+          <button type="button" id="a-uncat-btn">Review Others</button>
         </div>
       </div>`
     : '';

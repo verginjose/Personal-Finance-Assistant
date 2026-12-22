@@ -25,7 +25,16 @@ export function renderAuth(container) {
     container.innerHTML = `
     <div class="auth-page">
       <div class="auth-brand">
-        <h1><img class="auth-lockup" src="/assets/varavu-logo.png" alt="Varavu" width="190" height="203"></h1>
+        <h1>
+          <span class="auth-brand-lockup">
+            <svg class="auth-brand-mark" viewBox="0 0 44 44" width="44" height="44" fill="none" aria-hidden="true">
+              <rect width="44" height="44" rx="11" fill="var(--brand-soft)" />
+              <path d="M12.5 14L22 31L31.5 14" stroke="var(--brand)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M17.5 14L22 22.5L26.5 14" stroke="var(--text)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.5" />
+            </svg>
+            <span>Varavu<span class="auth-brand-dot">.</span></span>
+          </span>
+        </h1>
         <p>Every account, receipt and shared bill in one calm ledger.</p>
         <div class="auth-features">
           <div class="auth-feature">
@@ -70,6 +79,7 @@ export function renderAuth(container) {
               <label for="auth-pass">Password</label>
               <input class="form-input" id="auth-pass" type="password" placeholder="Min 8 characters" required minlength="8" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}">
             </div>
+            <p class="form-error" id="auth-error" role="alert" hidden></p>
             <button type="submit" class="btn btn-primary btn-block" style="margin-top:8px" id="auth-submit">
               ${mode === 'login' ? 'Sign in' : 'Create account'}
             </button>
@@ -81,9 +91,26 @@ export function renderAuth(container) {
       </div>
     </div>`;
 
+    const form = container.querySelector('#auth-form');
+    const errorEl = container.querySelector('#auth-error');
+    const clearError = () => { errorEl.textContent = ''; errorEl.hidden = true; };
     container.querySelector('#tab-login').onclick = () => { mode = 'login'; draw(); };
     container.querySelector('#tab-register').onclick = () => { mode = 'register'; draw(); };
-    container.querySelector('#auth-form').onsubmit = handleSubmit;
+    form.addEventListener('input', clearError);
+    form.addEventListener('change', clearError);
+    form.onsubmit = handleSubmit;
+  }
+
+  function showAuthError(message) {
+    const errorEl = container.querySelector('#auth-error');
+    const text = String(message || 'Something went wrong').trim();
+    const formatted = text.charAt(0).toUpperCase() + text.slice(1);
+    if (errorEl) {
+      errorEl.textContent = formatted;
+      errorEl.hidden = false;
+    } else {
+      toast(formatted, 'error');
+    }
   }
 
   async function handleSubmit(e) {
@@ -91,6 +118,21 @@ export function renderAuth(container) {
     const btn = document.getElementById('auth-submit');
     const email = document.getElementById('auth-email').value.trim();
     const password = document.getElementById('auth-pass').value;
+    const errorEl = container.querySelector('#auth-error');
+    if (errorEl) { errorEl.textContent = ''; errorEl.hidden = true; }
+
+    if (!email) { showAuthError('Email is required'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showAuthError('Enter a valid email address'); return; }
+    if (mode === 'register') {
+      const username = document.getElementById('auth-username').value.trim();
+      if (!username) { showAuthError('Username is required'); return; }
+      if (!/^[a-zA-Z0-9_]{3,30}$/.test(username)) {
+        showAuthError('Username must be 3–30 letters, numbers, or underscores');
+        return;
+      }
+    }
+    if (password.length < 8) { showAuthError('Password must be at least 8 characters'); return; }
+
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner"></span>';
 
@@ -106,7 +148,7 @@ export function renderAuth(container) {
       toast('Welcome back!', 'success');
       window.dispatchEvent(new Event('auth-change'));
     } catch (err) {
-      toast(err.message, 'error');
+      showAuthError(err.message);
       btn.disabled = false;
       btn.textContent = mode === 'login' ? 'Sign in' : 'Create account';
     }

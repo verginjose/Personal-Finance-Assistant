@@ -6,7 +6,7 @@ import { renderScrollFooter } from '../utils/scroll.js';
 import {
   esc, escAttr, safeImageUrl, pageHeader, emptyState, formatMoney, formatNativeTotals, formatCategory, formatDate, formatServerDate, formatServerDateTime,
   openModal, confirmModal, modalActions, EXPENSE_CATS, INCOME_CATS, categoryOptions, replaceCategoryOptions,
-  setupCategorySearch, setupGroupSearch, CURRENCY_OPTIONS, currencyLabel, currencyOptionHtml, formatDayLabel, skeletonRows,
+  setupCategorySearch, setupGroupSearch, createSearchableSelect, syncFlatpickrA11y, CURRENCY_OPTIONS, currencyLabel, currencyOptionHtml, formatDayLabel, skeletonRows,
   displayAmountFor, displayName, dateTooltip, humanizeNamesIn, humanizeSystemText,
   categoryIconHtml, SPENDING_CATS, MOVEMENT_CATS, CATEGORY_HELP, CATEGORY_ITEMS, transactionCategories, transactionKindLabel,
 } from '../utils/ui.js';
@@ -210,7 +210,7 @@ export async function renderTransactions(container) {
   const currency = /^[A-Z]{3}$/.test(urlCurrency || '') ? urlCurrency : '';
   const currencies = [...new Set([...CURRENCY_OPTIONS, Auth.getDefaultCurrency(), currency].filter(Boolean))];
   container.innerHTML = `
-    ${pageHeader('Money log', '', '<button class="btn btn-primary" id="t-add" title="Add entry (N)">Add entry</button>')}
+    ${pageHeader('Money log', '', `<button class="btn btn-primary" id="t-add" title="Add entry (N)">${icon('plus', 'sm')} Add entry</button>`)}
     <div class="toolbar">
       <div class="search-box page-search">${icon('search', 'sm')}<input class="form-input" id="t-search" placeholder="Search by name or note…" aria-label="Search entries" autocomplete="off"></div>
       <button class="btn btn-ghost btn-sm" id="t-filter-btn" aria-haspopup="dialog" aria-controls="t-filter-panel" aria-expanded="false">${icon('filter', 'sm')} Filters</button>
@@ -346,14 +346,22 @@ export async function renderTransactions(container) {
   const closePanel = () => activePanel?.dismiss();
 
   if (window.TomSelect) {
-    new TomSelect(panel.querySelector('#t-type-filter'), { create: false, allowEmptyOption: true, controlInput: null, maxOptions: 200 });
-    new TomSelect(panel.querySelector('#t-currency'), { create: false, allowEmptyOption: true });
+    createSearchableSelect(panel.querySelector('#t-type-filter'), {
+      searchable: false,
+      userOptions: { allowEmptyOption: true, maxOptions: 200 },
+    });
+    createSearchableSelect(panel.querySelector('#t-currency'), {
+      searchable: true,
+      searchLabel: 'Search currencies',
+      searchPlaceholder: 'Search currencies…',
+      userOptions: { allowEmptyOption: true },
+    });
   }
   const categorySelect = panel.querySelector('#t-category');
   setupCategorySearch(categorySelect, { allowEmptyOption: true });
   if (window.flatpickr) {
-    flatpickr('#t-start', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', static: true });
-    flatpickr('#t-end', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', static: true });
+    flatpickr('#t-start', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', static: true, onReady: (_, __, fp) => syncFlatpickrA11y(fp) });
+    flatpickr('#t-end', { dateFormat: 'Y-m-d', altInput: true, altFormat: 'j M Y', static: true, onReady: (_, __, fp) => syncFlatpickrA11y(fp) });
   }
 
   const filterIds = {
@@ -906,8 +914,8 @@ function appendMobileTransactions(newItems, allItems, currency, userId) {
   wireMobileTxnRows(el, newItems, userId);
 }
 
-export function addPersonalTransaction(userId, onSaved) {
-  return showModal(userId, null, onSaved);
+export function addPersonalTransaction(userId, onSaved, initial = null) {
+  return showModal(userId, initial, onSaved);
 }
 
 async function showModal(userId, existing, onDone, originalExpense = null) {
@@ -930,8 +938,8 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
   openModal(isEdit ? 'Edit entry' : recoveryTitle || 'Add entry', `
     <form id="txn-form" class="expense-form">
       <div class="form-row">
-        <div class="form-group" style="flex:2"><label for="m-name">Name</label><input class="form-input" id="m-name" required value="${escAttr(existing?.name || '')}" placeholder="e.g. Grocery store"></div>
-        <div class="form-group" style="flex:1"><label for="m-amount">Amount</label><input class="form-input" id="m-amount" type="text" inputmode="decimal" required value="${escAttr(existing?.amount ?? '')}" placeholder="0.00"></div>
+        <div class="form-group" style="flex:2"><label for="m-name">Name</label><input class="form-input" id="m-name" name="name" maxlength="100" required value="${escAttr(existing?.name || '')}" placeholder="e.g. Grocery store"></div>
+        <div class="form-group" style="flex:1"><label for="m-amount">Amount</label><input class="form-input" id="m-amount" name="amount" type="text" inputmode="decimal" required value="${escAttr(existing?.amount ?? '')}" placeholder="0.00"></div>
       </div>
       <div class="form-row">
         <div class="form-group"><label for="m-type">Type</label>
@@ -971,7 +979,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
           <input class="form-input" id="m-subcategory" list="m-category-items" maxlength="80" value="${escAttr(existing?.subcategory || '')}">
           <datalist id="m-category-items"></datalist>
         </div>
-        <div class="form-group"><label for="m-desc">Note <span class="meta">(optional)</span></label><textarea class="form-textarea" id="m-desc" placeholder="Add a note…" style="min-height:64px">${esc(existing?.description || '')}</textarea></div>
+        <div class="form-group"><label for="m-desc">Note <span class="meta">(optional)</span></label><textarea class="form-textarea" id="m-desc" name="description" maxlength="500" placeholder="Add a note…" style="min-height:64px">${esc(existing?.description || '')}</textarea></div>
         <div class="form-row" style="align-items:center;gap:var(--s4)">
           <div class="form-check">
             <input type="checkbox" id="m-recurring" ${existing?.recurring ? 'checked' : ''}>
@@ -1004,9 +1012,19 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
       ${modalActions('Cancel', submitLabel)}
     </form>`, {
     onSubmit: async () => {
+      const nameVal = document.getElementById('m-name').value.trim();
+      if (!nameVal) throw new Error('Name is required');
+      if (nameVal.length > 100) throw new Error('Name cannot exceed 100 characters');
+      const rawAmount = document.getElementById('m-amount').value.trim();
+      if (!/^\d+(?:\.\d{1,2})?$/.test(rawAmount)) {
+        throw new Error('Use a nonnegative amount with at most two decimal places');
+      }
+      const amount = parseFloat(rawAmount);
+      if (amount <= 0) throw new Error('Amount must be greater than zero');
+      if (amount > 9999999999.99) throw new Error('Amount exceeds 9,999,999,999.99');
+
       const type = document.getElementById('m-type').value;
       const recurring = document.getElementById('m-recurring').checked;
-      const amount = parseFloat(document.getElementById('m-amount').value);
       const dateVal = document.getElementById('m-date').value;
       if (capturedDate !== dateVal) {
         capturedTime = transactionTime(dateVal, existing?.createdAt, new Date(), !!receiptId);
@@ -1035,7 +1053,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
 
       const payload = {
         userId,
-        name: document.getElementById('m-name').value,
+        name: nameVal,
         amount,
         type,
         currency: document.getElementById('m-currency').value.toUpperCase(),
@@ -1354,7 +1372,7 @@ export async function openTransactionDetailsModal(t, userId, { trigger, onChange
     };
   }
   overlay.querySelector('#m-del-btn').onclick = async () => {
-    if (!(await confirmModal('Delete entry', 'This entry will be removed permanently.', 'Delete'))) return;
+    if (!(await confirmModal('Delete entry', 'Remove this entry from your ledger? You can undo right after deleting.', 'Delete'))) return;
     try {
       const result = await api.delete(`/command/delete/${t.id}`, { userId }, t);
       if (result?.pendingSync) {

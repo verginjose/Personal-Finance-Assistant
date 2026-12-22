@@ -136,9 +136,7 @@ export function isMe(person, userId) {
  * login handle, not a brand; title-casing it reads better either way.
  */
 export function humanizeNamesIn(value) {
-  return String(value || '').replace(/[@a-z0-9][a-z0-9._-]*[._@][a-z0-9._-]+/gi, (token) => {
-    if (!/[._@]/.test(token)) return token;
-    if (!/^[a-z0-9@._-]+$/i.test(token)) return token;
+  return String(value || '').replace(/(^|(?<=\s))(?:@[a-z0-9][a-z0-9._-]*|[a-z][a-z0-9_-]*\.[a-z0-9._-]+)(?=$|\s|[.,;:!?])/g, (token) => {
     if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(token)) return token; // an email, not a handle
     const human = humanizeHandle(token);
     return human || token;
@@ -362,7 +360,7 @@ export function toSentenceCase(value) {
     if (NAME_ACRONYMS.has(w.toUpperCase())) return w.toUpperCase();
     return w.toLowerCase();
   });
-  return lowered.charAt(0).toUpperCase() + lowered.slice(1);
+  return lowered.replace(/(^|[.!?]\s+)([a-z])/g, (_, prefix, ch) => prefix + ch.toUpperCase());
 }
 
 let _categoryTokenSet = null;
@@ -383,20 +381,27 @@ function knownCategoryToken(token) {
 export function humanizeSystemText(value) {
   let s = String(value || '');
   let caughtUp = null;
+  let rewritten = false;
   s = s.replace(/Auto-generated\s*\(Aggregated\s+(\d+)\s+missed\s+periods?\)\s*:\s*/gi, (_, n) => {
     caughtUp = n;
+    rewritten = true;
     return '';
   });
-  s = s.replace(/Auto-generated\s*:\s*/gi, '');
+  s = s.replace(/Auto-generated\s*:\s*/gi, () => {
+    rewritten = true;
+    return '';
+  });
   // ALL-CAPS category names inside generated sentences become normal words.
   s = s.replace(/\b[A-Z][A-Z_]{2,}\b/g, (token) => {
     if (!knownCategoryToken(token)) return token;
+    rewritten = true;
     const label = formatCategory(token);
     return label.charAt(0).toLowerCase() + label.slice(1);
   });
   s = s.replace(/\s{2,}/g, ' ').trim();
   if (caughtUp) s += ` · ${caughtUp} charges caught up`;
-  return toSentenceCase(s);
+  if (!rewritten) return s;
+  return s.replace(/(^|[.!?]\s+)([a-z])/g, (_, prefix, ch) => prefix + ch.toUpperCase());
 }
 
 /** Remove currency amounts from generated text so they cannot contradict our selector. */
@@ -600,11 +605,12 @@ export function pageHeader(title, subtitle, actionsHtml = '') {
     </div>`;
 }
 
-export function emptyState(iconName, title, subtitle = '', actionHtml = '') {
+export function emptyState(iconName, title, subtitle = '', actionHtml = '', { heading = 'h2' } = {}) {
+  const tag = heading === 'h3' ? 'h3' : 'h2';
   return `
     <div class="empty-state">
       <div class="empty-icon">${icon(iconName, 'lg')}</div>
-      <h3>${esc(title)}</h3>
+      <${tag}>${esc(title)}</${tag}>
       ${subtitle ? `<p>${esc(subtitle)}</p>` : ''}
       ${actionHtml ? `<div class="empty-action">${actionHtml}</div>` : ''}
     </div>`;
@@ -778,15 +784,18 @@ function dedupeInsights(insights) {
 
 function aiInsightHtml(ins) {
   const cfg = aiTypeConfig(ins.type);
-  const action = ins.type === 'WARNING' && ins.title !== 'Spending exceeds income'
-    ? { target: 'goals', label: 'Review money plans' }
+  const text = `${ins.title || ''} ${ins.message || ''}`;
+  const isSpendingAlert = ins.title === 'Spending exceeds income' || ins.title === 'Savings rate';
+  const isGoalOrBudget = /\b(savings target|budget|goal|contributions?|forecast)\b/i.test(text);
+  const action = (isGoalOrBudget && !isSpendingAlert) || (ins.type === 'WARNING' && ins.title !== 'Spending exceeds income')
+    ? { target: 'goals', label: ins.type === 'WARNING' ? 'Review money plans' : 'Open money plans' }
     : ins.type === 'ACHIEVEMENT'
       ? { target: 'goals', label: 'Open money plans' }
       : { target: 'analytics', label: 'See spending breakdown' };
   // Generated text is Title Case and shouts category names; fix that here and
   // keep figures out of it so they cannot contradict the totals selector.
   const title = toSentenceCase(ins.title);
-  const rawMessage = humanizeSystemText(ins.message);
+  const rawMessage = toSentenceCase(humanizeSystemText(ins.message));
   // If a supporting line carries a currency figure, drop the line: the hero
   // and every list already show the figure from the shared selector. The
   // backend prompt avoids amounts now; this guards cached or older copy.
@@ -963,6 +972,104 @@ function setupCalendarMonthPicker(_dates, _dateText, picker) {
   picker.config.onClose.push(() => showMonths(false));
 }
 
+export function syncFlatpickrA11y(fp) {
+  if (!fp?.altInput || !fp?.input) return;
+  const el = fp.input;
+  const alt = fp.altInput;
+  if (el.id) {
+    const displayId = `${el.id}-display`;
+    alt.id = displayId;
+    alt.name = `${el.name || el.id}-display`;
+    const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(el.id) : el.id;
+    const label = document.querySelector(`label[for="${escaped}"]`);
+    if (label) {
+      if (!alt.getAttribute('aria-label')) alt.setAttribute('aria-label', label.textContent.trim());
+      if (!label.dataset.origFor) label.dataset.origFor = el.id;
+      label.htmlFor = displayId;
+      if (Array.isArray(fp.config?.onDestroy) && !alt.dataset.labelSynced) {
+        alt.dataset.labelSynced = '1';
+        fp.config.onDestroy.push(() => {
+          if (label.isConnected && label.dataset.origFor) label.htmlFor = label.dataset.origFor;
+        });
+      }
+    }
+  }
+  if (!alt.getAttribute('aria-label') && el.getAttribute('aria-label')) {
+    alt.setAttribute('aria-label', el.getAttribute('aria-label'));
+  }
+  if (!alt.hasAttribute('autocomplete')) alt.setAttribute('autocomplete', 'off');
+}
+
+export function createSearchableSelect(select, {
+  searchable = true,
+  searchLabel = '',
+  searchPlaceholder = '',
+  userOptions = {},
+} = {}) {
+  if (!select || !window.TomSelect) return null;
+  select.tomselect?.destroy();
+  if (select.id && !select.name) select.name = select.id;
+  const escaped = select.id && typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+    ? CSS.escape(select.id)
+    : select.id;
+  const label = escaped ? document.querySelector(`label[for="${escaped}"]`) : null;
+  if (label && !label.id && select.id) label.id = `${select.id}-label`;
+  const userInit = userOptions.onInitialize;
+  const userOpen = userOptions.onDropdownOpen;
+  const baseOptions = {
+    create: false,
+    selectOnTab: false,
+    maxOptions: null,
+    ...(searchable ? { plugins: { dropdown_input: {}, ...(userOptions.plugins || {}) } } : { controlInput: null }),
+    ...userOptions,
+    onInitialize() {
+      if (this.dropdown_content) this.dropdown_content.setAttribute('role', 'listbox');
+      const dropdownInput = this.dropdown?.querySelector('input.dropdown-input');
+      if (dropdownInput) {
+        const prefix = select.id || select.name || 'select';
+        if (!dropdownInput.id) dropdownInput.id = `${prefix}-search`;
+        if (!dropdownInput.name) dropdownInput.name = `${prefix}-search`;
+        const effectiveLabel = searchLabel || label?.textContent?.trim() || select.getAttribute('aria-label') || 'Search options';
+        dropdownInput.setAttribute('aria-label', effectiveLabel);
+        if (searchPlaceholder) dropdownInput.setAttribute('placeholder', searchPlaceholder);
+        dropdownInput.setAttribute('autocomplete', 'off');
+        dropdownInput.addEventListener('keydown', (e) => {
+          if (e.key !== 'Enter') return;
+          const active = this.dropdown_content?.querySelector('.option.active');
+          const first = this.dropdown_content?.querySelector('.option:not([data-value=""])') || this.dropdown_content?.querySelector('.option');
+          const target = active || first;
+          if (target?.dataset?.value !== undefined) {
+            e.preventDefault();
+            e.stopPropagation();
+            this.setValue(target.dataset.value);
+            this.close();
+          }
+        }, true);
+      }
+      if (this.control_input && this.control_input !== dropdownInput) {
+        const prefix = select.id || select.name || 'select';
+        if (!this.control_input.id) this.control_input.id = `${prefix}-input`;
+        if (!this.control_input.name) this.control_input.name = `${prefix}-input`;
+        this.control_input.setAttribute('autocomplete', 'off');
+      }
+      if (label?.id) {
+        if (this.control) this.control.setAttribute('aria-labelledby', label.id);
+        if (this.control_input && this.control_input !== dropdownInput) {
+          label.htmlFor = this.control_input.id;
+        }
+      } else if (select.getAttribute('aria-label') && this.control) {
+        this.control.setAttribute('aria-label', select.getAttribute('aria-label'));
+      }
+      userInit?.call(this);
+    },
+    onDropdownOpen(dropdown) {
+      this.dropdown_content?.setAttribute('role', 'listbox');
+      userOpen?.call(this, dropdown);
+    },
+  };
+  return new TomSelect(select, baseOptions);
+}
+
 export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', size = '', variant = '', trigger } = {}) {
   const titleId = `modal-title-${++modalId}`;
   const isLightbox = variant === 'lightbox';
@@ -1006,7 +1113,10 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
 
   const form = overlay.querySelector('form');
   if (form) {
-    const markChanged = event => { if (event.isTrusted) changed = true; };
+    const markChanged = event => {
+      form.querySelector('[data-modal-error]')?.remove();
+      if (event.isTrusted) changed = true;
+    };
     form.addEventListener('input', markChanged);
     form.addEventListener('change', markChanged);
   }
@@ -1055,14 +1165,19 @@ export function openModal(title, bodyHtml, { onSubmit, submitLabel = 'Save', siz
       altFormat: 'j M Y',
       static: true,
       monthSelectorType: 'static',
-      onReady: setupCalendarMonthPicker,
+      onReady: (dates, dateText, fp) => {
+        setupCalendarMonthPicker(dates, dateText, fp);
+        syncFlatpickrA11y(fp);
+      },
     });
   }
 
   overlay.querySelectorAll('select.form-select').forEach(sel => {
     if (sel.tomselect) return;
     if (sel.hasAttribute('data-searchable-category')) setupCategorySearch(sel);
-    else if (window.TomSelect && !sel.matches('[data-searchable-group], [data-native-select]')) new TomSelect(sel, { create: false, controlInput: null, maxOptions: 200 });
+    else if (window.TomSelect && !sel.matches('[data-searchable-group], [data-native-select]')) {
+      createSearchableSelect(sel, { searchable: false, userOptions: { maxOptions: 200 } });
+    }
   });
 
   const managed = showOverlay({
@@ -1338,23 +1453,20 @@ export function setupCategorySearch(select, { allowEmptyOption = false, native =
     return;
   }
   if (window.TomSelect && !native) {
-    select.tomselect?.destroy();
     const categoryLabel = (option, className) => `<div class="${className}">${option.value ? categoryIconHtml(option.value) : ''}<span>${esc(option.text)}</span></div>`;
-    new TomSelect(select, {
-      create: false,
-      allowEmptyOption,
-      plugins: { dropdown_input: {} },
-      render: {
-        option: option => categoryLabel(option, 'category-option'),
-        item: option => categoryLabel(option, 'category-option'),
-      },
-      placeholder: 'Search categories…',
-      maxOptions: null,
-      searchField: ['text', 'alias'],
-      onInitialize() {
-        const input = this.dropdown.querySelector('input');
-        input?.setAttribute('aria-label', 'Search categories');
-        input?.setAttribute('placeholder', 'Search categories…');
+    createSearchableSelect(select, {
+      searchable: true,
+      searchLabel: 'Search categories',
+      searchPlaceholder: 'Search categories…',
+      userOptions: {
+        allowEmptyOption,
+        render: {
+          option: option => categoryLabel(option, 'category-option'),
+          item: option => categoryLabel(option, 'category-option'),
+        },
+        placeholder: 'Search categories…',
+        maxOptions: null,
+        searchField: ['text', 'alias'],
       },
     });
     return;
@@ -1366,17 +1478,13 @@ export function setupCategorySearch(select, { allowEmptyOption = false, native =
 
 export function setupGroupSearch(select) {
   if (window.TomSelect) {
-    select.tomselect?.destroy();
-    new TomSelect(select, {
-      create: false,
-      allowEmptyOption: true,
-      plugins: { dropdown_input: {} },
-      maxOptions: null,
-      onInitialize() {
-        const input = this.dropdown.querySelector('input');
-        input?.setAttribute('aria-label', 'Search groups');
-        input?.setAttribute('placeholder', 'Search groups…');
-        input?.setAttribute('autocomplete', 'off');
+    createSearchableSelect(select, {
+      searchable: true,
+      searchLabel: 'Search groups',
+      searchPlaceholder: 'Search groups…',
+      userOptions: {
+        allowEmptyOption: true,
+        maxOptions: null,
       },
     });
   } else {
@@ -1520,6 +1628,7 @@ function hideAppTooltip() {
 }
 
 window.addEventListener('overlay-change', hideAppTooltip);
+window.addEventListener('view-unmount', hideAppTooltip);
 
 document.addEventListener('mouseover', (e) => {
   const el = tooltipTarget(e.target);

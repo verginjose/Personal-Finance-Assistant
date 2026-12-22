@@ -551,6 +551,8 @@ button.notif-content:hover { background: var(--hover); border-radius: var(--r-co
 }
 .user-menu-item:hover { background: var(--hover); }
 .user-menu-theme { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+.user-menu-theme .segmented { display: flex; width: 100%; }
+.user-menu-theme .segmented-item { flex: 1; text-align: center; }
 .user-menu-label { font-size: 0.75rem; color: var(--text-2); }
 
 .sidebar-expand { display: none; position: fixed; top: 20px; left: 14px; z-index: 110; background: var(--surface); border: 1px solid var(--line); }
@@ -1389,6 +1391,19 @@ html:has(.auth-page) { overscroll-behavior-y: none; }
   margin-bottom: var(--s4);
 }
 .auth-brand h1 .auth-lockup { display: block; width: 190px; height: auto; }
+.auth-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  font-family: var(--font-display);
+  font-size: 2.5rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+.auth-brand-mark { display: block; width: 44px; height: 44px; flex-shrink: 0; }
+.auth-brand-dot { color: var(--brand); }
 .auth-brand > p { font-size: var(--fs-base); max-width: 420px; }
 .auth-features { display: flex; flex-direction: column; gap: var(--s4); margin-top: var(--s6); }
 .auth-feature { display: flex; gap: var(--s3); font-size: 0.875rem; color: var(--text-2); }
@@ -1633,7 +1648,6 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 /* Category breakdown: a real bar chart with labels on the bars. */
 .chart-container { position: relative; width: 100%; height: 280px; }
 .chart-container--tall { height: 340px; }
-.chart-container canvas { width: 100% !important; height: 100% !important; }
 .chart-legend { display: flex; gap: var(--s3); flex-wrap: wrap; margin-bottom: var(--s3); }
 .chart-toggle {
   display: inline-flex;
@@ -2421,7 +2435,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: var(--s6) var(--s4) var(--s7);
+  padding: var(--s6) 116px var(--s7);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-panel) var(--r-panel) 0 0;
   background: var(--surface);
@@ -2469,15 +2483,19 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 /* One illustrative moment: a slightly askew sample receipt. */
 .receipt-sample {
   position: absolute;
-  right: 10%;
-  top: 18px;
-  width: 104px;
+  right: 20px;
+  top: 16px;
+  width: 84px;
   padding: 10px 10px 14px;
   background: var(--raised);
   border: 1px solid var(--line);
   transform: rotate(4deg);
   box-shadow: var(--shadow-float);
   pointer-events: none;
+}
+@media (max-width: 600px) {
+  .drop-zone { padding: var(--s6) var(--s4) var(--s7); }
+  .receipt-sample { display: none; }
 }
 .receipt-sample::after {
   content: "";
@@ -2806,6 +2824,7 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   appearance: none;
 }
 .ts-wrapper .ts-control {
+  position: relative;
   width: 100% !important;
   min-height: 40px !important;
   display: flex !important;
@@ -3411,20 +3430,20 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 .scanner-image-zoom canvas:not([hidden]) { display: block; width: 100%; height: auto; max-height: 65vh; object-fit: contain; }
 .receipt-lightbox canvas { display: block; max-width: 100%; height: auto; margin: auto; }
 
-/* Scanner dropdowns follow the app palette even when vendor styles load last. */
-:is(.ocr-form, .modal-overlay--centered) .ts-wrapper.dropdown-active { position: relative; z-index: var(--layer-menu); }
-:is(.ocr-form, .modal-overlay--centered) .ts-wrapper .ts-dropdown,
-:is(.ocr-form, .modal-overlay--centered) .ts-wrapper .ts-dropdown-content { background: var(--raised) !important; color: var(--text) !important; }
-:is(.ocr-form, .modal-overlay--centered) .ts-dropdown .dropdown-input-wrap { padding: 8px; background: var(--raised) !important; border-bottom: 1px solid var(--line); }
-:is(.ocr-form, .modal-overlay--centered) .ts-dropdown .dropdown-input {
+/* Dropdown search inputs follow the app palette everywhere, even when vendor styles load last. */
+.ts-wrapper.dropdown-active { position: relative; z-index: var(--layer-menu); }
+.ts-wrapper .ts-dropdown,
+.ts-wrapper .ts-dropdown-content { background: var(--raised) !important; color: var(--text) !important; }
+.ts-dropdown .dropdown-input-wrap { padding: 8px; background: var(--raised) !important; border-bottom: 1px solid var(--line); }
+.ts-dropdown .dropdown-input {
   width: 100%; min-height: 40px; padding: 8px 12px;
   color: var(--text) !important; background: var(--surface) !important;
   border: 1px solid var(--control-border) !important; border-radius: var(--r-control);
   font-size: 1rem;
 }
-:is(.ocr-form, .modal-overlay--centered) .ts-dropdown .dropdown-input::placeholder { color: var(--text-2) !important; opacity: 1; }
-:is(.ocr-form, .modal-overlay--centered) .ts-dropdown .dropdown-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
-:is(.ocr-form, .modal-overlay--centered) .ts-dropdown-content { max-height: min(240px, 34vh); overscroll-behavior: contain; }
+.ts-dropdown .dropdown-input::placeholder { color: var(--text-2) !important; opacity: 1; }
+.ts-dropdown .dropdown-input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ts-dropdown-content { max-height: min(240px, 34vh); overscroll-behavior: contain; }
 :is(.ocr-form, .modal-overlay--centered) select.form-select option { background: var(--raised); color: var(--text); }
 [data-theme="dark"] .ocr-form { color-scheme: dark; }
 [data-theme="light"] .ocr-form { color-scheme: light; }

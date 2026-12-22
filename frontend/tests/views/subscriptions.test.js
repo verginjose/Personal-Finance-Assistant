@@ -129,4 +129,13 @@ describe('renderSubscriptions — countdowns', () => {
     const url = String(global.fetch.mock.calls[0][0]);
     expect(url).toContain(`tzOffsetMinutes=${-new Date().getTimezoneOffset()}`);
   });
+
+  it('offers an Add recurring bill action in the empty state', async () => {
+    const container = await render([]);
+    const btn = container.querySelector('#subs-empty-add');
+    expect(btn?.textContent).toContain('Add recurring bill');
+    btn.click();
+    await vi.waitFor(() => expect(document.querySelector('#txn-form')).toBeTruthy());
+    expect(document.querySelector('#m-recurring').checked).toBe(true);
+  });
 });

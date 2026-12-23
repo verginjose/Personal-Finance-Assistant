@@ -15,7 +15,11 @@ class CanaryTests(unittest.TestCase):
             self.assertGreaterEqual(metric['count'], metric['failureLimit'] +
                                     metric.get('consecutiveSuccessLimit', 0))
             self.assertEqual(metric['count'], 1)
-            self.assertEqual(metric['initialDelay'], '60s')
+            self.assertEqual(metric['initialDelay'], '690s')
+            query = metric['provider']['prometheus']['query']
+            self.assertIn('>= 10)', query)
+            self.assertNotIn('[30s]', query)
+            self.assertGreaterEqual(query.count('[11m]'), 2)
             self.assertEqual(metric['provider']['prometheus']['rangeQuery'],
                              {'start': 'now() - duration("30s")', 'end': 'now()', 'step': '15s'})
             for key in ('successCondition', 'failureCondition'):
@@ -30,6 +34,7 @@ class CanaryTests(unittest.TestCase):
             with self.subTest(service=name):
                 docs = {d['kind']: d.get('spec') for d in yaml.safe_load_all((APPS / (name + '.yaml')).read_text())}
                 spec = docs['Rollout']
+                self.assertGreater(spec['progressDeadlineSeconds'], 690)
                 self.assertEqual(spec['replicas'], 2)
                 labels = spec['template']['metadata']['labels']
                 self.assertLessEqual(docs['Service']['selector'].items(), labels.items())

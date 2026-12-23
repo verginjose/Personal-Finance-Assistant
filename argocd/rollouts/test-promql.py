@@ -12,7 +12,7 @@ queries = [metric['provider']['prometheus']['query']
 def series(metric, label, step, revision='new', source='edge-router'):
     labels = ('job="istio-proxy",reporter="destination",destination_app="query-service",'
               f'revision="{revision}",source_app="{source}",{label}')
-    return {'series': metric + '{' + labels + '}', 'values': f'0+{step}x6'}
+    return {'series': metric + '{' + labels + '}', 'values': f'0+0x29 {step}+0x59 {2 * step}+0x42'}
 
 
 def scenario(name, good, bad, slow, expected):
@@ -29,7 +29,7 @@ def scenario(name, good, bad, slow, expected):
     ]
     if bad:
         samples.append(series(requests, 'response_code="500"', bad))
-    tests = [{'expr': query, 'eval_time': '30s',
+    tests = [{'expr': query, 'eval_time': '11m',
               'exp_samples': [] if value is None else [{'labels': '{}', 'value': value}]}
              for query, value in zip(queries, expected)]
     return {'name': name, 'interval': '5s', 'input_series': samples, 'promql_expr_test': tests}
@@ -39,6 +39,8 @@ print(yaml.safe_dump({'evaluation_interval': '5s', 'tests': [
     scenario('healthy', 10, 0, False, [0, 475]),
     scenario('errors', 9, 1, False, [0.1, 475]),
     scenario('slow', 10, 0, True, [0, 975]),
+    scenario('two five-request bursts', 5, 0, False, [0, 475]),
+    scenario('below minimum', 4, 0, False, [None, None]),
     scenario('sparse', 1, 0, False, [None, None]),
     scenario('no traffic', 0, 0, False, [None, None]),
 ]}))

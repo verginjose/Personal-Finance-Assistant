@@ -157,7 +157,7 @@ where
         spec.route,
         spec.params,
         spec.viewer,
-        spec.force_refresh,
+        spec.force_refresh || a.is_primary,
     )
     .await;
     if let Some(CacheLookup { hit: Some(val), .. }) = entry {

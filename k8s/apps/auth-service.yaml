@@ -37,8 +37,8 @@ data:
   # receive HTTP 503 on authenticated edge-router ForwardAuth requests.
   # ALERT_TEST_5XX_USERS: 'alert-test@example.com'
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: auth-service
   namespace: pfa
@@ -47,19 +47,52 @@ metadata:
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   revisionHistoryLimit: 3
-  # 1 replica for single-node laptop efficiency; raise to 2 for load tests.
-  replicas: 1
+  replicas: 2
   strategy:
-    type: RollingUpdate
-    rollingUpdate:
+    canary:
+      canaryMetadata:
+        labels:
+          release-track: canary
       maxUnavailable: 0
       maxSurge: 1
+      trafficRouting:
+        istio:
+          virtualService:
+            name: forwarded-hosts
+            routes: [auth-service]
+          destinationRule:
+            name: auth-service
+            stableSubsetName: stable
+            canarySubsetName: canary
+      steps:
+        - setWeight: 10
+        - analysis:
+            templates:
+              - templateName: rust-canary-health
+            args:
+              - name: service
+                value: auth-service
+              - name: revision
+                valueFrom:
+                  podTemplateHashValue: Latest
+        - setWeight: 50
+        - analysis:
+            templates:
+              - templateName: rust-canary-health
+            args:
+              - name: service
+                value: auth-service
+              - name: revision
+                valueFrom:
+                  podTemplateHashValue: Latest
   selector:
     matchLabels:
+      workload: rollout
       app: auth-service
   template:
     metadata:
       labels:
+        workload: rollout
         app: auth-service
         sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant

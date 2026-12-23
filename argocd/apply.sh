@@ -117,6 +117,8 @@ if [[ "${1:-}" == "--mesh-only" ]]; then
   exit 0
 fi
 
+"${ARGOCD_DIR}/rollouts/install.sh"
+
 echo "==> Configuring the GitHub webhook secret"
 # Argo CD validates X-Hub-Signature-256 with webhook.github.secret from
 # argocd-secret. Keep the value in .env (gitignored) so a reinstall does not

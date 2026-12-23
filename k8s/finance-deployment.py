@@ -47,14 +47,14 @@ def running():
 
 def snapshot(obj):
     kind=obj['kind']; spec=obj['spec']
-    if kind in ('Deployment','StatefulSet'): return {'spec':{'replicas':spec.get('replicas',1)}}
+    if kind in ('Deployment','Rollout','StatefulSet'): return {'spec':{'replicas':spec.get('replicas',1)}}
     if kind in ('CronJob','Job'): return {'spec':{'suspend':spec.get('suspend',False)}}
     if kind=='DaemonSet': return {'spec':{'template':{'spec':{'nodeSelector':spec['template']['spec'].get('nodeSelector')}}}}
     if kind=='Application': return {'metadata':{'annotations':{ANNOTATION:obj['metadata'].get('annotations',{}).get(ANNOTATION)}}}
     raise ValueError(kind)
 
 def paused_patch(kind):
-    if kind in ('Deployment','StatefulSet'): return {'spec':{'replicas':0}}
+    if kind in ('Deployment','Rollout','StatefulSet'): return {'spec':{'replicas':0}}
     if kind in ('CronJob','Job'): return {'spec':{'suspend':True}}
     if kind=='DaemonSet': return {'spec':{'template':{'spec':{'nodeSelector':{'workspace.pfa.io/paused':'never-schedule'}}}}}
     return {'metadata':{'annotations':{ANNOTATION:'true'}}}
@@ -75,8 +75,10 @@ def pause(state):
         if time.monotonic()>deadline: raise RuntimeError('An Argo sync is still running; retry after it finishes')
         time.sleep(2)
     protect_storage()
+    available = available_kinds()
     for ns in NAMESPACES:
-        for kind in ('CronJob','Job','Deployment','DaemonSet','StatefulSet'):
+        for kind in ('CronJob','Job','Deployment','Rollout','DaemonSet','StatefulSet'):
+            if kind not in available: continue
             for obj in items(kind,ns):
                 if kind=='Job' and (obj.get('status',{}).get('succeeded') or obj.get('status',{}).get('failed')): continue
                 meta=obj['metadata']; key=ns+'/'+kind+'/'+meta['name']
@@ -93,14 +95,14 @@ def pause(state):
 RESOURCE_KINDS = (
     'ServiceAccount', 'Secret', 'ConfigMap', 'Role', 'RoleBinding',
     'Service', 'NetworkPolicy', 'Ingress', 'PodDisruptionBudget',
-    'SealedSecret', 'Deployment', 'StatefulSet', 'DaemonSet', 'CronJob', 'Job',
+    'SealedSecret', 'Deployment', 'Rollout', 'StatefulSet', 'DaemonSet', 'CronJob', 'Job',
 )
 
 
 def available_kinds():
     resources = kubectl('api-resources', '--namespaced=true', '-o', 'name').splitlines()
-    has_sealed_secrets = any(name == 'sealedsecrets.bitnami.com' for name in resources)
-    return [kind for kind in RESOURCE_KINDS if kind != 'SealedSecret' or has_sealed_secrets]
+    optional = {'SealedSecret': 'sealedsecrets.bitnami.com', 'Rollout': 'rollouts.argoproj.io'}
+    return [kind for kind in RESOURCE_KINDS if kind not in optional or optional[kind] in resources]
 
 
 def merge(target, value):
@@ -229,8 +231,9 @@ def restore(state):
         return
     # A previous stop/restore may have failed midway. Finish removing partial
     # controllers before re-creating immutable Jobs or applying saved replicas.
+    available = available_kinds()
     if app_names() or any(items(kind, ns) for ns in NAMESPACES
-                                 for kind in ('Deployment', 'StatefulSet', 'DaemonSet', 'CronJob', 'Job')):
+                                 for kind in ('Deployment', 'Rollout', 'StatefulSet', 'DaemonSet', 'CronJob', 'Job') if kind in available):
         stop(state)
     apps = [obj for obj in saved if obj['kind'] == 'Application']
     resources = [obj for obj in saved if obj['kind'] != 'Application']

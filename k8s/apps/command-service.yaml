@@ -36,8 +36,8 @@ data:
   RABBITMQ_HOST: rabbitmq
   RABBITMQ_PORT: '5672'
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: command-service
   namespace: pfa
@@ -46,13 +46,52 @@ metadata:
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   revisionHistoryLimit: 3
-  replicas: 1
+  replicas: 2
+  strategy:
+    canary:
+      canaryMetadata:
+        labels:
+          release-track: canary
+      maxUnavailable: 0
+      maxSurge: 1
+      trafficRouting:
+        istio:
+          virtualService:
+            name: forwarded-hosts
+            routes: [command-service]
+          destinationRule:
+            name: command-service
+            stableSubsetName: stable
+            canarySubsetName: canary
+      steps:
+        - setWeight: 10
+        - analysis:
+            templates:
+              - templateName: rust-canary-health
+            args:
+              - name: service
+                value: command-service
+              - name: revision
+                valueFrom:
+                  podTemplateHashValue: Latest
+        - setWeight: 50
+        - analysis:
+            templates:
+              - templateName: rust-canary-health
+            args:
+              - name: service
+                value: command-service
+              - name: revision
+                valueFrom:
+                  podTemplateHashValue: Latest
   selector:
     matchLabels:
+      workload: rollout
       app: command-service
   template:
     metadata:
       labels:
+        workload: rollout
         app: command-service
         sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant

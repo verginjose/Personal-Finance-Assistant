@@ -17,7 +17,7 @@ def documents(path):
 
 def app_container(service):
     deployment = next(doc for doc in documents(f'k8s/apps/{service}.yaml')
-                      if doc['kind'] == 'Deployment')
+                      if doc['kind'] == 'Rollout')
     return deployment['spec']['template']['spec']['containers'][0]
 
 

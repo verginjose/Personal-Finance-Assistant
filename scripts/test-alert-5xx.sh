@@ -52,8 +52,8 @@ if [[ "${TOGGLE}" == "true" ]]; then
   kubectl -n "${NS}" patch configmap auth-service-config \
     --type merge -p "{\"data\":{\"ALERT_TEST_5XX_USERS\":\"${TEST_EMAIL}\"}}"
   echo "==> Waiting for auth-service rollout"
-  kubectl -n "${NS}" rollout restart deployment/auth-service
-  kubectl -n "${NS}" rollout status deployment/auth-service --timeout=120s
+  kubectl argo rollouts restart auth-service -n "${NS}"
+  kubectl argo rollouts status auth-service -n "${NS}" --timeout 300s
   sleep 3
 fi
 

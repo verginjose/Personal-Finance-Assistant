@@ -4,6 +4,10 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
+  - job_name: argo-rollouts
+    static_configs:
+      - targets: [argo-rollouts-metrics.argo-rollouts.svc.cluster.local:8090]
+
   - job_name: edge-router
     scheme: https
     tls_config:
@@ -45,6 +49,8 @@ scrape_configs:
           - role: pod
             label: app=auth-service
     relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: revision
       - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
         regex: Running;9090
         action: keep
@@ -68,6 +74,8 @@ scrape_configs:
           - role: pod
             label: app=command-service
     relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: revision
       - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
         regex: Running;8081
         action: keep
@@ -98,6 +106,8 @@ scrape_configs:
           - role: pod
             label: app=query-service
     relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: revision
       - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
         regex: Running;8084
         action: keep
@@ -120,6 +130,17 @@ scrape_configs:
         action: keep
       - source_labels: [__meta_kubernetes_pod_name]
         target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: revision
+      # Collect several samples per analysis window only during a canary.
+      - source_labels: [__meta_kubernetes_pod_label_release_track]
+        regex: canary
+        target_label: __scrape_interval__
+        replacement: 5s
+      - source_labels: [__meta_kubernetes_pod_label_release_track]
+        regex: canary
+        target_label: __scrape_timeout__
+        replacement: 4s
     metric_relabel_configs:
       # Keep request/error counters on both ends (including passthrough),
       # Kiali TCP traffic and destination latency buckets for Grafana p95.

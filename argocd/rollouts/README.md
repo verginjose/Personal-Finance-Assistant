@@ -102,17 +102,14 @@ on updates. Expect a processing gap while Kubernetes starts the new worker.
 Readiness checks the consumer through /ready. The synthetic processing tests
 check the complete upload and callback path.
 
-PruneLast would keep the old Deployment holding the only GPU. The migration
-Job patches only the scale subresource of deployment/ocr-service to zero.
-It accepts a missing legacy Deployment on a fresh install. The cache PVC,
-worker identity, existing image and mesh policy remain unchanged. The job
-has no TTL so GitOps will retain the completion instead of rerunning it.
-After the old Deployment is pruned, retire the handoff Job, policy, role,
-binding and service account together. An independently installed thermal
-guard needs patch access to rollouts/scale for ocr-service in argoproj.io.
+The one-time `ocr-handoff-v1` migration resources used during the
+`PruneLast` cutover from `Deployment` to `Rollout` have been retired after
+the legacy `Deployment` was pruned. The cache PVC, worker identity,
+existing image and mesh policy remain unchanged. An independently installed
+thermal guard needs patch access to `rollouts/scale` for `ocr-service` in
+`argoproj.io`.
 
 ```sh
-kubectl -n pfa logs job/ocr-handoff-v1
 kubectl -n pfa get rollouts.argoproj.io ocr-service
 kubectl -n pfa get pods -l app=ocr-service
 kubectl -n pfa exec svc/ocr-service -c ocr-service -- wget -qO- localhost:8100/ready
@@ -120,5 +117,5 @@ kubectl -n pfa logs -l app=synthetic --tail=500 | grep -E 'statement|image-ocr|p
 ```
 
 For a broken image, revert its digest in Git. To return to Deployment,
-first remove the handoff resources and scale the Rollout to zero in Git.
-Wait for the GPU to be released before restoring the Deployment.
+first scale the Rollout to zero in Git and wait for the GPU to be released
+before restoring the Deployment.

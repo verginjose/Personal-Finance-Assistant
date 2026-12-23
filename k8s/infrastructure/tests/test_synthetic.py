@@ -43,6 +43,24 @@ class SyntheticTests(unittest.TestCase):
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual(pod["containers"][0]["resources"]["limits"]["memory"], "48Mi")
 
+    def test_all_cronjobs_expire_finished_jobs_quickly(self):
+        found = {}
+        for path in sorted(K8S.rglob("*.yaml")):
+            try:
+                docs = list(yaml.safe_load_all(path.read_text()))
+            except yaml.YAMLError:
+                continue
+            for doc in docs:
+                if isinstance(doc, dict) and doc.get("kind") == "CronJob":
+                    name = doc["metadata"]["name"]
+                    ttl = doc["spec"]["jobTemplate"]["spec"].get("ttlSecondsAfterFinished")
+                    found[name] = ttl
+                    with self.subTest(cronjob=name, path=str(path.relative_to(K8S))):
+                        self.assertIsInstance(ttl, int)
+                        self.assertGreater(ttl, 0)
+                        self.assertLessEqual(ttl, 180)
+        self.assertTrue({"synthetic", "buildkit-prune", "registry-gc"}.issubset(found), found)
+
     def test_latency_and_redaction(self):
         with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []):
             probe.record("/api/command/delete/123?userId=secret", "DELETE", 200, 200)

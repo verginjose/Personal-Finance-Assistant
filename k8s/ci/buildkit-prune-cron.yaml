@@ -47,9 +47,9 @@ spec:
       backoffLimit: 1
       activeDeadlineSeconds: 900
       # Delete the Job and its pod once it finishes, so completed runs (scheduled
-      # and `kubectl create job --from=cronjob/...`) do not pile up. Five
-      # minutes leaves time to read `kubectl logs` before it is gone.
-      ttlSecondsAfterFinished: 300
+      # and `kubectl create job --from=cronjob/...`) do not pile up. Three
+      # minutes keeps the cluster clean; logs are shipped to VictoriaLogs.
+      ttlSecondsAfterFinished: 180
       template:
         metadata:
           labels:

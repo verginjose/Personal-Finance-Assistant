@@ -85,6 +85,10 @@ class DashboardTests(unittest.TestCase):
         }.issubset(panels), panels.keys())
         self.assertNotIn("OCR job latency (p95 / p99)", panels)
 
+        rps_exprs = [t["expr"] for t in panels["Requests per second by service"]["targets"]]
+        self.assertTrue(any("http_server_requests_seconds_count" in expr for expr in rps_exprs))
+        self.assertTrue(any("ocr_job_duration_seconds_count" in expr for expr in rps_exprs))
+
         latency_exprs = [t["expr"] for t in panels["Application handler p95 / p99 by service"]["targets"]]
         self.assertTrue(any("http_server_requests_seconds_bucket" in expr for expr in latency_exprs))
         self.assertTrue(any("ocr_job_duration_seconds_bucket" in expr for expr in latency_exprs))

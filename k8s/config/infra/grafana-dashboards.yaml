@@ -290,6 +290,7 @@ data:
         {
           "id": 6,
           "title": "Requests per second by service",
+          "description": "HTTP requests per second handled by auth, command, and query plus OCR jobs per second processed by ocr-service.",
           "type": "timeseries",
           "datasource": {
             "type": "prometheus",
@@ -299,6 +300,13 @@ data:
             {
               "expr": "sum by (job) (rate(http_server_requests_seconds_count{job=~\"auth-service|command-service|query-service\"}[$__rate_interval]))",
               "refId": "A",
+              "legendFormat": "{{job}}",
+              "instant": false,
+              "range": true
+            },
+            {
+              "expr": "sum by (job) (rate(ocr_job_duration_seconds_count{job=\"ocr-service\"}[$__rate_interval]))",
+              "refId": "B",
               "legendFormat": "{{job}}",
               "instant": false,
               "range": true

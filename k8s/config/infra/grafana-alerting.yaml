@@ -536,13 +536,13 @@ data:
                 model:
                   expr: >-
                     (
-                      (kube_deployment_spec_replicas{namespace="pfa",deployment=~"edge-router|ocr-service"} - (kube_deployment_status_replicas_ready{namespace="pfa",deployment=~"edge-router|ocr-service"} or 0 * kube_deployment_spec_replicas{namespace="pfa",deployment=~"edge-router|ocr-service"}))
-                      or label_replace(clamp_min(rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service"} - (rollout_info_replicas_available{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service"} or 0 * rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service"}), 0), "deployment", "$1", "name", "(.+)") or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="frontend"}), "deployment", "$1", "name", "(.+)")
+                      (kube_deployment_spec_replicas{namespace="pfa",deployment=~"edge-router"} - (kube_deployment_status_replicas_ready{namespace="pfa",deployment=~"edge-router"} or 0 * kube_deployment_spec_replicas{namespace="pfa",deployment=~"edge-router"}))
+                      or label_replace(clamp_min(rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service|ocr-service"} - (rollout_info_replicas_available{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service|ocr-service"} or 0 * rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service|ocr-service"}), 0), "deployment", "$1", "name", "(.+)") or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="frontend"}), "deployment", "$1", "name", "(.+)")
                       or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="edge-router"})
                       or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="auth-service"}), "deployment", "$1", "name", "(.+)")
                       or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="command-service"}), "deployment", "$1", "name", "(.+)")
                       or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="query-service"}), "deployment", "$1", "name", "(.+)")
-                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="ocr-service"})
+                      or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="ocr-service"}), "deployment", "$1", "name", "(.+)")
                     ) and on() (up{job="workload-state"} == 1)
                   instant: true
                   intervalMs: 15000

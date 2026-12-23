@@ -2,85 +2,75 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../apps
-replicas:
-  - name: auth-service
-    count: 1
-  - name: query-service
-    count: 1
 patches:
   - target:
-      kind: Deployment
+      group: argoproj.io
+      kind: Rollout
       name: auth-service
     patch: |
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: auth-service
-      spec:
-        template:
-          spec:
-            containers:
-              - name: auth-service
-                env:
-                  - name: PFA_HOME_SAFE
-                    value: "true"
-                  - name: DB_MAX_CONNECTIONS
-                    value: "5"
-                  - name: TOKIO_WORKER_THREADS
-                    value: "2"
-                  - name: RATE_LIMIT_DISABLED
-                    value: "false"
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: auth-service
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: PFA_HOME_SAFE, value: "true"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: DB_MAX_CONNECTIONS, value: "5"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: TOKIO_WORKER_THREADS, value: "2"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: RATE_LIMIT_DISABLED, value: "false"}
   - target:
-      kind: Deployment
+      group: argoproj.io
+      kind: Rollout
       name: query-service
     patch: |
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: query-service
-      spec:
-        template:
-          spec:
-            containers:
-              - name: query-service
-                env:
-                  - name: DB_MAX_CONNECTIONS
-                    value: "8"
-                  - name: DB_PRIMARY_MAX_CONNECTIONS
-                    value: "3"
-                  - name: TOKIO_WORKER_THREADS
-                    value: "2"
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: query-service
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: test
+        path: /spec/template/spec/containers/0/env/0/name
+        value: DB_MAX_CONNECTIONS
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: "8"
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: DB_PRIMARY_MAX_CONNECTIONS, value: "3"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: TOKIO_WORKER_THREADS, value: "2"}
   - target:
-      kind: Deployment
+      group: argoproj.io
+      kind: Rollout
       name: command-service
     patch: |
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: command-service
-      spec:
-        template:
-          spec:
-            containers:
-              - name: command-service
-                env:
-                  - name: DB_MAX_CONNECTIONS
-                    value: "10"
-                  - name: TOKIO_WORKER_THREADS
-                    value: "2"
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: command-service
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: DB_MAX_CONNECTIONS, value: "10"}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: TOKIO_WORKER_THREADS, value: "2"}
   - target:
-      kind: Deployment
+      group: argoproj.io
+      kind: Rollout
       name: ocr-service
     patch: |
-      apiVersion: apps/v1
-      kind: Deployment
-      metadata:
-        name: ocr-service
-      spec:
-        template:
-          spec:
-            containers:
-              - name: ocr-service
-                env:
-                  - name: PFA_HOME_SAFE
-                    value: "true"
+      - op: test
+        path: /spec/template/spec/containers/0/name
+        value: ocr-service
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: PFA_HOME_SAFE, value: "true"}

@@ -167,7 +167,7 @@ fi
 
 echo "==> Waiting for application rollouts"
 if [[ "${APPLY_OCR}" == "true" ]]; then
-  kubectl -n "${NS}" rollout status deployment/ocr-service --timeout=600s
+  kubectl -n "${NS}" wait rollouts.argoproj.io/ocr-service --for=jsonpath='{.status.phase}'=Healthy --timeout=930s
 fi
 for service in command-service query-service auth-service frontend; do
   kubectl -n "${NS}" wait "rollouts.argoproj.io/$service" --for=jsonpath='{.status.phase}'=Healthy --timeout=600s

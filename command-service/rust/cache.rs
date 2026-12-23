@@ -27,7 +27,9 @@ pub(crate) async fn publish_tokens(a: &App, users: &HashSet<Uuid>, groups: &Hash
     if users.is_empty() && groups.is_empty() {
         return true;
     }
-    let lsn: String = match sqlx::query_scalar("select pg_current_wal_flush_lsn()::text")
+    // With asynchronous commit, the flush position can precede this transaction.
+    // Publish the insert position after commit so readers wait for its replay.
+    let lsn: String = match sqlx::query_scalar("select pg_current_wal_insert_lsn()::text")
         .fetch_one(&a.db)
         .await
     {

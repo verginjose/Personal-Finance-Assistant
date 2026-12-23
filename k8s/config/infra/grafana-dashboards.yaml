@@ -553,7 +553,7 @@ data:
                   },
                   {
                     "color": "red",
-                    "value": 420
+                    "value": 720
                   }
                 ]
               },
@@ -590,10 +590,10 @@ data:
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "description": "Healthy when the synthetic CronJob succeeded within the last 7 minutes (matches pfa-synthetic-overdue).",
+          "description": "Within 12 minutes of the last recorded success or initial creation (matches pfa-synthetic-overdue).",
           "targets": [
             {
-              "expr": "(time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"})) <= bool 420",
+              "expr": "(time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"})) <= bool 720",
               "refId": "A",
               "instant": true,
               "range": false,

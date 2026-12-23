@@ -616,6 +616,412 @@
         "w": 24,
         "h": 8
       }
+    },
+    {
+      "id": 13,
+      "title": "Synthetic last success · age",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "description": "Seconds since the last successful run of the synthetic CronJob (falls back to CronJob creation time).",
+      "targets": [
+        {
+          "expr": "time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 360
+              },
+              {
+                "color": "red",
+                "value": 420
+              }
+            ]
+          },
+          "mappings": [],
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "area",
+        "textMode": "auto",
+        "colorMode": "background",
+        "justifyMode": "center"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "id": 14,
+      "title": "Synthetic test health",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "description": "Healthy when the synthetic CronJob succeeded within the last 7 minutes (matches pfa-synthetic-overdue).",
+      "targets": [
+        {
+          "expr": "(time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"})) <= bool 420",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Failing / Overdue",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Healthy",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "auto",
+        "colorMode": "background",
+        "justifyMode": "center"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 32,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "id": 15,
+      "title": "CronJobs status",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "description": "Status of all CronJobs in namespace pfa from kube-state-metrics (workload-state).",
+      "targets": [
+        {
+          "expr": "time() - kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\"}",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "time() - kube_cronjob_status_last_schedule_time{job=\"workload-state\",namespace=\"pfa\"}",
+          "refId": "B",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "kube_cronjob_status_active{job=\"workload-state\",namespace=\"pfa\"}",
+          "refId": "C",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "kube_cronjob_spec_suspend{job=\"workload-state\",namespace=\"pfa\"}",
+          "refId": "D",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "namespace": true
+            },
+            "indexByName": {
+              "cronjob": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4
+            },
+            "renameByName": {
+              "cronjob": "CronJob",
+              "Value #A": "Last success age",
+              "Value #B": "Last schedule age",
+              "Value #C": "Active",
+              "Value #D": "Suspended"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last success age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last schedule age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Suspended"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "No"
+                      },
+                      "1": {
+                        "text": "Yes"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 16,
+      "title": "Synthetic time since last success",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "description": "Sawtooth pattern dropping to ~0s every 5 minutes when the synthetic journey completes. Lines mark warning (360s) and alert (420s) thresholds.",
+      "targets": [
+        {
+          "expr": "time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"})",
+          "refId": "A",
+          "legendFormat": "synthetic age",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 360
+              },
+              {
+                "color": "red",
+                "value": 420
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0,
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 12,
+        "h": 4
+      }
+    },
+    {
+      "id": 17,
+      "title": "Synthetic test runs (summaries & failures)",
+      "type": "logs",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "victorialogs-ds"
+      },
+      "description": "Recent synthetic coverage, timing, OCR processing and failure lines from VictoriaLogs (persisted even after the 3-minute Job TTL removes pods).",
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "instant",
+          "editorMode": "code",
+          "expr": "service:=\"synthetic\" (_msg:~\"public_api_coverage=|requests=|FAIL|FAILED STEP|WARN |processing_seconds=\") | limit 100"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 24,
+        "h": 8
+      }
     }
   ],
   "description": "Application health, traffic, errors and latency. Command metrics include receipt, profile, bill and storage APIs formerly served by the storage service. Open Pods, Logs or Data for investigation.",

@@ -76,6 +76,16 @@ class DashboardTests(unittest.TestCase):
         for panel in self.dashboards["redis-debug"]["panels"]:
             self.assertNotIn("redis.call('keys'", json.dumps(panel.get("targets", [])))
 
+    def test_overview_includes_cronjob_and_synthetic_monitoring_panels(self):
+        titles = {p["title"] for p in walk(self.dashboards["finance-assistant"]["panels"])}
+        self.assertTrue({
+            "CronJobs status",
+            "Synthetic last success · age",
+            "Synthetic test health",
+            "Synthetic time since last success",
+            "Synthetic test runs (summaries & failures)",
+        }.issubset(titles), titles)
+
 
 if __name__ == "__main__":
     unittest.main()

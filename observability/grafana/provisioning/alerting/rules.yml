@@ -805,6 +805,58 @@ groups:
     folder: Production Alerts
     interval: 1m
     rules:
+      - uid: pfa-laptop-cpu-temp-warn
+        title: Laptop CPU temperature elevated
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: max by (instance) (node_hwmon_temp_celsius{job="laptop"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job="laptop",label=~"Package id [0-9]+|Core [0-9]+"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 70
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} CPU temperature elevated ({{ printf \"%.1f\" $values.A.Value }} C)"
+          description: "CPU package or core temperature exceeded 70 C for 2 minutes."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false
+
       - uid: pfa-laptop-cpu-temp
         title: Laptop CPU temperature high
         condition: C
@@ -829,7 +881,7 @@ groups:
               conditions:
                 - evaluator:
                     params:
-                      - 85
+                      - 80
                     type: gt
                   operator:
                     type: and
@@ -851,9 +903,165 @@ groups:
         for: 2m
         annotations:
           summary: "Laptop {{ $labels.instance }} CPU temperature high ({{ printf \"%.1f\" $values.A.Value }} C)"
-          description: "CPU package or core temperature exceeded 85 C for 2 minutes."
+          description: "CPU package or core temperature exceeded 80 C for 2 minutes."
         labels:
           severity: critical
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-gpu-temp-warn
+        title: Laptop GPU temperature elevated
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: max by (instance) (laptop_gpu_temperature_celsius{job="laptop"} and on(instance) (time() - laptop_sample_timestamp_seconds{job="laptop"} < 60))
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 70
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} GPU temperature elevated ({{ printf \"%.1f\" $values.A.Value }} C)"
+          description: "NVIDIA GPU temperature exceeded 70 C for 2 minutes."
+        labels:
+          severity: warning
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-gpu-temp
+        title: Laptop GPU temperature high
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: max by (instance) (laptop_gpu_temperature_celsius{job="laptop"} and on(instance) (time() - laptop_sample_timestamp_seconds{job="laptop"} < 60))
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 80
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} GPU temperature high ({{ printf \"%.1f\" $values.A.Value }} C)"
+          description: "NVIDIA GPU temperature exceeded 80 C for 2 minutes."
+        labels:
+          severity: critical
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-nvme-temp-warn
+        title: Laptop NVMe sustained elevated temperature
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: (min_over_time(node_hwmon_temp_celsius{job="laptop",sensor="temp1"}[2m]) and (count_over_time(node_hwmon_temp_celsius{job="laptop",sensor="temp1"}[2m]) >= 8)) * on(instance,chip) group_left() node_hwmon_chip_names{job="laptop",chip_name="nvme"}
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 70
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "Laptop {{ $labels.instance }} {{ $labels.chip }} sustained elevated NVMe temperature ({{ printf \"%.1f\" $values.A.Value }} C)"
+          description: "Every composite reading exceeded 70 C over two minutes with at least eight samples."
+        labels:
+          severity: warning
           category: laptop
         isPaused: false
 
@@ -1114,6 +1322,58 @@ groups:
           description: "DIMM temperature sensor exceeded 70 C for 2 minutes."
         labels:
           severity: warning
+          category: laptop
+        isPaused: false
+
+      - uid: pfa-laptop-ram-temp-critical
+        title: Laptop RAM temperature critical
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus-ds
+            model:
+              expr: max by (instance, chip) (node_hwmon_temp_celsius{job="laptop"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job="laptop",chip_name=~"spd5118|jc42"})
+              instant: true
+              intervalMs: 15000
+              maxDataPoints: 43200
+              refId: A
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              conditions:
+                - evaluator:
+                    params:
+                      - 80
+                    type: gt
+                  operator:
+                    type: and
+                  query:
+                    params:
+                      - C
+                  reducer:
+                    params: []
+                    type: last
+                  type: query
+              datasource:
+                type: __expr__
+                uid: __expr__
+              expression: A
+              refId: C
+              type: threshold
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "Laptop {{ $labels.instance }} RAM temperature critical ({{ printf \"%.1f\" $values.A.Value }} C)"
+          description: "DIMM temperature sensor exceeded 80 C for 2 minutes."
+        labels:
+          severity: critical
           category: laptop
         isPaused: false
 

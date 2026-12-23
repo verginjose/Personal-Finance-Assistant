@@ -182,6 +182,25 @@ class AlertingTests(unittest.TestCase):
                 with self.subTest(rule=rule["title"], metric=metric):
                     self.assertTrue(re.fullmatch(keep["regex"], metric), metric)
 
+    def test_laptop_temperature_alerts_use_70_warning_and_80_critical(self):
+        rules = {r["uid"]: r for _, r in self.all_rules()}
+        expected = [
+            ("pfa-laptop-cpu-temp-warn", "warning", 70),
+            ("pfa-laptop-cpu-temp", "critical", 80),
+            ("pfa-laptop-gpu-temp-warn", "warning", 70),
+            ("pfa-laptop-gpu-temp", "critical", 80),
+            ("pfa-laptop-nvme-temp-warn", "warning", 70),
+            ("pfa-laptop-nvme-temp", "critical", 80),
+            ("pfa-laptop-ram-temp", "warning", 70),
+            ("pfa-laptop-ram-temp-critical", "critical", 80),
+        ]
+        for uid, severity, threshold in expected:
+            with self.subTest(uid=uid):
+                rule = rules[uid]
+                self.assertEqual(rule["labels"]["severity"], severity)
+                evaluator = rule["data"][1]["model"]["conditions"][0]["evaluator"]
+                self.assertEqual(evaluator, {"params": [threshold], "type": "gt"})
+
 
 if __name__ == "__main__":
     unittest.main()

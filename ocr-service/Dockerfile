@@ -15,7 +15,9 @@
 #   docker build -f Dockerfile.full -t finance/ocr-base:cu126-py311-v2 .
 #   docker push finance/ocr-base:cu126-py311-v2
 # Then bump OCR_BASE / the tag below.
-ARG OCR_BASE=registry.pfa.svc.cluster.local:5000/finance/ocr-base:cu126-py311-v2
+# cu126-py311-v1 is the base currently published in the in-cluster registry;
+# bump back to v2 after building and pushing it with ./k8s/start.sh --build-ocr-base.
+ARG OCR_BASE=registry.pfa.svc.cluster.local:5000/finance/ocr-base:cu126-py311-v1
 FROM ${OCR_BASE}
 
 # One COPY, deliberately: buildkitd uses the native snapshotter, which stores a

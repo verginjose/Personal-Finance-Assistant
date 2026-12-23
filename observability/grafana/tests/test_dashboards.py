@@ -4,8 +4,11 @@ from pathlib import Path
 import re
 import unittest
 
+import yaml
+
 
 DASHBOARDS = Path(__file__).resolve().parents[1] / "dashboards"
+RENDERED_CONFIGMAP = Path(__file__).resolve().parents[3] / "k8s/config/infra/grafana-dashboards.yaml"
 
 
 def walk(panels):
@@ -73,13 +76,34 @@ class DashboardTests(unittest.TestCase):
         )
 
     def test_overview_includes_cronjob_and_synthetic_monitoring_panels(self):
-        titles = {p["title"] for p in walk(self.dashboards["finance-assistant"]["panels"])}
+        panels = {p["title"]: p for p in walk(self.dashboards["finance-assistant"]["panels"])}
         self.assertTrue({
             "CronJobs status",
             "Synthetic last success · age",
             "Synthetic test health",
             "Synthetic test runs (summaries & failures)",
-        }.issubset(titles), titles)
+        }.issubset(panels), panels.keys())
+        self.assertNotIn("OCR job latency (p95 / p99)", panels)
+
+        latency_exprs = [t["expr"] for t in panels["Application handler p95 / p99 by service"]["targets"]]
+        self.assertTrue(any("http_server_requests_seconds_bucket" in expr for expr in latency_exprs))
+        self.assertTrue(any("ocr_job_duration_seconds_bucket" in expr for expr in latency_exprs))
+
+        cron_pos = panels["CronJobs status"]["gridPos"]
+        self.assertEqual(cron_pos["x"], 0)
+        self.assertEqual(cron_pos["y"], 20)
+        self.assertEqual(cron_pos["w"], 24)
+        self.assertGreaterEqual(cron_pos["h"], 6)
+
+        rendered = yaml.safe_load(RENDERED_CONFIGMAP.read_text())
+        self.assertEqual(
+            rendered["metadata"]["annotations"]["argocd.argoproj.io/sync-options"],
+            "ServerSideApply=true,DisableClientSideApplyMigration=true",
+        )
+        self.assertEqual(
+            json.loads(rendered["data"]["finance-assistant.json"]),
+            self.dashboards["finance-assistant"],
+        )
 
 
 if __name__ == "__main__":

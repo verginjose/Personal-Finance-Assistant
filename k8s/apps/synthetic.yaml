@@ -26,6 +26,9 @@ kind: CronJob
 metadata:
   name: synthetic
   namespace: pfa
+  labels:
+    app: synthetic
+    app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   schedule: "1-59/3 * * * *"
   timeZone: Asia/Kolkata
@@ -42,6 +45,7 @@ spec:
         metadata:
           labels:
             app: synthetic
+            app.kubernetes.io/part-of: personal-finance-assistant
             sidecar.istio.io/inject: "false"
         spec:
           serviceAccountName: synthetic

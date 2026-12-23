@@ -65,6 +65,9 @@ class SyntheticTests(unittest.TestCase):
         pod = job["template"]["spec"]
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual(pod["containers"][0]["resources"]["limits"]["memory"], "48Mi")
+        labels = job["template"]["metadata"]["labels"]
+        self.assertEqual(labels["app"], "synthetic")
+        self.assertEqual(labels["app.kubernetes.io/part-of"], "personal-finance-assistant")
 
     def test_all_cronjobs_expire_finished_jobs_quickly(self):
         found = {}

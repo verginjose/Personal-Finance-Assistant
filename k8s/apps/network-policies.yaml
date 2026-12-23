@@ -2,13 +2,35 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: default-deny-egress
+  name: default-deny
+  namespace: pfa
+spec:
+  podSelector: {}
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
   namespace: pfa
 spec:
   podSelector: {}
   policyTypes:
   - Egress
-  egress: []
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+    ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -30,19 +52,19 @@ spec:
     - podSelector:
         matchLabels:
           app: cloudflared
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: argo-rollouts
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argo-rollouts
+    - podSelector:
+        matchLabels:
+          app: synthetic
     ports:
     - protocol: TCP
       port: 80
   egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
   - to:
     - podSelector:
         matchLabels:
@@ -79,15 +101,6 @@ spec:
     - protocol: TCP
       port: 9090
   egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
   - to:
     - podSelector:
         matchLabels:
@@ -139,15 +152,6 @@ spec:
       port: 9090
   egress:
   - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
-  - to:
     - podSelector:
         matchLabels:
           app: postgres-primary
@@ -182,10 +186,6 @@ spec:
     - podSelector:
         matchLabels:
           app: prometheus
-    ports:
-    - protocol: TCP
-      port: 8081
-  - from:
     - podSelector:
         matchLabels:
           app: ocr-service
@@ -193,15 +193,6 @@ spec:
     - protocol: TCP
       port: 8081
   egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
   - to:
     - podSelector:
         matchLabels:
@@ -223,13 +214,6 @@ spec:
     ports:
     - protocol: TCP
       port: 5672
-  - to:
-    - podSelector:
-        matchLabels:
-          app: query-service
-    ports:
-    - protocol: TCP
-      port: 8084
   - to:
     - podSelector:
         matchLabels:
@@ -263,15 +247,6 @@ spec:
       port: 8084
   egress:
   - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
-  - to:
     - podSelector:
         matchLabels:
           app: postgres-replica
@@ -288,13 +263,6 @@ spec:
     ports:
     - protocol: TCP
       port: 6379
-  - to:
-    - podSelector:
-        matchLabels:
-          app: rabbitmq
-    ports:
-    - protocol: TCP
-      port: 5672
   - to:
     - podSelector:
         matchLabels:
@@ -334,15 +302,6 @@ spec:
       port: 8100
   egress:
   - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
-  - to:
     - podSelector:
         matchLabels:
           app: minio
@@ -381,7 +340,6 @@ spec:
       app: redis
   policyTypes:
   - Ingress
-  - Egress
   ingress:
   - from:
     - podSelector:
@@ -399,16 +357,6 @@ spec:
     ports:
     - protocol: TCP
       port: 6379
-  egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -421,7 +369,6 @@ spec:
       app: rabbitmq
   policyTypes:
   - Ingress
-  - Egress
   ingress:
   - from:
     - podSelector:
@@ -437,22 +384,9 @@ spec:
     - podSelector:
         matchLabels:
           app: ocr-service
-    - podSelector:
-        matchLabels:
-          app: query-service
     ports:
     - protocol: TCP
       port: 5672
-  egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -465,7 +399,6 @@ spec:
       app: minio
   policyTypes:
   - Ingress
-  - Egress
   ingress:
   - from:
     - podSelector:
@@ -477,16 +410,6 @@ spec:
     ports:
     - protocol: TCP
       port: 9000
-  egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -499,7 +422,6 @@ spec:
       app: victorialogs
   policyTypes:
   - Ingress
-  - Egress
   ingress:
   - from:
     - namespaceSelector:
@@ -508,26 +430,12 @@ spec:
       podSelector:
         matchLabels:
           app: vector
-    ports:
-    - protocol: TCP
-      port: 9428
-  - from:
     - podSelector:
         matchLabels:
           app: grafana
     ports:
     - protocol: TCP
       port: 9428
-  egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -540,7 +448,6 @@ spec:
       app: postgres-primary
   policyTypes:
   - Ingress
-  - Egress
   ingress:
   - from:
     - podSelector:
@@ -555,23 +462,12 @@ spec:
     - podSelector:
         matchLabels:
           app: grafana
-    ports:
-    - protocol: TCP
-      port: 5432
-  - from:
     - podSelector:
         matchLabels:
           app: postgres-replica
-  egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
     ports:
-    - protocol: UDP
-      port: 53
     - protocol: TCP
-      port: 53
+      port: 5432
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -590,26 +486,10 @@ spec:
     - podSelector:
         matchLabels:
           app: query-service
-    - podSelector:
-        matchLabels:
-          app: grafana
     ports:
     - protocol: TCP
       port: 5432
-  - from:
-    - podSelector:
-        matchLabels:
-          app: postgres-primary
   egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
   - to:
     - podSelector:
         matchLabels:
@@ -638,13 +518,15 @@ spec:
       podSelector:
         matchLabels:
           app.kubernetes.io/name: argo-rollouts
-    ports:
-    - protocol: TCP
-      port: 9090
-  - from:
     - podSelector:
         matchLabels:
           app: grafana
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: istio-system
+      podSelector:
+        matchLabels:
+          app: kiali
     ports:
     - protocol: TCP
       port: 9090
@@ -684,25 +566,18 @@ spec:
     - protocol: TCP
       port: 9100
   - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
-  - to:
     - podSelector:
         matchLabels:
           app: edge-router
-    ports:
-    - protocol: TCP
-      port: 9090
-  - to:
     - podSelector:
         matchLabels:
           app: auth-service
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: pfa-system
+      podSelector:
+        matchLabels:
+          app: vector
     ports:
     - protocol: TCP
       port: 9090
@@ -728,15 +603,12 @@ spec:
     - protocol: TCP
       port: 8100
   - to:
-    - namespaceSelector:
+    - podSelector:
         matchLabels:
-          kubernetes.io/metadata.name: pfa-system
-      podSelector:
-        matchLabels:
-          app: vector
+          sidecar.istio.io/inject: "true"
     ports:
     - protocol: TCP
-      port: 9090
+      port: 15090
   - to:
     - ipBlock:
         cidr: 10.99.99.1/32
@@ -771,15 +643,6 @@ spec:
     - protocol: TCP
       port: 3000
   egress:
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
   - to:
     - podSelector:
         matchLabels:
@@ -828,15 +691,6 @@ spec:
   - Egress
   egress:
   - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: UDP
-      port: 53
-    - protocol: TCP
-      port: 53
-  - to:
     - podSelector:
         matchLabels:
           app: frontend
@@ -862,16 +716,3 @@ spec:
       port: 7844
     - protocol: TCP
       port: 443
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: default-deny
-  namespace: pfa
-spec:
-  podSelector: {}
-  policyTypes:
-  - Ingress
-  - Egress
-  ingress: []
-  egress: []

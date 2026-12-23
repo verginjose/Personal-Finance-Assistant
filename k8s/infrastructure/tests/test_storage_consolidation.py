@@ -96,7 +96,9 @@ class StorageConsolidationTests(unittest.TestCase):
         self.assertTrue(allows('command-service-ingress', 'ingress', 'edge-router', 8081))
         self.assertTrue(allows('prometheus-ingress', 'egress', 'ocr-service', 8100))
         self.assertTrue(allows('ocr-service-ingress', 'ingress', 'prometheus', 8100))
-        self.assertEqual(policies['default-deny-egress']['egress'], [])
+        self.assertEqual(policies['default-deny']['ingress'], [])
+        self.assertEqual(policies['default-deny']['egress'], [])
+        self.assertNotIn('default-deny-egress', policies)
         self.assertNotIn('storage-service-ingress', policies)
 
         mesh = {doc['metadata']['name']: doc['spec']

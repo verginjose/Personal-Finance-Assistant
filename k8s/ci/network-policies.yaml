@@ -17,7 +17,8 @@
 # Egress is restricted too, because a compromised runner holding a CI
 # certificate should not double as a proxy to the rest of the cluster. Each
 # pod keeps exactly the destinations it needs:
-#   * DNS in kube-system, for everything;
+#   * DNS in kube-system (shared allow-dns-egress policy in k8s/apps/network-policies.yaml);
+#   * default-deny for namespace pfa also lives in k8s/apps/network-policies.yaml;
 #   * the CI pods above;
 #   * 443 to the internet only for the runner (GitHub) and the cargo proxy (crates.io);
 #   * the Kubernetes API for the registry-gc job (it patches the registry
@@ -38,7 +39,7 @@ metadata:
 spec:
   podSelector:
     matchLabels: { app: registry }
-  policyTypes: [Ingress, Egress]
+  policyTypes: [Ingress]
   ingress:
     - from:
         # Only the push proxy reaches the registry with the client credential.
@@ -59,15 +60,6 @@ spec:
             cidr: 127.0.0.1/32
       ports:
         - { protocol: TCP, port: 5000 }
-  egress:
-    # The registry never calls out; it only needs to resolve nothing at all,
-    # but DNS is kept so a future storage driver does not fail silently.
-    - to:
-        - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: kube-system }
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -77,15 +69,8 @@ metadata:
 spec:
   podSelector:
     matchLabels: { app: ci-runner }
-  policyTypes: [Ingress, Egress]
-  ingress: []          # nothing connects *to* the runner
+  policyTypes: [Egress]
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: kube-system }
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
     # GitHub: runner registration/API, action downloads, git push over HTTPS,
     # and the buildctl release download.
     - to:
@@ -117,15 +102,8 @@ metadata:
 spec:
   podSelector:
     matchLabels: { app: buildkit-prune }
-  policyTypes: [Ingress, Egress]
-  ingress: []
+  policyTypes: [Egress]
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: kube-system }
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
     - to:
         - namespaceSelector:
             matchLabels: { kubernetes.io/metadata.name: pfa-system }
@@ -141,15 +119,8 @@ metadata:
 spec:
   podSelector:
     matchLabels: { app: registry-gc }
-  policyTypes: [Ingress, Egress]
-  ingress: []
+  policyTypes: [Egress]
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: kube-system }
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
     - to:
         - podSelector: { matchLabels: { app: registry } }
       ports:
@@ -179,15 +150,8 @@ metadata:
 spec:
   podSelector:
     matchLabels: { app: mirror-base-images }
-  policyTypes: [Ingress, Egress]
-  ingress: []
+  policyTypes: [Egress]
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: kube-system }
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
     # docker.io and the CDN it redirects blobs to.
     - to:
         - ipBlock:
@@ -218,12 +182,6 @@ spec:
       ports:
         - { protocol: TCP, port: 5001 }
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: kube-system }
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
     # The registry, over the ClusterIP Service.
     - to:
         - podSelector: { matchLabels: { app: registry } }
@@ -247,12 +205,6 @@ spec:
       ports:
         - { protocol: TCP, port: 8443 }
   egress:
-    - to:
-        - namespaceSelector:
-            matchLabels: { kubernetes.io/metadata.name: kube-system }
-      ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
     # crates.io index and the static.crates.io CDN. This pod is the only one
     # in the build path with internet egress.
     - to:

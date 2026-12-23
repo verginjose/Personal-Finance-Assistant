@@ -5,7 +5,7 @@ use crate::error::{Result, bad};
 use crate::request::{Params, required, user};
 use crate::{analytics, groups, ledger, planning};
 use crate::{
-    categories::CATEGORIES, health::health, observability::observe, replica::wait_replica,
+    categories::CATEGORIES, health::health, observability::observe, replica::fallback_required,
 };
 use axum::response::IntoResponse;
 use axum::response::Response;
@@ -92,11 +92,12 @@ async fn handle(
             }
         }
     }
-    if p.get("consistency").is_some_and(|v| v == "primary") || path == "/query/ledger/snapshot" {
+    if p.get("consistency").is_some_and(|v| v == "primary")
+        || path == "/query/ledger/snapshot"
+        || fallback_required(&a, &scopes).await?
+    {
         a.db = a.primary.clone();
         a.is_primary = true;
-    } else {
-        wait_replica(&a, &scopes).await?;
     }
     let result = if path.starts_with("/query/groups") {
         groups::handle(&a, id, path, &p).await?

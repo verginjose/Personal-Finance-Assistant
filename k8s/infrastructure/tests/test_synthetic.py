@@ -22,15 +22,23 @@ class SyntheticTests(unittest.TestCase):
     def test_rendered_fixtures(self):
         cm = yaml.safe_load((K8S / "apps/synthetic-script.yaml").read_text())
         self.assertEqual(cm["data"]["check.py"], SOURCE.read_text())
+        routes_spec = importlib.util.spec_from_file_location("routes", SOURCE.with_name("routes.py"))
+        routes = importlib.util.module_from_spec(routes_spec)
+        routes_spec.loader.exec_module(routes)
+        self.assertEqual(cm["data"]["routes.txt"].splitlines(), routes.routes())
+        self.assertEqual(set(routes.routes()), probe.EXPECTED)
+        self.assertIn("DELETE /api/command/notifications", probe.EXPECTED)
+        self.assertIn("GET /api/query/goals/:id/transactions", probe.EXPECTED)
         self.assertEqual(base64.b64decode(cm["binaryData"]["receipt.png"]),
                          SOURCE.with_name("receipt.png").read_bytes())
 
     def test_schedule_is_bounded(self):
         cron, = [d["spec"] for d in yaml.safe_load_all((K8S / "apps/synthetic.yaml").read_text())
                  if d["kind"] == "CronJob"]
+        self.assertEqual(cron["schedule"], "*/5 * * * *")
         self.assertEqual(cron["concurrencyPolicy"], "Forbid")
         job = cron["jobTemplate"]["spec"]
-        self.assertLess(job["activeDeadlineSeconds"], 600)
+        self.assertLess(job["activeDeadlineSeconds"], 300)
         pod = job["template"]["spec"]
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual(pod["containers"][0]["resources"]["limits"]["memory"], "48Mi")

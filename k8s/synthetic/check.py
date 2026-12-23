@@ -24,6 +24,8 @@ RUN = uuid.uuid4().hex[:10]
 SEED = os.environ["SEED"].encode()
 TARGET = "frontend.pfa.svc.cluster.local"
 TIMINGS = []
+COVERED = set()
+EXPECTED = set(Path(__file__).with_name("routes.txt").read_text().splitlines())
 LAST_WRITE = 0
 LOCK = threading.Lock()
 
@@ -51,6 +53,9 @@ def record(path, method, status, elapsed):
     limit = budget(path)
     with LOCK:
         TIMINGS.append(elapsed)
+        signature = method + " " + route
+        if 200 <= status < 300 or (signature == "POST /api/auth/register" and status == 400):
+            COVERED.add(signature)
         if elapsed > limit:
             FAILURES.append("slow " + route)
         print("SLOW" if elapsed > limit else "WARN" if elapsed > 200 else "HTTP", method, route,
@@ -272,6 +277,12 @@ def planning(c):
         path = f"goals/{gid}/contribute?userId={c.uid}"
         result = c.write(path, {"amount": 2}, "PATCH")
         require(float(result["savedAmount"]) == 2, "contribution mismatch")
+        history = c.query(f"goals/{gid}/transactions?consistency=primary")
+        require(len(history["content"]) == 1, "goal allocation count")
+        allocation = history["content"][0]
+        require(float(allocation["amount"]) == 2 and allocation["name"].endswith(goal["name"]),
+                "goal allocation value")
+        cleanup.callback(c.delete, "delete/" + str(int(allocation["id"])))
         c.query(f"analytics/goals/{gid}/forecast?consistency=primary")
         budget = dict(userId=c.uid, expenseCategory="GROCERIES", budgetAmount=1000,
                       period="MONTHLY", currency="INR")
@@ -320,6 +331,11 @@ def inbox(c):
         for action in ("read", "clear"):
             c.write(path, dict(action=action, ids=ids), "PATCH",
                     f"varavu-notifications:{c.uid}:{uuid.uuid4()}")
+
+
+    result = c.write(path, method="DELETE")
+    require(result["removed"] >= 0 and not c.call("/api/command/notifications")["items"],
+            "inbox clear failed")
 
 
 def verify_read(route, value):
@@ -583,27 +599,32 @@ def main(full=False):
     try:
         check("session", session, c)
         check("bill", health, c, "bill")
+        check("duplicate registration", lambda: c.call(
+            "/api/auth/register", dict(email=c.email, username=c.name, password=c.password),
+            expected=(400,)))
         reports(c)
-        # Rotate writes. A missed schedule never causes a burst of catch-up jobs.
-        slot = NOW.minute // 10
-        for index, fn in enumerate((ledger, planning, recurring, bulk, directory)):
-            if full or slot == index:
-                check(fn.__name__, fn, c)
-        if full or slot == 5:
-            peer = Client("peer")
+        for fn in (ledger, planning, recurring, bulk, directory):
+            check(fn.__name__, fn, c)
+        peer = Client("peer")
+        try:
             peer.login()
+        except Exception as exc:
+            FAILURES.append("peer login")
+            print("FAIL peer login", type(exc).__name__)
+        else:
             try:
                 check("friends", friends, c, peer)
                 check("groups", group, c, peer)
                 check("peer-inbox", inbox, peer)
             finally:
                 check("peer-logout", peer.logout)
-        if full or (slot == 4 and NOW.hour in (10, 20)):
-            check("password-cycle", password_cycle, c)
-            check("files", files, c)
-            check("image-ocr", statement, c, False, True)
-            check("single-statement", statement, c, False)
-            check("batch-statement", statement, c, True)
+        check("password-cycle", password_cycle, c)
+        check("files", files, c)
+        # Both processing routes run every time. Rotate the single-document
+        # fixture to avoid loading the OCR model every five minutes.
+        image = full or (NOW.minute // 5 == 8 and NOW.hour in (10, 20))
+        check("image-ocr" if image else "single-statement", statement, c, False, image)
+        check("batch-statement", statement, c, True)
         check("inbox", inbox, c)
     finally:
         check("logout", c.logout)
@@ -615,6 +636,10 @@ if __name__ == "__main__":
     except Exception as exc:
         FAILURES.append("journey")
         print("FAIL journey", str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
+    for missing in sorted(EXPECTED - COVERED):
+        FAILURES.append(missing)
+        print("MISSING", missing)
+    print(f"public_api_coverage={len(EXPECTED & COVERED)}/{len(EXPECTED)}")
     print(f"requests={len(TIMINGS)} max_ms={max(TIMINGS, default=0):.1f} seconds={time.monotonic()-START:.2f} "
           f"peak_rss_kib={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss} failures={len(FAILURES)}")
     sys.exit(bool(FAILURES))

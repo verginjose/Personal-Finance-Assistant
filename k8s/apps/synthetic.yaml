@@ -53,7 +53,7 @@ metadata:
   name: synthetic
   namespace: pfa
 spec:
-  schedule: "3,13,23,33,43,53 * * * *"
+  schedule: "*/5 * * * *"
   timeZone: Asia/Kolkata
   startingDeadlineSeconds: 90
   concurrencyPolicy: Forbid

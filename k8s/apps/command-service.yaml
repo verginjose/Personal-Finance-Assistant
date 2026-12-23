@@ -108,7 +108,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: command-service
-          image: 127.0.0.1:30500/finance/command-service:648d6422a5bd@sha256:b3d7139fbe8faedd1d5729a808a415ccc72880b008a76af76d1ad8b7a95aa6b5
+          image: 127.0.0.1:30500/finance/command-service:3b4a3d617435@sha256:a29f58804ad6def8f93b089b7d4cb2ad2642ba28025f469b256269242200faba
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true

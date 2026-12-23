@@ -4254,6 +4254,80 @@ data:
               "showLegend": true
             }
           }
+        },
+        {
+          "id": 37,
+          "title": "NVMe writes over rolling intervals",
+          "description": "Totals use the available history. The 24h window needs a full day of scrapes.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 32,
+            "w": 24,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "increase(node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}[1h])",
+              "legendFormat": "{{device}} \u00b7 1h",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "increase(node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}[24h])",
+              "legendFormat": "{{device}} \u00b7 24h",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
         }
       ]
     }

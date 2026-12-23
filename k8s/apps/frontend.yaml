@@ -14,8 +14,73 @@ spec:
       port: 80
       targetPort: 80
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-preview
+  namespace: pfa
+spec:
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-preview-check
+  namespace: pfa
+spec:
+  podSelector:
+    matchLabels: {app: frontend}
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: argo-rollouts
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argo-rollouts
+    ports:
+    - protocol: TCP
+      port: 80
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: frontend-preview
+  namespace: pfa
+spec:
+  metrics:
+    - name: web-manifest
+      count: 2
+      initialDelay: 10s
+      interval: 5s
+      failureLimit: 0
+      consecutiveErrorLimit: 1
+      successCondition: result == "Varavu"
+      provider:
+        web:
+          url: http://frontend-preview.pfa.svc.cluster.local/manifest.webmanifest
+          timeoutSeconds: 5
+          jsonPath: "{$.name}"
+    - name: service-worker
+      count: 2
+      initialDelay: 10s
+      interval: 5s
+      failureLimit: 0
+      consecutiveErrorLimit: 1
+      successCondition: result contains "addEventListener"
+      provider:
+        web:
+          url: http://frontend-preview.pfa.svc.cluster.local/service-worker.js
+          timeoutSeconds: 5
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: frontend
   namespace: pfa
@@ -25,13 +90,25 @@ metadata:
 spec:
   revisionHistoryLimit: 3
   replicas: 1
+  minReadySeconds: 5
+  strategy:
+    blueGreen:
+      activeService: frontend
+      previewService: frontend-preview
+      autoPromotionEnabled: true
+      scaleDownDelaySeconds: 30
+      prePromotionAnalysis:
+        templates:
+          - templateName: frontend-preview
   selector:
     matchLabels:
       app: frontend
+      workload: rollout
   template:
     metadata:
       labels:
         app: frontend
+        workload: rollout
         sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
     spec:

@@ -64,7 +64,7 @@ Envoy metrics on port 15090 to Prometheus.
 kubectl -n istio-system get pods
 kubectl -n pfa get pods -l sidecar.istio.io/inject=true
 kubectl -n pfa get peerauthentications,authorizationpolicies
-kubectl -n pfa exec deploy/frontend -c frontend -- wget -qO- http://edge-router:8080/api/query/health
+kubectl -n pfa exec svc/frontend -c frontend -- wget -qO- --header='Host: verginjose.cloud' http://edge-router:8080/api/query/health
 kubectl -n pfa exec deploy/query-service -c istio-proxy -- pilot-agent request GET stats/prometheus | grep 'istio_requests_total.*mutual_tls'
 kubectl -n pfa exec deploy/prometheus -c prometheus -- promtool query instant http://localhost:9090 'sum by(job) (up{job=~"istio-proxy|edge-router|auth-service|command-service|query-service"})'
 ```

@@ -68,6 +68,9 @@ class SyntheticTests(unittest.TestCase):
         pod = job["template"]["spec"]
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual(pod["containers"][0]["resources"]["limits"]["memory"], "48Mi")
+        labels = job["template"]["metadata"]["labels"]
+        self.assertEqual(labels["app"], "synthetic")
+        self.assertEqual(labels["app.kubernetes.io/part-of"], "personal-finance-assistant")
 
     def test_receipts_pvc_and_ocr_cache_config(self):
         docs = list(yaml.safe_load_all((K8S / "apps/synthetic.yaml").read_text()))

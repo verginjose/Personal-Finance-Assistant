@@ -50,9 +50,12 @@ class LaptopTests(unittest.TestCase):
         port, = self.pod['containers'][0]['ports']
         self.assertTrue(re.fullmatch(self.job['relabel_configs'][0]['regex'], 'Running;' + port['name']))
         self.assertNotIn('hostPort', port)
+        default_deny = policy('k8s/system/network-policies.yaml', 'default-deny')
+        self.assertEqual(default_deny['podSelector'], {})
+        self.assertEqual(default_deny['egress'], [])
         exporter = policy('k8s/system/network-policies.yaml', app)
         self.assertEqual(exporter['podSelector']['matchLabels'], {'app': app})
-        self.assertEqual(exporter['egress'], [])
+        self.assertEqual(exporter.get('egress', []), [])
         self.assertEqual(len(exporter['ingress']), 1)
         prom = policy('k8s/apps/network-policies.yaml', 'prometheus-ingress')
         for rules, direction, ns, peer in [(prom['egress'], 'to', 'pfa-system', app),

@@ -3767,11 +3767,11 @@ data:
                   },
                   {
                     "color": "orange",
-                    "value": 80
+                    "value": 70
                   },
                   {
                     "color": "red",
-                    "value": 90
+                    "value": 80
                   }
                 ]
               }
@@ -3839,11 +3839,11 @@ data:
                   },
                   {
                     "color": "orange",
-                    "value": 80
+                    "value": 70
                   },
                   {
                     "color": "red",
-                    "value": 90
+                    "value": 80
                   }
                 ]
               }

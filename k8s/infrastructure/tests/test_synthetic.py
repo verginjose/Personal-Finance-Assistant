@@ -32,13 +32,19 @@ class SyntheticTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(cm["binaryData"]["receipt.png"]),
                          SOURCE.with_name("receipt.png").read_bytes())
 
+    def test_image_slots_allow_delayed_starts(self):
+        for delay in range(3):
+            slots = [(h, m) for h in range(24) for m in range(1, 60, 3)
+                     if probe.image_slot(probe.NOW.replace(hour=h, minute=m) + probe.dt.timedelta(minutes=delay))]
+            self.assertEqual(slots, [(10, 40), (20, 40)])
+
     def test_schedule_is_bounded(self):
         cron, = [d["spec"] for d in yaml.safe_load_all((K8S / "apps/synthetic.yaml").read_text())
                  if d["kind"] == "CronJob"]
-        self.assertEqual(cron["schedule"], "*/5 * * * *")
+        self.assertEqual(cron["schedule"], "1-59/3 * * * *")
         self.assertEqual(cron["concurrencyPolicy"], "Forbid")
         job = cron["jobTemplate"]["spec"]
-        self.assertLess(job["activeDeadlineSeconds"], 300)
+        self.assertLess(job["activeDeadlineSeconds"], 180)
         pod = job["template"]["spec"]
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual(pod["containers"][0]["resources"]["limits"]["memory"], "48Mi")

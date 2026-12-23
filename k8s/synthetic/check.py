@@ -590,6 +590,10 @@ def health(c, api):
     require(c.call("/api/" + api + "/health")["status"] == "UP", "service not up")
 
 
+def image_slot(now):
+    return now.hour in (10, 20) and 40 <= now.minute < 43
+
+
 def main(full=False):
     c = Client("primary")
     check("frontend", homepage, c)
@@ -621,8 +625,8 @@ def main(full=False):
         check("password-cycle", password_cycle, c)
         check("files", files, c)
         # Both processing routes run every time. Rotate the single-document
-        # fixture to avoid loading the OCR model every five minutes.
-        image = full or (NOW.minute // 5 == 8 and NOW.hour in (10, 20))
+        # fixture to avoid loading the OCR model every three minutes.
+        image = full or image_slot(NOW)
         check("image-ocr" if image else "single-statement", statement, c, False, image)
         check("batch-statement", statement, c, True)
         check("inbox", inbox, c)

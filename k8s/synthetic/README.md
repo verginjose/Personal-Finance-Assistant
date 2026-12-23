@@ -1,7 +1,7 @@
 # Varavu synthetic journeys
 
-The pfa/synthetic CronJob starts one short-lived Python process every five
-minutes. It uses the frontend Service with the public Host header and follows
+The pfa/synthetic CronJob starts one short-lived Python process every three
+minutes starting at minute 01 of each hour. It uses the frontend Service with the public Host header and follows
 the same HTTP paths as a client. It has no API token or mesh sidecar. The
 existing frontend port 80 exception permits the initial hop. Egress is limited
 to cluster DNS and frontend. Backend calls keep the frontend mesh identity.
@@ -62,10 +62,9 @@ kubectl -n pfa logs -l app=synthetic --prefix --tail=500 | grep -E 'WARN|SLOW|FA
 
 Grafana uses the existing workload-state collector. The warning condition
 is 12 minutes since the last successful run, or creation before first success,
-with a one-minute hold. This allows one missed five-minute success update
-plus two minutes for the next run to finish. Check for missing samples and inspect job logs.
+with a one-minute hold. Four runs are scheduled per 12-minute window. Check for missing samples and inspect job logs.
 No extra monitoring server runs. The CronJob retains one success and two
-failures for up to a day. Use `--full` to force image OCR on a one-off Job only when no scheduled test
+failures for up to three minutes. Use `--full` to force image OCR on a one-off Job only when no scheduled test
 will overlap. All runs share the same users.
 
 ## Test data

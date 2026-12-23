@@ -69,20 +69,13 @@ class BootstrapTests(unittest.TestCase):
         result, _ = self.run_hook('permission-denied')
         self.assertNotEqual(result.returncode, 0)
 
-    def test_single_gpu_handoff_only_scales_the_old_deployment(self):
+    def test_ocr_rollout_has_no_legacy_deployment_or_handoff(self):
         root = MANIFEST.parents[2]
         docs = {d['kind']: d for d in yaml.safe_load_all((root / 'k8s/apps/ocr-service.yaml').read_text())}
+        self.assertIn('Rollout', docs)
         self.assertNotIn('Deployment', docs)
-        self.assertEqual(docs['Role']['rules'], [{
-            'apiGroups': ['apps'], 'resources': ['deployments/scale'],
-            'resourceNames': ['ocr-service'], 'verbs': ['patch'],
-        }])
-        worker = docs['Job']['spec']['template']['spec']
-        self.assertEqual(worker['serviceAccountName'], docs['RoleBinding']['subjects'][0]['name'])
-        script = worker['containers'][0]['args'][0]
-        compile(script, 'ocr-handoff', 'exec')
-        self.assertIn('/apis/apps/v1/namespaces/pfa/deployments/ocr-service/scale', script)
-        self.assertIn('status not in (200, 404)', script)
+        self.assertNotIn('Job', docs)
+        self.assertNotIn('Role', docs)
 
     def test_ocr_probe_is_promoted_with_the_new_image(self):
         root = MANIFEST.parents[2]

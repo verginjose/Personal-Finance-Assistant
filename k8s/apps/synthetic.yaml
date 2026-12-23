@@ -62,7 +62,7 @@ spec:
   jobTemplate:
     spec:
       activeDeadlineSeconds: 120
-      ttlSecondsAfterFinished: 86400
+      ttlSecondsAfterFinished: 180
       backoffLimit: 0
       template:
         metadata:

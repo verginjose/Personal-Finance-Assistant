@@ -169,7 +169,7 @@ spec:
             - --telemetry-host=127.0.0.1
             - --namespaces=pfa
             - --resources=deployments,statefulsets,pods,cronjobs
-            - --metric-allowlist=kube_deployment_spec_replicas,kube_deployment_status_replicas_ready,kube_statefulset_replicas,kube_statefulset_status_replicas_ready,kube_pod_container_status_restarts_total,kube_pod_status_ready,kube_cronjob_created,kube_cronjob_status_last_successful_time
+            - --metric-allowlist=kube_deployment_spec_replicas,kube_deployment_status_replicas_ready,kube_statefulset_replicas,kube_statefulset_status_replicas_ready,kube_pod_container_status_restarts_total,kube_pod_status_ready,kube_cronjob_created,kube_cronjob_status_last_successful_time,kube_cronjob_status_last_schedule_time,kube_cronjob_status_active,kube_cronjob_spec_suspend
           resources:
             requests: {cpu: 5m, memory: 24Mi}
             limits: {cpu: 100m, memory: 96Mi}

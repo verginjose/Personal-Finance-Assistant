@@ -22,8 +22,10 @@ rust-canary-health AnalysisTemplate. Stable pods remain available.
 
 ## Automatic analysis
 
-At 30, 45 and 60 seconds each step checks the previous 30 seconds of
-destination Envoy metrics for the latest pod hash. Overlapping windows
+At 60 seconds each step queries Prometheus for three samples 15 seconds
+apart. Each sample covers the preceding 30 seconds of destination Envoy
+metrics for the latest pod hash. A single range query per metric lets
+Rollouts distinguish three passes, three failures and mixed evidence. Overlapping windows
 include edge-router and OCR requests and exclude monitoring traffic.
 Prometheus scrapes canary proxies every 5 seconds, reverting to the usual
 30 seconds after promotion.

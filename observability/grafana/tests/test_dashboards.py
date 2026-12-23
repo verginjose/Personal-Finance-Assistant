@@ -66,15 +66,11 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(len(ids), len(set(ids)), name)
             check_layout(dashboard["panels"], name)
 
-    def test_data_details_are_on_dedicated_dashboards(self):
-        overview = self.dashboards["data-explorer"]
-        self.assertEqual(8, sum(panel["type"] == "stat" for panel in overview["panels"]))
-        self.assertFalse(any(panel.get("panels") for panel in overview["panels"]))
-        self.assertIn("Tables — rows, size, scans", {p["title"] for p in walk(self.dashboards["postgres-debug"]["panels"])})
-        self.assertIn("Keyspace", {p["title"] for p in walk(self.dashboards["redis-debug"]["panels"])})
-        # Prefix queries use KEYS and should only execute when explicitly opened.
-        for panel in self.dashboards["redis-debug"]["panels"]:
-            self.assertNotIn("redis.call('keys'", json.dumps(panel.get("targets", [])))
+    def test_only_core_dashboards_are_provisioned(self):
+        self.assertEqual(
+            set(self.dashboards),
+            {"health", "finance-assistant", "laptop", "logs-explorer", "pods"},
+        )
 
     def test_overview_includes_cronjob_and_synthetic_monitoring_panels(self):
         titles = {p["title"] for p in walk(self.dashboards["finance-assistant"]["panels"])}
@@ -82,7 +78,6 @@ class DashboardTests(unittest.TestCase):
             "CronJobs status",
             "Synthetic last success · age",
             "Synthetic test health",
-            "Synthetic time since last success",
             "Synthetic test runs (summaries & failures)",
         }.issubset(titles), titles)
 

@@ -446,117 +446,6 @@
       "description": "Time recorded inside each backend application handler, excluding the time before the handler starts and after it returns. Compare with Traefik-to-service p99 above."
     },
     {
-      "id": 9,
-      "title": "Storage routes / min",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus-ds"
-      },
-      "description": "Receipt, profile, bill and storage API traffic. These routes are backed by Command after the storage service merge; Traefik keeps the storage route label for visibility.",
-      "targets": [
-        {
-          "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
-          "refId": "A",
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "color": {
-            "mode": "fixed"
-          },
-          "mappings": [],
-          "noValue": "No data"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "graphMode": "area",
-        "textMode": "auto",
-        "colorMode": "none",
-        "justifyMode": "center"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 20,
-        "w": 12,
-        "h": 4
-      }
-    },
-    {
-      "id": 10,
-      "title": "Storage route errors / min",
-      "type": "stat",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus-ds"
-      },
-      "description": "5xx responses from receipt, profile, bill and storage routes backed by Command.",
-      "targets": [
-        {
-          "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\",code=~\"5..\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
-          "refId": "A",
-          "instant": true,
-          "format": "table"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 1
-              },
-              {
-                "color": "red",
-                "value": 10
-              }
-            ]
-          },
-          "mappings": [],
-          "noValue": "No data"
-        }
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "graphMode": "area",
-        "textMode": "auto",
-        "colorMode": "background",
-        "justifyMode": "center"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 20,
-        "w": 12,
-        "h": 4
-      }
-    },
-    {
       "id": 12,
       "title": "OCR job latency (p95 / p99)",
       "type": "timeseries",
@@ -612,14 +501,14 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 20,
         "w": 24,
         "h": 8
       }
     },
     {
       "id": 13,
-      "title": "Synthetic last success · age",
+      "title": "Synthetic last success \u00b7 age",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
@@ -679,7 +568,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 28,
         "w": 6,
         "h": 4
       }
@@ -756,7 +645,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 32,
+        "y": 28,
         "w": 6,
         "h": 4
       }
@@ -911,82 +800,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 32,
-        "w": 12,
-        "h": 8
-      }
-    },
-    {
-      "id": 16,
-      "title": "Synthetic time since last success",
-      "type": "timeseries",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus-ds"
-      },
-      "description": "Sawtooth pattern dropping to ~0s every 5 minutes when the synthetic journey completes. Lines mark warning (360s) and alert (420s) thresholds.",
-      "targets": [
-        {
-          "expr": "time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"})",
-          "refId": "A",
-          "legendFormat": "synthetic age",
-          "instant": false,
-          "range": true
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s",
-          "decimals": 0,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "orange",
-                "value": 360
-              },
-              {
-                "color": "red",
-                "value": 420
-              }
-            ]
-          },
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "spanNulls": true,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "axisSoftMin": 0,
-            "thresholdsStyle": {
-              "mode": "line"
-            }
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "calcs": []
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 36,
+        "y": 28,
         "w": 12,
         "h": 4
       }
@@ -1018,7 +832,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 32,
         "w": 24,
         "h": 8
       }
@@ -1054,30 +868,6 @@
       "title": "Logs",
       "type": "link",
       "url": "/d/logs-explorer",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Data overview",
-      "type": "link",
-      "url": "/d/data-explorer",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Postgres",
-      "type": "link",
-      "url": "/d/postgres-debug",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Redis",
-      "type": "link",
-      "url": "/d/redis-debug",
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false

@@ -2310,7 +2310,7 @@ data:
                   conditions:
                     - evaluator:
                         params:
-                          - 420
+                          - 720
                         type: gt
                       operator:
                         type: and
@@ -2332,7 +2332,7 @@ data:
             for: 1m
             annotations:
               summary: "Varavu synthetic check failed or overdue"
-              description: "No successful journey in 7 minutes. Check logs for app=synthetic in pfa for failed steps and slow requests."
+              description: "No success recorded in 12 minutes. Check logs for app=synthetic in pfa for failed steps and slow requests."
             labels:
               severity: warning
               category: application

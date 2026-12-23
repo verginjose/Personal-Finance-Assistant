@@ -31,11 +31,12 @@ groups:
                 or up{job="argo-rollouts"}
                 or (0 * absent(up{job="argo-rollouts"}))
                 or (
-                  min by (job) (up{job=~"edge-router|auth-service|command-service|query-service|grafana|rabbitmq"})
+                  min by (job) (up{job=~"edge-router|auth-service|command-service|query-service|ocr-service|grafana|rabbitmq"})
                   or (0 * absent(up{job="edge-router"}))
                   or (0 * absent(up{job="auth-service"}))
                   or (0 * absent(up{job="command-service"}))
                   or (0 * absent(up{job="query-service"}))
+                  or (0 * absent(up{job="ocr-service"}))
                   or (0 * absent(up{job="grafana"}))
                   or (0 * absent(up{job="rabbitmq"}))
                 ) and on(job) (
@@ -45,8 +46,8 @@ groups:
                     "job", "$1", "deployment", "(.+)"
                   )
                   or label_replace(
-                    rollout_info_replicas_available{job="argo-rollouts",namespace="pfa",name=~"auth-service|command-service|query-service"}
-                    >= (rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"auth-service|command-service|query-service"} > 0),
+                    rollout_info_replicas_available{job="argo-rollouts",namespace="pfa",name=~"auth-service|command-service|query-service|ocr-service"}
+                    >= (rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"auth-service|command-service|query-service|ocr-service"} > 0),
                     "job", "$1", "name", "(.+)"
                   )
                   or label_replace(

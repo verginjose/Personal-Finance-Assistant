@@ -555,6 +555,67 @@
         "w": 12,
         "h": 4
       }
+    },
+    {
+      "id": 12,
+      "title": "OCR job latency (p95 / p99)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "description": "End-to-end OCR processing duration (MinIO read, PDF/image OCR, and callback) over a rolling 10-minute window, grouped by mode.",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, mode) (rate(ocr_job_duration_seconds_bucket{job=\"ocr-service\"}[10m]))) * 1000",
+          "refId": "A",
+          "legendFormat": "{{mode}} p95",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le, mode) (rate(ocr_job_duration_seconds_bucket{job=\"ocr-service\"}[10m]))) * 1000",
+          "refId": "B",
+          "legendFormat": "{{mode}} p99",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "auto",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 8
+      }
     }
   ],
   "description": "Application health, traffic, errors and latency. Command metrics include receipt, profile, bill and storage APIs formerly served by the storage service. Open Pods, Logs or Data for investigation.",

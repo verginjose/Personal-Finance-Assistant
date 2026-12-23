@@ -46,7 +46,7 @@ metadata:
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   revisionHistoryLimit: 3
-  progressDeadlineSeconds: 1200
+  progressDeadlineSeconds: 600
   replicas: 2
   strategy:
     canary:

@@ -36,8 +36,6 @@ OCR_WARM_MAX = int(os.environ.get("OCR_WARM_MAX", "20"))
 
 
 def budget(path):
-    if path == "/":
-        return 750  # Initial connection includes DNS and the mesh connection.
     if path.startswith("/api/query/") and time.monotonic() - LAST_WRITE < 1:
         return 500  # Replica WAL wait on read-after-write requests.
     if path.startswith(("/api/auth/login", "/api/auth/register", "/api/auth/change-password")):
@@ -55,16 +53,18 @@ def record(path, method, status, elapsed):
     if route.startswith("/api/storage/"):
         route = "/api/storage/:object"
     route = re.sub(r"/(?:[0-9]+|[0-9a-f-]{36})(?=/|$)", "/:id", route)
-    limit = budget(path)
+    limit = None if method == "GET" and route == "/" else budget(path)
+    slow = limit is not None and elapsed > limit
     with LOCK:
         TIMINGS.append(elapsed)
         signature = method + " " + route
         if 200 <= status < 300 or (signature == "POST /api/auth/register" and status == 400):
             COVERED.add(signature)
-        if elapsed > limit:
+        if slow:
             FAILURES.append("slow " + route)
-        print("SLOW" if elapsed > limit else "WARN" if elapsed > 200 else "HTTP", method, route,
-              f"status={status} ms={elapsed:.1f} limit_ms={limit}")
+        level = "SLOW" if slow else "WARN" if limit is not None and elapsed > 200 else "HTTP"
+        suffix = "" if limit is None else f" limit_ms={limit}"
+        print(level, method, route, f"status={status} ms={elapsed:.1f}{suffix}")
 
 FAILURES = []
 

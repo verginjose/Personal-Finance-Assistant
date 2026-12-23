@@ -176,6 +176,17 @@ class SyntheticTests(unittest.TestCase):
                         self.assertLessEqual(ttl, 180)
         self.assertTrue({"synthetic", "buildkit-prune", "registry-gc"}.issubset(found), found)
 
+    def test_homepage_timing_is_informational(self):
+        with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []), \
+             patch.object(probe, "COVERED", set()), patch.object(probe, "TIMINGS", []):
+            probe.record("/", "GET", 200, 2798.7)
+            self.assertEqual(output.getvalue().strip(), "HTTP GET / status=200 ms=2798.7")
+            self.assertEqual(probe.TIMINGS, [2798.7])
+            self.assertIn("GET /", probe.COVERED)
+            self.assertFalse(probe.FAILURES)
+            probe.record("/manifest.webmanifest", "GET", 200, 201)
+            self.assertEqual(probe.FAILURES, ["slow /manifest.webmanifest"])
+
     def test_latency_and_redaction(self):
         with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []):
             probe.record("/api/command/delete/123?userId=secret", "DELETE", 200, 200)

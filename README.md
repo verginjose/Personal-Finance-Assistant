@@ -263,6 +263,55 @@ cd requests && ./golden_soak.sh
 Progress goes to `golden-soak-<timestamp>.log`; each run writes its own
 `golden-report.soak-<timestamp>-runNN.json` plus a one-line summary.
 
+### 5. Measure latency at 100 to 400 requests per second
+
+Run [the open-loop generator](requests/loadgen.py) from the repository root
+with `uv` and Python 3.14. The example targets the **live gateway** and
+leaves synthetic accounts and ledger entries in the database. Change
+`--base-url` to select a different deployment.
+
+```bash
+workdir=$(mktemp -d)
+uv venv --python 3.14 "$workdir/venv"
+uv pip install --python "$workdir/venv/bin/python" --require-hashes \
+  --only-binary :all: -r requests/requirements-loadtest.txt
+"$workdir/venv/bin/python" requests/loadgen.py \
+  --base-url https://verginjose.cloud --users 100 --txns 1 \
+  --setup-concurrency 4 --stages 100,200,300,400 --stage-seconds 30 \
+  --ocr-rps 0 --state '' --out "$workdir/loadgen-report.json"
+echo "$workdir/loadgen-report.json"
+```
+
+For the local comparison, start the loopback listener in another terminal
+with the intended cluster selected.
+
+```bash
+kubectl -n pfa port-forward --address 127.0.0.1 deployment/edge-router 18090:8085
+```
+
+Run the generator above with `--base-url http://127.0.0.1:18090` and
+`--out "$workdir/localhost-report.json"`. Stop the forward with Ctrl+C
+afterwards. This path skips Cloudflare and the frontend. It still uses
+the cluster database and checks user authentication. The local test
+listener exempts these requests from the normal application rate limits
+unless `PFA_HOME_SAFE` is enabled. Public limits stay in place.
+
+Each stage targets the **total** request rate for 30 seconds, with five
+seconds between stages. The mix is about 68% query reads, 20% transaction
+writes and 12% identity checks. OCR is disabled. Passing `--state ''` keeps
+session tokens in memory only.
+
+Check `duration_s`, `status` and `abort_reason` for each stage. The generator
+stops scheduling a stage when at least 5% of completed requests fail with
+transport errors or 5xx responses after 100 completions. It drains outstanding
+requests and proceeds to the next rate. Status `0` means no HTTP response.
+The overall verdict can pass with 4xx responses, including throttling.
+
+`achieved_rate` counts attempts during the scheduling window, including
+failures. Read `endpoints.write` for client round trips in milliseconds.
+The percentiles include failed attempts, so check errors before interpreting
+them as write latency.
+
 ---
 ## Kubernetes Deployment (local k3s)
 

@@ -103,7 +103,7 @@ revert the image commit. A first install has no previous stable version.
 OCR consumes RabbitMQ messages independently of ingress traffic. A single
 replica, zero surge and one allowed unavailable replica release the GPU
 on updates. Expect a processing gap while Kubernetes starts the new worker.
-Readiness checks the consumer through /ready. The synthetic processing tests
+Readiness checks the consumer through /ready. The Cluster Test processing checks
 check the complete upload and callback path.
 
 The one-time `ocr-handoff-v1` migration resources used during the
@@ -117,7 +117,7 @@ thermal guard needs patch access to `rollouts/scale` for `ocr-service` in
 kubectl -n pfa get rollouts.argoproj.io ocr-service
 kubectl -n pfa get pods -l app=ocr-service
 kubectl -n pfa exec svc/ocr-service -c ocr-service -- wget -qO- localhost:8100/ready
-kubectl -n pfa logs -l app=synthetic --tail=500 | grep -E 'statement|image-ocr|processing_seconds'
+kubectl -n pfa logs -l app=cluster-test --tail=500 | grep -E 'statement|image-ocr|processing_seconds'
 ```
 
 For a broken image, revert its digest in Git. To return to Deployment,

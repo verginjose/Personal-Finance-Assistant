@@ -9,7 +9,7 @@ spec:
   args:
     - name: service
     - name: revision
-  # Each window covers at least one scheduled synthetic job at this traffic weight.
+  # Each window covers at least one scheduled Cluster Test job at this traffic weight.
   metrics:
     - name: http-5xx-fraction
       initialDelay: 300s

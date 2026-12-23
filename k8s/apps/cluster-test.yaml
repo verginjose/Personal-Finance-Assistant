@@ -1,18 +1,18 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: synthetic
+  name: cluster-test
   namespace: pfa
 automountServiceAccountToken: false
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: synthetic-client
+  name: cluster-test-client
   namespace: pfa
 spec:
   podSelector:
-    matchLabels: {app: synthetic}
+    matchLabels: {app: cluster-test}
   policyTypes: [Egress]
   egress:
     - to:
@@ -27,7 +27,7 @@ metadata:
   name: synthetic-receipts
   namespace: pfa
   labels:
-    app: synthetic
+    app: cluster-test
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   accessModes: ["ReadWriteOnce"]
@@ -38,10 +38,10 @@ spec:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: synthetic
+  name: cluster-test
   namespace: pfa
   labels:
-    app: synthetic
+    app: cluster-test
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   schedule: "1-59/3 * * * *"
@@ -58,11 +58,11 @@ spec:
       template:
         metadata:
           labels:
-            app: synthetic
+            app: cluster-test
             app.kubernetes.io/part-of: personal-finance-assistant
             sidecar.istio.io/inject: "false"
         spec:
-          serviceAccountName: synthetic
+          serviceAccountName: cluster-test
           automountServiceAccountToken: false
           enableServiceLinks: false
           restartPolicy: Never
@@ -92,6 +92,6 @@ spec:
                 - {name: receipts, mountPath: /receipts, readOnly: true}
           volumes:
             - name: checks
-              configMap: {name: synthetic-script}
+              configMap: {name: cluster-test-script}
             - name: receipts
               persistentVolumeClaim: {claimName: synthetic-receipts}

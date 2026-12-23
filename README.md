@@ -218,99 +218,40 @@ curl http://localhost:8080/api/auth/health          # Auth Service (through the 
 kubectl -n pfa get pods                             # k3s: all workloads
 ```
 
-### 4. Execute the Golden Test
-```bash
-python3 requests/run_golden_test.py --users 50
-```
-The golden test performs a full system validation and load test: identity,
-realistic transaction history, daily/weekly/monthly subscriptions (outbox and
-recurring scheduler), security races, OCR receipt ingestion, split expenses
-(EQUAL / PERCENTAGE / EXACT), cache eviction and read-model consistency.
-Expected outcome: `PASS` with every check green. See
-`requests/GOLDEN_TEST_PLAN.md` for the full coverage map.
+### 4. Run the load test
 
-Against the k3s cluster, port-forward the gateway first and point the test at it:
-```bash
-kubectl port-forward -n pfa svc/edge-router 18090:8080 &
-cd requests
-python3 run_golden_test.py --users 100 --groups 10 --think-time 1.0 \
-  --bills 10 --base-url http://localhost:18090 \
-  --out golden-report.myrun.json --csv golden-users.myrun.csv
-```
-The exit code is **0 = PASS, 1 = FAIL**; the verdict is also printed at the end
-and stored as `"verdict"` in the report. Without `--out` / `--csv` the test
-writes `golden-report.json` and `golden-users.csv` into `requests/`. Defaults
-are 50 users; `--seed 11` (the default) makes the generated data deterministic.
+[One wrapper script](requests/run_load_test.sh) sets up a pinned `uv`
+Python 3.14 virtualenv, port-forwards `deployment/edge-router` to
+`127.0.0.1:18090`, and runs [`requests/run_load_test.py`](requests/run_load_test.py)
+under [`requests/laptop_guard.py`](requests/laptop_guard.py). It exercises the
+ledger, goals, budgets, recurring entries, groups, three split methods,
+settlement, cache eviction, identity, authorization and OCR at each rate.
+Accounts, transactions and receipts persist in the selected cluster. See
+[coverage and reports](requests/LOAD_TEST.md).
 
-| Flag | Meaning |
-|---|---|
-| `--users`, `--groups`, `--members-per-group` | load shape |
-| `--txns`, `--months`, `--deletes` | personal transaction history per user |
-| `--expenses` | shared expenses per member |
-| `--bills` | OCR uploads per user (sampled from the 200-image dataset) |
-| `--think-time` | pause between a user's requests (`1.0` is realistic) |
-| `--cache-timeout` | how long the cache-consistency stages wait to converge (default 45 s) |
-| `--realistic` | spread arrivals and trim synthetic bursts so percentiles model real traffic (see `requests/GOLDEN_TEST_PLAN.md`) |
-| `--ramp-seconds` | realistic mode: window over which each stage's users start (default 20) |
-| `--refresh-race-fraction` | realistic mode: share of users that run the 4-way refresh race (default 5%) |
-| `--base-url` | gateway URL, or set `GATEWAY_URL` in the environment |
-
-For a sustained soak (one full run every 10 minutes for 5 hours, keeping the
-port-forward alive between runs):
-```bash
-cd requests && ./golden_soak.sh
-```
-Progress goes to `golden-soak-<timestamp>.log`; each run writes its own
-`golden-report.soak-<timestamp>-runNN.json` plus a one-line summary.
-
-### 5. Measure latency at 100 to 400 requests per second
-
-Run [the open-loop generator](requests/loadgen.py) from the repository root
-with `uv` and Python 3.14. The example targets the **live gateway** and
-leaves synthetic accounts and ledger entries in the database. Change
-`--base-url` to select a different deployment.
+From the repository root with `uv` and `kubectl` configured for the target
+cluster:
 
 ```bash
-workdir=$(mktemp -d)
-uv venv --python 3.14 "$workdir/venv"
-uv pip install --python "$workdir/venv/bin/python" --require-hashes \
-  --only-binary :all: -r requests/requirements-loadtest.txt
-"$workdir/venv/bin/python" requests/loadgen.py \
-  --base-url https://verginjose.cloud --users 100 --txns 1 \
-  --setup-concurrency 4 --stages 100,200,300,400 --stage-seconds 30 \
-  --ocr-rps 0 --state '' --out "$workdir/loadgen-report.json"
-echo "$workdir/loadgen-report.json"
+./requests/run_load_test.sh
 ```
 
-For the local comparison, start the loopback listener in another terminal
-with the intended cluster selected.
+Override defaults with flags or environment variables:
 
 ```bash
-kubectl -n pfa port-forward --address 127.0.0.1 deployment/edge-router 18090:8085
+./requests/run_load_test.sh --stages 100,200 --ocr-rps 5
+./requests/run_load_test.sh --ocr-rps 0
+BASE_URL=https://verginjose.cloud ./requests/run_load_test.sh --stages 100 --ocr-rps 1
 ```
 
-Run the generator above with `--base-url http://127.0.0.1:18090` and
-`--out "$workdir/localhost-report.json"`. Stop the forward with Ctrl+C
-afterwards. This path skips Cloudflare and the frontend. It still uses
-the cluster database and checks user authentication. The local test
-listener exempts these requests from the normal application rate limits
-unless `PFA_HOME_SAFE` is enabled. Public limits stay in place.
+Loopback skips Cloudflare and the frontend. The gateway authenticates users
+and exempts local tests from normal application rate limits unless
+`PFA_HOME_SAFE` is enabled. Public limits stay in place. The rates cover
+background traffic. The ten scenario users and receipt uploads add traffic on
+top. Set `--ocr-rps` from `0` (disabled) to `5`.
 
-Each stage targets the **total** request rate for 30 seconds, with five
-seconds between stages. The mix is about 68% query reads, 20% transaction
-writes and 12% identity checks. OCR is disabled. Passing `--state ''` keeps
-session tokens in memory only.
-
-Check `duration_s`, `status` and `abort_reason` for each stage. The generator
-stops scheduling a stage when at least 5% of completed requests fail with
-transport errors or 5xx responses after 100 completions. It drains outstanding
-requests and proceeds to the next rate. Status `0` means no HTTP response.
-The overall verdict can pass with 4xx responses, including throttling.
-
-`achieved_rate` counts attempts during the scheduling window, including
-failures. Read `endpoints.write` for client round trips in milliseconds.
-The percentiles include failed attempts, so check errors before interpreting
-them as write latency.
+The [Cluster Test](k8s/cluster-test/README.md) runs every three minutes
+through the internal frontend and checks the full public route inventory.
 
 ---
 ## Kubernetes Deployment (local k3s)
@@ -491,5 +432,5 @@ This repository ships with a comprehensive Python-based End-to-End (E2E) test su
 - AI-driven insight generation, transactional outbox, RabbitMQ, and Redis cache-eviction workflows.
 - Analytics generation and complex aggregation workflows.
 
-The suite can be executed locally using the commands outlined above. Continuous Integration pipelines are configured to execute this script on every push to ensure system integrity. The Rust services are checked with `cargo clippy --locked` and `cargo build --locked`; the Python golden suite is the end-to-end gate.
+The suite can be executed locally using `./requests/run_load_test.sh`. Rust CI runs separately.
 Rust development: [code structure and test crates](docs/rust-code-guide.md).

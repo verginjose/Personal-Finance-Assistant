@@ -1,4 +1,4 @@
-"""Bounded synthetic checks. Never print bodies, cookies, URLs or credentials."""
+"""Bounded Cluster Test checks. Never print bodies, cookies, URLs or credentials."""
 import base64
 import datetime as dt
 import hashlib
@@ -99,7 +99,7 @@ class Client:
     def call(self, path, data=None, method=None, key=None, raw=False, upload=None,
              allow_missing=False, stream=False, expected=None):
         global LAST_WRITE
-        headers = {"Host": "verginjose.cloud", "User-Agent": "VaravuSynthetic/1"}
+        headers = {"Host": "verginjose.cloud", "User-Agent": "VaravuClusterTest/1"}
         if self.token and not stream:
             headers["Authorization"] = "Bearer " + self.token
         if key:
@@ -486,7 +486,7 @@ def group(c, peer):
     path = "groups/" + str(int(c.write("groups", data)["id"]))
     with ExitStack() as cleanup:
         cleanup.callback(c.delete, path)
-        c.write(path, dict(data, description="Synthetic check"), "PUT")
+        c.write(path, dict(data, description="Cluster Test"), "PUT")
         member = path + "/members/" + peer.uid
         for decision in ("reject", "accept"):
             c.write(path + "/members", dict(userId=peer.uid, name=peer.name))

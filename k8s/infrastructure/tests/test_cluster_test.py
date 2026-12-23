@@ -13,16 +13,16 @@ import yaml
 
 
 K8S = Path(__file__).resolve().parents[2]
-SOURCE = K8S / "synthetic/check.py"
-spec = importlib.util.spec_from_file_location("synthetic", SOURCE)
+SOURCE = K8S / "cluster-test/check.py"
+spec = importlib.util.spec_from_file_location("cluster-test", SOURCE)
 probe = importlib.util.module_from_spec(spec)
 with patch.dict(os.environ, SEED="dummy-test-seed"):
     spec.loader.exec_module(probe)
 
 
-class SyntheticTests(unittest.TestCase):
+class ClusterTestTests(unittest.TestCase):
     def test_rendered_fixtures(self):
-        cm = yaml.safe_load((K8S / "apps/synthetic-script.yaml").read_text())
+        cm = yaml.safe_load((K8S / "apps/cluster-test-script.yaml").read_text())
         self.assertEqual(cm["data"]["check.py"], SOURCE.read_text())
         routes_spec = importlib.util.spec_from_file_location("routes", SOURCE.with_name("routes.py"))
         routes = importlib.util.module_from_spec(routes_spec)
@@ -58,7 +58,7 @@ class SyntheticTests(unittest.TestCase):
             self.assertEqual(probe.FAILURES, ["journey", "route"])
 
     def test_schedule_is_bounded(self):
-        cron, = [d["spec"] for d in yaml.safe_load_all((K8S / "apps/synthetic.yaml").read_text())
+        cron, = [d["spec"] for d in yaml.safe_load_all((K8S / "apps/cluster-test.yaml").read_text())
                  if d["kind"] == "CronJob"]
         self.assertEqual(cron["schedule"], "1-59/3 * * * *")
         self.assertEqual(cron["concurrencyPolicy"], "Forbid")
@@ -69,11 +69,11 @@ class SyntheticTests(unittest.TestCase):
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual(pod["containers"][0]["resources"]["limits"]["memory"], "48Mi")
         labels = job["template"]["metadata"]["labels"]
-        self.assertEqual(labels["app"], "synthetic")
+        self.assertEqual(labels["app"], "cluster-test")
         self.assertEqual(labels["app.kubernetes.io/part-of"], "personal-finance-assistant")
 
     def test_receipts_pvc_and_ocr_cache_config(self):
-        docs = list(yaml.safe_load_all((K8S / "apps/synthetic.yaml").read_text()))
+        docs = list(yaml.safe_load_all((K8S / "apps/cluster-test.yaml").read_text()))
         pvc, = [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
         self.assertEqual(pvc["metadata"]["name"], "synthetic-receipts")
         self.assertEqual(pvc["spec"]["accessModes"], ["ReadWriteOnce"])
@@ -174,7 +174,7 @@ class SyntheticTests(unittest.TestCase):
                         self.assertIsInstance(ttl, int)
                         self.assertGreater(ttl, 0)
                         self.assertLessEqual(ttl, 180)
-        self.assertTrue({"synthetic", "buildkit-prune", "registry-gc"}.issubset(found), found)
+        self.assertTrue({"cluster-test", "buildkit-prune", "registry-gc"}.issubset(found), found)
 
     def test_homepage_timing_is_informational(self):
         with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []), \

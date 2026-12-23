@@ -75,13 +75,13 @@ class DashboardTests(unittest.TestCase):
             {"health", "finance-assistant", "laptop", "logs-explorer", "pods"},
         )
 
-    def test_overview_includes_cronjob_and_synthetic_monitoring_panels(self):
+    def test_overview_includes_cronjob_and_cluster_test_monitoring_panels(self):
         panels = {p["title"]: p for p in walk(self.dashboards["finance-assistant"]["panels"])}
         self.assertTrue({
             "CronJobs status",
-            "Synthetic last success · age",
-            "Synthetic test health",
-            "Synthetic test runs (summaries & failures)",
+            "Cluster Test last success · age",
+            "Cluster Test health",
+            "Cluster Test runs (summaries & failures)",
         }.issubset(panels), panels.keys())
         self.assertNotIn("OCR job latency (p95 / p99)", panels)
 

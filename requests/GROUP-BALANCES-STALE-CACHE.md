@@ -143,7 +143,7 @@ re-registered.
 
 ## How the golden test guards it
 
-`requests/run_golden_test.py`, stage 10:
+`requests/run_load_test.py`, stage 10:
 
 1. Warm `/balances` and wait until the read model lists every posted expense.
 2. Take two identical payloads 0.6 s apart as the settled baseline.
@@ -163,5 +163,5 @@ the first run against the fixed pods is the acceptance check.
   unconditional balance-key delete, SCAN fallback.
 - `query-service/.../cache/TrackingRedisCache.java` — register on cache hits
   and on an existing `putIfAbsent`.
-- `requests/run_golden_test.py` — stage 10 regression guard and the
+- `requests/run_load_test.py` — stage 10 regression guard and the
   settle-before-canary baseline logic.

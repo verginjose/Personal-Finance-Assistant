@@ -3,7 +3,7 @@ binaryData:
   receipt.png: iVBORw0KGgoAAAANSUhEUgAAAmwAAAEEAQAAAAC9oVUiAAAE8ElEQVR42u3bP24jNxQGcAoCMk1g7nZbLJYIfIGkc2GIRYo9iC+w27kwRBsOMi4M80oTcAGWewUxcwFOFRYEv4CU9ccbSeB4J83iTUEIkPCDQD5+D5gZMkx5eUYcccQRRxxxxBFH3A/HRZmkQdcggKMVSSTGPjHZfWBMRoF79OjmSYRr9iubVXMzBKWhtxz7acMZdCwJH+q4JKO8R8fglQbfcAt2xpgq3F/o2FK4wC6qOBHVHaxXXraFQ5QeSXxNEpFjjjuYsBQmAEPF3CURMheVlxZiw0WJDfcAExeireQggnoDG+Xf0qZvuSadP3O8luMB7zLXC/Mf7mM6xzuYtBCimvNrzog+yQPce2XS4kM1p326UDZKy138lvs9Xq2597KWa4d0qWxUVu9xSRTuKl6lS2Xi4p2q5ly8VDYorYeoNhyaLbeQJi7foJazLi6lXUG3Pmw4Jm8L9zn0cSGNXzIEJqs408el7Gbg1gdsuU5uuKXoWGKqlutNSKKbQ9iwx3mRuU++j0p083EcE10DNg+fsJ27xDN3PfT5y3n6uXplnQ1MWJPYPHzecWi3HDd9qq+7ofWMW5fYLO5ztnBXhXNjOD1AW5fkEH9BmbEdd3PVD9DGp/o967WDtj6qIZ0f5NrMVSdK0D1aG6Ly6Rw8vuSa3sGOyTsE0cPacK1CmkNvubIUy6bvYUwcxRkYG68R0ODeq3UEoNlyfc47V8tFYdHbeIGgmtwzShlfslJ3ivcGfc47X1vGUbbobXqDqBqsZhtOPHMWzuQ6qec0nE1vy4fQrLkFU4UTfYvB4Cz32Tpusos44ogjjjjiiCOOOOKII4444ogjbhJOcD0Vd4+wOMppdEBs8ljJ3cEf5RIHkwjzPNZzUh7hIk9Mws/SOA5HuMDjQsD5PFZyt1gd5byOiqMPeazkHk5wTkelYcKNqlj5DddJwfXB21//6PxAycbrEZz6kjl38Cc6oM0c2lrucc2ZY5wtnK3nHjPXHufaMdyTLBw/xV2M5Z7EVJx4LwV/lBNxunAPalLudjLu7HJS7qlwJ+ZuVN3pxxsp+J9HV3bkrtB/3Jyqu7F7Vn8p3OHfj08U3cUTmywq/nVU3ulVPBEBaSFa51N9Gj9zRwIqMdHmXlHPuVMcmGxHdTI9FM4f4TrYUX12sos44ogjjjjiiCOOOOKII4444ogjjrgfhouMqVvZMe7gAN+0sKvdKY8BQQBdGWu5JeM77h52tfvXDqsGYCqPtdwNazrGV5mL4i5z29trd+jmSEx289q5iyrIe1h0mUvyLh8a2HIzGIe4EMbVcx5ux93CurSZqfQW7ZDfYm6HsdwXVbgHtcfF36Azp/UIzsHD4vEAlz5D+3yA6MjNx4Ncj7DjHqV12JbFkE/CBLT5Jfxx3Jks3JPY+3ev4gyCsvhwmBOZs2I8Jwqn+X6hvJpL8pnT1oUJudaumPpuLkq95szLCHgtl0NgSq5Zc8664bu4Undhw3nr/B73yjIOsFsu7HG6cHoEV/ZsyFGUufDRhb2VHb9nS6J49GsufnxRxtqXRBnLDVuuecG1QxiZdyWNHdyaS82LPWtcuBmXxpE1sD2GVT65mLn9gFrN/ZKJ1YhekRjPnF8x5RuNxoHvON94xaSv7WSICrcS1my51u0eAeY+G3KfrX5ONtlFHHHEEUccccQRRxxxxP0/3L+8fNXVcCWe9QAAAABJRU5ErkJggg==
 data:
   check.py: |
-    """Bounded synthetic checks. Never print bodies, cookies, URLs or credentials."""
+    """Bounded Cluster Test checks. Never print bodies, cookies, URLs or credentials."""
     import base64
     import datetime as dt
     import hashlib
@@ -104,7 +104,7 @@ data:
         def call(self, path, data=None, method=None, key=None, raw=False, upload=None,
                  allow_missing=False, stream=False, expected=None):
             global LAST_WRITE
-            headers = {"Host": "verginjose.cloud", "User-Agent": "VaravuSynthetic/1"}
+            headers = {"Host": "verginjose.cloud", "User-Agent": "VaravuClusterTest/1"}
             if self.token and not stream:
                 headers["Authorization"] = "Bearer " + self.token
             if key:
@@ -491,7 +491,7 @@ data:
         path = "groups/" + str(int(c.write("groups", data)["id"]))
         with ExitStack() as cleanup:
             cleanup.callback(c.delete, path)
-            c.write(path, dict(data, description="Synthetic check"), "PUT")
+            c.write(path, dict(data, description="Cluster Test"), "PUT")
             member = path + "/members/" + peer.uid
             for decision in ("reject", "accept"):
                 c.write(path + "/members", dict(userId=peer.uid, name=peer.name))
@@ -813,5 +813,5 @@ data:
     PUT /api/command/update
 kind: ConfigMap
 metadata:
-  name: synthetic-script
+  name: cluster-test-script
   namespace: pfa

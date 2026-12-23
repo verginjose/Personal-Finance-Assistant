@@ -3549,67 +3549,15 @@ data:
               "legendFormat": "NVIDIA GPU",
               "instant": false,
               "range": true
-            }
-          ],
-          "fieldConfig": {
-            "defaults": {
-              "unit": "celsius",
-              "decimals": 1,
-              "min": 0,
-              "noValue": "No data",
-              "color": {
-                "mode": "palette-classic"
-              },
-              "custom": {
-                "lineWidth": 2,
-                "fillOpacity": 7,
-                "showPoints": "never",
-                "spanNulls": false,
-                "lineInterpolation": "linear"
-              }
             },
-            "overrides": []
-          },
-          "options": {
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            },
-            "legend": {
-              "displayMode": "table",
-              "placement": "bottom",
-              "calcs": [
-                "last",
-                "max"
-              ],
-              "showLegend": true
-            }
-          }
-        },
-        {
-          "id": 11,
-          "title": "RAM temperatures",
-          "description": "DIMM sensor readings from spd5118 and jc42.",
-          "type": "timeseries",
-          "gridPos": {
-            "x": 0,
-            "y": 12,
-            "w": 12,
-            "h": 8
-          },
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus-ds"
-          },
-          "targets": [
             {
-              "refId": "A",
+              "refId": "D",
               "datasource": {
                 "type": "prometheus",
                 "uid": "prometheus-ds"
               },
-              "expr": "node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"spd5118|jc42\"}",
-              "legendFormat": "{{chip_name}} / {{chip}} / {{sensor}}",
+              "expr": "avg(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Core [0-9]+\"})",
+              "legendFormat": "CPU cores avg",
               "instant": false,
               "range": true
             }
@@ -3643,6 +3591,82 @@ data:
               "placement": "bottom",
               "calcs": [
                 "lastNotNull",
+                "mean",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 11,
+          "title": "RAM temperatures",
+          "description": "DIMM sensor readings from spd5118 and jc42.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 12,
+            "w": 12,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"spd5118|jc42\"}",
+              "legendFormat": "{{chip_name}} / {{chip}} / {{sensor}}",
+              "instant": false,
+              "range": true
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "avg(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"spd5118|jc42\"})",
+              "legendFormat": "RAM avg",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "celsius",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "mean",
                 "max"
               ],
               "showLegend": true
@@ -3760,6 +3784,17 @@ data:
               "legendFormat": "{{chip}} \u00b7 2m minimum",
               "instant": false,
               "range": true
+            },
+            {
+              "refId": "D",
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              },
+              "expr": "avg_over_time(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[5m]) * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+              "legendFormat": "{{chip}} \u00b7 5m avg",
+              "instant": false,
+              "range": true
             }
           ],
           "fieldConfig": {
@@ -3791,6 +3826,7 @@ data:
               "placement": "bottom",
               "calcs": [
                 "lastNotNull",
+                "mean",
                 "max"
               ],
               "showLegend": true
@@ -4190,6 +4226,80 @@ data:
               "min": 0,
               "noValue": "No data",
               "max": 100,
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "lineWidth": 2,
+                "fillOpacity": 7,
+                "showPoints": "never",
+                "spanNulls": false,
+                "lineInterpolation": "linear"
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            },
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ],
+              "showLegend": true
+            }
+          }
+        },
+        {
+          "id": 37,
+          "title": "NVMe writes over rolling intervals",
+          "description": "Totals use the available history. The 24h window needs a full day of scrapes.",
+          "type": "timeseries",
+          "gridPos": {
+            "x": 0,
+            "y": 32,
+            "w": 24,
+            "h": 8
+          },
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus-ds"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "increase(node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}[1h])",
+              "legendFormat": "{{device}} \u00b7 1h",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            },
+            {
+              "refId": "B",
+              "expr": "increase(node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}[24h])",
+              "legendFormat": "{{device}} \u00b7 24h",
+              "instant": false,
+              "range": true,
+              "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus-ds"
+              }
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "decimals": 1,
+              "min": 0,
+              "noValue": "No data",
               "color": {
                 "mode": "palette-classic"
               },

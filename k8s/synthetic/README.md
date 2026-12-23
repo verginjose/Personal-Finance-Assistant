@@ -1,0 +1,72 @@
+# Varavu synthetic journeys
+
+The pfa/synthetic CronJob starts one short-lived Python process every ten
+minutes. It uses the frontend Service with the public Host header and follows
+the same HTTP paths as a client. It has no API token or mesh sidecar. The
+existing frontend port 80 exception permits the initial hop. Egress is limited
+to cluster DNS and frontend. Backend calls keep the frontend mesh identity.
+
+Each run checks the app shell, manifest, worker, health endpoints, login,
+refresh, current identity, notification stream ping, inbox, logout and
+revocation. Reads exercise entries, summary, snapshot, planning, group lists,
+reports, charts, filtered transactions and insights. A 200 response can still
+fail because of incorrect values, a stale cache or a latency violation.
+
+| Minute in India | Additional steps |
+| --- | --- |
+| 03 | Warm summary, create and replay, edit, patch, read primary, search, export, delete and verify summary and search eviction |
+| 13 | Create goal, contribute, forecast, budget, replay offline operation, remove fixtures and check reads |
+| 23 | Create monthly entry, find subscription, edit amount, deactivate and delete |
+| 33 | Create income and expense together, check primary IDs, delete in bulk and check search |
+| 43 | Update profile and exercise user lookup, bulk lookup and search |
+| 53 | Invite, reject, accept, change roles, race expense writes and deletes, import Splitwise CSV, settle debts, archive, remove member, check denied reads and delete group |
+| 10:43 and 20:43 | Also cycle the synthetic password, upload and download images, parse a receipt and single and batch CSV, then check persisted callback amounts |
+
+Group races release two threads together. Both participants read expenses
+and balances repeatedly. Compare expected amounts, debt direction and the
+primary expense list after concurrent creates, write versus delete, parallel
+deletes, duplicate creates and deletes, and edit versus delete. Replaying the
+same key with different data must return 409. A fresh delete of a missing
+expense must return 404. Require two consecutive correct reads within the
+bounded retry sequence. Failed stages keep the job failed even if later
+stages recover. The checks exercise observable cache behavior through HTTP.
+They do not inspect Redis keys, drive a browser or test every UI state.
+
+## Timings and troubleshooting
+
+HTTP timings include connection setup and reading the response, up to the
+first ping for streaming. Log WARN above 200 ms and fail above 200 ms for
+ordinary requests. Exceptions allow 500 ms for analytics, exports and queries
+immediately following a write, 750 ms for the first page, 1 s for storage,
+bill endpoints and opening the stream, and 1.5 s for password operations.
+Allow 10 seconds for CSV completion and 30 seconds for image OCR. The first
+image can load the separate OCR model into memory. The 48 MiB limit applies
+only to the test container. Jobs cannot overlap and time out after 120 seconds.
+
+```sh
+kubectl -n pfa get cronjob synthetic
+kubectl -n pfa get jobs -l app=synthetic --sort-by=.metadata.creationTimestamp
+kubectl -n pfa logs -l app=synthetic --prefix --tail=500 | grep -E 'WARN|SLOW|FAIL|RETRY|requests='
+```
+
+Grafana uses the existing workload-state collector. The warning condition
+is 13 minutes since the last successful run, or creation before first success,
+with a two-minute hold. Check for missing samples and inspect job logs.
+No extra monitoring server runs. The CronJob retains one success and two
+failures for up to a day. Use `--full` as the script argument on a one-off
+Job only when no scheduled test will overlap. Full runs share the same users.
+
+## Test data
+
+The cluster-scoped encryption key for Sealed Secrets protects a randomly
+generated seed. Two deterministic, unprivileged example.invalid users are
+registered on first use. Keep the same sealed seed across redeployments.
+Never supply personal credentials. The pair and friendship persist.
+The script removes fixtures through the API where supported. Soft-deleted
+history, audit records, idempotency records and small uploaded objects may
+remain. A timeout or failed cleanup can leave synthetic fixtures. Do not run
+a database-wide reset. The script only logs normalized paths, timing, status
+and check labels. Test traffic contributes to application metrics.
+
+After editing check.py or receipt.png run `k8s/synthetic/render.sh` and
+`python3 -m unittest discover k8s/infrastructure/tests` from the repo root.

@@ -1,0 +1,59 @@
+import base64
+from contextlib import redirect_stdout
+import importlib.util
+import io
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+import yaml
+
+
+K8S = Path(__file__).resolve().parents[2]
+SOURCE = K8S / "synthetic/check.py"
+spec = importlib.util.spec_from_file_location("synthetic", SOURCE)
+probe = importlib.util.module_from_spec(spec)
+with patch.dict(os.environ, SEED="dummy-test-seed"):
+    spec.loader.exec_module(probe)
+
+
+class SyntheticTests(unittest.TestCase):
+    def test_rendered_fixtures(self):
+        cm = yaml.safe_load((K8S / "apps/synthetic-script.yaml").read_text())
+        self.assertEqual(cm["data"]["check.py"], SOURCE.read_text())
+        self.assertEqual(base64.b64decode(cm["binaryData"]["receipt.png"]),
+                         SOURCE.with_name("receipt.png").read_bytes())
+
+    def test_schedule_is_bounded(self):
+        cron, = [d["spec"] for d in yaml.safe_load_all((K8S / "apps/synthetic.yaml").read_text())
+                 if d["kind"] == "CronJob"]
+        self.assertEqual(cron["concurrencyPolicy"], "Forbid")
+        job = cron["jobTemplate"]["spec"]
+        self.assertLess(job["activeDeadlineSeconds"], 600)
+        pod = job["template"]["spec"]
+        self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertEqual(pod["containers"][0]["resources"]["limits"]["memory"], "48Mi")
+
+    def test_latency_and_redaction(self):
+        with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []):
+            probe.record("/api/command/delete/123?userId=secret", "DELETE", 200, 200)
+            self.assertFalse(probe.FAILURES)
+            probe.record("/api/command/delete/123?userId=secret", "DELETE", 200, 201)
+            self.assertEqual(len(probe.FAILURES), 1)
+            self.assertNotIn("secret", output.getvalue())
+            self.assertNotIn("123", output.getvalue())
+
+    def test_bad_totals_and_pages_fail(self):
+        with self.assertRaises(probe.CheckError):
+            probe.verify_read("summary", dict(totalIncome=10, totalExpense=4, netBalance=7))
+        with self.assertRaises(probe.CheckError):
+            probe.verify_read("entries", dict(content=[], numberOfElements=1, totalElements=1))
+
+    def test_stale_read_must_recover_twice(self):
+        with patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):
+            values = iter([True, False, True, True])
+            probe.eventually("test", lambda: next(values))
+            self.assertEqual(list(values), [])
+            with self.assertRaises(probe.CheckError):
+                probe.eventually("test", lambda: False)

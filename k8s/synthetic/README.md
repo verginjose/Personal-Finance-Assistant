@@ -1,6 +1,6 @@
 # Varavu synthetic journeys
 
-The pfa/synthetic CronJob starts one short-lived Python process every ten
+The pfa/synthetic CronJob starts one short-lived Python process every five
 minutes. It uses the frontend Service with the public Host header and follows
 the same HTTP paths as a client. It has no API token or mesh sidecar. The
 existing frontend port 80 exception permits the initial hop. Egress is limited
@@ -12,15 +12,26 @@ revocation. Reads exercise entries, summary, snapshot, planning, group lists,
 reports, charts, filtered transactions and insights. A 200 response can still
 fail because of incorrect values, a stale cache or a latency violation.
 
-| Minute in India | Additional steps |
+Every run executes the full route inventory in [routes.txt](routes.txt).
+Missing method/path combinations fail the Job separately from value and
+timing assertions. Register creates the two test accounts on first use and
+checks duplicate rejection afterwards. No new accounts are needed per run.
+
+| Journey | Steps on every run |
 | --- | --- |
-| 03 | Warm summary, create and replay, edit, patch, read primary, search, export, delete and verify summary and search eviction |
-| 13 | Create goal, contribute, forecast, budget, replay offline operation, remove fixtures and check reads |
-| 23 | Create monthly entry, find subscription, edit amount, deactivate and delete |
-| 33 | Create income and expense together, check primary IDs, delete in bulk and check search |
-| 43 | Update profile and exercise user lookup, bulk lookup and search |
-| 53 | Invite, reject, accept, change roles, race expense writes and deletes, import Splitwise CSV, settle debts, archive, remove member, check denied reads and delete group |
-| 10:43 and 20:43 | Also cycle the synthetic password, upload and download images, parse a receipt and single and batch CSV, then check persisted callback amounts |
+| Ledger | Warm summary, create and replay, edit, patch, read primary, search, export, delete and verify summary and search eviction |
+| Planning | Create goal, contribute, inspect allocated transactions, forecast, create budget, replay offline operation, remove fixtures and check reads |
+| Recurring | Create subscription, check and update amount, deactivate, delete |
+| Bulk | Create income and expense, verify IDs, delete and check search |
+| Account | Profile, password change and restoration, directory, SSE ping, notification read, mutation and clear, logout and revocation |
+| Groups | Invite, reject, accept, change roles, race expenses, import Splitwise, settle, archive, remove member, verify denied reads, delete |
+| Storage and processing | Upload and download profile and receipt images, parse single and batch documents and verify callback amounts |
+
+At 10:40 and 20:40 India time a synthetic image replaces the single CSV
+fixture. Both processing endpoints run every time. See [the validation
+run](coverage.md) for per-route timings. The deadline stays at two minutes.
+With 12–24 hours of uptime this runs 144–288 times per day. Small objects,
+soft-deleted records and logs accumulate even after API cleanup.
 
 Group races release two threads together. Both participants read expenses
 and balances repeatedly. Compare expected amounts, debt direction and the
@@ -50,11 +61,11 @@ kubectl -n pfa logs -l app=synthetic --prefix --tail=500 | grep -E 'WARN|SLOW|FA
 ```
 
 Grafana uses the existing workload-state collector. The warning condition
-is 13 minutes since the last successful run, or creation before first success,
-with a two-minute hold. Check for missing samples and inspect job logs.
+is 7 minutes since the last successful run, or creation before first success,
+with a one-minute hold. Check for missing samples and inspect job logs.
 No extra monitoring server runs. The CronJob retains one success and two
-failures for up to a day. Use `--full` as the script argument on a one-off
-Job only when no scheduled test will overlap. Full runs share the same users.
+failures for up to a day. Use `--full` to force image OCR on a one-off Job only when no scheduled test
+will overlap. All runs share the same users.
 
 ## Test data
 
@@ -68,5 +79,5 @@ remain. A timeout or failed cleanup can leave synthetic fixtures. Do not run
 a database-wide reset. The script only logs normalized paths, timing, status
 and check labels. Test traffic contributes to application metrics.
 
-After editing check.py or receipt.png run `k8s/synthetic/render.sh` and
+After editing routes, check.py or receipt.png run `k8s/synthetic/render.sh` and
 `python3 -m unittest discover k8s/infrastructure/tests` from the repo root.

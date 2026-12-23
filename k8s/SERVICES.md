@@ -54,8 +54,8 @@ Nginx serving the vanilla-JS SPA and proxying `/api/` to the gateway. It is the
 only pod the Cloudflare tunnel points at.
 
 ```bash
-kubectl -n pfa logs deploy/frontend --tail=50
-kubectl -n pfa exec deploy/frontend -- cat /etc/nginx/conf.d/default.conf
+kubectl -n pfa logs -l app=frontend -c frontend --tail=50
+kubectl -n pfa exec svc/frontend -c frontend -- cat /etc/nginx/conf.d/default.conf
 curl -H 'Host: finance.local' http://127.0.0.1/
 ```
 

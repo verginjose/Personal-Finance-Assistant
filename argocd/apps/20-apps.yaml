@@ -21,6 +21,16 @@ spec:
     namespace: pfa
   # Rollouts owns only the revision hashes and these three route weights.
   ignoreDifferences:
+    - group: ""
+      kind: Service
+      name: frontend
+      jsonPointers:
+        - /spec/selector/rollouts-pod-template-hash
+    - group: ""
+      kind: Service
+      name: frontend-preview
+      jsonPointers:
+        - /spec/selector/rollouts-pod-template-hash
     - group: networking.istio.io
       kind: VirtualService
       name: forwarded-hosts

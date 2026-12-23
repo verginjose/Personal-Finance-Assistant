@@ -52,7 +52,7 @@ kubectl -n pfa get rollouts.argoproj.io
 kubectl -n pfa get pods -L rollouts-pod-template-hash
 kubectl -n pfa get destinationrule query-service -o yaml
 kubectl -n pfa get virtualservice forwarded-hosts -o yaml
-kubectl -n pfa exec deploy/frontend -c frontend -- wget -qO- --header='Host: verginjose.cloud' http://edge-router:8080/api/query/health
+kubectl -n pfa exec svc/frontend -c frontend -- wget -qO- --header='Host: verginjose.cloud' http://edge-router:8080/api/query/health
 kubectl -n pfa exec deploy/prometheus -c prometheus -- promtool query instant http://localhost:9090 'up{job="argo-rollouts"}'
 kubectl -n pfa exec deploy/prometheus -c prometheus -- promtool query instant http://localhost:9090 'rollout_info{namespace="pfa"}'
 kubectl -n pfa exec deploy/prometheus -c prometheus -- promtool query instant http://localhost:9090 'count by(job,revision) (up{job=~"auth-service|command-service|query-service"} == 1)'
@@ -69,3 +69,25 @@ To reverse the migration, restore the previous Deployment manifests and
 unsplit routes first, retaining PruneLast until the Deployments are ready.
 Remove the Rollouts and DestinationRules afterwards. Keep the controller
 and CRDs until all dependent workloads have been removed.
+
+## Frontend
+
+Traefik and Cloudflare use the existing frontend Service outside mesh
+traffic routing. Its blue-green Rollout keeps one active replica and starts
+a temporary preview on a template change. The controller reads the preview
+manifest and service worker twice before switching the active selector.
+Only the controller may change revision hashes on these Services. The old
+ReplicaSet stays up for another 30 seconds while routing converges.
+
+Sync pfa-root before pfa-apps. Check the initial stable revision through the
+normal frontend URL. On subsequent releases inspect the pre-promotion
+AnalysisRun, then compare the Service selectors and active revision.
+
+```sh
+kubectl -n pfa get rollouts.argoproj.io frontend
+kubectl -n pfa get service frontend frontend-preview -o custom-columns='SERVICE:.metadata.name,SELECTOR:.spec.selector'
+kubectl -n pfa get analysisruns
+```
+
+On a failed preview, keep the active Service on the stable revision and
+revert the image commit. A first install has no previous stable version.

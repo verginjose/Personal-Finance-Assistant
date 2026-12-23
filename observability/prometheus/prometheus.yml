@@ -114,6 +114,29 @@ scrape_configs:
       - source_labels: [__meta_kubernetes_pod_name]
         target_label: pod
 
+  - job_name: ocr-service
+    scheme: https
+    tls_config:
+      cert_file: /etc/prom-certs/cert-chain.pem
+      key_file: /etc/prom-certs/key.pem
+      # Istio presents a SPIFFE URI instead of a pod IP SAN.
+      insecure_skip_verify: true
+    metrics_path: /metrics
+    fallback_scrape_protocol: PrometheusText0.0.4
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [pfa]
+        selectors:
+          - role: pod
+            label: app=ocr-service
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
+        regex: Running;8100
+        action: keep
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+
   - job_name: istio-proxy
     scrape_interval: 30s
     metrics_path: /stats/prometheus

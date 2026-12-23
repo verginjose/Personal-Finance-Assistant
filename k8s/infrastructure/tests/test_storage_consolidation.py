@@ -94,8 +94,20 @@ class StorageConsolidationTests(unittest.TestCase):
             self.assertFalse(allows('auth-service-ingress', 'egress', backend, port))
         self.assertTrue(allows('edge-router-ingress', 'egress', 'command-service', 8081))
         self.assertTrue(allows('command-service-ingress', 'ingress', 'edge-router', 8081))
+        self.assertTrue(allows('prometheus-ingress', 'egress', 'ocr-service', 8100))
+        self.assertTrue(allows('ocr-service-ingress', 'ingress', 'prometheus', 8100))
         self.assertEqual(policies['default-deny-egress']['egress'], [])
         self.assertNotIn('storage-service-ingress', policies)
+
+        mesh = {doc['metadata']['name']: doc['spec']
+                for doc in documents('k8s/apps/mesh-policies.yaml')
+                if doc['kind'] == 'AuthorizationPolicy'}
+        ocr_rules = mesh['ocr-service']['rules']
+        self.assertTrue(any(
+            'pfa/prometheus' in rule.get('from', [{}])[0].get('source', {}).get('serviceAccounts', [])
+            and rule.get('to', [{}])[0].get('operation') == {
+                'ports': ['8100'], 'methods': ['GET'], 'paths': ['/metrics']}
+            for rule in ocr_rules))
 
     def test_compose_supplies_the_combined_rust_services_dependencies(self):
         services = load('docker-compose.yml')['services']
@@ -116,7 +128,7 @@ class StorageConsolidationTests(unittest.TestCase):
         cluster_jobs = {job['job_name']: job for job in rendered['scrape_configs']}
         # Vector's DNS name and kubelet discovery intentionally differ in
         # Compose and Kubernetes; compare the application scrape contracts.
-        for name in ['auth-service', 'command-service', 'query-service', 'edge-router']:
+        for name in ['auth-service', 'command-service', 'query-service', 'edge-router', 'ocr-service']:
             self.assertEqual(local_jobs[name], cluster_jobs[name])
         self.assertNotIn('storage-service', local_jobs)
         self.assertNotIn('storage-service', cluster_jobs)

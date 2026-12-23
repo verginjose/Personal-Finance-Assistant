@@ -14,7 +14,8 @@ import cv2
 import httpx
 import numpy as np
 from cachetools import TTLCache
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Response, UploadFile
+from metrics import observe_ocr_job, render_prometheus
 from minio import Minio
 from object_store import read_object
 from ocr_runtime import OCRRuntime
@@ -86,6 +87,9 @@ async def process_mq_message(message: aio_pika.abc.AbstractIncomingMessage):
     # cannot be delivered, or a job that cannot be processed, is parked on the
     # dead-letter queue so it is never acked away silently.
     async with message.process(requeue=True):
+        started = time.monotonic()
+        mode = "single"
+        outcome = "error"
         try:
             body = json.loads(message.body.decode("utf-8"))
             user_id = body.get("userId")
@@ -94,6 +98,7 @@ async def process_mq_message(message: aio_pika.abc.AbstractIncomingMessage):
             bucket = body.get("bucket", "receipts")
 
             is_batch = str(body.get("isBatch")).lower() == "true"
+            mode = "batch" if is_batch else "single"
             target_currency = body.get("targetCurrency") or "INR"
 
             log.info("Received OCR job from RabbitMQ for user %s, receipt %s: s3://%s/%s (batch: %s)",
@@ -107,12 +112,15 @@ async def process_mq_message(message: aio_pika.abc.AbstractIncomingMessage):
             if object_name.lower().endswith(".csv"):
                 content_type = "text/csv"
 
-            delivered = await _process_and_notify(
+            delivered, outcome = await _process_and_notify_with_outcome(
                 user_id, data, object_name, content_type, is_batch, target_currency, receipt_id)
             reason = None if delivered else "command-service callback failed"
         except Exception as e:
             log.exception("OCR job failed")
+            outcome = "error"
             reason = f"processing failed: {e}"
+        finally:
+            observe_ocr_job(mode, outcome, time.monotonic() - started)
 
         if reason is not None:
             # Ack the original only once the job is parked; otherwise requeue.
@@ -390,18 +398,22 @@ async def _parse_bill(user_id: str, data: bytes, filename: str, content_type: st
     }
 
 
-async def _process_and_notify(user_id: str, data: bytes, filename: str, content_type: str, is_batch: bool = False,
-                              target_currency: str = "INR", receipt_id: str | None = None) -> bool:
+async def _process_and_notify_with_outcome(
+    user_id: str, data: bytes, filename: str, content_type: str, is_batch: bool = False,
+    target_currency: str = "INR", receipt_id: str | None = None,
+) -> tuple[bool, str]:
     """Parse the file and hand the result to command-service.
 
-    Returns True only after command-service accepted the callback with a 2xx.
-    The caller uses that to decide whether the RabbitMQ message may be acked.
+    Returns (delivered, outcome) where delivered is True only after
+    command-service accepted the callback with a 2xx.
     """
+    parse_failed = False
     try:
         result = await _parse_bill(user_id, data, filename, content_type, is_batch, target_currency)
         payload = {"userId": user_id, "receiptId": receipt_id, "status": "SUCCESS",
                    "data": result, "message": "Bill parsed successfully"}
     except Exception as e:
+        parse_failed = True
         log.error("Bill parsing failed: %s", e)
         payload = {"userId": user_id, "receiptId": receipt_id, "status": "ERROR",
                    "message": f"Failed to parse bill: {e}"}
@@ -421,7 +433,7 @@ async def _process_and_notify(user_id: str, data: bytes, filename: str, content_
             if res.is_success:
                 log.info("Notified command-service for receipt %s (attempt %d): %s",
                          receipt_id, attempt, res.status_code)
-                return True
+                return True, "parse_error" if parse_failed else "success"
             last_error = f"HTTP {res.status_code}"
         except Exception as e:
             last_error = str(e)
@@ -433,7 +445,19 @@ async def _process_and_notify(user_id: str, data: bytes, filename: str, content_
 
     log.error("Could not deliver OCR result for receipt %s after %d attempts: %s",
               receipt_id, CALLBACK_ATTEMPTS, last_error)
-    return False
+    return False, "parse_error" if parse_failed else "callback_error"
+
+
+async def _process_and_notify(user_id: str, data: bytes, filename: str, content_type: str, is_batch: bool = False,
+                              target_currency: str = "INR", receipt_id: str | None = None) -> bool:
+    """Parse the file and hand the result to command-service.
+
+    Returns True only after command-service accepted the callback with a 2xx.
+    The caller uses that to decide whether the RabbitMQ message may be acked.
+    """
+    delivered, _outcome = await _process_and_notify_with_outcome(
+        user_id, data, filename, content_type, is_batch, target_currency, receipt_id)
+    return delivered
 
 
 async def _park_unparsed(message: "aio_pika.abc.AbstractIncomingMessage", reason: str) -> bool:
@@ -477,6 +501,14 @@ def ready():
     return {"status": "ok", "rabbitmq": "consuming"}
 
 
+@app.get("/metrics")
+def metrics():
+    return Response(
+        content=render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
 def _full_ocr_result(data: bytes) -> dict:
     img = _decode_image(data)
     result = _run_ocr_on_image(img)
@@ -514,13 +546,16 @@ async def ocr_text(
     if not data:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
 
+    started = time.monotonic()
     try:
         result = await asyncio.to_thread(_full_ocr_result, data)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
+        observe_ocr_job("http", "error", time.monotonic() - started)
         log.exception("OCR request failed")
         raise HTTPException(status_code=500, detail=f"OCR failed: {e}")
+    observe_ocr_job("http", "success", time.monotonic() - started)
 
     body = {
         "filename": name,

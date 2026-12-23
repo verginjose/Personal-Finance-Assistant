@@ -36,10 +36,10 @@ dependency readiness and Prometheus histograms on private port 9090.
 For the module map and test-crate layout, see
 [the Rust code guide](../docs/rust-code-guide.md).
 
-Run `python3 requests/test_native_migration.py --base-url http://localhost:3001`
-from the repository root for live auth, storage, routing, SSE and cross-account
-security checks. It creates disposable test accounts. The broader
-`requests/run_golden_test.py` also exercises OCR, groups and cache consistency.
+Run [`./requests/run_load_test.sh`](../README.md#4-run-the-load-test) from the
+repository root for guarded auth, ledger, OCR, group, and cache-consistency
+checks. The scheduled [Cluster Test](../k8s/cluster-test/README.md) continuously
+verifies the public route inventory through the internal frontend.
 
 Command and Query were also replaced by Rust services; the retired Spring code
 and deployment can be recovered from Git history; database schema and existing

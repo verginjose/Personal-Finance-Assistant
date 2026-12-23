@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from run_golden_test import stage_ocr
+from load_scenarios import stage_ocr
 
 
 class OcrCaptureTests(unittest.TestCase):
@@ -24,7 +24,7 @@ class OcrCaptureTests(unittest.TestCase):
             def ok(self, condition, *args):
                 if not condition:
                     raise AssertionError(args)
-        with patch('run_golden_test._dataset_files', return_value=['image.jpg']):
+        with patch('load_scenarios._dataset_files', return_value=['image.jpg']):
             stage_ocr(Client(), member, Checks(), SimpleNamespace(bills=1, samples='unused'), random.Random(11))
         self.assertEqual(calls, ['/bill/process/user'])
         self.assertEqual(member.receipt_urls, ['/receipt/image'])

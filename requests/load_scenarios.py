@@ -1,51 +1,12 @@
-#!/usr/bin/env python3
-"""Golden end-to-end + load test for the Personal Finance Assistant.
-
-This is the single test that exercises the whole product the way a real user
-cohort does, and the only load test the repo keeps:
-
-  stage 1  identity: realistic accounts register and log in
-  stage 2  personal history: months of realistic transactions, daily/weekly/
-           monthly recurring subscriptions (backdated so the hourly recurring
-           scheduler must aggregate missed periods and emit outbox events),
-           a savings goal and a budget, then parallel deletes
-  stage 3  security: refresh-token rotation race, idempotent double submit,
-           cross-user authorisation probes
-  stage 4  richer flows: bulk create/delete, search, date filters, analytics
-  stage 5  cache eviction + consistency per user: warm a cached summary,
-           update an amount, prove the read model and its cache converge;
-           delete the row and prove it does not reappear; fire parallel
-           identical reads and require one answer
-  stage 6  OCR: ~10 receipts per user drawn at random from the 200-image
-           dataset; some become personal transactions, the rest are attached
-           to group expenses
-  stage 7  groups: leaders create groups, peers accept their own invitations
-  stage 8  shared expenses split EQUAL / PERCENTAGE / EXACT with realistic
-           descriptions, categories and receipt attachments
-  stage 9  group cache eviction: a canary expense must appear in the cached
-           balances immediately and disappear again when it is deleted
-  stage 10 half of every group settles, the other half archives its membership
-  stage 11 every group deletes five expenses
-  stage 12 verification: read-model consistency, summary vs listing vs
-           analytics, recurring/subscription visibility, balances arithmetic,
-           cross-member balance agreement, archived flags
-
-Stdlib only. Exit code is 0 only when every check passed and no 5xx was seen.
-
-    python3 requests/run_golden_test.py --users 50
-    GATEWAY_URL=https://verginjose.cloud python3 requests/run_golden_test.py --users 100
-"""
+"""Stateful account, ledger, cache, OCR and group checks for run_load_test.py."""
 
 from __future__ import annotations
 
-import argparse
-import csv
 import json
 import mimetypes
 from http.cookies import SimpleCookie
 import os
 import random
-import sys
 import threading
 import time
 import urllib.error
@@ -308,7 +269,7 @@ class Client:
     def _once(self, path, method, headers, body, files, timeout):
         url = f"{self.base}{API_PREFIX}{path}"
         hdrs = dict(headers or {})
-        hdrs.setdefault("User-Agent", "pfa-golden-test/1.0")
+        hdrs.setdefault("User-Agent", "pfa-load-test/1.0")
         data = None
         if files:
             data, ctype = self._build_multipart(files)
@@ -457,7 +418,7 @@ class GroupState:
         self.members = members
         self.group_id = None
         self.accepted = []        # members whose invitation the server accepted
-        self.expense_ids = []
+        self.expense_owners = {}
         self.deleted = 0
         self.settled = 0
         self.archived = 0
@@ -592,7 +553,7 @@ def stage_personal(client, member, checks, args, rng):
         body={"userId": uid, "name": rng.choice(
                   ["Emergency Fund", "Goa trip", "New laptop", "Home down payment"]),
               "targetAmount": 50000.0, "currency": "INR",
-              "description": "golden scenario goal", "deadline": "2027-12-31"})
+              "description": "load scenarios goal", "deadline": "2027-12-31"})
     checks.status(201, status, "create goal")
     member.goal_id = resp.get("id")
     if member.goal_id:
@@ -992,6 +953,7 @@ def stage_ocr(client, member, checks, args, rng):
         return
     chosen = rng.sample(files, k=min(args.bills, len(files)))
     for path in chosen:
+        started = time.time()
         status, body, _ = client.request(
             "ocr", f"/bill/process/{member.user_id}", "POST",
             headers={"Authorization": f"Bearer {member.token}"},
@@ -1000,7 +962,11 @@ def stage_ocr(client, member, checks, args, rng):
         receipt_url = body.get("url") if isinstance(body, dict) else None
         checks.ok(body.get("receiptId") is not None,
                   "receipt id returned", str(body)[:120])
-        member.uploads += 1
+        if isinstance(body, dict) and body.get("receiptId"):
+            member.uploads += 1
+            if hasattr(args, "receipts"):
+                args.receipts.append((body["receiptId"], member.token, started))
+
         if not receipt_url:
             continue
         # Uploads are attachments; OCR results must supply any ledger values.
@@ -1030,7 +996,7 @@ def stage_group_create(client, group, checks, args):
     status, body, _ = client.request(
         "groups", "/command/groups", "POST", headers=leader.headers(),
         body={"name": GROUP_NAMES[group.index % len(GROUP_NAMES)],
-              "description": "golden scenario group",
+              "description": "load scenarios group",
               "createdBy": str(leader.user_id)})
     checks.status(201, status, "create group")
     group.group_id = body.get("id")
@@ -1082,8 +1048,7 @@ def stage_group_expenses(client, group, member, checks, args, rng):
     for n in range(args.expenses):
         description, category, low, high = rng.choice(GROUP_EXPENSES)
         amount = money(rng.uniform(low, high))
-        split_type = rng.choices(["EQUAL", "PERCENTAGE", "EXACT"],
-                                 weights=[7, 2, 1], k=1)[0]
+        split_type = ("EQUAL", "PERCENTAGE", "EXACT")[n % 3]
         body = {"amount": amount,
                 "description": f"{description} · {member.full_name.split()[0]}",
                 "paidBy": str(member.user_id),
@@ -1101,7 +1066,7 @@ def stage_group_expenses(client, group, member, checks, args, rng):
         checks.status(201, status, f"post shared expense {n}")
         if status == 201 and resp.get("id") is not None:
             with group.lock:
-                group.expense_ids.append(resp["id"])
+                group.expense_owners[resp["id"]] = member
 
         if n == 0:
             uid = member.user_id
@@ -1162,10 +1127,10 @@ def stage_group_cache(client, group, checks, args):
 
     (status, listed), settled = poll(
         regular_expense_count,
-        lambda r: r[0] == 200 and r[1] == len(group.expense_ids),
+        lambda r: r[0] == 200 and r[1] == len(group.expense_owners),
         timeout=budget)
     checks.ok(settled, "group expense projection settled before the canary",
-              f"{listed} listed, {len(group.expense_ids)} posted")
+              f"{listed} listed, {len(group.expense_owners)} posted")
 
     # Warm the cache, then require two consecutive identical payloads before
     # treating the balances as settled.
@@ -1282,14 +1247,13 @@ def stage_settle_or_archive(client, group, member, checks, args, rng):
 
 
 def stage_group_deletes(client, group, checks, args, rng):
-    if not group.group_id or not group.expense_ids:
+    if not group.group_id or not group.expense_owners:
         return
-    deleters = group.members[:min(5, len(group.members))]
+    # Only the creator, payer or group admin may delete an expense.
     with group.lock:
-        rng.shuffle(group.expense_ids)
-        victims = group.expense_ids[:min(len(deleters), len(group.expense_ids))]
+        victims = rng.sample(list(group.expense_owners.items()), min(5, len(group.expense_owners)))
 
-    for member, expense_id in zip(deleters, victims):
+    for expense_id, member in victims:
         status, _, _ = client.request(
             "groups",
             f"/command/groups/{group.group_id}/expenses/{expense_id}",
@@ -1298,8 +1262,7 @@ def stage_group_deletes(client, group, checks, args, rng):
         if status == 200:
             with group.lock:
                 group.deleted += 1
-                if expense_id in group.expense_ids:
-                    group.expense_ids.remove(expense_id)
+                del group.expense_owners[expense_id]
 
 
 # ────────────────────────────────────────────────────────────────────────────
@@ -1590,7 +1553,7 @@ def run(args):
     groups = {g: GroupState(g, members[g * members_per_group:(g + 1) * members_per_group])
               for g in range(group_count)}
 
-    print(f"{BOLD}{CYAN}{args.users}-user golden scenario{RESET}")
+    print(f"{BOLD}{CYAN}{args.users}-user load scenarios{RESET}")
     print(f"  gateway : {args.base_url}")
     print(f"  users   : {args.users}  txns/user: {args.txns}  deletes/user: {args.deletes}")
     print(f"  groups  : {group_count} x {members_per_group} members, "
@@ -1613,7 +1576,7 @@ def run(args):
     print(f"  {len(ready)}/{len(members)} users ready")
     if not ready:
         print(f"{RED}no users could be created{RESET}")
-        return 1
+        raise RuntimeError("No scenario accounts ready")
     for group in groups.values():
         group.members = [m for m in group.members if m in ready]
     groups = {g: s for g, s in groups.items() if len(s.members) >= 2}
@@ -1719,19 +1682,7 @@ def run(args):
             client, g, Checks(metrics, "verify", f"group{g.index}"), args), groups.values()))
 
     elapsed = time.time() - started
-    write_credentials(args.csv, members, groups)
     return report(args, metrics, ready, groups, elapsed)
-
-
-def write_credentials(path, members, groups):
-    group_of = {m.idx: g.index for g in groups.values() for m in g.members}
-    with open(path, "w", newline="") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(["email", "username", "password", "userId", "group", "name"])
-        for m in members:
-            writer.writerow([m.email, m.username, m.password, m.user_id or "",
-                             group_of.get(m.idx, ""), m.full_name])
-    print(f"{DIM}credentials written to {path}{RESET}")
 
 
 def report(args, metrics, members, groups, elapsed):
@@ -1767,7 +1718,7 @@ def report(args, metrics, members, groups, elapsed):
     print(f"  OCR uploads: {sum(m.uploads for m in members)}")
     for g in groups.values():
         print(f"  group {g.index}: {len(g.members)} members, "
-              f"{len(g.expense_ids)} expenses left, {g.deleted} deleted, "
+              f"{len(g.expense_owners)} expenses left, {g.deleted} deleted, "
               f"{g.settled} settled, {g.archived} archived")
     for name, values in metrics.cache_latency.items():
         if values:
@@ -1777,96 +1728,14 @@ def report(args, metrics, members, groups, elapsed):
     print(f"  duration: {elapsed:.1f}s   "
           f"throughput: {totals['n'] / max(elapsed, 0.001):.1f} req/s")
 
-    if metrics.failures:
-        print(f"\n{RED}{BOLD}Failures ({len(metrics.failures)}):{RESET}")
-        for owner, name, detail in metrics.failures[:40]:
-            print(f"  {RED}×{RESET} [{owner}] {name}" + (f" — {detail}" if detail else ""))
-        if len(metrics.failures) > 40:
-            print(f"  … and {len(metrics.failures) - 40} more")
-
-    verdict_ok = failed == 0 and totals["5xx"] == 0
-    print(f"\n{GREEN}{BOLD}PASS{RESET}" if verdict_ok else f"\n{RED}{BOLD}FAIL{RESET}")
-
-    if args.out:
-        payload = {
-            "gateway": args.base_url,
-            "config": {k: v for k, v in vars(args).items() if k != "password"},
-            "duration_s": round(elapsed, 1),
-            "totals": totals,
-            "retries": dict(metrics.retries),
-            "throttled_429": dict(metrics.throttled),
-            "breaker_503": dict(metrics.breaker),
-            "cache_latency": {k: v for k, v in metrics.cache_latency.items()},
-            "groups": {str(g.index): {
-                "members": len(g.members), "expenses_left": len(g.expense_ids),
-                "deleted": g.deleted, "settled": g.settled, "archived": g.archived,
-            } for g in groups.values()},
-            "checks": metrics.checks,
-            "verdict": "PASS" if verdict_ok else "FAIL",
-        }
-        with open(args.out, "w") as fh:
-            json.dump(payload, fh, indent=2)
-        print(f"{DIM}report written to {args.out}{RESET}")
-
-    return 0 if verdict_ok else 1
-
-
-def bounded_workflow_smoke(args):
-    return (args.users in (5, 10) and args.txns == 2 and args.deletes == 1
-            and args.groups == 1 and args.expenses == 1 and args.bills in (0, 1)
-            and args.auth_concurrency <= 2 and args.pace >= 0.2
-            and args.realistic and args.ramp_seconds >= 30)
-
-
-def parse_args(argv):
-    here = os.path.dirname(os.path.abspath(__file__))
-    default_samples = os.path.join(here, "large-receipt-image-dataset-SRD")
-    if not os.path.isdir(default_samples):
-        default_samples = os.path.join(here, "sample-documents")
-    p = argparse.ArgumentParser(description="Golden end-to-end + load test")
-    p.add_argument("--users", type=int, default=50)
-    p.add_argument("--txns", type=int, default=20, help="personal transactions per user")
-    p.add_argument("--deletes", type=int, default=5, help="transactions each user deletes")
-    p.add_argument("--months", type=int, default=6, help="months of transaction history")
-    p.add_argument("--groups", type=int, default=10)
-    p.add_argument("--members-per-group", type=int, default=10)
-    p.add_argument("--expenses", type=int, default=3, help="shared expenses per member")
-    p.add_argument("--bills", type=int, default=10, help="OCR uploads per user")
-    p.add_argument("--base-url", default=os.environ.get("GATEWAY_URL", "http://localhost:8080"))
-    p.add_argument("--samples", default=default_samples)
-    p.add_argument("--password", default="GoldenTest!")
-    p.add_argument("--seed", type=int, default=11)
-    p.add_argument("--pace", type=float, default=0.06,
-                   help="seconds between writes per user (gateway allows 20/s per user)")
-    p.add_argument("--think-time", type=float, default=0.0,
-                   help="mean seconds to pause before each step, jittered 0..2x")
-    p.add_argument("--timeout", type=float, default=90.0)
-    p.add_argument("--verify-timeout", type=float, default=30.0)
-    p.add_argument("--cache-timeout", type=float, default=45.0,
-                   help="budget for a cached read to converge after a write; "
-                        "group-balances eviction goes through the outbox and can "
-                        "take several seconds under load (TTL is 10 minutes, so "
-                        "this still proves eviction, not expiry)")
-    p.add_argument("--auth-concurrency", type=int, default=5)
-    p.add_argument("--realistic", action="store_true",
-                   help="spread stage arrivals over time instead of releasing all users "
-                        "at once, and exercise the refresh race for a small subset")
-    p.add_argument("--workflow-smoke", action="store_true",
-                   help="allow only the bounded, paced manual workflow profile without host sensors")
-    p.add_argument("--ramp-seconds", type=float, default=20.0,
-                   help="realistic mode: window over which each stage's users start")
-    p.add_argument("--refresh-race-fraction", type=float, default=0.05,
-                   help="realistic mode: fraction of users that run the 4-way refresh race")
-    p.add_argument("--csv", default=os.path.join(here, "golden-users.csv"))
-    p.add_argument("--out", default=os.path.join(here, "golden-report.json"))
-    return p.parse_args(argv)
-
-
-if __name__ == "__main__":
-    args = parse_args(sys.argv[1:])
-    smoke_safe = bounded_workflow_smoke(args)
-    if args.workflow_smoke and not smoke_safe:
-        sys.exit('The manual workflow smoke profile exceeded its safety bounds.')
-    if (args.users >= 25 or args.bills > 0) and not (args.workflow_smoke and smoke_safe) and os.getenv('PFA_STRICT_HEALTH_GUARD') != '1':
-        sys.exit('Refusing an unguarded load/OCR run. Use the guarded realistic workflow or laptop_guard.py.')
-    sys.exit(run(args))
+    errors = sum(c[0] for c in metrics.status.values())
+    return {
+        "passed": not failed and not errors and not totals["5xx"] and len(members) == args.users,
+        "users": len(members), "duration_s": round(elapsed, 2),
+        "checks": checks_total, "failures": failed, "transport_errors": errors,
+        "failed_phases": dict(Counter(c["phase"] for c in metrics.checks if not c["ok"])),
+        "requests": totals, "retries": dict(metrics.retries),
+        "cache_seconds": dict(metrics.cache_latency),
+        "phases": {phase: {"n": len(samples), "p95_ms": round(metrics.percentile(phase, 95), 2)}
+                   for phase, samples in metrics.latency.items()},
+    }

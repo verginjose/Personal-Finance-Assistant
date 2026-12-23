@@ -23,9 +23,9 @@ fi
 
 kubectl -n "$NS" get pvc "$PVC" >/dev/null
 
-IMAGE="$(awk '/image: docker\.io\/library\/python:3\.13-alpine@sha256:/{print $2; exit}' "${REPO_ROOT}/k8s/apps/synthetic.yaml")"
+IMAGE="$(awk '/image: docker\.io\/library\/python:3\.13-alpine@sha256:/{print $2; exit}' "${REPO_ROOT}/k8s/apps/cluster-test.yaml")"
 if [[ -z "$IMAGE" ]]; then
-  echo "Could not resolve pinned python image from k8s/apps/synthetic.yaml" >&2
+  echo "Could not resolve pinned python image from k8s/apps/cluster-test.yaml" >&2
   exit 1
 fi
 

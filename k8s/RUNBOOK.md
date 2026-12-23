@@ -379,19 +379,12 @@ are saved to `/tmp/pfa-production-reset-report.json`. If anything fails it
 leaves services paused; inspect the report and retained state before using
 `--restore-state`. Do not use this command while a test or build is running.
 
-### Realistic load tests and OCR availability
+### Load tests and OCR availability
 
-The manual workflow runs on the existing PFA runner and serializes with builds.
-It permits 5–50 virtual sessions and caps traffic at **one request/second
-globally**. Only three browser journeys are active at once, with 4–12 second
-think times, mostly reads, a few personal expenses and a small household split.
-It has no refresh races, large fan-out or automatic transport retries. Any
-unexpected HTTP response, including a 5xx, stops the scenario.
-
-Bills are **0–2 total for the entire workflow**, rather than per user. They are
-uploaded sequentially, at least 60 seconds apart, with no second upload until
-the previous parse finishes. No ledger transaction is created from parsed
-receipts. Ordinary scenario writes and synthetic accounts persist.
+Use [`./requests/run_load_test.sh`](../README.md#4-run-the-load-test).
+Each stage combines background traffic with full application scenarios under
+`laptop_guard.py`. Synthetic users, writes and receipts persist. Check the OCR
+completion counts and latency separately from accepted uploads.
 
 OCR normally runs with **one replica**, managed by Argo CD. A bill upload
 publishes a RabbitMQ job; it does not start a scaled-to-zero Deployment.
@@ -402,8 +395,8 @@ Maintenance commands that explicitly stop the project or reset data still
 pause workloads for the duration of those operations.
 
 The in-cluster laptop-health service, its host mounts and its OCR scaling RBAC
-have been removed. The manual workflow does not wait for hardware telemetry or
-arm a watchdog, and it does not change the OCR replica count. Builds retain one
+have been removed. Local load runs use `laptop_guard.py --local-sensors` via
+`requests/run_load_test.sh`, and do not change the OCR replica count. Builds retain one
 BuildKit task at a time and their configured CPU and memory limits.
 
 Unfinished OCR messages requeue; the broker accepts at most three waiting jobs
@@ -411,16 +404,6 @@ plus one in flight. Full queues reject publishers instead of discarding older
 receipts. Dead letters are also bounded. The storage backpressure and scanner
 inbox recovery changes require their corresponding application image rollout;
 check the deployed image before relying on those behaviors.
-
-For an optional host-side guarded run, use local sensors explicitly:
-
-```bash
-python3 requests/laptop_guard.py run --local-sensors --report /tmp/guard.json -- \
-  python3 requests/run_realistic_test.py --users 5 --duration 120 --bills-total 0 --out /tmp/realistic.json
-```
-
-This optional local supervisor stops its generator only; it does not control
-cluster OCR replicas.
 
 ### Data layer datasources
 

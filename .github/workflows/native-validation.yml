@@ -10,6 +10,14 @@ on:
       - .github/workflows/native-validation.yml
       - requests/laptop_guard.py
       - requests/test_laptop_guard.py
+      - requests/run_load_test.sh
+      - requests/run_load_test.py
+      - requests/load_scenarios.py
+      - requests/test_load_accounting.py
+      - requests/test_ocr_capture.py
+      - requests/test_home_thermal_guard.py
+      - k8s/cluster-test/**
+      - k8s/infrastructure/tests/test_cluster_test.py
       - docker-compose.yml
       - docs/offline-capability-matrix.md
       - scripts/check-offline-capabilities.py
@@ -80,8 +88,10 @@ jobs:
           persist-credentials: false
       - run: python3 scripts/check-offline-capabilities.py
       - run: python3 -m pip install PyYAML
+      - run: bash -n requests/run_load_test.sh
       - run: python3 -m unittest discover -s k8s/infrastructure/tests -p test_storage_consolidation.py
       - run: python3 -m unittest discover -s k8s/infrastructure/tests -p test_postgres_init.py
+      - run: python3 -m unittest discover -s k8s/infrastructure/tests -p test_cluster_test.py
       - name: Initialize an empty PostgreSQL 15 database
         run: |
           set -euo pipefail
@@ -106,4 +116,7 @@ jobs:
           exit 1
       - run: python3 -m unittest discover -s ocr-service/tests -p test_object_store.py
       - run: python3 -m unittest discover -s requests -p test_laptop_guard.py
+      - run: python3 -m unittest discover -s requests -p test_home_thermal_guard.py
+      - run: PYTHONPATH=requests python3 -m unittest discover -s requests -p test_load_accounting.py
+      - run: PYTHONPATH=requests python3 -m unittest discover -s requests -p test_ocr_capture.py
       - run: python3 -m unittest discover -s observability/grafana/tests -p 'test_*.py'

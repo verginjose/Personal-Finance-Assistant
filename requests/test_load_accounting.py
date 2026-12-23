@@ -1,7 +1,7 @@
 """The golden check must compare accounting totals, including recoveries."""
 import unittest
 from types import SimpleNamespace
-from run_golden_test import _read_listing, _refresh_cookie
+from load_scenarios import _read_listing, _refresh_cookie
 
 class GoldenAccountingTests(unittest.TestCase):
     def test_listing_uses_reporting_projection(self):

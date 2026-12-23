@@ -1,33 +1,5 @@
 #!/usr/bin/env python3
-"""Open-loop load generator for the Personal Finance Assistant.
-
-Unlike run_golden_test.py (a correctness suite paced per user), this drives a
-*request rate* against the gateway and measures what the pods do at that rate.
-
-Setup once creates a pool of real accounts + a small ledger per account:
-
-    python3 requests/loadgen.py --base-url http://localhost:18090 \
-        --users 200 --setup-only --state /tmp/loadgen-state.json
-
-Then run an open-loop stage (the manual workflow offers up to 400 req/s):
-
-    python3 requests/loadgen.py --base-url http://localhost:18090 \
-        --state /tmp/loadgen-state.json --stages 100,300,400 \
-        --stage-seconds 60 --out /tmp/loadgen-report.json
-
-Traffic mix (share of the offered rate, OCR pinned to a fixed 2/s):
-    query-service reads    ~68%   entries list, summary, analytics
-    command-service writes ~20%   create transaction
-    auth-service reads     ~12%   /auth/me
-    OCR upload             optional 0-2/s through /api/bill/process (MinIO +
-                          Rabbit -> ocr-service), disabled by default; an image
-                          upload does much more work than a JSON request.
-
-Stdlib + aiohttp. Measured requests are not retried. The stage stops scheduling
-if server/transport errors reach the configured threshold; 429s are reported as
-throttling and do not count as server errors.
-"""
-
+"""Run full application journeys alongside a staged HTTP workload."""
 from __future__ import annotations
 
 import argparse
@@ -37,6 +9,11 @@ import os
 import random
 import secrets
 import statistics
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import load_scenarios
 import sys
 import time
 import uuid
@@ -60,6 +37,7 @@ class Stats:
         self.retries = 0
         self.throttled = 0
         self.abort_reason = None
+        self.receipts = []
 
     def record(self, endpoint, status, ms, err=None):
         self.status[status] += 1
@@ -99,6 +77,7 @@ class Client:
     async def request(self, endpoint, method, path, headers=None, json_body=None,
                       form=None, stats=None, retry=(429, 502, 503, 504)):
         url = f"{self.base}{path}"
+        sent_at = time.time()
         started = time.perf_counter()
         status = 0
         err = None
@@ -112,7 +91,12 @@ class Client:
                     kwargs["data"] = form
                 async with self.session.request(method, url, **kwargs) as resp:
                     status = resp.status
-                    await resp.read()
+                    payload = await resp.read()
+                    if endpoint == "ocr" and status == 202:
+                        receipt = json.loads(payload).get("receiptId")
+                        if receipt:
+                            token = headers["Authorization"].removeprefix("Bearer ")
+                            stats.receipts.append((receipt, token, sent_at))
             except asyncio.TimeoutError:
                 status, err = 0, "timeout"
             except aiohttp.ClientError as exc:
@@ -269,7 +253,7 @@ async def ocr_loop(client, users, samples, sem, stats, stop, rate):
         next_at += interval
 
 
-async def run_stage(client, users, rate, seconds, stats, sample, args):
+async def run_stage(client, users, rate, seconds, sample, args):
     stage_stats = Stats()
     stop = asyncio.Event()
     sem = asyncio.Semaphore(4000)
@@ -283,11 +267,15 @@ async def run_stage(client, users, rate, seconds, stats, sample, args):
     end = stage_started + seconds
     next_at = stage_started
     tasks = set()
+    task_errors = []
     rng = random.Random(int(rate) + 3)
 
     async def guarded():
         async with sem:
-            await one_request(client, users, rng, stage_stats)
+            try:
+                await one_request(client, users, rng, stage_stats)
+            except Exception as exc:
+                task_errors.append(type(exc).__name__)
 
     while loop.time() < end:
         now = loop.time()
@@ -316,6 +304,8 @@ async def run_stage(client, users, rate, seconds, stats, sample, args):
         await asyncio.wait(tasks)
     if ocr_task:
         await ocr_task
+    if task_errors:
+        raise RuntimeError(task_errors[0])
     return stage_stats
 
 
@@ -326,118 +316,130 @@ def percentile(vals, p):
     return round(vals[min(len(vals) - 1, int(len(vals) * p))], 1)
 
 
-async def main_async(args):
-    rng = random.Random(args.seed)
-    users = None
-    if args.state and os.path.exists(args.state):
-        with open(args.state) as fh:
-            users = json.load(fh)
-        print(f"loaded {len(users)} users from {args.state}")
+def scenario_config(args, rate):
+    # Keep scenario accounts separate so background writes cannot invalidate
+    # the exact ledger and shared-balance assertions.
+    return SimpleNamespace(
+        base_url=args.base_url, users=10, groups=2, members_per_group=5,
+        txns=6, deletes=2, months=6, expenses=3, bills=int(bool(args.ocr_rps)),
+        samples=args.samples, password="PfaLoad!" + secrets.token_urlsafe(24),
+        seed=args.seed + rate, timeout=args.timeout, verify_timeout=30,
+        cache_timeout=45, auth_concurrency=2, pace=0.06, think_time=0,
+        realistic=True, ramp_seconds=0.2, refresh_race_fraction=0.1, receipts=[])
 
+
+async def check_receipts(client, receipts, timeout=180):
+    """Verify upload IDs against the originating account after the timed stage."""
+    pending = {rid: (token, sent) for rid, token, sent in receipts}
+    durations = []
+    failed = 0
+    deadline = time.monotonic() + timeout
+    while pending and time.monotonic() < deadline:
+        for token in {token for token, _ in pending.values()}:
+            if time.monotonic() >= deadline:
+                break
+            async with client.session.get(
+                client.base + "/api/command/notifications?page=0&size=50",
+                headers={"Authorization": "Bearer " + token}, timeout=client.timeout
+            ) as response:
+                response.raise_for_status()
+                items = (await response.json())["items"]
+            for item in items:
+                body = item.get("payload")
+                if isinstance(body, str):
+                    body = json.loads(body or "{}")
+                if not isinstance(body, dict):
+                    continue
+                rid = body.get("receiptId")
+                if rid not in pending or pending[rid][0] != token:
+                    continue
+                _, sent = pending.pop(rid)
+                if item.get("status") != "SUCCESS" or not body.get("data"):
+                    failed += 1
+                else:
+                    end = datetime.fromisoformat(item["createdAt"].replace("Z", "+00:00"))
+                    durations.append((end.timestamp() - sent) * 1000)
+            await asyncio.sleep(0.02)
+        if pending:
+            await asyncio.sleep(2)
+    return {"accepted": len(receipts), "completed": len(durations), "failed": failed,
+            "missing": len(pending), "p50_ms": percentile(durations, .50),
+            "p95_ms": percentile(durations, .95), "max_ms": percentile(durations, 1)}
+
+
+async def exercise(client, users, rate, samples, args):
+    config = scenario_config(args, rate)
+    started = time.time()
+    stats, scenario = await asyncio.gather(
+        run_stage(client, users, rate, args.stage_seconds, samples, args),
+        asyncio.to_thread(load_scenarios.run, config))
+    # Match both the paced uploads and the receipts used by the group scenarios.
+    receipts = stats.receipts + config.receipts
+    ocr = await check_receipts(client, receipts, timeout=max(180, len(receipts) * 2))
+    count = sum(stats.status.values()) - len(stats.lat["ocr"])
+    expected = len(stats.lat["ocr"]) + config.users * config.bills
+    ok = (scenario["passed"] and not stats.abort_reason and count > 0
+          and all(200 <= code < 300 for code in stats.status)
+          and (not args.ocr_rps or bool(stats.lat["ocr"]))
+          and ocr["completed"] == expected)
+    return {"target_rate": rate, "started": started, "duration_s": round(stats.scheduled_seconds, 3),
+            "achieved_rate": round(count / stats.scheduled_seconds, 1),
+            "scenarios": scenario, "ocr": ocr, **stats.summary(),
+            "verdict": "PASS" if ok else "FAIL"}
+
+
+async def main_async(args):
     samples = resolve_samples(args.samples) if args.ocr_rps else []
     if args.ocr_rps and not samples:
-        print("OCR was requested but no supported receipt samples were found.", file=sys.stderr)
-        return 2
-    print(f"OCR samples: {len(samples)}")
-
-    connector = aiohttp.TCPConnector(limit=4000, limit_per_host=4000,
-                                     ttl_dns_cache=300, enable_cleanup_closed=True)
+        raise ValueError("OCR requires a receipt dataset")
+    report = {"gateway": args.base_url, "requested_users": args.users, "stages": [],
+              "requested_ocr_rps": args.ocr_rps, "verdict": "FAIL"}
+    out = Path(args.out)
+    out.write_text(json.dumps(report))
+    connector = aiohttp.TCPConnector(limit=4000, ttl_dns_cache=300)
     async with aiohttp.ClientSession(connector=connector) as session:
         client = Client(args.base_url, session, args.timeout)
-
-        if not users:
-            setup_stats = Stats()
-            sem = asyncio.Semaphore(args.setup_concurrency)
-            print(f"setting up {args.users} users ({args.txns} txns each) ...")
-            t0 = time.time()
-            results = await asyncio.gather(*[
-                setup_user(session, args.base_url, i, sem, args.txns)
-                for i in range(args.users)])
-            users = [u for u in results if u]
-            print(f"setup: {len(users)}/{args.users} ready in {time.time()-t0:.0f}s")
-            if not users:
-                print("no users could be created", file=sys.stderr)
-                return 2
-            if args.state:
-                fd = os.open(args.state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "w") as fh:
-                    json.dump(users, fh)
-
-        if args.setup_only:
-            return 0
-
-        report = {"gateway": args.base_url, "users": len(users),
-                  "requested_users": args.users,
-                  "transactions_per_user_seeded": args.txns,
-                  "requested_ocr_rps": args.ocr_rps,
-                  "requested_stage_seconds": args.stage_seconds,
-                  "stages": []}
-        totals = Stats()
-        for rate in args.stages:
-            print(f"\n--- {rate:>5} req/s for {args.stage_seconds}s ---", flush=True)
-            stats = await run_stage(client, users, rate, args.stage_seconds, totals,
-                                    samples, args)
-            totals.status.update(stats.status)
-            totals.errors.update(stats.errors)
-            totals.retries += stats.retries
-            totals.throttled += stats.throttled
-            for endpoint, values in stats.lat.items():
-                totals.lat[endpoint].extend(values)
-            app_requests = sum(len(values) for endpoint, values in stats.lat.items()
-                               if endpoint != "ocr")
-            ocr_requests = len(stats.lat.get("ocr", []))
-            n = sum(stats.status.values())
-            scheduled_seconds = stats.scheduled_seconds
-            achieved = app_requests / scheduled_seconds
-            row = {"target_rate": rate, "achieved_rate": round(achieved, 1),
-                   "ocr_achieved_rate": round(ocr_requests / scheduled_seconds, 1),
-                   "total_achieved_rate": round(n / scheduled_seconds, 1),
-                   "duration_s": round(scheduled_seconds, 3),
-                   "configured_duration_s": args.stage_seconds, **stats.summary()}
+        sem = asyncio.Semaphore(args.setup_concurrency)
+        users = await asyncio.gather(*(setup_user(session, args.base_url, i, sem, args.txns)
+                                       for i in range(args.users)))
+        if not all(users):
+            raise RuntimeError("Incomplete account pool")
+        for index, rate in enumerate(args.stages):
+            if index:
+                await asyncio.sleep(5)
+            print(f"Starting {rate} RPS with {len(users)} background users", flush=True)
+            row = await exercise(client, users, rate, samples, args)
             report["stages"].append(row)
-            ok = sum(v for k, v in stats.status.items() if 200 <= k < 400)
-            print(f"    achieved {achieved:.0f} req/s  ok={ok}  "
-                  f"4xx={sum(v for k,v in stats.status.items() if 400<=k<500)} "
-                  f"5xx={sum(v for k,v in stats.status.items() if k>=500)} "
-                  f"throttled={stats.throttled} retries={stats.retries}", flush=True)
-            for ep, m in row["endpoints"].items():
-                print(f"      {ep:<14} n={m['n']:<7} p50={m['p50']:>7}ms "
-                      f"p95={m['p95']:>7}ms p99={m['p99']:>7}ms max={m['max']:>8}ms",
-                      flush=True)
-            await asyncio.sleep(5)          # let queues drain between stages
-
-        report["totals"] = totals.summary()
-        failures = sum(v for k, v in totals.status.items() if k >= 500) + totals.status.get(0, 0)
-        aborted = any(stage.get("abort_reason") for stage in report["stages"])
-        report["verdict"] = "PASS" if failures == 0 and not aborted else "FAIL"
-        if args.out:
-            with open(args.out, "w") as fh:
-                json.dump(report, fh, indent=2)
-            print(f"\nreport written to {args.out}")
-        return 0 if failures == 0 and not aborted else 1
+            print(json.dumps(row), flush=True)
+            out.write_text(json.dumps(report, indent=2))
+            if row["abort_reason"] or row["ocr"]["missing"]:
+                break
+    passed = len(report["stages"]) == len(args.stages) and all(
+        stage["verdict"] == "PASS" for stage in report["stages"])
+    report["verdict"] = "PASS" if passed else "FAIL"
+    out.write_text(json.dumps(report, indent=2) + "\n")
+    return int(not passed)
 
 
 def parse_args(argv):
     here = os.path.dirname(os.path.abspath(__file__))
-    p = argparse.ArgumentParser(description="Open-loop rate-driven load test")
+    p = argparse.ArgumentParser(description="Staged traffic with full application scenarios")
     p.add_argument("--base-url", default=os.environ.get("GATEWAY_URL",
                                                         "http://localhost:18090"))
-    p.add_argument("--users", type=int, default=200)
-    p.add_argument("--txns", type=int, default=15, help="seed transactions per user")
+    p.add_argument("--users", type=int, default=100)
+    p.add_argument("--txns", type=int, default=1, help="seed transactions per user")
     p.add_argument("--setup-concurrency", type=int, default=4)
-    p.add_argument("--setup-only", action="store_true")
-    p.add_argument("--state", default="/tmp/loadgen-state.json")
     p.add_argument("--stages", type=lambda s: [int(x) for x in s.split(",")],
-                   default=[100, 300, 600, 1000])
-    p.add_argument("--stage-seconds", type=float, default=60.0)
+                   default=[100, 200, 300, 400])
+    p.add_argument("--stage-seconds", type=float, default=30.0)
     p.add_argument("--timeout", type=float, default=30.0)
-    p.add_argument("--ocr-rps", type=int, choices=(0, 1, 2), default=0,
+    p.add_argument("--ocr-rps", type=int, choices=(0, 1, 2, 3, 4, 5), default=1,
                    help="additional serial OCR uploads per second; 0 disables receipt work")
     p.add_argument("--max-error-fraction", type=float, default=0.05,
                    help="stop a stage if server/transport errors reach this fraction")
     p.add_argument("--seed", type=int, default=11)
     p.add_argument("--samples", default=os.path.join(here, "large-receipt-image-dataset-SRD"))
-    p.add_argument("--out", default=os.path.join(here, "loadgen-report.json"))
+    p.add_argument("--out", required=True)
     args = p.parse_args(argv)
     if args.max_error_fraction <= 0 or args.max_error_fraction > 1:
         p.error("--max-error-fraction must be greater than 0 and at most 1")
@@ -448,5 +450,6 @@ def parse_args(argv):
     return args
 
 
+
 if __name__ == "__main__":
-    sys.exit(asyncio.run(main_async(parse_args(sys.argv[1:]))) )
+    sys.exit(asyncio.run(main_async(parse_args(sys.argv[1:]))))

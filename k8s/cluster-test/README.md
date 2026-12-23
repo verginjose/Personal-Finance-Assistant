@@ -1,6 +1,6 @@
-# Varavu synthetic journeys
+# Varavu Cluster Test
 
-The pfa/synthetic CronJob starts one short-lived Python process every three
+The pfa/cluster-test CronJob starts one short-lived Python process every three
 minutes starting at minute 01 of each hour. It uses the frontend Service with the public Host header and follows
 the same HTTP paths as a client. It has no API token or mesh sidecar. The
 existing frontend port 80 exception permits the initial hop. Egress is limited
@@ -48,7 +48,7 @@ soft-deleted records and logs accumulate even after API cleanup.
 Seed the `synthetic-receipts` PVC once after deploying it:
 
 ```sh
-bash k8s/synthetic/seed-receipts.sh
+bash k8s/cluster-test/seed-receipts.sh
 ```
 
 This copies all images from `requests/large-receipt-image-dataset-SRD` (or an
@@ -81,9 +81,9 @@ separate OCR model into memory. The 48 MiB limit applies only to the test
 container. Jobs cannot overlap and time out after 170 seconds.
 
 ```sh
-kubectl -n pfa get cronjob synthetic
-kubectl -n pfa get jobs -l app=synthetic --sort-by=.metadata.creationTimestamp
-kubectl -n pfa logs -l app=synthetic --prefix --tail=500 | grep -E 'WARN|SLOW|FAIL|RETRY|requests='
+kubectl -n pfa get cronjob cluster-test
+kubectl -n pfa get jobs -l app=cluster-test --sort-by=.metadata.creationTimestamp
+kubectl -n pfa logs -l app=cluster-test --prefix --tail=500 | grep -E 'WARN|SLOW|FAIL|RETRY|requests='
 ```
 
 Grafana uses the existing workload-state collector. The warning condition
@@ -105,5 +105,5 @@ remain. A timeout or failed cleanup can leave synthetic fixtures. Do not run
 a database-wide reset. The script only logs normalized paths, timing, status
 and check labels. Test traffic contributes to application metrics.
 
-After editing routes, check.py or receipt.png run `k8s/synthetic/render.sh` and
+After editing routes, check.py or receipt.png run `k8s/cluster-test/render.sh` and
 `python3 -m unittest discover k8s/infrastructure/tests` from the repo root.

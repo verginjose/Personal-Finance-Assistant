@@ -14,5 +14,5 @@ resources:
   - mesh-routes.yaml
   - destination-rules.yaml
   - canary-analysis.yaml
-  - synthetic-script.yaml
-  - synthetic.yaml
+  - cluster-test-script.yaml
+  - cluster-test.yaml

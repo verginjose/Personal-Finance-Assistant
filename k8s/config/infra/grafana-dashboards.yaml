@@ -625,16 +625,16 @@ data:
         },
         {
           "id": 13,
-          "title": "Synthetic last success \u00b7 age",
+          "title": "Cluster Test last success \u00b7 age",
           "type": "stat",
           "datasource": {
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "description": "Seconds since the last successful run of the synthetic CronJob (falls back to CronJob creation time).",
+          "description": "Seconds since the last successful run of the Cluster Test CronJob (falls back to CronJob creation time).",
           "targets": [
             {
-              "expr": "time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"})",
+              "expr": "time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"})",
               "refId": "A",
               "instant": true,
               "range": false,
@@ -692,7 +692,7 @@ data:
         },
         {
           "id": 14,
-          "title": "Synthetic test health",
+          "title": "Cluster Test health",
           "type": "stat",
           "datasource": {
             "type": "prometheus",
@@ -701,7 +701,7 @@ data:
           "description": "Within 12 minutes of the last recorded success or initial creation (matches pfa-synthetic-overdue).",
           "targets": [
             {
-              "expr": "(time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"synthetic\"})) <= bool 720",
+              "expr": "(time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"})) <= bool 720",
               "refId": "A",
               "instant": true,
               "range": false,
@@ -769,19 +769,19 @@ data:
         },
         {
           "id": 17,
-          "title": "Synthetic test runs (summaries & failures)",
+          "title": "Cluster Test runs (summaries & failures)",
           "type": "logs",
           "datasource": {
             "type": "victoriametrics-logs-datasource",
             "uid": "victorialogs-ds"
           },
-          "description": "Recent synthetic coverage, timing, OCR processing and failure lines from VictoriaLogs (persisted even after the 3-minute Job TTL removes pods).",
+          "description": "Recent Cluster Test coverage, timing, OCR processing and failure lines from VictoriaLogs (persisted even after the 3-minute Job TTL removes pods).",
           "targets": [
             {
               "refId": "A",
               "queryType": "instant",
               "editorMode": "code",
-              "expr": "service:=\"synthetic\" (_msg:~\"public_api_coverage=|requests=|FAIL|FAILED STEP|SLOW |MISSING |WARN |processing_seconds=\") | limit 100"
+              "expr": "service:=\"cluster-test\" (_msg:~\"public_api_coverage=|requests=|FAIL|FAILED STEP|SLOW |MISSING |WARN |processing_seconds=\") | limit 100"
             }
           ],
           "options": {

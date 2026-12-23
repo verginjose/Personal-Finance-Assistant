@@ -19,11 +19,34 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: pfa
+  # Rollouts owns only the revision hashes and these three route weights.
+  ignoreDifferences:
+    - group: networking.istio.io
+      kind: VirtualService
+      name: forwarded-hosts
+      jqPathExpressions:
+        - '.spec.http[] | select(.name == "auth-service" or .name == "command-service" or .name == "query-service") | .route[].weight'
+    - group: networking.istio.io
+      kind: DestinationRule
+      name: auth-service
+      jqPathExpressions:
+        - '.spec.subsets[].labels."rollouts-pod-template-hash"'
+    - group: networking.istio.io
+      kind: DestinationRule
+      name: command-service
+      jqPathExpressions:
+        - '.spec.subsets[].labels."rollouts-pod-template-hash"'
+    - group: networking.istio.io
+      kind: DestinationRule
+      name: query-service
+      jqPathExpressions:
+        - '.spec.subsets[].labels."rollouts-pod-template-hash"'
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
     syncOptions:
+      - PruneLast=true
       - CreateNamespace=false
       - RespectIgnoreDifferences=true
     retry:

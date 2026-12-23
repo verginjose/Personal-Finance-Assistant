@@ -108,6 +108,7 @@ fi
 kubectl -n argocd scale deployment argocd-applicationset-controller \
   argocd-dex-server argocd-notifications-controller --replicas=0
 
+"${ARGOCD_DIR}/rollouts/install.sh"
 kubectl apply -f "${ARGOCD_DIR}/projects.yaml"
 kubectl apply -f "${ARGOCD_DIR}/network-policies.yaml"
 

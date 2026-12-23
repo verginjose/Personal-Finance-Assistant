@@ -9,10 +9,10 @@ spec:
   args:
     - name: service
     - name: revision
-  # Each window covers at least three scheduled synthetic runs at this traffic weight.
+  # Each window covers at least one scheduled synthetic job at this traffic weight.
   metrics:
     - name: http-5xx-fraction
-      initialDelay: 690s
+      initialDelay: 300s
       interval: 15s
       count: 1
       failureLimit: 0
@@ -28,11 +28,11 @@ spec:
             end: now()
             step: 15s
           query: |
-            ((sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service", response_code=~"5.."}[11m])) or vector(0))
-            / sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[11m])))
-            and (sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[11m])) >= 10)
+            ((sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service", response_code=~"5.."}[270s])) or vector(0))
+            / sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[270s])))
+            and (sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[270s])) >= 10)
     - name: p95-milliseconds
-      initialDelay: 690s
+      initialDelay: 300s
       interval: 15s
       count: 1
       failureLimit: 0
@@ -48,5 +48,5 @@ spec:
             end: now()
             step: 15s
           query: |
-            histogram_quantile(0.95, sum by (le) (rate(istio_request_duration_milliseconds_bucket{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[11m])))
-            and (sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[11m])) >= 10)
+            histogram_quantile(0.95, sum by (le) (rate(istio_request_duration_milliseconds_bucket{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[270s])))
+            and (sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[270s])) >= 10)

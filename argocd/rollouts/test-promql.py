@@ -12,7 +12,7 @@ queries = [metric['provider']['prometheus']['query']
 def series(metric, label, step, revision='new', source='edge-router'):
     labels = ('job="istio-proxy",reporter="destination",destination_app="query-service",'
               f'revision="{revision}",source_app="{source}",{label}')
-    return {'series': metric + '{' + labels + '}', 'values': f'0+0x29 {step}+0x59 {2 * step}+0x42'}
+    return {'series': metric + '{' + labels + '}', 'values': f'0+0x5 {step}+0x35 {2 * step}+0x12'}
 
 
 def scenario(name, good, bad, slow, expected):
@@ -29,7 +29,7 @@ def scenario(name, good, bad, slow, expected):
     ]
     if bad:
         samples.append(series(requests, 'response_code="500"', bad))
-    tests = [{'expr': query, 'eval_time': '11m',
+    tests = [{'expr': query, 'eval_time': '270s',
               'exp_samples': [] if value is None else [{'labels': '{}', 'value': value}]}
              for query, value in zip(queries, expected)]
     return {'name': name, 'interval': '5s', 'input_series': samples, 'promql_expr_test': tests}

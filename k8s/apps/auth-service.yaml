@@ -108,7 +108,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: auth-service
-          image: 127.0.0.1:30500/finance/auth-service:0cb169b5daa0@sha256:37523bc3ff578b5a4b0d63b1cb3cf680aa3e3fe90ec24359e0004f7a25a04280
+          image: 127.0.0.1:30500/finance/auth-service:5b5e5197c483@sha256:597154fe44ef9a60b048ca5d312cb1a31a184746971a97c2f547952048d0dba7
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true

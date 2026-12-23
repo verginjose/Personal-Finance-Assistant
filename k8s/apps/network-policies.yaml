@@ -629,6 +629,16 @@ spec:
   - Egress
   ingress:
   - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: argo-rollouts
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argo-rollouts
+    ports:
+    - protocol: TCP
+      port: 9090
+  - from:
     - podSelector:
         matchLabels:
           app: grafana

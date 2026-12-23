@@ -20,7 +20,19 @@ class CanaryTests(unittest.TestCase):
                 labels = spec['template']['metadata']['labels']
                 self.assertLessEqual(docs['Service']['selector'].items(), labels.items())
                 self.assertLessEqual(spec['selector']['matchLabels'].items(), labels.items())
-                istio = spec['strategy']['canary']['trafficRouting']['istio']
+                canary = spec['strategy']['canary']
+                self.assertEqual(canary['canaryMetadata']['labels']['release-track'], 'canary')
+                template = yaml.safe_load((APPS / 'canary-analysis.yaml').read_text())
+                self.assertEqual(len(canary['steps']), 4)
+                for index, weight in [(0, 10), (2, 50)]:
+                    self.assertEqual(canary['steps'][index]['setWeight'], weight)
+                    gate = canary['steps'][index + 1]['analysis']
+                    self.assertEqual(gate['templates'], [{'templateName': template['metadata']['name']}])
+                    self.assertEqual(gate['args'], [
+                        {'name': 'service', 'value': name},
+                        {'name': 'revision', 'valueFrom': {'podTemplateHashValue': 'Latest'}},
+                    ])
+                istio = canary['trafficRouting']['istio']
                 self.assertEqual(istio['virtualService'], {'name': 'forwarded-hosts', 'routes': [name]})
                 dr = istio['destinationRule']
                 self.assertEqual(dr['name'], name)

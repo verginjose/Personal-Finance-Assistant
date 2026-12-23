@@ -17,9 +17,35 @@ The new ReplicaSets have an extra workload label. The existing Services
 select both generations during migration. Prune the Deployments only once
 all three Rollouts are healthy. The first revision establishes the stable
 baseline with two pods each. Subsequent pod template changes send 10%,
-then 50% of matched requests to the canary for one minute each, then
-promote. Stable pods stay available during the steps. Monitoring alone
-does not abort a bad release.
+then 50% of matched requests to the canary. Each step runs the shared
+rust-canary-health AnalysisTemplate. Stable pods remain available.
+
+## Automatic analysis
+
+At 30, 45 and 60 seconds each step checks the previous 30 seconds of
+destination Envoy metrics for the latest pod hash. Overlapping windows
+include edge-router and OCR requests and exclude monitoring traffic.
+Prometheus scrapes canary proxies every 5 seconds, reverting to the usual
+30 seconds after promotion.
+
+- Three passes for both metrics advance the release.
+- Three failures for either metric abort it and restore stable traffic.
+  The limits are 2% HTTP 5xx and 500 ms p95. Equality passes.
+- Fewer than 20 estimated requests per window, missing data or mixed
+  results make the analysis inconclusive and pause the release. At 10%
+  weight this typically needs about 200 total requests per 30 seconds.
+  Check the revision, scrape health and representative traffic before
+  deciding whether to promote or abort. Repeated provider errors abort.
+- Destination metrics cannot see requests that fail before reaching a
+  proxy. Check source-side routing alerts as well.
+
+```sh
+kubectl -n pfa get analysisruns
+kubectl -n pfa describe analysisrun <run-name>
+python3 argocd/rollouts/test-promql.py | kubectl -n pfa exec -i deploy/prometheus -c prometheus -- env TMPDIR=/dev/shm promtool test rules /dev/stdin
+```
+
+## Verification
 
 ```sh
 kubectl -n pfa get rollouts.argoproj.io

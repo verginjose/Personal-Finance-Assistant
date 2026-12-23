@@ -44,6 +44,9 @@ spec:
   replicas: 2
   strategy:
     canary:
+      canaryMetadata:
+        labels:
+          release-track: canary
       maxUnavailable: 0
       maxSurge: 1
       trafficRouting:
@@ -57,9 +60,25 @@ spec:
             canarySubsetName: canary
       steps:
         - setWeight: 10
-        - pause: {duration: 60s}
+        - analysis:
+            templates:
+              - templateName: rust-canary-health
+            args:
+              - name: service
+                value: query-service
+              - name: revision
+                valueFrom:
+                  podTemplateHashValue: Latest
         - setWeight: 50
-        - pause: {duration: 60s}
+        - analysis:
+            templates:
+              - templateName: rust-canary-health
+            args:
+              - name: service
+                value: query-service
+              - name: revision
+                valueFrom:
+                  podTemplateHashValue: Latest
   selector:
     matchLabels:
       workload: rollout

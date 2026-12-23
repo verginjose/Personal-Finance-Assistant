@@ -2025,6 +2025,58 @@ data:
               category: database
             isPaused: false
 
+          - uid: pfa-synthetic-overdue
+            title: Varavu synthetic check failed or overdue
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus-ds
+                model:
+                  expr: 'time() - max(kube_cronjob_status_last_successful_time{job="workload-state",namespace="pfa",cronjob="synthetic"} or kube_cronjob_created{job="workload-state",namespace="pfa",cronjob="synthetic"})'
+                  instant: true
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  refId: A
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 780
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  refId: C
+                  type: threshold
+            noDataState: Alerting
+            execErrState: Error
+            for: 2m
+            annotations:
+              summary: "Varavu synthetic check failed or overdue"
+              description: "No successful journey in 13 minutes. Check logs for app=synthetic in pfa for failed steps and slow requests."
+            labels:
+              severity: warning
+              category: application
+            isPaused: false
+
           - uid: pfa-dependency-samples
             title: Redis or outbox sampling failed
             condition: C

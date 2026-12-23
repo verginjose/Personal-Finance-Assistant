@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: synthetic
+  namespace: pfa
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: synthetic-client
+  namespace: pfa
+spec:
+  podSelector:
+    matchLabels: {app: synthetic}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - podSelector:
+            matchLabels: {app: frontend}
+      ports:
+        - {protocol: TCP, port: 80}
+---
+# Additive rule for the existing frontend ingress and mesh port exception.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: synthetic-to-frontend
+  namespace: pfa
+spec:
+  podSelector:
+    matchLabels: {app: frontend}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: synthetic}
+      ports:
+        - {protocol: TCP, port: 80}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: synthetic
+  namespace: pfa
+spec:
+  schedule: "3,13,23,33,43,53 * * * *"
+  timeZone: Asia/Kolkata
+  startingDeadlineSeconds: 90
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 86400
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: synthetic
+            sidecar.istio.io/inject: "false"
+        spec:
+          serviceAccountName: synthetic
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: check
+              image: docker.io/library/python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+              imagePullPolicy: IfNotPresent
+              command: ["python3", "-I", "-B", "-u", "/checks/check.py"]
+              env:
+                - name: SEED
+                  valueFrom:
+                    secretKeyRef: {name: synthetic-credentials, key: seed}
+              resources:
+                requests: {cpu: 10m, memory: 20Mi}
+                limits: {cpu: 150m, memory: 48Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: checks, mountPath: /checks, readOnly: true}
+          volumes:
+            - name: checks
+              configMap: {name: synthetic-script}

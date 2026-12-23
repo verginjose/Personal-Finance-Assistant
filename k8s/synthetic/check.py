@@ -1,0 +1,620 @@
+"""Bounded synthetic checks. Never print bodies, cookies, URLs or credentials."""
+import base64
+import datetime as dt
+import hashlib
+import hmac
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import threading
+from concurrent.futures import ThreadPoolExecutor
+import sys
+import time
+import uuid
+from contextlib import ExitStack
+from http.cookies import SimpleCookie
+
+START = time.monotonic()
+NOW = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+DAY = NOW.date()
+RUN = uuid.uuid4().hex[:10]
+SEED = os.environ["SEED"].encode()
+TARGET = "frontend.pfa.svc.cluster.local"
+TIMINGS = []
+LAST_WRITE = 0
+LOCK = threading.Lock()
+
+
+def budget(path):
+    if path == "/":
+        return 750  # Initial connection includes DNS and the mesh connection.
+    if path.startswith("/api/query/") and time.monotonic() - LAST_WRITE < 1:
+        return 500  # Replica WAL wait on read-after-write requests.
+    if path.startswith(("/api/auth/login", "/api/auth/register", "/api/auth/change-password")):
+        return 1500
+    if path.startswith(("/api/storage/", "/api/bill/", "/api/receipt/", "/api/profile/",
+                        "/api/command/notifications/stream")):
+        return 1000
+    if path.startswith("/api/query/analytics/") or path.startswith("/api/query/entries/export"):
+        return 500
+    return 200
+
+
+def record(path, method, status, elapsed):
+    route = path.split("?")[0]
+    if route.startswith("/api/storage/"):
+        route = "/api/storage/:object"
+    route = re.sub(r"/(?:[0-9]+|[0-9a-f-]{36})(?=/|$)", "/:id", route)
+    limit = budget(path)
+    with LOCK:
+        TIMINGS.append(elapsed)
+        if elapsed > limit:
+            FAILURES.append("slow " + route)
+        print("SLOW" if elapsed > limit else "WARN" if elapsed > 200 else "HTTP", method, route,
+              f"status={status} ms={elapsed:.1f} limit_ms={limit}")
+
+FAILURES = []
+
+
+class CheckError(Exception):
+    pass
+
+
+def require(ok, message):
+    if not ok:
+        raise CheckError(message)
+
+
+def check(label, action, *args):
+    previous = len(FAILURES)
+    try:
+        action(*args)
+        print("PASS" if previous == len(FAILURES) else "FAILED STEP", label)
+    except Exception as exc:
+        FAILURES.append(label)
+        print("FAIL", label, str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
+
+
+class Client:
+    def __init__(self, slot):
+        self.name = "probe_" + hmac.digest(SEED, slot.encode(), "sha256").hex()[:12]
+        self.email = self.name + "@example.invalid"
+        self.password = hmac.digest(SEED, self.email.encode(), "sha256").hex()
+        self.alternate = hmac.digest(SEED, (self.email + "-rotate").encode(), "sha256").hex()
+        self.token = self.refresh = ""
+
+    def call(self, path, data=None, method=None, key=None, raw=False, upload=None,
+             allow_missing=False, stream=False, expected=None):
+        global LAST_WRITE
+        headers = {"Host": "verginjose.cloud", "User-Agent": "VaravuSynthetic/1"}
+        if self.token and not stream:
+            headers["Authorization"] = "Bearer " + self.token
+        if key:
+            headers["X-Idempotency-Key"] = key
+        body = None
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(data).encode()
+        if upload:
+            name, mime, content = upload
+            headers["Content-Type"] = "multipart/form-data; boundary=probe"
+            body = (f'--probe\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+                    f'Content-Type: {mime}\r\n\r\n').encode() + content + b"\r\n--probe--\r\n"
+        connection = http.client.HTTPConnection(TARGET, timeout=6)
+        method = method or ("POST" if body else "GET")
+        status = 0
+        start = time.monotonic()
+        try:
+            connection.request(method, path, body, headers)
+            response = connection.getresponse()
+            status = response.status
+            if expected is not None:
+                response.read(4096)
+                require(status in expected, f"unexpected HTTP {status}")
+                return status
+            if allow_missing and status == 401:
+                response.read(4096)
+                return None
+            require(200 <= status < 300, f"HTTP {status}")
+            if stream:
+                require("text/event-stream" in response.getheader("Content-Type", ""), "expected SSE")
+                require(response.readline(1024).strip() == b"event: ping", "missing initial SSE ping")
+                response.close()
+                return
+            cookies = SimpleCookie(response.getheader("Set-Cookie", ""))
+            if "pfa_refresh" in cookies:
+                self.refresh = cookies["pfa_refresh"].value
+            content = response.read(1048577)
+            require(len(content) <= 1048576, "response exceeds 1 MiB")
+            if method != "GET" and path.startswith("/api/command/"):
+                LAST_WRITE = time.monotonic()
+            if status == 204 or (method == "DELETE" and not content and
+                                 path.startswith(("/api/command/goals/", "/api/command/budgets/",
+                                                  "/api/command/subscriptions/"))):
+                require(not content, "unexpected 204 body")
+                return None
+            require(content, "empty response")
+            if raw:
+                return content
+            result = json.loads(content)
+            require(isinstance(result, (list, dict)), "expected JSON object or array")
+            if isinstance(result, dict) and "message" in result:
+                require(result["message"], "missing acknowledgement")
+            return result
+        finally:
+            connection.close()
+            record(path, method, status, (time.monotonic() - start) * 1000)
+
+    def login(self):
+        credentials = dict(email=self.email, password=self.password)
+        result = self.call("/api/auth/login", credentials, allow_missing=True)
+        if result is None:
+            # Also recover if a run stopped mid-password check.
+            result = self.call("/api/auth/login", dict(credentials, password=self.alternate),
+                               allow_missing=True)
+            if result is not None:
+                self.password, self.alternate = self.alternate, self.password
+        if result is None:
+            self.call("/api/auth/register", dict(credentials, username=self.name, defaultCurrency="INR"))
+            result = self.call("/api/auth/login", credentials)
+        self.uid = str(uuid.UUID(result["userId"]))
+        self.token = result["token"]
+        require(result["email"] == self.email and result["role"] == "USER" and self.refresh,
+                "unexpected login identity or missing cookie")
+
+    def logout(self):
+        response = self.call("/api/auth/logout", {"refreshToken": self.refresh})
+        require(response["message"] == "Logged out successfully", "logout acknowledgement")
+        self.call("/api/auth/me", expected=(401, 403))
+
+    def query(self, path, raw=False):
+        value = self.call("/api/query/" + path + ("&" if "?" in path else "?") +
+                         "userId=" + self.uid, raw=raw)
+
+        if not raw:
+            verify_read(path.split("?")[0], value)
+        return value
+
+    def write(self, path, data=None, method="POST", key=None):
+        return self.call("/api/command/" + path, data, method, key)
+
+    def delete(self, path):
+        self.call("/api/command/" + path + "?userId=" + self.uid, method="DELETE")
+
+
+def password_cycle(c):
+    for _ in range(2):
+        c.call("/api/auth/change-password", dict(currentPassword=c.password, newPassword=c.alternate))
+        c.password, c.alternate = c.alternate, c.password
+        c.token = c.refresh = ""
+        c.login()
+
+
+def session(c):
+    refreshed = c.call("/api/auth/refresh", {"refreshToken": c.refresh})
+    require(refreshed["userId"] == c.uid, "refresh changed identity")
+    c.token = refreshed["token"]
+    require(c.call("/api/auth/me")["email"] == c.email, "identity mismatch")
+    ticket = c.call("/api/auth/stream-ticket", {})["ticket"]
+    c.call("/api/command/notifications/stream?ticket=" + ticket, stream=True)
+
+
+def directory(c):
+    c.call("/api/auth/profile", {"username": c.name, "defaultCurrency": "INR"}, "PUT")
+    for result in (c.call("/api/auth/users/" + c.uid),
+                   c.call("/api/auth/users/bulk", [c.uid])):
+        require(c.uid in str(result), "user lookup mismatch")
+    hits = c.call("/api/auth/users/search?q=" + c.name)
+    require(any(user["userId"] == c.uid for user in hits), "directory search")
+
+
+def entry(c, income=False):
+    return dict(userId=c.uid, name="Probe" + RUN, amount=10, currency="INR",
+                type="INCOME" if income else "EXPENSE", category="SALARY" if income else "GROCERIES",
+                createdAt=NOW.strftime("%Y-%m-%dT%H:%M:%S"))
+
+
+def ledger(c):
+    key = str(uuid.uuid4())
+    before = c.query("summary")
+    check("summary baseline", verify_summary, c, before, 0)
+    body = entry(c)
+    eid = int(c.write("create", body, key=key)["id"])
+    try:
+        require(c.write("create", body, key=key)["id"] == eid, "duplicate entry")
+        check("summary after 10", verify_summary, c, before, 10)
+        updated = c.write("update", dict(body, id=eid, amount=11), "PUT")
+        require(updated["amount"] == 11, "update amount")
+        check("summary after 11", verify_summary, c, before, 11)
+        c.write(f"entries/{eid}/amount?userId={c.uid}", {"amount": 12}, "PATCH")
+        value = c.query(f"entries/{eid}?consistency=primary")
+        require(float(value["amount"]) == 12, "amount mismatch")
+        check("summary after 12", verify_summary, c, before, 12)
+        for _ in range(6):
+            if body["name"] in str(c.query("search?q=" + body["name"])):
+                break
+            time.sleep(0.5)
+        else:
+            raise CheckError("entry missing from search")
+        require(body["name"].encode() in c.query("entries/export?consistency=primary", raw=True),
+                "entry missing from CSV")
+    finally:
+        c.delete(f"delete/{eid}")
+    check("summary baseline", verify_summary, c, before, 0)
+    eventually("search deletion", lambda: not c.query("search?q=" + body["name"])["content"])
+
+
+def bulk(c):
+    # Do not match the separate goal contribution or a preceding ledger scenario.
+    marker = "Batch" + RUN
+    rows = c.write("create/bulk", [dict(entry(c, income), name=marker) for income in (False, True)])
+    ids = [int(r["id"]) for r in rows]
+    try:
+        require(sorted(item["type"] for item in rows) == ["EXPENSE", "INCOME"], "bulk types")
+        require({int(row["id"]) for row in c.query("search?q=" + marker + "&consistency=primary")["content"]} == set(ids),
+                "bulk IDs missing after create")
+    finally:
+        result = c.write("delete/bulk?userId=" + c.uid, ids)
+    require(result["count"] == len(ids), "bulk delete count")
+    eventually("bulk deletion", lambda: not c.query("search?q=" + marker)["content"])
+    require(len(ids) == 2, "bulk count mismatch")
+
+
+def planning(c):
+    goal = dict(userId=c.uid, name="Probe" + RUN, targetAmount=100, currency="INR",
+                deadline=str(DAY + dt.timedelta(days=60)))
+    with ExitStack() as cleanup:
+        gid = int(c.write("goals", goal)["id"])
+        cleanup.callback(c.delete, f"goals/{gid}")
+        path = f"goals/{gid}/contribute?userId={c.uid}"
+        result = c.write(path, {"amount": 2}, "PATCH")
+        require(float(result["savedAmount"]) == 2, "contribution mismatch")
+        c.query(f"analytics/goals/{gid}/forecast?consistency=primary")
+        budget = dict(userId=c.uid, expenseCategory="GROCERIES", budgetAmount=1000,
+                      period="MONTHLY", currency="INR")
+        result = c.write("budgets", budget)
+        bid = int(result.get("budgetId") or result["id"])
+        cleanup.callback(c.delete, f"budgets/{bid}")
+        require("GROCERIES" in str(c.query("budgets?consistency=primary")), "budget missing")
+        require(any(row["id"] == gid and row["savedAmount"] == 2
+                    for row in c.query("goals?consistency=primary")), "saved goal value")
+        key = "varavu-planning:" + str(uuid.uuid4())
+        request = dict(type="create_goal", body=dict(goal, name="Offline" + RUN))
+        replay = c.write("planning/replay", request, key=key)
+        cleanup.callback(c.delete, "goals/" + str(int(replay["id"])))
+        require(c.write("planning/replay", request, key=key) == replay, "offline replay mismatch")
+    eventually("goal deletion", lambda: not any(row["id"] in (gid, replay["id"])
+                                               for row in c.query("goals")))
+    eventually("budget deletion", lambda: not any(row.get("budgetId", row.get("id")) == bid
+                                                 for row in c.query("budgets")))
+
+
+def recurring(c):
+    body = dict(entry(c), recurring=True, recurringPeriod="MONTHLY")
+    eid = int(c.write("create", body)["id"])
+    try:
+        require(body["name"] in str(c.query("recurring?consistency=primary")), "recurring entry missing")
+        rows = c.query("subscriptions?consistency=primary")
+        subscription = next(row for row in rows if row["name"] == body["name"])
+        path = "subscriptions/" + str(int(subscription["id"]))
+        try:
+            updated = c.write(path + "?userId=" + c.uid,
+                              {"name": body["name"], "amount": 11, "period": "MONTHLY"}, "PUT")
+            require(updated["amount"] == 11 and updated["period"] == "MONTHLY", "subscription value")
+        finally:
+            c.delete(path + "/deactivate")
+    finally:
+        c.delete(f"delete/{eid}")
+
+
+def inbox(c):
+    path = "notifications"
+    rows = c.call("/api/command/" + path)["items"]
+    if rows:
+        ids = [int(row["id"]) for row in rows]
+        c.write(f"{path}/{ids[0]}/read")
+        c.write(path + "/read-all")
+        for action in ("read", "clear"):
+            c.write(path, dict(action=action, ids=ids), "PATCH",
+                    f"varavu-notifications:{c.uid}:{uuid.uuid4()}")
+
+
+def verify_read(route, value):
+    if route in ("goals", "budgets", "subscriptions", "recurring", "groups", "groups/friends",
+                 "groups/shared-people", "analytics/budgets/trends") or route.endswith(("/members", "/spending")) and route != "groups/members":
+        require(isinstance(value, list), "expected list")
+    elif route in ("summary", "analytics/comprehensive"):
+        net = "netBalance" if route == "summary" else "netAmount"
+        require(abs(value["totalIncome"] - value["totalExpense"] - value[net]) < 0.005, "invalid totals")
+    elif route.endswith("-chart"):
+        require(isinstance(value["labels"], list) and isinstance(value["datasets"], list), "chart format")
+    elif route == "analytics/ai-insights":
+        require("insights" in value and "summary" in value, "missing insights")
+    elif route == "ledger/snapshot":
+        require("snapshot" in value and isinstance(value["content"], list), "invalid snapshot")
+    elif route == "entries" or route == "search" or route.endswith(("/expenses", "/activity")) or route.startswith(("analytics/transaction-", "analytics/transactions/")):
+        require(len(value["content"]) == value["numberOfElements"] <= value["totalElements"], "page count")
+    elif route.endswith("/balances"):
+        require(value["groupId"] == int(route.split("/")[1]), "balance group")
+    elif route.endswith("/forecast"):
+        require(value["goalId"] == int(route.split("/")[2]), "wrong forecast")
+    elif route != "groups/members" and re.fullmatch(r"(groups|entries)/[0-9]+", route):
+        require(value["id"] == int(route.split("/")[1]), "wrong record")
+
+
+def eventually(label, probe):
+    # Require two consecutive correct reads, including one after the cache refills.
+    successes = 0
+    for delay in (0, 0.1, 0.2, 0.4, 0.8, 1.6, 2):
+        time.sleep(delay)
+        try:
+            ready = probe()
+        except CheckError as error:
+            if label != "warm empty group" or str(error) != "HTTP 403":
+                raise
+            ready = False
+        if not ready:
+            print("RETRY", label)
+        successes = successes + 1 if ready else 0
+        if successes == 2:
+            print("PASS", label)
+            return
+    raise CheckError("stale " + label)
+
+
+def verify_summary(c, before, delta):
+    def matches():
+        s = c.query("summary")
+        return (s["totalExpense"] == before["totalExpense"] + delta
+                and s["totalIncome"] == before["totalIncome"]
+                and s["totalCount"] == before["totalCount"] + int(delta != 0))
+    eventually(f"summary delta={delta}", matches)
+
+
+def parallel(left, right):
+    start = threading.Barrier(2, timeout=3)
+
+    def run(action):
+        start.wait()
+        return action()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(run, fn) for fn in (left, right)]
+        return [f.result(timeout=10) for f in futures]
+
+
+def race_expenses(c, peer, path):
+    expenses = path + "/expenses"
+    live = {}
+
+    def add(actor, amount, key=None):
+        body = dict(description="Race" + RUN, amount=amount, splitType="EQUAL", currency="INR",
+                    paidBy=actor.uid, expenseCategory="GROCERIES")
+        result = actor.write(expenses, body, key=key)
+        eid = int(result["id"])
+        with LOCK:
+            live[eid] = actor
+        require(float(result["amount"]) == amount, "expense create amount")
+        return eid
+
+    def remove(actor, eid, key=None):
+        result = actor.write(f"{expenses}/{eid}", method="DELETE", key=key)
+        with LOCK:
+            live.pop(eid, None)
+        require(result["message"] == "Expense deleted successfully", "delete acknowledgement")
+        return result
+
+    def verify(stage, amounts, debt):
+        def matches():
+            for viewer in (c, peer):
+                balance = viewer.query(path + "/balances")
+                debts = balance["simplifiedDebts"]
+                rows = viewer.query(expenses)["content"]
+                if {row["id"]: row["amount"] for row in rows} != amounts:
+                    return False
+                if balance["totalSpend"] != sum(amounts.values()) or len(debts) != int(debt != 0):
+                    return False
+                if debt:
+                    debtor, creditor = (peer, c) if debt > 0 else (c, peer)
+                    if (debts[0]["fromUserId"], debts[0]["toUserId"], debts[0]["amount"]) != (
+                            debtor.uid, creditor.uid, abs(debt)):
+                        return False
+            return True
+
+        check(stage + " cached views", eventually, stage, matches)
+        primary = c.query(expenses + "?consistency=primary")["content"]
+        require({r["id"]: r["amount"] for r in primary} == amounts, "primary expense mismatch")
+
+    try:
+        verify("warm empty group", {}, 0)
+        a, b = parallel(lambda: add(c, 20), lambda: add(peer, 12))
+        verify("simultaneous writes", {a: 20, b: 12}, 4)
+        _, d = parallel(lambda: remove(c, a), lambda: add(peer, 8))
+        verify("write vs delete", {b: 12, d: 8}, -10)
+        parallel(lambda: remove(peer, b), lambda: remove(peer, d))
+        verify("simultaneous deletes", {}, 0)
+        key = str(uuid.uuid4())
+        x, y = parallel(lambda: add(c, 24, key), lambda: add(c, 24, key))
+        require(x == y, "idempotent write duplicated")
+        conflicting = dict(description="Race" + RUN, amount=25, splitType="EQUAL",
+                           currency="INR", paidBy=c.uid, expenseCategory="GROCERIES")
+        c.call("/api/command/" + expenses, conflicting, key=key, expected=(409,))
+        verify("duplicate write", {x: 24}, 12)
+        key = str(uuid.uuid4())
+        results = parallel(lambda: remove(c, x, key), lambda: remove(c, x, key))
+        require(results[0] == results[1], "delete replay mismatch")
+        verify("duplicate delete", {}, 0)
+        c.call("/api/command/" + expenses + "/" + str(x), method="DELETE", expected=(404,))
+        # A concurrent edit may win first or observe the deletion. The row must stay gone.
+        z = add(c, 18)
+        edit = dict(description="Race" + RUN, amount=16, splitType="EQUAL", currency="INR",
+                    paidBy=c.uid, expenseCategory="GROCERIES")
+        parallel(lambda: c.call("/api/command/" + expenses + "/" + str(z),
+                                edit, "PUT", expected=(200, 404)), lambda: remove(c, z))
+        verify("edit vs delete", {}, 0)
+    finally:
+        for eid, actor in list(live.items()):
+            check("expense cleanup", remove, actor, eid)
+
+
+def group(c, peer):
+    data = dict(name="Probe" + RUN, createdBy=c.uid, currency="INR")
+    path = "groups/" + str(int(c.write("groups", data)["id"]))
+    with ExitStack() as cleanup:
+        cleanup.callback(c.delete, path)
+        c.write(path, dict(data, description="Synthetic check"), "PUT")
+        member = path + "/members/" + peer.uid
+        for decision in ("reject", "accept"):
+            c.write(path + "/members", dict(userId=peer.uid, name=peer.name))
+            peer.write(member + "/" + decision)
+        for flag in ("true", "false"):
+            c.write(member + "/admin?admin=" + flag, method="PUT")
+        c.query("groups/members?groupIds=" + path.split("/")[1])
+        check("concurrency", race_expenses, c, peer, path)
+        for suffix in ("", "/members", "/activity", "/expenses", "/spending"):
+            c.query(path + suffix + "?consistency=primary")
+        expense = dict(amount=20, paidBy=c.uid, description="Probe", currency="INR",
+                       splitType="EQUAL", expenseCategory="GROCERIES")
+        expenses = path + "/expenses"
+        item = expenses + "/" + str(int(c.write(expenses, expense)["id"]))
+        with ExitStack() as remove:
+            remove.callback(c.delete, item)
+            c.write(item, dict(expense, amount=24), "PUT")
+            debts = c.query(path + "/balances?consistency=primary")["simplifiedDebts"]
+            require(len(debts) == 1 and float(debts[0]["amount"]) == 12, "incorrect split")
+        csv = ("Date,Description,Category,Cost,Currency,Alex,Sam\n"
+               f"{DAY},Probe,Dining out,20.00,INR,10.00,-10.00\n")
+        c.write(path + "/splitwise/preview", dict(csv=csv))
+        imported = c.write(path + "/splitwise/import", dict(csv=csv, memberIds=[c.uid, peer.uid]),
+                           key=str(uuid.uuid4()))
+        require(imported["imported"] == 1, "split import")
+        payment = dict(fromUserId=peer.uid, toUserId=c.uid, amount="10.00")
+        peer.write(path + "/settle-plan", dict(currency="INR", all=False, payments=[payment]),
+                   key=str(uuid.uuid4()))
+        c.write(expenses, expense)
+        peer.write(path + f"/settle?fromUserId={peer.uid}&toUserId={c.uid}", key=str(uuid.uuid4()))
+        check("settlement eviction", eventually, "settlement",
+              lambda: not c.query(path + "/balances")["simplifiedDebts"])
+        for flag in ("true", "false"):
+            c.write(path + "/archive?archive=" + flag, method="PUT")
+        c.delete(member)
+        peer.call("/api/query/" + path + "/balances?userId=" + peer.uid, expected=(403, 404))
+    eventually("group deletion", lambda: not any(g["id"] == int(path.split("/")[1])
+                                                for g in c.query("groups")))
+
+
+def friends(c, peer):
+    result = c.write("groups/friends", dict(userId=peer.uid))
+    # Direct friendships have no delete API. Reuse one pair across runs.
+    path = "groups/" + str(int(result["id"]))
+    if result["created"]:
+        peer.write(path + "/members/" + peer.uid + "/accept")
+    require(any(row["id"] == result["id"] and row["currentUserStatus"] == "ACCEPTED"
+                for row in peer.query("groups/friends?consistency=primary")), "friend missing")
+
+
+def homepage(c):
+    require(b"Varavu" in c.call("/", raw=True), "frontend")
+    require(c.call("/manifest.webmanifest")["name"] == "Varavu", "manifest")
+    require(b"addEventListener" in c.call("/service-worker.js", raw=True), "service worker")
+
+
+def reports(c):
+    dates = f"&startDate={DAY - dt.timedelta(days=7)}&endDate={DAY}"
+    for path in ("entries?page=0&size=10", "summary", "ledger/snapshot", "subscriptions",
+                 "goals", "budgets", "recurring", "groups", "groups/friends", "groups/shared-people",
+                 "analytics/category-pie-chart", "analytics/timeline-chart", "analytics/comprehensive",
+                 "analytics/transaction-entries", "analytics/budgets/trends", "analytics/ai-insights",
+                 "analytics/transactions/income-by-category?categoryName=SALARY" + dates,
+                 "analytics/transactions/by-type?transactionType=EXPENSE" + dates):
+        check(path.split("?")[0], c.query, path)
+
+
+def files(c):
+    # Tiny PNG fixture. The storage API normalizes images before returning them.
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+    for path in ("profile/upload", "receipt/upload/" + c.uid):
+        result = c.call("/api/" + path, upload=("fixture.png", "image/png", png))
+        require(result["url"].startswith("/api/storage/"), "unexpected storage path")
+        image = c.call(result["url"], raw=True)
+        require(image.startswith((b"\x89PNG", b"\xff\xd8", b"RIFF")), "invalid download")
+
+
+def statement(c, batch, image=False):
+    data = f"Date,Name,Amount,Currency\n{DAY},Probe{RUN},10,INR\n"
+    if batch:
+        data += f"{DAY},ProbeTwo,20,INR\n"
+    route = "batch-process" if batch else "process"
+    fixture = ("probe.csv", "text/csv", data.encode())
+    if image:
+        fixture = ("receipt.png", "image/png", Path(__file__).with_name("receipt.png").read_bytes())
+    started = time.monotonic()
+    upload = c.call(f"/api/bill/{route}/{c.uid}", upload=fixture)
+    # Callbacks may land on a different command pod than the SSE connection.
+    for delay in (0.5, 1, 2, 4, 6, 8, 8):
+        time.sleep(delay)
+        for row in c.call("/api/command/notifications")["items"]:
+            if upload["receiptId"] in (row.get("payload") or ""):
+                require(row["status"] == "SUCCESS", "statement processing failed")
+                elapsed = time.monotonic() - started
+                print(f"processing_seconds={elapsed:.2f}")
+                require(elapsed <= (30 if image else 10), "processing latency")
+                details = json.loads(row["payload"])["data"]
+                values = details if batch else [details]
+                require([float(item["amount"]) for item in values] == ([10, 20] if batch else [10]),
+                        "parsed amount mismatch")
+                return
+    raise CheckError("missing completion notification")
+
+
+def health(c, api):
+    require(c.call("/api/" + api + "/health")["status"] == "UP", "service not up")
+
+
+def main(full=False):
+    c = Client("primary")
+    check("frontend", homepage, c)
+    for api in ("auth", "query", "query/analytics"):
+        check(api, health, c, api)
+    c.login()
+    try:
+        check("session", session, c)
+        check("bill", health, c, "bill")
+        reports(c)
+        # Rotate writes. A missed schedule never causes a burst of catch-up jobs.
+        slot = NOW.minute // 10
+        for index, fn in enumerate((ledger, planning, recurring, bulk, directory)):
+            if full or slot == index:
+                check(fn.__name__, fn, c)
+        if full or slot == 5:
+            peer = Client("peer")
+            peer.login()
+            try:
+                check("friends", friends, c, peer)
+                check("groups", group, c, peer)
+                check("peer-inbox", inbox, peer)
+            finally:
+                check("peer-logout", peer.logout)
+        if full or (slot == 4 and NOW.hour in (10, 20)):
+            check("password-cycle", password_cycle, c)
+            check("files", files, c)
+            check("image-ocr", statement, c, False, True)
+            check("single-statement", statement, c, False)
+            check("batch-statement", statement, c, True)
+        check("inbox", inbox, c)
+    finally:
+        check("logout", c.logout)
+
+
+if __name__ == "__main__":
+    try:
+        main("--full" in sys.argv)
+    except Exception as exc:
+        FAILURES.append("journey")
+        print("FAIL journey", str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
+    print(f"requests={len(TIMINGS)} max_ms={max(TIMINGS, default=0):.1f} seconds={time.monotonic()-START:.2f} "
+          f"peak_rss_kib={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss} failures={len(FAILURES)}")
+    sys.exit(bool(FAILURES))

@@ -37,7 +37,7 @@ spec:
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
         # Reload the new scrape config and provisioned rules during migration.
-        pfa.io/monitoring-revision: "rollouts-v1"
+        pfa.io/monitoring-revision: "synthetic-v1"
         reloader.stakater.com/auto: "true"
     spec:
       securityContext:

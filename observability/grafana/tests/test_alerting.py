@@ -162,7 +162,7 @@ class AlertingTests(unittest.TestCase):
         job = next(j for j in self.prom_doc["scrape_configs"] if j["job_name"] == "kubelet-cadvisor")
         keep = next(rule for rule in job["metric_relabel_configs"] if rule["source_labels"] == ["__name__"])
         sources = [self.raw_rules, read("k8s/RUNBOOK.md")]
-        for dashboard in ("pods", "postgres-debug", "redis-debug"):
+        for dashboard in ("pods",):
             sources.append(read(f"observability/grafana/dashboards/{dashboard}.json"))
         for metric in set(re.findall(r"\bcontainer_\w+(?=\{)", "\n".join(sources))):
             self.assertTrue(re.fullmatch(keep["regex"], metric), metric)

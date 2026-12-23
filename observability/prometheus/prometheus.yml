@@ -1,12 +1,16 @@
 # K3s scrape configuration. Docker Compose uses compose.yml.
 global:
-  scrape_interval: 15s
-  evaluation_interval: 15s
+  scrape_interval: 30s
+  evaluation_interval: 30s
 
 scrape_configs:
   - job_name: argo-rollouts
     static_configs:
       - targets: [argo-rollouts-metrics.argo-rollouts.svc.cluster.local:8090]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'rollout_info(_replicas_(desired|available))?'
+        action: keep
 
   - job_name: edge-router
     scheme: https
@@ -31,6 +35,10 @@ scrape_configs:
         action: keep
       - source_labels: [__meta_kubernetes_pod_name]
         target_label: pod
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'traefik_(service_requests_total|service_request_duration_seconds_bucket|entrypoint_requests_total)'
+        action: keep
 
   - job_name: auth-service
     scheme: https
@@ -247,5 +255,5 @@ scrape_configs:
         target_label: instance
     metric_relabel_configs:
       - source_labels: [__name__]
-        regex: 'node_(cpu_(seconds|core_throttles)_total|boot_time_seconds|load(1|5|15)|memory_(MemTotal|MemAvailable|SwapTotal|SwapFree)_bytes|hwmon_(temp_celsius|chip_names|sensor_label|fan_rpm)|pressure_(cpu|io|memory)_waiting_seconds_total|disk_(read_bytes|written_bytes|io_time_seconds|reads_completed|writes_completed)_total|power_supply_(capacity|online|power_watt)|textfile_scrape_error|scrape_collector_success)|laptop_(website_(timestamp_seconds|up)|battery_(health_percent|state)|process_(cpu_cores|single_cpu_cores|rss_bytes)|cpu_frequency_hertz|cpu_package_watts|journal_bytes|backup_success_seconds|nvme_(updated_seconds|critical_warning|percent_used|avail_spare|spare_thresh|media_errors|unsafe_shutdowns|warning_temp_time|critical_temp_time)|sample_timestamp_seconds|gpu_temperature_celsius|net_(rx|tx)_(bytes|errors|dropped)_total|fs_(size|available)_bytes)'
+        regex: 'node_(cpu_(seconds|core_throttles)_total|memory_(MemTotal|MemAvailable)_bytes|hwmon_(temp_celsius|chip_names|sensor_label)|power_supply_(capacity|online)|textfile_scrape_error|scrape_collector_success)|laptop_(website_(timestamp_seconds|up)|process_single_cpu_cores|backup_success_seconds|nvme_(updated_seconds|critical_warning|percent_used|avail_spare|spare_thresh|media_errors|warning_temp_time|critical_temp_time)|sample_timestamp_seconds|gpu_temperature_celsius|fs_(size|available)_bytes)'
         action: keep

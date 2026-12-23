@@ -45,30 +45,6 @@
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false
-    },
-    {
-      "title": "Data overview",
-      "type": "link",
-      "url": "/d/data-explorer",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Postgres",
-      "type": "link",
-      "url": "/d/postgres-debug",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Redis",
-      "type": "link",
-      "url": "/d/redis-debug",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
     }
   ],
   "panels": [

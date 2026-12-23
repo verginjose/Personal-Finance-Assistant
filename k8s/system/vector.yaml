@@ -159,6 +159,20 @@ data:
                 lvl = "WARN"
              }
           }
+          if lvl == "ERROR" {
+             if .service == "grafana" && starts_with(msg, "logger=plugin.prometheus ") && contains(msg, "Partial data response error") && contains(msg, ": context canceled\"") {
+                lvl = "WARN"
+             }
+             if .service == "grafana" && contains(msg, "path=/apis/quotas.grafana.app/") && contains(msg, "status=501") {
+                lvl = "WARN"
+             }
+             if .service == "registry" && contains(msg, "http.request.method=HEAD") && contains(msg, "http.response.status=404") && (contains(msg, "err.code=\"blob unknown\"") || contains(msg, "err.code=\"manifest unknown\"")) {
+                lvl = "INFO"
+             }
+             if .service == "ci-runner" && contains(msg, "ERR  BrokerServer]") && contains(msg, "AwaitableSocketAsyncEventArgs.ThrowException(SocketError error, CancellationToken cancellationToken)") {
+                lvl = "INFO"
+             }
+          }
           .level = lvl
 
           .timestamp = format_timestamp!(.timestamp, "%Y-%m-%dT%H:%M:%S%.3fZ")

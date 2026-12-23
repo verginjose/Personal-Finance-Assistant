@@ -47,16 +47,17 @@ pub(crate) async fn register(State(app): State<App>, Json(body): Json<Value>) ->
             .unwrap_or("INR"),
     )?;
     let password = hash(&app, password.into()).await?;
-    let result = sqlx::query_as::<_,User>("INSERT INTO auth.users (email,username,password,role,default_currency) VALUES ($1,$2,$3,'USER',$4) RETURNING *").bind(email).bind(name).bind(password).bind(currency).fetch_one(db(&app)).await;
-    let user = result.map_err(|e| {
-        if e.as_database_error()
-            .is_some_and(|e| e.is_unique_violation())
-        {
-            Error::bad("Email or username already registered")
-        } else {
-            Error::internal(e)
-        }
-    })?;
+    let user = sqlx::query_as::<_, User>(
+        "INSERT INTO auth.users (email,username,password,role,default_currency) VALUES ($1,$2,$3,'USER',$4) ON CONFLICT DO NOTHING RETURNING *",
+    )
+    .bind(email)
+    .bind(name)
+    .bind(password)
+    .bind(currency)
+    .fetch_optional(db(&app))
+    .await
+    .map_err(Error::internal)?
+    .ok_or_else(|| Error::bad("Email or username already registered"))?;
     Ok((StatusCode::CREATED, Json(json!({"userId":user.id,"email":user.email,"username":user.username,"role":user.role,"defaultCurrency":user.default_currency}))).into_response())
 }
 pub(crate) async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {

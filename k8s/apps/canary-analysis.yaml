@@ -9,7 +9,7 @@ spec:
   args:
     - name: service
     - name: revision
-  # Each window covers two five-minute synthetic runs at this traffic weight.
+  # Each window covers at least three scheduled synthetic runs at this traffic weight.
   metrics:
     - name: http-5xx-fraction
       initialDelay: 690s

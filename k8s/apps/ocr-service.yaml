@@ -48,6 +48,9 @@ data:
   OCR_DATE_ORDER: auto
   OCR_USE_ANGLE_CLS: "false"
   OCR_DET_LIMIT_SIDE_LEN: "736"
+  # Disable the 24h SHA-256 text cache so hourly synthetic cold-start and
+  # random receipt latency batches always exercise PaddleOCR inference.
+  OCR_CACHE_TTL_SECONDS: "0"
   MINIO_ENDPOINT: minio:9000
   MINIO_SECURE: "false"
 ---

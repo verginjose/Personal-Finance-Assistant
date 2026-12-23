@@ -59,7 +59,10 @@ INTERNAL_TOKEN_HEADER = "X-Internal-Token"
 HOME_SAFE = os.getenv("PFA_HOME_SAFE", "false") == "true"
 
 # ── In-memory caches ─────────────────────────────────────────────────────────
-ocr_cache: TTLCache   = TTLCache(maxsize=500, ttl=86400)  # 24h
+OCR_CACHE_TTL_SECONDS = int(os.getenv("OCR_CACHE_TTL_SECONDS", "86400"))
+ocr_cache: Optional[TTLCache] = (
+    TTLCache(maxsize=500, ttl=OCR_CACHE_TTL_SECONDS) if OCR_CACHE_TTL_SECONDS > 0 else None
+)
 rate_cache: dict      = {}   # {"rates": {...}, "date": "..."}
 
 # Loaded once, using the bundled lexical index unless a local model is selected.
@@ -269,13 +272,14 @@ def _run_ocr_on_image(img: np.ndarray) -> dict:
 
 
 def _extract_text_from_image_bytes(data: bytes, filename: str) -> str:
-    file_hash = hashlib.sha256(data).hexdigest()
-    if file_hash in ocr_cache:
+    file_hash = hashlib.sha256(data).hexdigest() if ocr_cache is not None else None
+    if ocr_cache is not None and file_hash in ocr_cache:
         return ocr_cache[file_hash]
     img = _decode_image(data)
     result = _run_ocr_on_image(img)
     text = reconstruct_receipt(result)
-    ocr_cache[file_hash] = text
+    if ocr_cache is not None:
+        ocr_cache[file_hash] = text
     return text
 
 

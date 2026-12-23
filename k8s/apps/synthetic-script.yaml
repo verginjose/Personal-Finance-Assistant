@@ -12,6 +12,7 @@ data:
     import json
     import os
     from pathlib import Path
+    import random
     import re
     import resource
     import threading
@@ -33,6 +34,10 @@ data:
     EXPECTED = set(Path(__file__).with_name("routes.txt").read_text().splitlines())
     LAST_WRITE = 0
     LOCK = threading.Lock()
+    RECEIPTS_DIR = Path(os.environ.get("RECEIPTS_DIR", "/receipts"))
+    IMAGE_MIMES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+    OCR_WARM_MIN = int(os.environ.get("OCR_WARM_MIN", "10"))
+    OCR_WARM_MAX = int(os.environ.get("OCR_WARM_MAX", "20"))
 
 
     def budget(path):
@@ -564,31 +569,89 @@ data:
             require(image.startswith((b"\x89PNG", b"\xff\xd8", b"RIFF")), "invalid download")
 
 
-    def statement(c, batch, image=False):
-        data = f"Date,Name,Amount,Currency\n{DAY},Probe{RUN},10,INR\n"
-        if batch:
-            data += f"{DAY},ProbeTwo,20,INR\n"
-        route = "batch-process" if batch else "process"
-        fixture = ("probe.csv", "text/csv", data.encode())
-        if image:
-            fixture = ("receipt.png", "image/png", Path(__file__).with_name("receipt.png").read_bytes())
+    def list_receipt_images(folder=None):
+        root = Path(folder) if folder is not None else RECEIPTS_DIR
+        if not root.is_dir():
+            return []
+        return sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_MIMES)
+
+
+    def percentile(values, q):
+        s = sorted(values)
+        return s[min(len(s) - 1, max(0, int(round(q / 100 * (len(s) - 1)))))]
+
+
+    def submit_and_wait(c, route, fixture, *, polls, max_seconds):
         started = time.monotonic()
         upload = c.call(f"/api/bill/{route}/{c.uid}", upload=fixture)
         # Callbacks may land on a different command pod than the SSE connection.
-        for delay in (0.5, 1, 2, 4, 6, 8, 8):
+        for delay in polls:
             time.sleep(delay)
             for row in c.call("/api/command/notifications")["items"]:
                 if upload["receiptId"] in (row.get("payload") or ""):
                     require(row["status"] == "SUCCESS", "statement processing failed")
                     elapsed = time.monotonic() - started
-                    print(f"processing_seconds={elapsed:.2f}")
-                    require(elapsed <= (30 if image else 10), "processing latency")
-                    details = json.loads(row["payload"])["data"]
-                    values = details if batch else [details]
-                    require([float(item["amount"]) for item in values] == ([10, 20] if batch else [10]),
-                            "parsed amount mismatch")
-                    return
+                    require(elapsed <= max_seconds, "processing latency")
+                    return elapsed, json.loads(row["payload"])["data"]
         raise CheckError("missing completion notification")
+
+
+    def ocr_latency_batch(c, images):
+        require(1 <= OCR_WARM_MIN <= OCR_WARM_MAX, "invalid ocr batch bounds")
+        cold_path = random.choice(images)
+        cold_elapsed, cold_data = submit_and_wait(
+            c, "process",
+            (cold_path.name, IMAGE_MIMES[cold_path.suffix.lower()], cold_path.read_bytes()),
+            polls=(0.5, 1, 1, 2, 2, 4, 4, 6, 8), max_seconds=30,
+        )
+        require(isinstance(cold_data, dict), "invalid ocr payload")
+        warm_count = random.randint(OCR_WARM_MIN, OCR_WARM_MAX)
+        pool = [p for p in images if p != cold_path] or list(images)
+        chosen = random.sample(pool, warm_count) if len(pool) >= warm_count else random.choices(pool, k=warm_count)
+        warm_timings = []
+        for path in chosen:
+            elapsed, warm_data = submit_and_wait(
+                c, "process",
+                (path.name, IMAGE_MIMES[path.suffix.lower()], path.read_bytes()),
+                polls=(0.2, 0.3, 0.5, 1, 1, 2, 2, 4, 4), max_seconds=15,
+            )
+            require(isinstance(warm_data, dict), "invalid ocr payload")
+            warm_timings.append(elapsed)
+        print(
+            f"processing_seconds={cold_elapsed:.2f} ocr_batch "
+            f"cold_seconds={cold_elapsed:.2f} warm_count={len(warm_timings)} "
+            f"warm_p50_seconds={percentile(warm_timings, 50):.2f} "
+            f"warm_p95_seconds={percentile(warm_timings, 95):.2f} "
+            f"warm_max_seconds={max(warm_timings):.2f}"
+        )
+
+
+    def statement(c, batch, image=False):
+        if image and not batch:
+            images = list_receipt_images()
+            if images:
+                ocr_latency_batch(c, images)
+                return
+            print("WARN ocr-receipts folder empty; falling back to receipt.png")
+            fixture = ("receipt.png", "image/png", Path(__file__).with_name("receipt.png").read_bytes())
+            elapsed, details = submit_and_wait(
+                c, "process", fixture, polls=(0.5, 1, 2, 4, 6, 8, 8), max_seconds=30,
+            )
+            print(f"processing_seconds={elapsed:.2f}")
+            require([float(item["amount"]) for item in [details]] == [10], "parsed amount mismatch")
+            return
+        data = f"Date,Name,Amount,Currency\n{DAY},Probe{RUN},10,INR\n"
+        if batch:
+            data += f"{DAY},ProbeTwo,20,INR\n"
+        route = "batch-process" if batch else "process"
+        fixture = ("probe.csv", "text/csv", data.encode())
+        elapsed, details = submit_and_wait(
+            c, route, fixture, polls=(0.5, 1, 2, 4, 6, 8, 8), max_seconds=10,
+        )
+        print(f"processing_seconds={elapsed:.2f}")
+        values = details if batch else [details]
+        require([float(item["amount"]) for item in values] == ([10, 20] if batch else [10]),
+                "parsed amount mismatch")
 
 
     def health(c, api):

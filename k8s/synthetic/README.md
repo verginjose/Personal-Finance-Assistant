@@ -6,7 +6,12 @@ the same HTTP paths as a client. It has no API token or mesh sidecar. The
 existing frontend port 80 exception permits the initial hop. Egress is limited
 to cluster DNS and frontend. Backend calls keep the frontend mesh identity.
 
-Each run checks the app shell, manifest, worker, health endpoints, login,
+Each scheduled job runs two full journeys sequentially with distinct fixture
+IDs and the same test accounts. Each must cover every route. A failure in
+either fails the job. The request count combines both journeys (about 454
+requests total). Only the first journey can select image OCR.
+
+Each journey checks the app shell, manifest, worker, health endpoints, login,
 refresh, current identity, notification stream ping, inbox, logout and
 revocation. Reads exercise entries, summary, snapshot, planning, group lists,
 reports, charts, filtered transactions and insights. A 200 response can still
@@ -27,7 +32,7 @@ checks duplicate rejection afterwards. No new accounts are needed per run.
 | Groups | Invite, reject, accept, change roles, race expenses, import Splitwise, settle, archive, remove member, verify denied reads, delete |
 | Storage and processing | Upload and download profile and receipt images, parse single and batch documents and verify callback amounts |
 
-At 10:40 and 20:40 India time a synthetic image replaces the single CSV
+At minute 40 of every hour in India time a synthetic image replaces the single CSV
 fixture. Both processing endpoints run every time. See [the validation
 run](coverage.md) for per-route timings. The deadline stays at two minutes.
 With 12–24 hours of uptime this runs 144–288 times per day. Small objects,

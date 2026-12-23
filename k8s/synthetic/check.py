@@ -591,10 +591,10 @@ def health(c, api):
 
 
 def image_slot(now):
-    return now.hour in (10, 20) and 40 <= now.minute < 43
+    return 40 <= now.minute < 43
 
 
-def main(full=False):
+def main(image=False):
     c = Client("primary")
     check("frontend", homepage, c)
     for api in ("auth", "query", "query/analytics"):
@@ -626,7 +626,6 @@ def main(full=False):
         check("files", files, c)
         # Both processing routes run every time. Rotate the single-document
         # fixture to avoid loading the OCR model every three minutes.
-        image = full or image_slot(NOW)
         check("image-ocr" if image else "single-statement", statement, c, False, image)
         check("batch-statement", statement, c, True)
         check("inbox", inbox, c)
@@ -634,16 +633,25 @@ def main(full=False):
         check("logout", c.logout)
 
 
+def run_journeys(full=False):
+    global RUN
+    for attempt in (1, 2):
+        RUN = uuid.uuid4().hex[:10]
+        COVERED.clear()
+        print(f"journey={attempt}")
+        try:
+            main(attempt == 1 and (full or image_slot(NOW)))
+        except Exception as exc:
+            FAILURES.append("journey")
+            print("FAIL journey", str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
+        for missing in sorted(EXPECTED - COVERED):
+            FAILURES.append(missing)
+            print("MISSING", missing)
+        print(f"public_api_coverage={len(EXPECTED & COVERED)}/{len(EXPECTED)}")
+
+
 if __name__ == "__main__":
-    try:
-        main("--full" in sys.argv)
-    except Exception as exc:
-        FAILURES.append("journey")
-        print("FAIL journey", str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
-    for missing in sorted(EXPECTED - COVERED):
-        FAILURES.append(missing)
-        print("MISSING", missing)
-    print(f"public_api_coverage={len(EXPECTED & COVERED)}/{len(EXPECTED)}")
+    run_journeys("--full" in sys.argv)
     print(f"requests={len(TIMINGS)} max_ms={max(TIMINGS, default=0):.1f} seconds={time.monotonic()-START:.2f} "
           f"peak_rss_kib={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss} failures={len(FAILURES)}")
     sys.exit(bool(FAILURES))

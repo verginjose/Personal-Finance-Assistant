@@ -36,7 +36,24 @@ class SyntheticTests(unittest.TestCase):
         for delay in range(3):
             slots = [(h, m) for h in range(24) for m in range(1, 60, 3)
                      if probe.image_slot(probe.NOW.replace(hour=h, minute=m) + probe.dt.timedelta(minutes=delay))]
-            self.assertEqual(slots, [(10, 40), (20, 40)])
+            self.assertEqual(slots, [(hour, 40) for hour in range(24)])
+
+    def test_two_journeys_keep_failures_and_check_coverage_separately(self):
+        calls = []
+
+        def journey(image):
+            calls.append((probe.RUN, image))
+            if len(calls) == 1:
+                raise probe.CheckError("first pass")
+            probe.COVERED.add("route")
+
+        with patch.object(probe, "main", journey), patch.object(probe, "RUN", ""), \
+             patch.object(probe, "EXPECTED", {"route"}), patch.object(probe, "COVERED", set()), \
+             patch.object(probe, "FAILURES", []), redirect_stdout(io.StringIO()):
+            probe.run_journeys(full=True)
+            self.assertEqual([image for _, image in calls], [True, False])
+            self.assertNotEqual(calls[0][0], calls[1][0])
+            self.assertEqual(probe.FAILURES, ["journey", "route"])
 
     def test_schedule_is_bounded(self):
         cron, = [d["spec"] for d in yaml.safe_load_all((K8S / "apps/synthetic.yaml").read_text())

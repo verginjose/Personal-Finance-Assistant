@@ -92,6 +92,8 @@ spec:
         sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
+        # Reload the new scrape config and provisioned rules during migration.
+        pfa.io/monitoring-revision: "rollouts-v1"
         reloader.stakater.com/auto: "true"
         # Only use the proxy for certificate rotation. Scrapes go directly to pod IPs.
         traffic.sidecar.istio.io/includeInboundPorts: ""

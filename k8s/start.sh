@@ -473,7 +473,7 @@ workload_state() {   # prints "<total> <not-ready>"
     total=$((total + 1))
     [[ "${got:-0}" -ge "${want}" ]] || bad=$((bad + 1))
   done < <(
-    { kubectl -n "${NS}" get deployment  -o jsonpath='{range .items[*]}{.spec.replicas}{" "}{.status.readyReplicas}{"\n"}{end}' 2>/dev/null || true
+    { kubectl -n "${NS}" get deployment,rollouts.argoproj.io -o jsonpath='{range .items[*]}{.spec.replicas}{" "}{.status.readyReplicas}{"\n"}{end}' 2>/dev/null || true
       kubectl -n "${NS}" get statefulset -o jsonpath='{range .items[*]}{.spec.replicas}{" "}{.status.readyReplicas}{"\n"}{end}' 2>/dev/null || true
       kubectl -n "${NS}" get daemonset   -o jsonpath='{range .items[*]}{.status.desiredNumberScheduled}{" "}{.status.numberReady}{"\n"}{end}' 2>/dev/null || true
     }
@@ -487,6 +487,7 @@ while :; do
   [[ "${total}" -gt 0 && "${bad}" -eq 0 ]] && break
   if [[ ${SECONDS} -ge ${deadline} ]]; then
     warn "still not ready after 5 minutes — not-ready workloads:"
+    kubectl -n "${NS}" get rollouts.argoproj.io || true
     kubectl -n "${NS}" get deploy,statefulset,daemonset --no-headers 2>/dev/null \
       | awk '{ split($2, a, "/"); if (a[1] != a[2]) print "    " $0 }'
     break

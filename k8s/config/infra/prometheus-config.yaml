@@ -7,6 +7,10 @@ data:
       evaluation_interval: 15s
 
     scrape_configs:
+      - job_name: argo-rollouts
+        static_configs:
+          - targets: [argo-rollouts-metrics.argo-rollouts.svc.cluster.local:8090]
+
       - job_name: edge-router
         scheme: https
         tls_config:
@@ -48,6 +52,8 @@ data:
               - role: pod
                 label: app=auth-service
         relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+            target_label: revision
           - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
             regex: Running;9090
             action: keep
@@ -71,6 +77,8 @@ data:
               - role: pod
                 label: app=command-service
         relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+            target_label: revision
           - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
             regex: Running;8081
             action: keep
@@ -101,6 +109,8 @@ data:
               - role: pod
                 label: app=query-service
         relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+            target_label: revision
           - source_labels: [__meta_kubernetes_pod_phase, __meta_kubernetes_pod_container_port_number]
             regex: Running;8084
             action: keep

@@ -26,24 +26,50 @@ spec:
         - destination:
             host: edge-router.pfa.svc.cluster.local
             port: {number: 8080}
-    - match:
+    - name: auth-service
+      match:
         - port: 8082
           sourceLabels: {app: edge-router}
       route:
         - destination:
             host: auth-service.pfa.svc.cluster.local
+            subset: stable
             port: {number: 8082}
-    - match:
+          weight: 100
+        - destination:
+            host: auth-service.pfa.svc.cluster.local
+            subset: canary
+            port: {number: 8082}
+          weight: 0
+    - name: command-service
+      match:
         - port: 8081
           sourceLabels: {app: edge-router}
+        - port: 8081
+          sourceLabels: {app: ocr-service}
       route:
         - destination:
             host: command-service.pfa.svc.cluster.local
+            subset: stable
             port: {number: 8081}
-    - match:
+          weight: 100
+        - destination:
+            host: command-service.pfa.svc.cluster.local
+            subset: canary
+            port: {number: 8081}
+          weight: 0
+    - name: query-service
+      match:
         - port: 8084
           sourceLabels: {app: edge-router}
       route:
         - destination:
             host: query-service.pfa.svc.cluster.local
+            subset: stable
             port: {number: 8084}
+          weight: 100
+        - destination:
+            host: query-service.pfa.svc.cluster.local
+            subset: canary
+            port: {number: 8084}
+          weight: 0

@@ -31,8 +31,8 @@ data:
   # to postgres-replica and DB_PORT to 5432.
   REDIS_HOST: redis
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: query-service
   namespace: pfa
@@ -41,15 +41,33 @@ metadata:
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   revisionHistoryLimit: 3
-  # 1 replica for single-node laptop efficiency; raise to 3 for load tests
-  # (DB_MAX_CONNECTIONS=50 per replica against replica max_connections=200).
-  replicas: 1
+  replicas: 2
+  strategy:
+    canary:
+      maxUnavailable: 0
+      maxSurge: 1
+      trafficRouting:
+        istio:
+          virtualService:
+            name: forwarded-hosts
+            routes: [query-service]
+          destinationRule:
+            name: query-service
+            stableSubsetName: stable
+            canarySubsetName: canary
+      steps:
+        - setWeight: 10
+        - pause: {duration: 60s}
+        - setWeight: 50
+        - pause: {duration: 60s}
   selector:
     matchLabels:
+      workload: rollout
       app: query-service
   template:
     metadata:
       labels:
+        workload: rollout
         app: query-service
         sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant

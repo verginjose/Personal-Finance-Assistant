@@ -8,6 +8,20 @@ APPS = ROOT / 'k8s/apps'
 
 
 class CanaryTests(unittest.TestCase):
+    def test_analysis_evaluates_three_range_samples(self):
+        spec = yaml.safe_load((APPS / 'canary-analysis.yaml').read_text())['spec']
+        self.assertEqual(len(spec['metrics']), 2)
+        for metric in spec['metrics']:
+            self.assertGreaterEqual(metric['count'], metric['failureLimit'] +
+                                    metric.get('consecutiveSuccessLimit', 0))
+            self.assertEqual(metric['count'], 1)
+            self.assertEqual(metric['initialDelay'], '60s')
+            self.assertEqual(metric['provider']['prometheus']['rangeQuery'],
+                             {'start': 'now() - duration("30s")', 'end': 'now()', 'step': '15s'})
+            for key in ('successCondition', 'failureCondition'):
+                self.assertTrue(metric[key].startswith('len(result) == 3 && all(result, # '))
+                self.assertTrue(metric[key].endswith(')'))
+
     def test_named_routes_and_subsets(self):
         routes = yaml.safe_load((APPS / 'mesh-routes.yaml').read_text())['spec']['http']
         rules = {d['metadata']['name']: d['spec'] for d in

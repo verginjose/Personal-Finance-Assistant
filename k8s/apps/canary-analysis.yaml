@@ -12,35 +12,41 @@ spec:
   # Three checks at 30, 45 and 60 seconds. Mixed or sparse data pauses.
   metrics:
     - name: http-5xx-fraction
-      initialDelay: 30s
+      initialDelay: 60s
       interval: 15s
-      count: 3
-      failureLimit: 2
-      consecutiveSuccessLimit: 3
-      inconclusiveLimit: 2
+      count: 1
+      failureLimit: 0
+      inconclusiveLimit: 0
       consecutiveErrorLimit: 2
-      successCondition: len(result) == 1 && result[0] <= 0.02
-      failureCondition: len(result) == 1 && result[0] > 0.02
+      successCondition: 'len(result) == 3 && all(result, # <= 0.02)'
+      failureCondition: 'len(result) == 3 && all(result, # > 0.02)'
       provider:
         prometheus:
           address: http://prometheus.pfa.svc.cluster.local:9090
+          rangeQuery:
+            start: now() - duration("30s")
+            end: now()
+            step: 15s
           query: |
             ((sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service", response_code=~"5.."}[30s])) or vector(0))
             / sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[30s])))
             and (sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[30s])) >= 20)
     - name: p95-milliseconds
-      initialDelay: 30s
+      initialDelay: 60s
       interval: 15s
-      count: 3
-      failureLimit: 2
-      consecutiveSuccessLimit: 3
-      inconclusiveLimit: 2
+      count: 1
+      failureLimit: 0
+      inconclusiveLimit: 0
       consecutiveErrorLimit: 2
-      successCondition: len(result) == 1 && result[0] <= 500
-      failureCondition: len(result) == 1 && result[0] > 500
+      successCondition: 'len(result) == 3 && all(result, # <= 500)'
+      failureCondition: 'len(result) == 3 && all(result, # > 500)'
       provider:
         prometheus:
           address: http://prometheus.pfa.svc.cluster.local:9090
+          rangeQuery:
+            start: now() - duration("30s")
+            end: now()
+            step: 15s
           query: |
             histogram_quantile(0.95, sum by (le) (rate(istio_request_duration_milliseconds_bucket{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[30s])))
             and (sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[30s])) >= 20)

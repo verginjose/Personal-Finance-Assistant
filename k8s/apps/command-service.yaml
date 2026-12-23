@@ -96,6 +96,8 @@ spec:
         sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
+        # Retry the aborted image as a new revision after the template syncs.
+        pfa.io/analysis-revision: "range-v1"
         reloader.stakater.com/auto: "true"
     spec:
       terminationGracePeriodSeconds: 30

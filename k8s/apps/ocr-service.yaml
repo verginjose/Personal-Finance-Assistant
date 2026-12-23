@@ -43,7 +43,7 @@ data:
   NVIDIA_VISIBLE_DEVICES: all
   NVIDIA_DRIVER_CAPABILITIES: compute,utility
   UPSERT_SERVICE_URL: http://command-service:8081
-  # Credentials are injected from ocr-service-secrets in the Deployment.
+  # Credentials are injected from ocr-service-secrets in the Rollout.
   OCR_DEFAULT_CURRENCY: INR
   OCR_DATE_ORDER: auto
   OCR_USE_ANGLE_CLS: "false"
@@ -51,8 +51,8 @@ data:
   MINIO_ENDPOINT: minio:9000
   MINIO_SECURE: "false"
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: ocr-service
   namespace: pfa
@@ -63,15 +63,22 @@ spec:
   revisionHistoryLimit: 3
   replicas: 1
   # ReadWriteOnce volume + a heavyweight GPU process: never run two at once.
+  minReadySeconds: 5
+  progressDeadlineSeconds: 900
   strategy:
-    type: Recreate
+    # One RabbitMQ consumer. Free the only GPU before scheduling its successor.
+    canary:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: ocr-service
+      workload: rollout
   template:
     metadata:
       labels:
         app: ocr-service
+        workload: rollout
         sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
@@ -172,3 +179,103 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+---
+# One-time handoff for clusters using PruneLast. The old Deployment owns
+# the only GPU until it scales down. Remove these migration resources after sync.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ocr-handoff
+  namespace: pfa
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ocr-handoff
+  namespace: pfa
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    resourceNames: ["ocr-service"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ocr-handoff
+  namespace: pfa
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ocr-handoff
+subjects:
+  - kind: ServiceAccount
+    name: ocr-handoff
+    namespace: pfa
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ocr-handoff
+  namespace: pfa
+spec:
+  podSelector:
+    matchLabels: {app: ocr-handoff}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - ipBlock: {cidr: 10.43.0.1/32}
+      ports: [{protocol: TCP, port: 443}]
+    - to:
+        - ipBlock: {cidr: 10.99.99.1/32}
+      ports: [{protocol: TCP, port: 6443}]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ocr-handoff-v1
+  namespace: pfa
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 180
+  template:
+    metadata:
+      labels:
+        app: ocr-handoff
+        sidecar.istio.io/inject: "false"
+    spec:
+      serviceAccountName: ocr-handoff
+      automountServiceAccountToken: true
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: release-gpu
+          image: docker.io/library/python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+          resources:
+            requests: {cpu: 10m, memory: 20Mi}
+            limits: {cpu: 100m, memory: 48Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          command: ["python3", "-IB", "-c"]
+          args:
+            - |
+              import http.client, os, ssl
+              from pathlib import Path
+              sa = Path("/var/run/secrets/kubernetes.io/serviceaccount")
+              api = http.client.HTTPSConnection(os.environ["KUBERNETES_SERVICE_HOST"],
+                  context=ssl.create_default_context(cafile=sa / "ca.crt"), timeout=10)
+              api.request("PATCH", "/apis/apps/v1/namespaces/pfa/deployments/ocr-service/scale",
+                  body=b'{"spec":{"replicas":0}}', headers={
+                      "Content-Type": "application/merge-patch+json",
+                      "Authorization": "Bearer " + (sa / "token").read_text().strip()})
+              status = api.getresponse().status
+              if status not in (200, 404):
+                  raise SystemExit(f"OCR handoff failed, HTTP {status}")
+              print("Released legacy GPU request" if status == 200 else "No legacy Deployment")

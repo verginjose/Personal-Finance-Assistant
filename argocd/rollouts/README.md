@@ -91,3 +91,32 @@ kubectl -n pfa get analysisruns
 
 On a failed preview, keep the active Service on the stable revision and
 revert the image commit. A first install has no previous stable version.
+
+## OCR on one GPU
+
+OCR consumes RabbitMQ messages independently of ingress traffic. A single
+replica, zero surge and one allowed unavailable replica release the GPU
+on updates. Expect a processing gap while Kubernetes starts the new worker.
+Readiness checks the consumer through /ready. The synthetic processing tests
+check the complete upload and callback path.
+
+PruneLast would keep the old Deployment holding the only GPU. The migration
+Job patches only the scale subresource of deployment/ocr-service to zero.
+It accepts a missing legacy Deployment on a fresh install. The cache PVC,
+worker identity, existing image and mesh policy remain unchanged. The job
+has no TTL so GitOps will retain the completion instead of rerunning it.
+After the old Deployment is pruned, retire the handoff Job, policy, role,
+binding and service account together. An independently installed thermal
+guard needs patch access to rollouts/scale for ocr-service in argoproj.io.
+
+```sh
+kubectl -n pfa logs job/ocr-handoff-v1
+kubectl -n pfa get rollouts.argoproj.io ocr-service
+kubectl -n pfa get pods -l app=ocr-service
+kubectl -n pfa exec svc/ocr-service -c ocr-service -- wget -qO- localhost:8100/ready
+kubectl -n pfa logs -l app=synthetic --tail=500 | grep -E 'statement|image-ocr|processing_seconds'
+```
+
+For a broken image, revert its digest in Git. To return to Deployment,
+first remove the handoff resources and scale the Rollout to zero in Git.
+Wait for the GPU to be released before restoring the Deployment.

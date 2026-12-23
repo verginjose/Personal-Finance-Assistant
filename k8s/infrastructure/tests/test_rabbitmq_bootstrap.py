@@ -69,6 +69,21 @@ class BootstrapTests(unittest.TestCase):
         result, _ = self.run_hook('permission-denied')
         self.assertNotEqual(result.returncode, 0)
 
+    def test_single_gpu_handoff_only_scales_the_old_deployment(self):
+        root = MANIFEST.parents[2]
+        docs = {d['kind']: d for d in yaml.safe_load_all((root / 'k8s/apps/ocr-service.yaml').read_text())}
+        self.assertNotIn('Deployment', docs)
+        self.assertEqual(docs['Role']['rules'], [{
+            'apiGroups': ['apps'], 'resources': ['deployments/scale'],
+            'resourceNames': ['ocr-service'], 'verbs': ['patch'],
+        }])
+        worker = docs['Job']['spec']['template']['spec']
+        self.assertEqual(worker['serviceAccountName'], docs['RoleBinding']['subjects'][0]['name'])
+        script = worker['containers'][0]['args'][0]
+        compile(script, 'ocr-handoff', 'exec')
+        self.assertIn('/apis/apps/v1/namespaces/pfa/deployments/ocr-service/scale', script)
+        self.assertIn('status not in (200, 404)', script)
+
     def test_ocr_probe_is_promoted_with_the_new_image(self):
         root = MANIFEST.parents[2]
         workflow = yaml.safe_load((root / '.github/workflows/build.yml').read_text())
@@ -81,7 +96,11 @@ class BootstrapTests(unittest.TestCase):
             path.write_text(original)
             subprocess.run(['sh', '-c', command], env=dict(os.environ, file=str(path)), check=True)
             docs = list(yaml.safe_load_all(path.read_text()))
-        container = next(d for d in docs if d['kind'] == 'Deployment')['spec']['template']['spec']['containers'][0]
+        rollout = next(d for d in docs if d['kind'] == 'Rollout')['spec']
+        self.assertEqual(rollout['replicas'], 1)
+        self.assertEqual(rollout['strategy']['canary'], {'maxSurge': 0, 'maxUnavailable': 1})
+        container = rollout['template']['spec']['containers'][0]
+        self.assertEqual(container['resources']['limits']['nvidia.com/gpu'], 1)
         self.assertEqual(container['readinessProbe']['httpGet']['path'], '/ready')
         self.assertEqual(container['livenessProbe']['httpGet']['path'], '/health')
         self.assertEqual(container['startupProbe']['httpGet']['path'], '/health')

@@ -179,7 +179,7 @@ kubectl -n pfa logs <pod> --previous --tail=100
 
 # follow logs
 kubectl -n pfa logs -f deploy/query-service
-kubectl -n pfa logs -f deploy/ocr-service | grep -v '%|'
+kubectl -n pfa logs -f -l app=ocr-service -c ocr-service | grep -v '%|'
 
 # run a shell in a pod
 kubectl -n pfa exec -it deploy/api-gateway -- sh
@@ -525,11 +525,11 @@ gives the same numbers as a point-in-time snapshot.
 
 ```bash
 # is the job reaching the service?
-kubectl -n pfa logs deploy/ocr-service --tail=50 | grep -E 'OCR job|Bill parsing'
+kubectl -n pfa logs -l app=ocr-service -c ocr-service --tail=50 | grep -E 'OCR job|Bill parsing'
 
 # GPU visible inside the pod
-kubectl -n pfa exec deploy/ocr-service -- nvidia-smi
-kubectl -n pfa exec deploy/ocr-service -- nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv
+kubectl -n pfa exec svc/ocr-service -c ocr-service -- nvidia-smi
+kubectl -n pfa exec svc/ocr-service -c ocr-service -- nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv
 
 # trigger a job (upload a bill; returns 202 and publishes to RabbitMQ)
 TOKEN=$(curl -s -H 'Host: finance.local' -X POST http://127.0.0.1/api/auth/login \

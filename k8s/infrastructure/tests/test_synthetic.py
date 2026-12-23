@@ -2,8 +2,10 @@ import base64
 from contextlib import redirect_stdout
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -61,10 +63,97 @@ class SyntheticTests(unittest.TestCase):
         self.assertEqual(cron["schedule"], "1-59/3 * * * *")
         self.assertEqual(cron["concurrencyPolicy"], "Forbid")
         job = cron["jobTemplate"]["spec"]
+        self.assertEqual(job["activeDeadlineSeconds"], 170)
         self.assertLess(job["activeDeadlineSeconds"], 180)
         pod = job["template"]["spec"]
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual(pod["containers"][0]["resources"]["limits"]["memory"], "48Mi")
+
+    def test_receipts_pvc_and_ocr_cache_config(self):
+        docs = list(yaml.safe_load_all((K8S / "apps/synthetic.yaml").read_text()))
+        pvc, = [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
+        self.assertEqual(pvc["metadata"]["name"], "synthetic-receipts")
+        self.assertEqual(pvc["spec"]["accessModes"], ["ReadWriteOnce"])
+        cron, = [d["spec"] for d in docs if d["kind"] == "CronJob"]
+        pod = cron["jobTemplate"]["spec"]["template"]["spec"]
+        mounts = {m["name"]: m for m in pod["containers"][0]["volumeMounts"]}
+        self.assertEqual(mounts["receipts"], {"name": "receipts", "mountPath": "/receipts", "readOnly": True})
+        volumes = {v["name"]: v for v in pod["volumes"]}
+        self.assertEqual(volumes["receipts"]["persistentVolumeClaim"]["claimName"], "synthetic-receipts")
+
+        ocr_docs = list(yaml.safe_load_all((K8S / "apps/ocr-service.yaml").read_text()))
+        cm, = [d for d in ocr_docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "ocr-service-config"]
+        self.assertEqual(cm["data"]["OCR_CACHE_TTL_SECONDS"], "0")
+
+    def test_hourly_ocr_runs_cold_start_and_random_warm_batch(self):
+        class FakeClient:
+            uid = "u1"
+
+            def __init__(self):
+                self.uploads = []
+                self.last_id = None
+
+            def call(self, path, data=None, method=None, key=None, raw=False, upload=None,
+                     allow_missing=False, stream=False, expected=None):
+                if path == "/api/bill/process/u1":
+                    self.uploads.append(upload[0])
+                    self.last_id = f"r-{len(self.uploads)}"
+                    return {"receiptId": self.last_id}
+                if path == "/api/command/notifications":
+                    return {"items": [{
+                        "status": "SUCCESS",
+                        "payload": json.dumps({"receiptId": self.last_id, "data": {"amount": "12.34"}}),
+                    }]}
+                raise AssertionError(f"unexpected path {path}")
+
+        client = FakeClient()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for idx in range(1000, 1025):
+                (folder / f"{idx}-receipt.jpg").write_bytes(b"\xff\xd8\xff\xe0test")
+            with patch.object(probe, "RECEIPTS_DIR", folder), \
+                 patch.object(probe.time, "sleep"), \
+                 patch.object(probe, "FAILURES", []), \
+                 redirect_stdout(io.StringIO()) as output:
+                probe.statement(client, False, image=True)
+                self.assertEqual(probe.FAILURES, [])
+        self.assertGreaterEqual(len(client.uploads), 11)
+        self.assertLessEqual(len(client.uploads), 21)
+        text = output.getvalue()
+        self.assertIn("processing_seconds=", text)
+        self.assertIn("ocr_batch", text)
+        self.assertNotIn("-receipt.jpg", text)
+
+    def test_empty_receipts_dir_falls_back_to_bundled_png(self):
+        class FakeClient:
+            uid = "u1"
+
+            def __init__(self):
+                self.uploads = []
+
+            def call(self, path, data=None, method=None, key=None, raw=False, upload=None,
+                     allow_missing=False, stream=False, expected=None):
+                if path == "/api/bill/process/u1":
+                    self.uploads.append(upload[0])
+                    return {"receiptId": "r-png"}
+                if path == "/api/command/notifications":
+                    return {"items": [{
+                        "status": "SUCCESS",
+                        "payload": json.dumps({"receiptId": "r-png", "data": {"amount": 10}}),
+                    }]}
+                raise AssertionError(f"unexpected path {path}")
+
+        client = FakeClient()
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(probe, "RECEIPTS_DIR", Path(tmp)), \
+             patch.object(probe.time, "sleep"), \
+             patch.object(probe, "FAILURES", []), \
+             redirect_stdout(io.StringIO()) as output:
+            probe.statement(client, False, image=True)
+            self.assertEqual(probe.FAILURES, [])
+        self.assertEqual(client.uploads, ["receipt.png"])
+        self.assertIn("WARN", output.getvalue())
+        self.assertIn("processing_seconds=", output.getvalue())
 
     def test_all_cronjobs_expire_finished_jobs_quickly(self):
         found = {}

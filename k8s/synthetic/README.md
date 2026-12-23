@@ -32,11 +32,29 @@ checks duplicate rejection afterwards. No new accounts are needed per run.
 | Groups | Invite, reject, accept, change roles, race expenses, import Splitwise, settle, archive, remove member, verify denied reads, delete |
 | Storage and processing | Upload and download profile and receipt images, parse single and batch documents and verify callback amounts |
 
-At minute 40 of every hour in India time a synthetic image replaces the single CSV
-fixture. Both processing endpoints run every time. See [the validation
-run](coverage.md) for per-route timings. The deadline stays at two minutes.
+At minute 40 of every hour in India time, the first journey runs an OCR latency
+batch against the receipt image folder mounted at `/receipts` (from the
+`synthetic-receipts` `ReadWriteOnce` PVC): 1 random cold-start image followed by
+10–20 random warm images, logging cold duration and warm p50/p95/max durations
+without filenames or OCR text. If `/receipts` is empty, it logs a warning and
+falls back to the bundled `receipt.png`. Both processing endpoints run every
+time. `ocr-service-config` sets `OCR_CACHE_TTL_SECONDS: "0"` so repeated images
+within 24 hours still exercise real PaddleOCR inference. See [the validation
+run](coverage.md) for per-route timings. The deadline is 170 seconds so jobs
+remain under the three-minute interval.
 With 12–24 hours of uptime this runs 144–288 times per day. Small objects,
 soft-deleted records and logs accumulate even after API cleanup.
+
+Seed the `synthetic-receipts` PVC once after deploying it:
+
+```sh
+bash k8s/synthetic/seed-receipts.sh
+```
+
+This copies all images from `requests/large-receipt-image-dataset-SRD` (or an
+optional folder argument) via a temporary baseline-compliant pod and sets
+world-readable permissions (`0755`/`0644`) so the non-root CronJob pod can read
+them on `local-path` storage.
 
 Group races release two threads together. Both participants read expenses
 and balances repeatedly. Compare expected amounts, debt direction and the
@@ -55,9 +73,10 @@ first ping for streaming. Log WARN above 200 ms and fail above 200 ms for
 ordinary requests. Exceptions allow 500 ms for analytics, exports and queries
 immediately following a write, 750 ms for the first page, 1 s for storage,
 bill endpoints and opening the stream, and 1.5 s for password operations.
-Allow 10 seconds for CSV completion and 30 seconds for image OCR. The first
-image can load the separate OCR model into memory. The 48 MiB limit applies
-only to the test container. Jobs cannot overlap and time out after 120 seconds.
+Allow 10 seconds for CSV completion, 30 seconds for the cold-start image OCR
+and 15 seconds per warm image in the hourly batch. The first image can load the
+separate OCR model into memory. The 48 MiB limit applies only to the test
+container. Jobs cannot overlap and time out after 170 seconds.
 
 ```sh
 kubectl -n pfa get cronjob synthetic

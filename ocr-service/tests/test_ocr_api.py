@@ -53,6 +53,25 @@ class OCRApiTests(unittest.TestCase):
         self.assertEqual(body['lines'][0]['confidence'], .99)
         self.runtime.predict.assert_called_once()
 
+    def test_ocr_cache_respects_enabled_and_disabled_state(self):
+        import cv2
+        import numpy as np
+        from cachetools import TTLCache
+        ok, image = cv2.imencode('.png', np.zeros((4, 5, 3), dtype=np.uint8))
+        self.assertTrue(ok)
+        payload = image.tobytes()
+
+        with patch.object(self.service, 'ocr_cache', None):
+            self.service._extract_text_from_image_bytes(payload, 'receipt.png')
+            self.service._extract_text_from_image_bytes(payload, 'receipt.png')
+            self.assertEqual(self.runtime.predict.call_count, 2)
+
+        self.runtime.predict.reset_mock()
+        with patch.object(self.service, 'ocr_cache', TTLCache(maxsize=10, ttl=60)):
+            self.service._extract_text_from_image_bytes(payload, 'receipt.png')
+            self.service._extract_text_from_image_bytes(payload, 'receipt.png')
+            self.assertEqual(self.runtime.predict.call_count, 1)
+
 
 if __name__ == '__main__':
     unittest.main()

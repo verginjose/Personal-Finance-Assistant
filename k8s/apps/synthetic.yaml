@@ -21,6 +21,20 @@ spec:
       ports:
         - {protocol: TCP, port: 80}
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: synthetic-receipts
+  namespace: pfa
+  labels:
+    app: synthetic
+    app.kubernetes.io/part-of: personal-finance-assistant
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 50Mi
+---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -35,7 +49,7 @@ spec:
   failedJobsHistoryLimit: 2
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 120
+      activeDeadlineSeconds: 170
       ttlSecondsAfterFinished: 180
       backoffLimit: 0
       template:
@@ -71,6 +85,9 @@ spec:
                 capabilities: {drop: ["ALL"]}
               volumeMounts:
                 - {name: checks, mountPath: /checks, readOnly: true}
+                - {name: receipts, mountPath: /receipts, readOnly: true}
           volumes:
             - name: checks
               configMap: {name: synthetic-script}
+            - name: receipts
+              persistentVolumeClaim: {claimName: synthetic-receipts}

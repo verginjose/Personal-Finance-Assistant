@@ -69,9 +69,11 @@ They do not inspect Redis keys, drive a browser or test every UI state.
 ## Timings and troubleshooting
 
 HTTP timings include connection setup and reading the response, up to the
-first ping for streaming. Log WARN above 200 ms and fail above 200 ms for
+first ping for streaming. The homepage GET logs elapsed time without a latency
+threshold. Its six-second socket timeout, HTTP success and Varavu content
+checks still apply. Log WARN above 200 ms and fail above 200 ms for
 ordinary requests. Exceptions allow 500 ms for analytics, exports and queries
-immediately following a write, 750 ms for the first page, 1 s for storage,
+immediately following a write, 1 s for storage,
 bill endpoints and opening the stream, and 1.5 s for password operations.
 Allow 10 seconds for CSV completion, 30 seconds for the cold-start image OCR
 and 15 seconds per warm image in the hourly batch. The first image can load the

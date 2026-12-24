@@ -29,12 +29,13 @@ data:
                 datasourceUid: prometheus-ds
                 model:
                   expr: >-
-                    min by (job) (up{job=~"vector|laptop|workload-state|kubelet-cadvisor|istio-proxy"})
+                    min by (job) (up{job=~"vector|laptop|workload-state|kubelet-cadvisor|istio-proxy|coredns"})
                     or (0 * absent(up{job="istio-proxy"}))
                     or (0 * absent(up{job="vector"}))
                     or (0 * absent(up{job="laptop"}))
                     or (0 * absent(up{job="workload-state"}))
                     or (0 * absent(up{job="kubelet-cadvisor"}))
+                    or (0 * absent(up{job="coredns"}))
                     or up{job="argo-rollouts"}
                     or (0 * absent(up{job="argo-rollouts"}))
                     or (

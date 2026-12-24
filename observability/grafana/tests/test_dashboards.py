@@ -109,6 +109,26 @@ class DashboardTests(unittest.TestCase):
             self.dashboards["finance-assistant"],
         )
 
+    def test_overview_includes_coredns_lookup_panels(self):
+        panels = {p["title"]: p for p in walk(self.dashboards["finance-assistant"]["panels"])}
+        self.assertTrue({
+            "DNS lookup latency (p95 / p99)",
+            "DNS lookups / sec (by rcode & upstream)",
+        }.issubset(panels), panels.keys())
+
+        latency_exprs = [t["expr"] for t in panels["DNS lookup latency (p95 / p99)"]["targets"]]
+        self.assertTrue(any("coredns_dns_request_duration_seconds_bucket" in e for e in latency_exprs))
+        self.assertTrue(any("coredns_proxy_request_duration_seconds_bucket" in e for e in latency_exprs))
+        self.assertEqual(panels["DNS lookup latency (p95 / p99)"]["gridPos"],
+                         {"x": 0, "y": 38, "w": 12, "h": 8})
+
+        rate_exprs = [t["expr"] for t in panels["DNS lookups / sec (by rcode & upstream)"]["targets"]]
+        self.assertTrue(any("coredns_dns_responses_total" in e for e in rate_exprs))
+        self.assertTrue(any("coredns_cache_misses_total" in e for e in rate_exprs))
+        self.assertTrue(any("coredns_proxy_request_duration_seconds_count" in e for e in rate_exprs))
+        self.assertEqual(panels["DNS lookups / sec (by rcode & upstream)"]["gridPos"],
+                         {"x": 12, "y": 38, "w": 12, "h": 8})
+
 
 if __name__ == "__main__":
     unittest.main()

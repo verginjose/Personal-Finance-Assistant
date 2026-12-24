@@ -797,6 +797,149 @@
         "w": 24,
         "h": 8
       }
+    },
+    {
+      "id": 18,
+      "title": "DNS lookup latency (p95 / p99)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "description": "CoreDNS lookup latency across all cluster queries plus upstream forwarded lookup latency (e.g. 1.1.1.1 / 8.8.8.8). Spikes indicate external DNS lookups or upstream timeouts.",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(coredns_dns_request_duration_seconds_bucket{job=\"coredns\"}[$__rate_interval]))) * 1000",
+          "refId": "A",
+          "legendFormat": "CoreDNS p95",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(coredns_dns_request_duration_seconds_bucket{job=\"coredns\"}[$__rate_interval]))) * 1000",
+          "refId": "B",
+          "legendFormat": "CoreDNS p99",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, to) (rate(coredns_proxy_request_duration_seconds_bucket{job=\"coredns\"}[$__rate_interval]))) * 1000",
+          "refId": "C",
+          "legendFormat": "Upstream {{to}} p95",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le, to) (rate(coredns_proxy_request_duration_seconds_bucket{job=\"coredns\"}[$__rate_interval]))) * 1000",
+          "refId": "D",
+          "legendFormat": "Upstream {{to}} p99",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 2,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 19,
+      "title": "DNS lookups / sec (by rcode & upstream)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "description": "CoreDNS responses per second by rcode (NOERROR / NXDOMAIN / SERVFAIL), cache misses, and queries forwarded to upstream resolvers.",
+      "targets": [
+        {
+          "expr": "sum by (rcode) (rate(coredns_dns_responses_total{job=\"coredns\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{rcode}}",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "sum(rate(coredns_cache_misses_total{job=\"coredns\"}[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "cache misses",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "sum by (to) (rate(coredns_proxy_request_duration_seconds_count{job=\"coredns\"}[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "forwarded \u2192 {{to}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 38,
+        "w": 12,
+        "h": 8
+      }
     }
   ],
   "description": "Application health, traffic, errors and latency. Command metrics include receipt, profile, bill and storage APIs formerly served by the storage service. Open Pods, Logs or Data for investigation.",

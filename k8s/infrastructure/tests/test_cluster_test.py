@@ -461,6 +461,32 @@ class ClusterTestTests(unittest.TestCase):
         finally:
             client.close()
 
+    def test_prometheus_scrapes_coredns_with_matching_network_policy(self):
+        root = K8S.parent
+        prom_source = yaml.safe_load((root / "observability/prometheus/prometheus.yml").read_text())
+        prom_cm = yaml.safe_load((K8S / "config/infra/prometheus-config.yaml").read_text())
+        prom_rendered = yaml.safe_load(prom_cm["data"]["prometheus.yml"])
+        source_job = next(j for j in prom_source["scrape_configs"] if j["job_name"] == "coredns")
+        rendered_job = next(j for j in prom_rendered["scrape_configs"] if j["job_name"] == "coredns")
+        self.assertEqual(source_job, rendered_job)
+        self.assertEqual(source_job["static_configs"],
+                         [{"targets": ["kube-dns.kube-system.svc.cluster.local:9153"]}])
+
+        policies = {d["metadata"]["name"]: d["spec"]
+                    for d in yaml.safe_load_all((K8S / "apps/network-policies.yaml").read_text())}
+        egress = policies["prometheus-ingress"]["egress"]
+        self.assertTrue(any(
+            any(
+                target.get("namespaceSelector", {}).get("matchLabels", {})
+                .get("kubernetes.io/metadata.name") == "kube-system"
+                and target.get("podSelector", {}).get("matchLabels", {})
+                .get("k8s-app") == "kube-dns"
+                for target in rule.get("to", [])
+            )
+            and any(p == {"protocol": "TCP", "port": 9153} for p in rule.get("ports", []))
+            for rule in egress
+        ))
+
     def test_stale_read_must_recover_twice(self):
         with patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):
             values = iter([True, False, True, True])

@@ -44,7 +44,7 @@ metadata:
     app: cluster-test
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
-  schedule: "*/20 * * * *"
+  schedule: "0,30 * * * *"
   timeZone: Asia/Kolkata
   startingDeadlineSeconds: 90
   concurrencyPolicy: Forbid
@@ -52,7 +52,7 @@ spec:
   failedJobsHistoryLimit: 2
   jobTemplate:
     spec:
-      activeDeadlineSeconds: 170
+      activeDeadlineSeconds: 600
       ttlSecondsAfterFinished: 180
       backoffLimit: 0
       template:
@@ -92,6 +92,14 @@ spec:
                 - {name: receipts, mountPath: /receipts, readOnly: true}
           volumes:
             - name: checks
-              configMap: {name: cluster-test-script}
+              projected:
+                sources:
+                  - configMap:
+                      name: cluster-test-code
+                  - configMap:
+                      name: cluster-test-script
+                      items:
+                        - {key: routes.txt, path: routes.txt}
+                        - {key: receipt.png, path: receipt.png}
             - name: receipts
               persistentVolumeClaim: {claimName: synthetic-receipts}

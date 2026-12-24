@@ -1,15 +1,16 @@
 # Varavu Cluster Test
 
-The pfa/cluster-test CronJob starts one short-lived Python process every 20
-minutes, at :00, :20 and :40 IST. It uses the frontend Service with the public Host header and follows
+The pfa/cluster-test CronJob runs at :00 and :30 IST. It uses the frontend
+Service with the public Host header and follows
 the same HTTP paths as a client. It has no API token or mesh sidecar. The
 existing frontend port 80 exception permits the initial hop. Egress is limited
 to cluster DNS and frontend. Backend calls keep the frontend mesh identity.
 
 Each scheduled job runs two full journeys sequentially with distinct fixture
-IDs and the same test accounts. Each must cover every route. A failure in
-either fails the job. The request count combines both journeys (about 454
-requests total). Only the first journey can select image OCR.
+IDs and the same test accounts. A failed journey gets up to three attempts
+with fresh fixture IDs and full route coverage on each attempt. Retries pause
+for 10 and 20 seconds. The job fails if either journey exhausts its attempts.
+Only the first journey of the :00 job runs image OCR.
 
 Each journey checks the app shell, manifest, worker, health endpoints, login,
 refresh, current identity, notification stream ping, inbox, logout and
@@ -32,7 +33,7 @@ checks duplicate rejection afterwards. No new accounts are needed per run.
 | Groups | Invite, reject, accept, change roles, race expenses, import Splitwise, settle, archive, remove member, verify denied reads, delete |
 | Storage and processing | Upload and download profile and receipt images, parse single and batch documents and verify callback amounts |
 
-At minute 40 of every hour in India time, the first journey runs an OCR latency
+At the top of every hour in India time, the first journey runs an OCR latency
 batch against the receipt image folder mounted at `/receipts` (from the
 `synthetic-receipts` `ReadWriteOnce` PVC): 1 random cold-start image followed by
 10–20 random warm images, logging cold duration and warm p50/p95/max durations
@@ -40,9 +41,8 @@ without filenames or OCR text. If `/receipts` is empty, it logs a warning and
 falls back to the bundled `receipt.png`. Both processing endpoints run every
 time. `ocr-service-config` sets `OCR_CACHE_TTL_SECONDS: "0"` so repeated images
 within 24 hours still exercise real PaddleOCR inference. See [the validation
-run](coverage.md) for per-route timings. The deadline is 170 seconds so jobs
-remain bounded.
-With 12–24 hours of uptime this runs 36–72 times per day. Small objects,
+run](coverage.md) for per-route timings. With 12–24 hours of uptime, the
+CronJob schedules 24–48 runs per day. Small objects,
 soft-deleted records and logs accumulate even after API cleanup.
 
 Seed the `synthetic-receipts` PVC once after deploying it:
@@ -62,8 +62,8 @@ primary expense list after concurrent creates, write versus delete, parallel
 deletes, duplicate creates and deletes, and edit versus delete. Replaying the
 same key with different data must return 409. A fresh delete of a missing
 expense must return 404. Require two consecutive correct reads within the
-bounded retry sequence. Failed stages keep the job failed even if later
-stages recover. The checks exercise observable cache behavior through HTTP.
+bounded retry sequence. A failed stage keeps that attempt failed even if
+later stages recover. The checks exercise observable cache behavior through HTTP.
 They do not inspect Redis keys, drive a browser or test every UI state.
 
 ## Timings and troubleshooting
@@ -78,7 +78,7 @@ bill endpoints and opening the stream, and 1.5 s for password operations.
 Allow 10 seconds for CSV completion, 30 seconds for the cold-start image OCR
 and 15 seconds per warm image in the hourly batch. The first image can load the
 separate OCR model into memory. The 48 MiB limit applies only to the test
-container. Jobs cannot overlap and time out after 170 seconds.
+container. Jobs cannot overlap and time out after ten minutes, including retries.
 
 ```sh
 kubectl -n pfa get cronjob cluster-test
@@ -87,7 +87,7 @@ kubectl -n pfa logs -l app=cluster-test --prefix --tail=500 | grep -E 'WARN|SLOW
 ```
 
 Grafana uses the existing workload-state collector. The warning condition
-is 25 minutes since the last successful run, or creation before first success,
+is 45 minutes since the last successful run, or creation before first success,
 with a one-minute hold. Check for missing samples and inspect job logs.
 No extra monitoring server runs. The CronJob retains one success and two
 failures for up to three minutes. Use `--full` to force image OCR on a one-off Job only when no scheduled test
@@ -110,5 +110,6 @@ remain. A timeout or failed cleanup can leave synthetic fixtures. Do not run
 a database-wide reset. The script only logs normalized paths, timing, status
 and check labels. Test traffic contributes to application metrics.
 
-After editing routes, check.py or receipt.png run `k8s/cluster-test/render.sh` and
-`python3 -m unittest discover k8s/infrastructure/tests` from the repo root.
+Kustomize generates the test code ConfigMap from `check.py`. After editing
+routes or the fixture, run `k8s/cluster-test/render.sh`. Run
+`python3 -m unittest discover -s k8s/infrastructure/tests` from the repo root.

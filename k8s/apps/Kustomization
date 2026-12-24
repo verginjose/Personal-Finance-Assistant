@@ -16,6 +16,16 @@ resources:
   - canary-analysis.yaml
   - cluster-test-script.yaml
   - cluster-test.yaml
+  - ../cluster-test
+patches:
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-test-script
+        namespace: pfa
+      data:
+        check.py: null
 configMapGenerator:
   - name: canary-traffic
     namespace: pfa

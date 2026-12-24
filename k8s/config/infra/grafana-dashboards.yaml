@@ -665,11 +665,11 @@ data:
                   },
                   {
                     "color": "orange",
-                    "value": 1200
+                    "value": 1800
                   },
                   {
                     "color": "red",
-                    "value": 1500
+                    "value": 2700
                   }
                 ]
               },
@@ -706,10 +706,10 @@ data:
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "description": "Within 25 minutes of the last recorded success or initial creation (matches pfa-synthetic-overdue).",
+          "description": "Within 45 minutes of the last recorded success or initial creation (matches pfa-synthetic-overdue).",
           "targets": [
             {
-              "expr": "(time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"})) <= bool 1500",
+              "expr": "(time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"})) <= bool 2700",
               "refId": "A",
               "instant": true,
               "range": false,
@@ -789,7 +789,7 @@ data:
               "refId": "A",
               "queryType": "instant",
               "editorMode": "code",
-              "expr": "service:=\"cluster-test\" (_msg:~\"public_api_coverage=|requests=|FAIL|FAILED STEP|SLOW |MISSING |WARN |processing_seconds=\") | limit 100"
+              "expr": "service:=\"cluster-test\" (_msg:~\"public_api_coverage=|requests=|FAIL|FAILED STEP|SLOW |MISSING |WARN |RETRY |processing_seconds=\") | limit 100"
             }
           ],
           "options": {

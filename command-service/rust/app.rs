@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct App {
-    pub storage: Arc<Storage>,
+    pub(crate) storage: Arc<Storage>,
     pub db: PgPool,
     pub redis: redis::aio::ConnectionManager,
     pub metrics: metrics_exporter_prometheus::PrometheusHandle,

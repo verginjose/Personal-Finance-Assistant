@@ -47,9 +47,9 @@ spec:
       backoffLimit: 1
       activeDeadlineSeconds: 900
       # Delete the Job and its pod once it finishes, so completed runs (scheduled
-      # and `kubectl create job --from=cronjob/...`) do not pile up. Five
-      # minutes leaves time to read `kubectl logs` before it is gone.
-      ttlSecondsAfterFinished: 300
+      # and `kubectl create job --from=cronjob/...`) do not pile up. Three
+      # minutes keeps the cluster clean; logs are shipped to VictoriaLogs.
+      ttlSecondsAfterFinished: 180
       template:
         metadata:
           labels:
@@ -69,7 +69,7 @@ spec:
               type: RuntimeDefault
           containers:
             - name: prune
-              image: ghcr.io/verginjose/pfa-buildkit@sha256:08104e65463c6e3421b76188af84e4e08d8c7fe5d0acfbfb29e40068c0dde251
+              image: ghcr.io/verginjose/pfa-buildkit@sha256:9a09a2921d8837092f1218d5611967894866f43415368332508a626c927fb68f
               command: ["/bin/sh", "-c"]
               args:
                 - |

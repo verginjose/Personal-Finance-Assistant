@@ -36,6 +36,8 @@ spec:
         app: grafana
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
+        # Reload the new scrape config and provisioned rules during migration.
+        pfa.io/monitoring-revision: "cluster-test-v1"
         reloader.stakater.com/auto: "true"
     spec:
       securityContext:
@@ -46,7 +48,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: grafana
-          image: ghcr.io/verginjose/pfa-grafana@sha256:63132d8eb310e0157888344ff31e49422e2a19d2e6c03e1b165208742d945333
+          image: ghcr.io/verginjose/pfa-grafana@sha256:3678d8c2d81d0c103e367803c78ce12e717ec546519bdc4f3ffd7218a5cc4f8e
           imagePullPolicy: IfNotPresent
           env:
             - name: GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH

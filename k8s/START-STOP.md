@@ -28,18 +28,43 @@ procedure.
 DB_USER=$(sed -n 's/^DB_USER=//p' .env); DB_NAME=$(sed -n 's/^DB_NAME=//p' .env)
 
 kubectl -n pfa exec postgres-primary-0 -- \
-  psql -U "$DB_USER" -d "$DB_NAME" -c 'select count(*) as transactions from finance.transactions;'
+  psql -U "$DB_USER" -d "$DB_NAME" -c 'select count(*) as transactions from finance.transaction_entries;'
 
 kubectl -n pfa get pvc --no-headers | wc -l     # expect 11
 kubectl -n pfa get pods --no-headers | wc -l    # expect 22
 ```
 
-Write the count down. Optional but recommended — a real dump you can keep:
+## PostgreSQL backups and restore checks
+
+Run `bash k8s/host/install-backup.sh` as the laptop user with the metrics
+helper installed, a working K3s context and rootless Podman. Installation
+takes a dump and checks it immediately. The first restore downloads the
+pinned PostgreSQL 15 image. The user timers run at local midnight and noon
+for backups and Sunday 12:30 for restore tests. Missed timer events run when
+the user manager starts again.
+
+- `./start.sh` checks the newest completed dump after waiting for workloads.
+  It backs up if the latest noon or midnight slot was missed. A failed
+  startup dump prints a warning and leaves the application running.
+- `./stop.sh` and `./stop.sh --all` take a fresh dump before pausing Argo
+  and removing PostgreSQL. A failed dump aborts teardown. Fix the reported
+  error and retry. Direct OS shutdown, power loss and manual systemctl
+  commands bypass these script hooks.
+- Dumps are private plain SQL files in `~/pfa-backups`. Keep separate
+  off-device copies and monitor free space. Nothing deletes old dumps.
+
+The weekly check streams the latest dump into a disposable container with
+no network or host data mounts. It checks the transfer hash, creates the
+roles needed by grants, restores with SQL errors fatal and queries three
+core tables. The 1 GiB tmpfs must fit both the SQL file and restored data.
+Increase it as the database grows. This verifies a logical restore and does
+not recover role passwords, object storage or the entire cluster.
 
 ```bash
-kubectl -n pfa exec postgres-primary-0 -- \
-  pg_dump -U "$DB_USER" "$DB_NAME" > ~/pfa-backup-$(date +%F).sql
-ls -lh ~/pfa-backup-*.sql
+systemctl --user list-timers 'varavu-*'
+systemctl --user start varavu-backup.service
+systemctl --user start varavu-restore-check.service
+journalctl --user -u varavu-backup.service -u varavu-restore-check.service -n 30
 ```
 
 ## 2. Verify the scripts (no side effects)
@@ -107,7 +132,7 @@ picture. Add `--no-port-forward` if you do not want the forwards.
 ```bash
 # must match the number recorded in step 1
 kubectl -n pfa exec postgres-primary-0 -- \
-  psql -U "$DB_USER" -d "$DB_NAME" -c 'select count(*) as transactions from finance.transactions;'
+  psql -U "$DB_USER" -d "$DB_NAME" -c 'select count(*) as transactions from finance.transaction_entries;'
 
 # other stores
 kubectl -n pfa exec minio-0 -- ls /data/receipts | head

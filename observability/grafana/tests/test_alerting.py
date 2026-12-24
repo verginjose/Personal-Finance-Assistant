@@ -162,7 +162,7 @@ class AlertingTests(unittest.TestCase):
         job = next(j for j in self.prom_doc["scrape_configs"] if j["job_name"] == "kubelet-cadvisor")
         keep = next(rule for rule in job["metric_relabel_configs"] if rule["source_labels"] == ["__name__"])
         sources = [self.raw_rules, read("k8s/RUNBOOK.md")]
-        for dashboard in ("pods", "postgres-debug", "redis-debug"):
+        for dashboard in ("pods",):
             sources.append(read(f"observability/grafana/dashboards/{dashboard}.json"))
         for metric in set(re.findall(r"\bcontainer_\w+(?=\{)", "\n".join(sources))):
             self.assertTrue(re.fullmatch(keep["regex"], metric), metric)
@@ -181,6 +181,25 @@ class AlertingTests(unittest.TestCase):
             for metric in metrics:
                 with self.subTest(rule=rule["title"], metric=metric):
                     self.assertTrue(re.fullmatch(keep["regex"], metric), metric)
+
+    def test_laptop_temperature_alerts_use_70_warning_and_80_critical(self):
+        rules = {r["uid"]: r for _, r in self.all_rules()}
+        expected = [
+            ("pfa-laptop-cpu-temp-warn", "warning", 70),
+            ("pfa-laptop-cpu-temp", "critical", 80),
+            ("pfa-laptop-gpu-temp-warn", "warning", 70),
+            ("pfa-laptop-gpu-temp", "critical", 80),
+            ("pfa-laptop-nvme-temp-warn", "warning", 70),
+            ("pfa-laptop-nvme-temp", "critical", 80),
+            ("pfa-laptop-ram-temp", "warning", 70),
+            ("pfa-laptop-ram-temp-critical", "critical", 80),
+        ]
+        for uid, severity, threshold in expected:
+            with self.subTest(uid=uid):
+                rule = rules[uid]
+                self.assertEqual(rule["labels"]["severity"], severity)
+                evaluator = rule["data"][1]["model"]["conditions"][0]["evaluator"]
+                self.assertEqual(evaluator, {"params": [threshold], "type": "gt"})
 
 
 if __name__ == "__main__":

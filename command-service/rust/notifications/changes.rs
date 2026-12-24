@@ -148,10 +148,9 @@ pub(crate) async fn replay_since(
     limit: i64,
 ) -> Result<ReplayPage> {
     let bounded = limit.clamp(1, 200);
-    let min_retained: Option<i64> =
-        sqlx::query_scalar("SELECT MIN(id) FROM finance.change_events")
-            .fetch_one(db)
-            .await?;
+    let min_retained: Option<i64> = sqlx::query_scalar("SELECT MIN(id) FROM finance.change_events")
+        .fetch_one(db)
+        .await?;
     let seq_last: i64 = sqlx::query_scalar(
         "SELECT COALESCE((SELECT last_value FROM finance.change_events_id_seq), 0)",
     )
@@ -165,7 +164,9 @@ pub(crate) async fn replay_since(
         || (cursor_id > 0 && min_retained.is_none() && seq_last > cursor_id)
         || (cursor_id > seq_last && seq_last > 0);
     if expired {
-        let next = latest_cursor(db, user).await?.or_else(|| Some(format_cursor(seq_last)));
+        let next = latest_cursor(db, user)
+            .await?
+            .or_else(|| Some(format_cursor(seq_last)));
         return Ok(ReplayPage {
             events: Vec::new(),
             next_cursor: next,

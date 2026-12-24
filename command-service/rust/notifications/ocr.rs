@@ -87,9 +87,17 @@ async fn handle_ocr(a: &App, body: &mut Value, batch: bool) -> Result<Response> 
         "ocr-completed"
     };
     if let Ok(mut tx) = a.db.begin().await
-        && let Ok(changes) =
-            super::record_change(&mut tx, &[user], "receipt", op, &entity_id, None, None, None)
-                .await
+        && let Ok(changes) = super::record_change(
+            &mut tx,
+            &[user],
+            "receipt",
+            op,
+            &entity_id,
+            None,
+            None,
+            None,
+        )
+        .await
         && tx.commit().await.is_ok()
     {
         a.events.publish_changes(changes).await;

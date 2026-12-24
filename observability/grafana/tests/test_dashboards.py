@@ -4,8 +4,11 @@ from pathlib import Path
 import re
 import unittest
 
+import yaml
+
 
 DASHBOARDS = Path(__file__).resolve().parents[1] / "dashboards"
+RENDERED_CONFIGMAP = Path(__file__).resolve().parents[3] / "k8s/config/infra/grafana-dashboards.yaml"
 
 
 def walk(panels):
@@ -66,15 +69,65 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(len(ids), len(set(ids)), name)
             check_layout(dashboard["panels"], name)
 
-    def test_data_details_are_on_dedicated_dashboards(self):
-        overview = self.dashboards["data-explorer"]
-        self.assertEqual(8, sum(panel["type"] == "stat" for panel in overview["panels"]))
-        self.assertFalse(any(panel.get("panels") for panel in overview["panels"]))
-        self.assertIn("Tables — rows, size, scans", {p["title"] for p in walk(self.dashboards["postgres-debug"]["panels"])})
-        self.assertIn("Keyspace", {p["title"] for p in walk(self.dashboards["redis-debug"]["panels"])})
-        # Prefix queries use KEYS and should only execute when explicitly opened.
-        for panel in self.dashboards["redis-debug"]["panels"]:
-            self.assertNotIn("redis.call('keys'", json.dumps(panel.get("targets", [])))
+    def test_only_core_dashboards_are_provisioned(self):
+        self.assertEqual(
+            set(self.dashboards),
+            {"health", "finance-assistant", "laptop", "logs-explorer", "pods"},
+        )
+
+    def test_overview_includes_cronjob_and_cluster_test_monitoring_panels(self):
+        panels = {p["title"]: p for p in walk(self.dashboards["finance-assistant"]["panels"])}
+        self.assertTrue({
+            "CronJobs status",
+            "Cluster Test last success · age",
+            "Cluster Test health",
+            "Cluster Test runs (summaries & failures)",
+        }.issubset(panels), panels.keys())
+        self.assertNotIn("OCR job latency (p95 / p99)", panels)
+
+        rps_exprs = [t["expr"] for t in panels["Requests per second by service"]["targets"]]
+        self.assertTrue(any("http_server_requests_seconds_count" in expr for expr in rps_exprs))
+        self.assertTrue(any("ocr_job_duration_seconds_count" in expr for expr in rps_exprs))
+
+        latency_exprs = [t["expr"] for t in panels["Application handler p95 / p99 by service"]["targets"]]
+        self.assertTrue(any("http_server_requests_seconds_bucket" in expr for expr in latency_exprs))
+        self.assertTrue(any("ocr_job_duration_seconds_bucket" in expr for expr in latency_exprs))
+
+        cron_pos = panels["CronJobs status"]["gridPos"]
+        self.assertEqual(cron_pos["x"], 0)
+        self.assertEqual(cron_pos["y"], 20)
+        self.assertEqual(cron_pos["w"], 24)
+        self.assertGreaterEqual(cron_pos["h"], 6)
+
+        rendered = yaml.safe_load(RENDERED_CONFIGMAP.read_text())
+        self.assertEqual(
+            rendered["metadata"]["annotations"]["argocd.argoproj.io/sync-options"],
+            "ServerSideApply=true,DisableClientSideApplyMigration=true",
+        )
+        self.assertEqual(
+            json.loads(rendered["data"]["finance-assistant.json"]),
+            self.dashboards["finance-assistant"],
+        )
+
+    def test_overview_includes_coredns_lookup_panels(self):
+        panels = {p["title"]: p for p in walk(self.dashboards["finance-assistant"]["panels"])}
+        self.assertTrue({
+            "DNS lookup latency (p95 / p99)",
+            "DNS lookups / sec (by rcode & upstream)",
+        }.issubset(panels), panels.keys())
+
+        latency_exprs = [t["expr"] for t in panels["DNS lookup latency (p95 / p99)"]["targets"]]
+        self.assertTrue(any("coredns_dns_request_duration_seconds_bucket" in e for e in latency_exprs))
+        self.assertTrue(any("coredns_proxy_request_duration_seconds_bucket" in e for e in latency_exprs))
+        self.assertEqual(panels["DNS lookup latency (p95 / p99)"]["gridPos"],
+                         {"x": 0, "y": 38, "w": 12, "h": 8})
+
+        rate_exprs = [t["expr"] for t in panels["DNS lookups / sec (by rcode & upstream)"]["targets"]]
+        self.assertTrue(any("coredns_dns_responses_total" in e for e in rate_exprs))
+        self.assertTrue(any("coredns_cache_misses_total" in e for e in rate_exprs))
+        self.assertTrue(any("coredns_proxy_request_duration_seconds_count" in e for e in rate_exprs))
+        self.assertEqual(panels["DNS lookups / sec (by rcode & upstream)"]["gridPos"],
+                         {"x": 12, "y": 38, "w": 12, "h": 8})
 
 
 if __name__ == "__main__":

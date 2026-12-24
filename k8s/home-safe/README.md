@@ -100,7 +100,7 @@ following infrastructure changes on a staging copy of the GitOps manifests:
   file usage, cache hit ratio, query latency and replication lag. Do not
   alter durability, WAL or backup settings.
 - Prometheus: 30s scrape/evaluation and 60s cAdvisor scrape interval.
-  Adjust Grafana rate windows and requests/loadtest_monitor.py (at least
+  Adjust Grafana rate windows (at least
   four scrape intervals for rates); keep the host thermal guard's 3s
   sampling and 12s TTL unchanged. Render both Compose and Kubernetes
   configuration through the existing deployment paths. Do not apply live

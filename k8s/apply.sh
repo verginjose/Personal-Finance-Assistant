@@ -43,6 +43,10 @@ fi
 kubectl -n istio-system rollout status daemonset/istio-cni-node --timeout=3m
 kubectl -n istio-system rollout status deployment/istiod --timeout=3m
 
+if ! kubectl -n argo-rollouts get deployment/argo-rollouts >/dev/null 2>&1; then
+  "${ROOT_DIR}/argocd/rollouts/install.sh"
+fi
+
 echo "==> Creating namespace"
 kubectl apply -f "${K8S_DIR}/00-namespace.yaml"
 
@@ -163,13 +167,12 @@ fi
 
 echo "==> Waiting for application rollouts"
 if [[ "${APPLY_OCR}" == "true" ]]; then
-  kubectl -n "${NS}" rollout status deployment/ocr-service --timeout=600s
+  kubectl -n "${NS}" wait rollouts.argoproj.io/ocr-service --for=jsonpath='{.status.phase}'=Healthy --timeout=930s
 fi
-kubectl -n "${NS}" rollout status deployment/command-service --timeout=300s
-kubectl -n "${NS}" rollout status deployment/query-service --timeout=300s
-kubectl -n "${NS}" rollout status deployment/auth-service --timeout=300s
+for service in command-service query-service auth-service frontend; do
+  kubectl -n "${NS}" wait "rollouts.argoproj.io/$service" --for=jsonpath='{.status.phase}'=Healthy --timeout=600s
+done
 kubectl -n "${NS}" rollout status deployment/edge-router --timeout=300s
-kubectl -n "${NS}" rollout status deployment/frontend --timeout=120s
 
 echo "==> Applying ingress"
 kubectl apply -f "${K8S_DIR}/edge/ingress.yaml"

@@ -1,13 +1,21 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: istio-sidecar-egress
+  name: istio-sidecar
   namespace: pfa
 spec:
   podSelector:
     matchLabels:
       sidecar.istio.io/inject: "true"
-  policyTypes: [Egress]
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 15090
   egress:
     - to:
         - namespaceSelector:
@@ -19,49 +27,3 @@ spec:
       ports:
         - protocol: TCP
           port: 15012
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: mesh-observers
-  namespace: pfa
-spec:
-  podSelector:
-    matchLabels:
-      app: prometheus
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: istio-system
-          podSelector:
-            matchLabels:
-              app: kiali
-      ports:
-        - port: 9090
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              sidecar.istio.io/inject: "true"
-      ports:
-        - port: 15090
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: envoy-metrics
-  namespace: pfa
-spec:
-  podSelector:
-    matchLabels:
-      sidecar.istio.io/inject: "true"
-  policyTypes: [Ingress]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app: prometheus
-      ports:
-        - port: 15090

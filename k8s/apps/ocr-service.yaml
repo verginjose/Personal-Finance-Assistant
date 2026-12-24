@@ -43,16 +43,19 @@ data:
   NVIDIA_VISIBLE_DEVICES: all
   NVIDIA_DRIVER_CAPABILITIES: compute,utility
   UPSERT_SERVICE_URL: http://command-service:8081
-  # Credentials are injected from ocr-service-secrets in the Deployment.
+  # Credentials are injected from ocr-service-secrets in the Rollout.
   OCR_DEFAULT_CURRENCY: INR
   OCR_DATE_ORDER: auto
   OCR_USE_ANGLE_CLS: "false"
   OCR_DET_LIMIT_SIDE_LEN: "736"
+  # Disable the 24h SHA-256 text cache so hourly Cluster Test cold-start and
+  # random receipt latency batches always exercise PaddleOCR inference.
+  OCR_CACHE_TTL_SECONDS: "0"
   MINIO_ENDPOINT: minio:9000
   MINIO_SECURE: "false"
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: ocr-service
   namespace: pfa
@@ -63,15 +66,22 @@ spec:
   revisionHistoryLimit: 3
   replicas: 1
   # ReadWriteOnce volume + a heavyweight GPU process: never run two at once.
+  minReadySeconds: 5
+  progressDeadlineSeconds: 900
   strategy:
-    type: Recreate
+    # One RabbitMQ consumer. Free the only GPU before scheduling its successor.
+    canary:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: ocr-service
+      workload: rollout
   template:
     metadata:
       labels:
         app: ocr-service
+        workload: rollout
         sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
@@ -92,7 +102,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: ocr-service
-          image: 127.0.0.1:30500/finance/ocr-service:7465aa35a10e@sha256:696f095755e81acf2feb53c1c164c04705c904b069040cd0b08d9ef78d476ef7
+          image: 127.0.0.1:30500/finance/ocr-service:7c9523afa814@sha256:cd258ba9f8df385a36fcca277898ac442c6147b71bf98a30e5c6283e138b20b6
           imagePullPolicy: IfNotPresent
           # Stays root: PaddleOCR keeps its model cache under /root/.paddleocr
           # (the PVC below) and the CUDA stack expects a root home. The rest is

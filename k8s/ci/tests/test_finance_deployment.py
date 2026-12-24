@@ -18,6 +18,8 @@ def obj(kind, name, namespace='pfa', **extra):
 
 class FinanceDeploymentTests(unittest.TestCase):
     def setUp(self):
+        # Keep the before-stop host backup outside this in-memory cluster test.
+        self.enterContext(patch.object(w.subprocess, "run", autospec=True))
         self.objects = {}
         self.calls = []
         self.state = {'selected': 'finance', 'paused': {}}
@@ -25,6 +27,7 @@ class FinanceDeploymentTests(unittest.TestCase):
         self.add(obj('Application', 'pfa-infra', 'argocd', spec={}))
         self.objects[('argocd', 'Application', 'pfa-infra')]['metadata']['annotations'] = {w.ANNOTATION: 'true'}
         self.add(obj('Deployment', 'frontend', spec={'replicas': 2}))
+        self.add(obj('Rollout', 'query-service', spec={'replicas': 2}))
         self.add(obj('StatefulSet', 'postgres', spec={'replicas': 1}))
         self.add(obj('PersistentVolumeClaim', 'data-postgres-0', spec={'volumeName': 'pv-finance'}))
         self.add(obj('Secret', 'database', data={'password': 'c2VjcmV0'}))
@@ -52,7 +55,7 @@ class FinanceDeploymentTests(unittest.TestCase):
         self.calls.append((args, copy.deepcopy(body)))
         if args[0] == 'api-resources':
             self.assertEqual(args[-1], 'name')
-            return 'sealedsecrets.bitnami.com\n'
+            return 'sealedsecrets.bitnami.com\nrollouts.argoproj.io\n'
         if args[0] == 'apply':
             self.add(body)
             return ''
@@ -76,11 +79,13 @@ class FinanceDeploymentTests(unittest.TestCase):
         w.stop(self.state)
         self.assertFalse(w.app_names())
         self.assertFalse(self.items('Deployment', 'pfa'))
+        self.assertFalse(self.items('Rollout', 'pfa'))
         self.assertTrue(self.items('pvc', 'pfa'))
         saved = w.archive()
         self.assertEqual(next(o for o in saved if o['kind'] == 'Deployment')['spec']['replicas'], 2)
         w.restore(self.state)
         self.assertEqual(self.items('Deployment', 'pfa')[0]['spec']['replicas'], 2)
+        self.assertEqual(self.items('Rollout', 'pfa')[0]['spec']['replicas'], 2)
         self.assertEqual(self.items('StatefulSet', 'pfa')[0]['spec']['replicas'], 1)
         apps = {a['metadata']['name']: a for a in w.app_names()}
         self.assertNotIn(w.ANNOTATION, apps['pfa-root']['metadata'].get('annotations', {}))

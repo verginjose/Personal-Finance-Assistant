@@ -39,7 +39,14 @@ pub async fn dashboard(a: &App, id: Uuid, p: &Params) -> Result<Value> {
     let mut recent_params = Params::new();
     recent_params.insert("page".into(), "0".into());
     recent_params.insert("size".into(), parse_recent_limit(p).to_string());
-    for key in ["startDate", "endDate", "startUtc", "endUtc", "tzOffsetMinutes", "currency"] {
+    for key in [
+        "startDate",
+        "endDate",
+        "startUtc",
+        "endUtc",
+        "tzOffsetMinutes",
+        "currency",
+    ] {
         if let Some(v) = p.get(key) {
             recent_params.insert(key.into(), v.clone());
         }
@@ -180,7 +187,10 @@ mod tests {
         assert!(previous_summary_params(&p).is_none());
         p.insert("prevEndDate".into(), "2026-11-24".into());
         let prev = previous_summary_params(&p).unwrap();
-        assert_eq!(prev.get("startDate").map(String::as_str), Some("2026-11-01"));
+        assert_eq!(
+            prev.get("startDate").map(String::as_str),
+            Some("2026-11-01")
+        );
         assert_eq!(prev.get("endDate").map(String::as_str), Some("2026-11-24"));
     }
 }

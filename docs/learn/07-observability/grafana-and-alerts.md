@@ -20,15 +20,11 @@ For example, when a workload disappears, compare the time range and labels in th
 
 These are the checked-in [data sources](../../../k8s/config/infra/grafana-datasources.yaml). Open the linked JSON to inspect the queries and variables. Compare identical UTC ranges before drawing conclusions across panels.
 
-- [Data — Overview](../../../observability/grafana/dashboards/data-explorer.json) uses PostgreSQL, Redis. Start with **Database size** and **Connections used / limit**.
 - [Finance Assistant — Production Overview](../../../observability/grafana/dashboards/finance-assistant.json) uses Prometheus. Start with **Backend services with all scrapes up / 4** and **Incoming requests / min**.
 - [Varavu — System health](../../../observability/grafana/dashboards/health.json) uses PostgreSQL, Prometheus. Start with **Public website and APIs** and **Application replica shortfall**.
-- [Istio • Service traffic](../../../observability/grafana/dashboards/istio.json) uses Prometheus. Start with **Inbound requests per second** and **Transport security • requests per second**.
 - [Laptop — Temperature & resources](../../../observability/grafana/dashboards/laptop.json) uses Prometheus. Start with **Exporter** and **Hottest core**.
 - [Logs — Investigation](../../../observability/grafana/dashboards/logs-explorer.json) uses VictoriaLogs. Start with **Matched lines** and **Errors**.
 - [Pods — App, CI & Infrastructure](../../../observability/grafana/dashboards/pods.json) uses Prometheus. Start with **CPU used (cores)** and **Memory used**.
-- [Postgres — Health & Diagnostics](../../../observability/grafana/dashboards/postgres-debug.json) uses PostgreSQL, Prometheus, VictoriaLogs. Start with **Database size** and **Connections used / limit**.
-- [Redis — Health & Diagnostics](../../../observability/grafana/dashboards/redis-debug.json) uses Prometheus, Redis, VictoriaLogs. Start with **Used memory** and **Connected clients**.
 
 ## Follow the rule state
 
@@ -62,12 +58,17 @@ Each table comes from a rendered rule group. Pending is how long the condition m
 
 | Rule | Pending | No data | Error | Severity |
 |---|---|---|---|---|
+| Laptop CPU temperature elevated | 2m | OK | Error | warning |
 | Laptop CPU temperature high | 2m | OK | Error | critical |
+| Laptop GPU temperature elevated | 2m | OK | Error | warning |
+| Laptop GPU temperature high | 2m | OK | Error | critical |
+| Laptop NVMe sustained elevated temperature | 0s | OK | Error | warning |
 | Laptop NVMe sustained high temperature | 0s | OK | Error | critical |
 | Laptop NVMe SMART warning | 0s | OK | Error | critical |
 | Laptop NVMe new errors or thermal events | 0s | OK | Error | warning |
 | Laptop NVMe SMART data stale | 2m | OK | Error | warning |
 | Laptop RAM temperature high | 2m | OK | Error | warning |
+| Laptop RAM temperature critical | 2m | OK | Error | critical |
 | Laptop sustained thermal throttling | 3m | OK | Error | warning |
 | Laptop memory usage high | 5m | OK | Error | warning |
 | Laptop disk space low | 5m | OK | Error | critical |
@@ -90,6 +91,7 @@ Each table comes from a rendered rule group. Pending is how long the condition m
 | Laptop AC disconnected | 2m | Alerting | Error | warning |
 | Host collector missing or stale | 2m | Alerting | Error | warning |
 | Postgres backup missing or overdue | 2m | Alerting | Error | critical |
+| Varavu Cluster Test failed or overdue | 1m | Alerting | Error | warning |
 | Redis or outbox sampling failed | 2m | Alerting | Error | warning |
 
 ## Verify delivery without sending a test alert

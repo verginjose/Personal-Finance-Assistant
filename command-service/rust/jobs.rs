@@ -80,7 +80,9 @@ async fn process_one(a: &App, id: i64) -> sqlx::Result<()> {
             metrics::counter!("recurring.backlogged_sources").increment(1);
         }
         for payload in notifications {
-            a.events.publish_notification(user, payload.to_string()).await;
+            a.events
+                .publish_notification(user, payload.to_string())
+                .await;
         }
         a.events.publish_changes(changes).await;
     }

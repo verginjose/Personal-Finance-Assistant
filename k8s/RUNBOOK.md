@@ -3,8 +3,29 @@
 **[Istio sidecar runbook](../argocd/istio/README.md)** · The six application pods use Envoy and
 dedicated service accounts. Internal application calls require mTLS. Frontend
 port 80 accepts existing ingress traffic. Prometheus collects Envoy metrics for
-the **Istio • Service traffic** Grafana dashboard and the token-protected Kiali
-graph. Use the runbook for access, installation order and rollback.
+the **Istio • Service traffic** Grafana dashboard and the optional Kiali graph.
+Run `./start.sh --with-kiali` to enable Kiali on localhost port 20001. Use the runbook for access, installation order and rollback.
+
+## Optional Argo CD controllers
+
+The laptop bootstrap sets Dex, ApplicationSet and the notifications controller
+to zero replicas. To introduce SSO, ApplicationSets or Argo notifications,
+remove the corresponding name from the scale command in `argocd/apply.sh`
+and run `kubectl -n argocd scale deployment/<name> --replicas=1`.
+Grafana notifications run independently.
+
+## Checking RabbitMQ CPU at idle
+
+Compare `kubectl -n pfa top pod rabbitmq-0` with queue counters and the
+broker process before attributing high CPU to message traffic. Each readiness
+and liveness check starts an Erlang CLI process. At 10s and 30s intervals
+that is eight pings per minute. Measure one ping under the current CPU limit
+with the following command. Add the user and system times to estimate CPU
+seconds per check.
+
+```bash
+kubectl -n pfa exec rabbitmq-0 -c rabbitmq -- bash -c 'time rabbitmq-diagnostics -q ping'
+```
 
 Everything below assumes:
 
@@ -158,7 +179,7 @@ kubectl -n pfa logs <pod> --previous --tail=100
 
 # follow logs
 kubectl -n pfa logs -f deploy/query-service
-kubectl -n pfa logs -f deploy/ocr-service | grep -v '%|'
+kubectl -n pfa logs -f -l app=ocr-service -c ocr-service | grep -v '%|'
 
 # run a shell in a pod
 kubectl -n pfa exec -it deploy/api-gateway -- sh
@@ -358,19 +379,12 @@ are saved to `/tmp/pfa-production-reset-report.json`. If anything fails it
 leaves services paused; inspect the report and retained state before using
 `--restore-state`. Do not use this command while a test or build is running.
 
-### Realistic load tests and OCR availability
+### Load tests and OCR availability
 
-The manual workflow runs on the existing PFA runner and serializes with builds.
-It permits 5–50 virtual sessions and caps traffic at **one request/second
-globally**. Only three browser journeys are active at once, with 4–12 second
-think times, mostly reads, a few personal expenses and a small household split.
-It has no refresh races, large fan-out or automatic transport retries. Any
-unexpected HTTP response, including a 5xx, stops the scenario.
-
-Bills are **0–2 total for the entire workflow**, rather than per user. They are
-uploaded sequentially, at least 60 seconds apart, with no second upload until
-the previous parse finishes. No ledger transaction is created from parsed
-receipts. Ordinary scenario writes and synthetic accounts persist.
+Use [`./requests/run_load_test.sh`](../README.md#4-run-the-load-test).
+Each stage combines background traffic with full application scenarios under
+`laptop_guard.py`. Synthetic users, writes and receipts persist. Check the OCR
+completion counts and latency separately from accepted uploads.
 
 OCR normally runs with **one replica**, managed by Argo CD. A bill upload
 publishes a RabbitMQ job; it does not start a scaled-to-zero Deployment.
@@ -381,8 +395,8 @@ Maintenance commands that explicitly stop the project or reset data still
 pause workloads for the duration of those operations.
 
 The in-cluster laptop-health service, its host mounts and its OCR scaling RBAC
-have been removed. The manual workflow does not wait for hardware telemetry or
-arm a watchdog, and it does not change the OCR replica count. Builds retain one
+have been removed. Local load runs use `laptop_guard.py --local-sensors` via
+`requests/run_load_test.sh`, and do not change the OCR replica count. Builds retain one
 BuildKit task at a time and their configured CPU and memory limits.
 
 Unfinished OCR messages requeue; the broker accepts at most three waiting jobs
@@ -390,16 +404,6 @@ plus one in flight. Full queues reject publishers instead of discarding older
 receipts. Dead letters are also bounded. The storage backpressure and scanner
 inbox recovery changes require their corresponding application image rollout;
 check the deployed image before relying on those behaviors.
-
-For an optional host-side guarded run, use local sensors explicitly:
-
-```bash
-python3 requests/laptop_guard.py run --local-sensors --report /tmp/guard.json -- \
-  python3 requests/run_realistic_test.py --users 5 --duration 120 --bills-total 0 --out /tmp/realistic.json
-```
-
-This optional local supervisor stops its generator only; it does not control
-cluster OCR replicas.
 
 ### Data layer datasources
 
@@ -409,12 +413,22 @@ Argo-managed Grafana Deployment provides but that are not stored in git:
 - **Postgres** (`postgres-ds`) — built-in datasource pointing at
   `postgres-primary:5432`. It must be the primary: statistics are not
   replicated, so row counts and scan figures on the replica are all zero.
-  Read-only use: every panel is a `SELECT`.
+  Grafana has read-only access to tables in auth, finance, groups and
+  activity, including future tables created by the provisioning role.
+  For existing databases, rerun `python3 scripts/configure-postgres-roles.py`
+  and reconnect pooled sessions to pick up the new transaction default.
 - **Redis** (`redis-ds`) — the `redis-datasource` plugin, installed through
-  `GF_INSTALL_PLUGINS` and pointed at `redis:6379`.
+  `GF_INSTALL_PLUGINS` and pointed at `redis:6379`. In Explore, use CLI mode
+  for `SET`, `GET` and `DEL`. The datasource shares the application credential.
+- **Prometheus and VictoriaLogs** support queries through Explore. Metrics
+  and logs enter through the existing scrape and Vector pipelines.
+
+Restrict datasource query permissions to trusted administrators. Queries
+can reveal PostgreSQL password hashes. Redis still allows writes. Disable
+automatic refresh before running Redis commands that change data.
 
 Credentials are not in the provisioning files. The Grafana Deployment reads
-`postgres-secrets` and `redis-secrets` into `POSTGRES_DS_*` / `REDIS_PASSWORD`
+`postgres-grafana-secrets` and `redis-secrets` into `POSTGRES_DS_*` / `REDIS_PASSWORD`
 environment variables, and the YAML references them with `$__env{...}`.
 Render and apply the ConfigMap with:
 
@@ -494,11 +508,11 @@ gives the same numbers as a point-in-time snapshot.
 
 ```bash
 # is the job reaching the service?
-kubectl -n pfa logs deploy/ocr-service --tail=50 | grep -E 'OCR job|Bill parsing'
+kubectl -n pfa logs -l app=ocr-service -c ocr-service --tail=50 | grep -E 'OCR job|Bill parsing'
 
 # GPU visible inside the pod
-kubectl -n pfa exec deploy/ocr-service -- nvidia-smi
-kubectl -n pfa exec deploy/ocr-service -- nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv
+kubectl -n pfa exec svc/ocr-service -c ocr-service -- nvidia-smi
+kubectl -n pfa exec svc/ocr-service -c ocr-service -- nvidia-smi --query-gpu=memory.used,utilization.gpu --format=csv
 
 # trigger a job (upload a bill; returns 202 and publishes to RabbitMQ)
 TOKEN=$(curl -s -H 'Host: finance.local' -X POST http://127.0.0.1/api/auth/login \

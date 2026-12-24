@@ -54,8 +54,8 @@ Nginx serving the vanilla-JS SPA and proxying `/api/` to the gateway. It is the
 only pod the Cloudflare tunnel points at.
 
 ```bash
-kubectl -n pfa logs deploy/frontend --tail=50
-kubectl -n pfa exec deploy/frontend -- cat /etc/nginx/conf.d/default.conf
+kubectl -n pfa logs -l app=frontend -c frontend --tail=50
+kubectl -n pfa exec svc/frontend -c frontend -- cat /etc/nginx/conf.d/default.conf
 curl -H 'Host: finance.local' http://127.0.0.1/
 ```
 
@@ -161,9 +161,9 @@ which is why its rollout strategy is `Recreate` and why it is slow to start the
 first time and fast afterwards.
 
 ```bash
-kubectl -n pfa logs deploy/ocr-service --tail=100 | grep -v '%|'
-kubectl -n pfa exec deploy/ocr-service -- wget -qO- localhost:8100/health
-kubectl -n pfa exec deploy/ocr-service -- nvidia-smi
+kubectl -n pfa logs -l app=ocr-service -c ocr-service --tail=100 | grep -v '%|'
+kubectl -n pfa exec svc/ocr-service -c ocr-service -- wget -qO- localhost:8100/health
+kubectl -n pfa exec svc/ocr-service -c ocr-service -- nvidia-smi
 kubectl -n pfa get pod -l app=ocr-service -o jsonpath='{.items[0].spec.containers[0].resources}{"\n"}'
 ```
 

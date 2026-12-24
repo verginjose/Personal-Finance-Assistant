@@ -1,0 +1,114 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cluster-test
+  namespace: pfa
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cluster-test-client
+  namespace: pfa
+spec:
+  podSelector:
+    matchLabels: {app: cluster-test}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: frontend}
+      ports:
+        - {protocol: TCP, port: 80}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - {protocol: TCP, port: 443}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: synthetic-receipts
+  namespace: pfa
+  labels:
+    app: cluster-test
+    app.kubernetes.io/part-of: personal-finance-assistant
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 50Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cluster-test
+  namespace: pfa
+  labels:
+    app: cluster-test
+    app.kubernetes.io/part-of: personal-finance-assistant
+spec:
+  schedule: "0,30 * * * *"
+  timeZone: Asia/Kolkata
+  startingDeadlineSeconds: 90
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 600
+      ttlSecondsAfterFinished: 180
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app: cluster-test
+            app.kubernetes.io/part-of: personal-finance-assistant
+            sidecar.istio.io/inject: "false"
+        spec:
+          serviceAccountName: cluster-test
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          restartPolicy: Never
+          dnsConfig:
+            options:
+              - name: ndots
+                value: "1"
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: check
+              image: docker.io/library/python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+              imagePullPolicy: IfNotPresent
+              command: ["python3", "-I", "-B", "-u", "/checks/check.py"]
+              env:
+                - name: SEED
+                  valueFrom:
+                    secretKeyRef: {name: synthetic-credentials, key: seed}
+              resources:
+                requests: {cpu: 10m, memory: 20Mi}
+                limits: {cpu: 150m, memory: 48Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: checks, mountPath: /checks, readOnly: true}
+                - {name: receipts, mountPath: /receipts, readOnly: true}
+          volumes:
+            - name: checks
+              projected:
+                sources:
+                  - configMap:
+                      name: cluster-test-code
+                  - configMap:
+                      name: cluster-test-script
+                      items:
+                        - {key: routes.txt, path: routes.txt}
+                        - {key: receipt.png, path: receipt.png}
+            - name: receipts
+              persistentVolumeClaim: {claimName: synthetic-receipts}

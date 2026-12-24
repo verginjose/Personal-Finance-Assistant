@@ -1,6 +1,6 @@
 services:
   postgres-primary:
-    image: ghcr.io/verginjose/pfa-postgres@sha256:42870acbef1551dbb570af80cb05a4c3b512a94a3e7e6373eb539e017e3ffcca
+    image: ghcr.io/verginjose/pfa-postgres@sha256:819563eddf8f7bb6bc2f2436be6a5628db113b54222f09373e7390e46794f460
     container_name: postgres-primary
     deploy:
       resources:
@@ -24,7 +24,7 @@ services:
       - finance-network
 
   postgres-replica:
-    image: ghcr.io/verginjose/pfa-postgres@sha256:42870acbef1551dbb570af80cb05a4c3b512a94a3e7e6373eb539e017e3ffcca
+    image: ghcr.io/verginjose/pfa-postgres@sha256:819563eddf8f7bb6bc2f2436be6a5628db113b54222f09373e7390e46794f460
     container_name: postgres-replica
     command: |
       bash -c "
@@ -59,7 +59,7 @@ services:
       - finance-network
 
   rabbitmq:
-    image: ghcr.io/verginjose/pfa-rabbitmq@sha256:ee7cc10c4852a6774106601d11e1dad05c04981b4f33228d3fbd6043dc6031e0
+    image: ghcr.io/verginjose/pfa-rabbitmq@sha256:005a94bab924eb1c4736cc8a2c8abe03e3b0c04dab4394003e66cbea3cc20cd2
     container_name: rabbitmq
     deploy:
       resources:
@@ -85,7 +85,7 @@ services:
     restart: "no"
 
   minio:
-    image: cgr.dev/chainguard/minio@sha256:482c1279e6609a7e874c2e95f9de0968b33573c26cd12cf966fd343be0b83589
+    image: cgr.dev/chainguard/minio@sha256:c20251e189233dc49ed79646784d8ffa01ce5571f9a77754d2a53af0447ab904
     container_name: minio
     user: "1000:1000"
     deploy:
@@ -117,7 +117,7 @@ services:
       - finance-network
 
   redis:
-    image: cgr.dev/chainguard/redis@sha256:100c98854147d060059454005ac12a8f168c2c5f498fadde4e7fe2be9e50cd28
+    image: cgr.dev/chainguard/redis@sha256:afda7821972937dbf56338a470068b47b5da29f683974ddaccc02f650fee7b44
     container_name: redis
     user: "999:1000"
     deploy:
@@ -343,7 +343,7 @@ services:
       - finance-network
 
   grafana:
-    image: ghcr.io/verginjose/pfa-grafana@sha256:63132d8eb310e0157888344ff31e49422e2a19d2e6c03e1b165208742d945333
+    image: ghcr.io/verginjose/pfa-grafana@sha256:3678d8c2d81d0c103e367803c78ce12e717ec546519bdc4f3ffd7218a5cc4f8e
     container_name: grafana
     profiles: [ "observability" ]
     deploy:
@@ -400,7 +400,7 @@ services:
       - finance-network
 
   cloudflared:
-    image: cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
     container_name: cloudflared
     restart: unless-stopped
     command: tunnel run

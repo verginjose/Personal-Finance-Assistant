@@ -38,6 +38,9 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets"]
     verbs: ["list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -92,6 +95,8 @@ spec:
         sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
+        # Reload the new scrape config and provisioned rules during migration.
+        pfa.io/monitoring-revision: "rollouts-v1"
         reloader.stakater.com/auto: "true"
         # Only use the proxy for certificate rotation. Scrapes go directly to pod IPs.
         traffic.sidecar.istio.io/includeInboundPorts: ""
@@ -163,8 +168,8 @@ spec:
             - --host=127.0.0.1
             - --telemetry-host=127.0.0.1
             - --namespaces=pfa
-            - --resources=deployments,statefulsets,pods
-            - --metric-allowlist=kube_deployment_spec_replicas,kube_deployment_status_replicas_ready,kube_statefulset_replicas,kube_statefulset_status_replicas_ready,kube_pod_container_status_restarts_total,kube_pod_status_ready
+            - --resources=deployments,statefulsets,pods,cronjobs
+            - --metric-allowlist=kube_deployment_spec_replicas,kube_deployment_status_replicas_ready,kube_statefulset_replicas,kube_statefulset_status_replicas_ready,kube_pod_container_status_restarts_total,kube_pod_status_ready,kube_cronjob_created,kube_cronjob_status_last_successful_time,kube_cronjob_status_last_schedule_time,kube_cronjob_status_active,kube_cronjob_spec_suspend
           resources:
             requests: {cpu: 5m, memory: 24Mi}
             limits: {cpu: 100m, memory: 96Mi}

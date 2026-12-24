@@ -48,8 +48,7 @@ pub(crate) async fn register(State(app): State<App>, Json(body): Json<Value>) ->
     )?;
     let password = hash(&app, password.into()).await?;
     let user = sqlx::query_as::<_, User>(
-        "INSERT INTO auth.users (email,username,password,role,default_currency)
-         VALUES ($1,$2,$3,'USER',$4) ON CONFLICT DO NOTHING RETURNING *",
+        "INSERT INTO auth.users (email,username,password,role,default_currency) VALUES ($1,$2,$3,'USER',$4) ON CONFLICT DO NOTHING RETURNING *",
     )
     .bind(email)
     .bind(name)

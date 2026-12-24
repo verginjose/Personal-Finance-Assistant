@@ -1,0 +1,47 @@
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: auth-service
+  namespace: pfa
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  host: auth-service.pfa.svc.cluster.local
+  exportTo: ["."]
+  subsets:
+    - name: stable
+      labels: {app: auth-service}
+    - name: canary
+      labels: {app: auth-service}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: command-service
+  namespace: pfa
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  host: command-service.pfa.svc.cluster.local
+  exportTo: ["."]
+  subsets:
+    - name: stable
+      labels: {app: command-service}
+    - name: canary
+      labels: {app: command-service}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: query-service
+  namespace: pfa
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  host: query-service.pfa.svc.cluster.local
+  exportTo: ["."]
+  subsets:
+    - name: stable
+      labels: {app: query-service}
+    - name: canary
+      labels: {app: query-service}

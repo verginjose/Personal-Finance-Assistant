@@ -12,3 +12,24 @@ resources:
   - mesh-accounts.yaml
   - mesh-policies.yaml
   - mesh-routes.yaml
+  - destination-rules.yaml
+  - canary-analysis.yaml
+  - cluster-test-script.yaml
+  - cluster-test.yaml
+  - ../cluster-test
+patches:
+  - patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: cluster-test-script
+        namespace: pfa
+      data:
+        check.py: null
+configMapGenerator:
+  - name: canary-traffic
+    namespace: pfa
+    files:
+      - canary-traffic.py
+    options:
+      disableNameSuffixHash: true

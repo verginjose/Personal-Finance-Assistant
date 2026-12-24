@@ -35,6 +35,12 @@ scrape_configs:
     static_configs:
       - targets: ['query-service:8084']
 
+  - job_name: ocr-service
+    metrics_path: /metrics
+    fallback_scrape_protocol: PrometheusText0.0.4
+    static_configs:
+      - targets: ['ocr-service:8100']
+
   - job_name: vector
     fallback_scrape_protocol: PrometheusText0.0.4
     static_configs:

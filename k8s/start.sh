@@ -7,6 +7,7 @@
 # when available.
 #
 #   ./k8s/start.sh                      # start + status; forwards UIs; passwords hidden
+#   ./k8s/start.sh --with-kiali         # enable Kiali and forward localhost:20001
 #   ./k8s/start.sh --secrets            # print only the credentials, then exit
 #   ./k8s/start.sh --no-port-forward    # do not start the UI port-forwards
 #   ./k8s/start.sh --full               # also run ./k8s/apply.sh afterwards
@@ -43,9 +44,10 @@ RUN_APPLY=false
 START_PF=true
 STOP_PF=false
 BUILD_OCR_BASE=false
+WITH_KIALI=false
 
 usage() {
-  sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 0
 }
 
@@ -53,6 +55,7 @@ for arg in "$@"; do
   case "${arg}" in
     --secrets)            SHOW_SECRETS=true ;;
     --no-secrets)         SHOW_SECRETS=false ;;   # kept for backwards compatibility
+    --with-kiali)         WITH_KIALI=true ;;
     --full)               RUN_APPLY=true ;;
     --port-forward)       START_PF=true ;;
     --no-port-forward)    START_PF=false ;;
@@ -139,7 +142,8 @@ stop_port_forwards() {
     if [[ "${pid}" =~ ^[1-9][0-9]*$ && -r "/proc/${pid}/cmdline" ]]; then
       args="$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)"
       if [[ "${args%% *}" == kubectl || "${args%% *}" == */kubectl ]] &&
-         [[ " ${args} " == *" -n ${NS} port-forward "* || " ${args} " == *" -n argocd port-forward "* ]] &&
+         [[ " ${args} " == *" -n ${NS} port-forward "* || " ${args} " == *" -n argocd port-forward "* ||
+            " ${args} " == *" -n istio-system port-forward svc/kiali "* ]] &&
          kill "${pid}" 2>/dev/null; then
         ok "stopped ${name} port-forward (pid ${pid})"
         stopped=true
@@ -469,7 +473,7 @@ workload_state() {   # prints "<total> <not-ready>"
     total=$((total + 1))
     [[ "${got:-0}" -ge "${want}" ]] || bad=$((bad + 1))
   done < <(
-    { kubectl -n "${NS}" get deployment  -o jsonpath='{range .items[*]}{.spec.replicas}{" "}{.status.readyReplicas}{"\n"}{end}' 2>/dev/null || true
+    { kubectl -n "${NS}" get deployment,rollouts.argoproj.io -o jsonpath='{range .items[*]}{.spec.replicas}{" "}{.status.readyReplicas}{"\n"}{end}' 2>/dev/null || true
       kubectl -n "${NS}" get statefulset -o jsonpath='{range .items[*]}{.spec.replicas}{" "}{.status.readyReplicas}{"\n"}{end}' 2>/dev/null || true
       kubectl -n "${NS}" get daemonset   -o jsonpath='{range .items[*]}{.status.desiredNumberScheduled}{" "}{.status.numberReady}{"\n"}{end}' 2>/dev/null || true
     }
@@ -483,12 +487,17 @@ while :; do
   [[ "${total}" -gt 0 && "${bad}" -eq 0 ]] && break
   if [[ ${SECONDS} -ge ${deadline} ]]; then
     warn "still not ready after 5 minutes — not-ready workloads:"
+    kubectl -n "${NS}" get rollouts.argoproj.io || true
     kubectl -n "${NS}" get deploy,statefulset,daemonset --no-headers 2>/dev/null \
       | awk '{ split($2, a, "/"); if (a[1] != a[2]) print "    " $0 }'
     break
   fi
   sleep 3
 done
+step "check PostgreSQL backup freshness"
+if ! bash "${K8S_DIR}/host/backup-postgres.sh" --if-overdue; then
+  warn "startup backup failed. Check PostgreSQL and retry with systemctl --user start varavu-backup.service"
+fi
 state="$(workload_state)"; total="${state%% *}"; bad="${state##* }"
 if [[ "${bad}" -eq 0 ]]; then
   ok "${total} workloads Ready"
@@ -511,9 +520,18 @@ else
   warn "Argo CD is not installed (./argocd/apply.sh)"
 fi
 
+if ${WITH_KIALI}; then
+  "${ROOT_DIR}/argocd/istio/kiali.sh" on
+elif kubectl get namespace argocd >/dev/null 2>&1; then
+  "${ROOT_DIR}/argocd/istio/kiali.sh" off
+fi
+
 # ── 3b. port-forwards (on by default; --no-port-forward opts out) ────────────
 if ${START_PF}; then
   step "port-forwards"
+  if ${WITH_KIALI}; then
+    start_port_forward kiali istio-system kiali 20001:20001 http://localhost:20001/kiali/
+  fi
   start_port_forward frontend   "${NS}" frontend   3001:80      http://localhost:3001 || true
   start_port_forward grafana    "${NS}" grafana    3000:3000    http://localhost:3000 || true
   start_port_forward prometheus "${NS}" prometheus 9090:9090    http://localhost:9090 || true
@@ -530,6 +548,9 @@ if ${START_PF}; then
   fi
   echo "    stop them with: ./k8s/start.sh --stop-port-forwards"
 else
+  if ${WITH_KIALI}; then
+    echo "    Kiali: kubectl -n istio-system port-forward svc/kiali 20001:20001"
+  fi
   warn "port-forwards disabled (--no-port-forward); UI commands are listed below"
 fi
 

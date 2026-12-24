@@ -34,3 +34,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 [profile.release]
 strip = true
 lto = "thin"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }

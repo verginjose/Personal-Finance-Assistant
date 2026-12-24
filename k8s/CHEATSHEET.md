@@ -135,8 +135,8 @@ kubectl -n pfa exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumer
 ### 9. OCR / RabbitMQ job flow
 
 ```bash
-kubectl -n pfa logs deploy/ocr-service | grep -E 'OCR job|Bill parsing|RabbitMQ'
-kubectl -n pfa exec deploy/ocr-service -- nvidia-smi
+kubectl -n pfa logs -l app=ocr-service -c ocr-service | grep -E 'OCR job|Bill parsing|RabbitMQ'
+kubectl -n pfa exec svc/ocr-service -c ocr-service -- nvidia-smi
 kubectl -n pfa exec rabbitmq-0 -- rabbitmqctl list_queues name messages consumers
 ```
 

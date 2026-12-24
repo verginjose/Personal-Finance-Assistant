@@ -61,6 +61,41 @@ transforms:
       lvl = replace(lvl, "LOG", "INFO")
       lvl = replace(lvl, "CRITICAL", "FATAL")
       lvl = replace(lvl, "PANIC", "FATAL")
+      # Keep canceled client requests searchable without counting them as upstream failures.
+      msg = string(.message) ?? ""
+      # cloudflared prints ERR, including on DNS failures with no standalone "error" token.
+      if .service == "cloudflared" && match(msg, r'^\S+ ERR\s+') {
+         lvl = "ERROR"
+         if match(msg, r'^\S+ ERR\s+(Request failed )?error="(Incoming request ended abruptly: context canceled|(Error writing response header: )?stream [0-9]+ canceled by remote with error code 0)" connIndex=') {
+            lvl = "WARN"
+         }
+      }
+      # cluster-test logs full HTTP payloads (including expected 4xx JSON errors
+      # and service-worker.js). Classify by its leading tag so response/request
+      # body text never turns expected or 200 OK lines into ERROR/WARN.
+      if .service == "cluster-test" {
+         if match(msg, r'^(ERROR|FAIL|FAILED STEP|SLOW|MISSING) ') || starts_with(msg, "Traceback (most recent call last):") {
+            lvl = "ERROR"
+         } else if match(msg, r'^(WARN|RETRY) ') {
+            lvl = "WARN"
+         } else if match(msg, r'^(HTTP |PASS |journey=|public_api_coverage=|requests=|processing_seconds=|canary_service=)') {
+            lvl = "INFO"
+         }
+      }
+      if lvl == "ERROR" {
+         if .service == "grafana" && starts_with(msg, "logger=plugin.prometheus ") && contains(msg, "Partial data response error") && contains(msg, ": context canceled\"") {
+            lvl = "WARN"
+         }
+         if .service == "grafana" && contains(msg, "path=/apis/quotas.grafana.app/") && contains(msg, "status=501") {
+            lvl = "WARN"
+         }
+         if .service == "registry" && contains(msg, "http.request.method=HEAD") && contains(msg, "http.response.status=404") && (contains(msg, "err.code=\"blob unknown\"") || contains(msg, "err.code=\"manifest unknown\"")) {
+            lvl = "INFO"
+         }
+         if .service == "ci-runner" && contains(msg, "ERR  BrokerServer]") && contains(msg, "AwaitableSocketAsyncEventArgs.ThrowException(SocketError error, CancellationToken cancellationToken)") {
+            lvl = "INFO"
+         }
+      }
       .level = lvl
 
       .timestamp = format_timestamp!(.timestamp, "%Y-%m-%dT%H:%M:%S%.3fZ")

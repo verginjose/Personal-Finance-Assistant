@@ -187,7 +187,7 @@ def serve(args):
         nonlocal tripped, trip_reason
         token = Path('/var/run/secrets/kubernetes.io/serviceaccount/token').read_text().strip()
         context = ssl.create_default_context(cafile='/var/run/secrets/kubernetes.io/serviceaccount/ca.crt')
-        request = urllib.request.Request('https://kubernetes.default.svc/apis/apps/v1/namespaces/pfa/deployments/ocr-service/scale',
+        request = urllib.request.Request('https://kubernetes.default.svc/apis/argoproj.io/v1alpha1/namespaces/pfa/rollouts/ocr-service/scale',
             data=b'{"spec":{"replicas":0}}', method='PATCH', headers={
                 'Authorization':'Bearer '+token,'Content-Type':'application/merge-patch+json'})
         with urllib.request.urlopen(request,context=context,timeout=2) as response:

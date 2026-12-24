@@ -8,7 +8,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 4,
+  "version": 5,
   "refresh": "30s",
   "editable": true,
   "graphTooltip": 1,
@@ -102,7 +102,7 @@
       }
     ]
   },
-  "description": "Searchable VictoriaLogs logs on their own page: free-text search over message and logger, service/level filters, matched/error/warn counts and volume over time.",
+  "description": "Searchable VictoriaLogs logs on their own page: free-text search over message and logger, service/level filters, and matched/error/warn counts.",
   "panels": [
     {
       "id": 2,
@@ -294,60 +294,6 @@
       }
     },
     {
-      "id": 5,
-      "title": "Lines per service",
-      "type": "timeseries",
-      "datasource": {
-        "type": "victoriametrics-logs-datasource",
-        "uid": "victorialogs-ds"
-      },
-      "description": "Log volume per service for the current filters.",
-      "targets": [
-        {
-          "queryType": "statsRange",
-          "editorMode": "code",
-          "expr": "service:~\"^(${service:raw})$\" level:~\"^(${level:raw})$\" (_msg:~\"(?i)${search:raw}\" OR logger:~\"(?i)${search:raw}\") | stats by (service) count() lines",
-          "refId": "A"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "custom": {
-            "drawStyle": "line",
-            "lineWidth": 2,
-            "fillOpacity": 8,
-            "showPoints": "never",
-            "spanNulls": true,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "axisSoftMin": 0
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "calcs": []
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 4,
-        "w": 24,
-        "h": 6
-      }
-    },
-    {
       "id": 1,
       "title": "Matching logs",
       "type": "logs",
@@ -439,9 +385,9 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 10,
+        "y": 4,
         "w": 24,
-        "h": 16
+        "h": 20
       }
     }
   ],
@@ -474,30 +420,6 @@
       "title": "Laptop",
       "type": "link",
       "url": "/d/pfa-laptop",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Data overview",
-      "type": "link",
-      "url": "/d/data-explorer",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Postgres",
-      "type": "link",
-      "url": "/d/postgres-debug",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Redis",
-      "type": "link",
-      "url": "/d/redis-debug",
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false

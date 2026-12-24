@@ -1,0 +1,9 @@
+[Unit]
+Description=Check latest Varavu PostgreSQL dump in isolated rootless Podman
+After=varavu-backup.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/lib/varavu/test-postgres-restore.sh
+UMask=0077
+TimeoutStartSec=30min

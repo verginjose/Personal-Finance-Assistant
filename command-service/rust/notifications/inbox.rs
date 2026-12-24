@@ -184,12 +184,14 @@ pub(super) async fn list_changes(
         })));
     };
     let page = changes::replay_since(&a.db, user, cursor_id, limit).await?;
-    Ok(Json(serde_json::to_value(page).unwrap_or_else(|_| json!({
-        "events": [],
-        "nextCursor": null,
-        "hasMore": false,
-        "resyncRequired": true,
-    }))))
+    Ok(Json(serde_json::to_value(page).unwrap_or_else(|_| {
+        json!({
+            "events": [],
+            "nextCursor": null,
+            "hasMore": false,
+            "resyncRequired": true,
+        })
+    })))
 }
 
 #[derive(Debug, sqlx::FromRow)]

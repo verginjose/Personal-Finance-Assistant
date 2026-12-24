@@ -21,6 +21,18 @@ def literal(value):
     return "'" + value.replace("'", "''") + "'"
 
 
+# Grafana Explore shares these permissions with every datasource user.
+GRAFANA_ACCESS = [
+    'REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA auth,finance,groups,activity FROM pfa_grafana;',
+    'GRANT SELECT ON ALL TABLES IN SCHEMA auth,finance,groups,activity TO pfa_grafana;',
+    'REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA auth,finance,groups,activity FROM pfa_grafana;',
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA auth,finance,groups,activity REVOKE ALL ON TABLES FROM pfa_grafana;',
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA auth,finance,groups,activity GRANT SELECT ON TABLES TO pfa_grafana;',
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA auth,finance,groups,activity REVOKE ALL ON SEQUENCES FROM pfa_grafana;',
+    'ALTER ROLE pfa_grafana SET default_transaction_read_only=on;',
+]
+
+
 def role_sql(credentials, database='pfa'):
     if not database.replace('_', '').isalnum():
         raise ValueError('Unexpected database name')
@@ -43,17 +55,17 @@ def role_sql(credentials, database='pfa'):
         'REVOKE ALL ON SCHEMA auth,finance,groups,activity FROM PUBLIC;',
         'GRANT USAGE ON SCHEMA auth TO pfa_auth,pfa_command,pfa_query,pfa_grafana;',
         'GRANT SELECT,INSERT,UPDATE ON auth.users TO pfa_auth;',
-        'GRANT SELECT(id,email,username,role,enabled,account_non_locked,profile_picture,default_currency) ON auth.users TO pfa_command,pfa_query,pfa_grafana;',
+        'GRANT SELECT(id,email,username,role,enabled,account_non_locked,profile_picture,default_currency) ON auth.users TO pfa_command,pfa_query;',
         'GRANT USAGE ON SCHEMA finance,groups,activity TO pfa_command,pfa_query,pfa_grafana;',
         'GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA finance,groups,activity TO pfa_command;',
         'GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA finance,groups,activity TO pfa_command;',
-        'GRANT SELECT ON ALL TABLES IN SCHEMA finance,groups,activity TO pfa_query,pfa_grafana;',
+        'GRANT SELECT ON ALL TABLES IN SCHEMA finance,groups,activity TO pfa_query;',
         'ALTER DEFAULT PRIVILEGES IN SCHEMA finance,groups,activity GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO pfa_command;',
         'ALTER DEFAULT PRIVILEGES IN SCHEMA finance,groups,activity GRANT USAGE,SELECT ON SEQUENCES TO pfa_command;',
-        'ALTER DEFAULT PRIVILEGES IN SCHEMA finance,groups,activity GRANT SELECT ON TABLES TO pfa_query,pfa_grafana;',
+        'ALTER DEFAULT PRIVILEGES IN SCHEMA finance,groups,activity GRANT SELECT ON TABLES TO pfa_query;',
         'GRANT pg_monitor TO pfa_grafana;',
         'ALTER ROLE pfa_query SET default_transaction_read_only=on;',
-        'ALTER ROLE pfa_grafana SET default_transaction_read_only=on;',
+        *GRAFANA_ACCESS,
         'COMMIT;',
     ]
     return '\n'.join(statements) + '\n'

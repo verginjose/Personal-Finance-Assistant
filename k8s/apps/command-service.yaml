@@ -36,8 +36,8 @@ data:
   RABBITMQ_HOST: rabbitmq
   RABBITMQ_PORT: '5672'
 ---
-apiVersion: apps/v1
-kind: Deployment
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
 metadata:
   name: command-service
   namespace: pfa
@@ -46,17 +46,59 @@ metadata:
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   revisionHistoryLimit: 3
-  replicas: 1
+  progressDeadlineSeconds: 600
+  replicas: 2
+  strategy:
+    canary:
+      canaryMetadata:
+        labels:
+          release-track: canary
+      maxUnavailable: 0
+      maxSurge: 1
+      trafficRouting:
+        istio:
+          virtualService:
+            name: forwarded-hosts
+            routes: [command-service]
+          destinationRule:
+            name: command-service
+            stableSubsetName: stable
+            canarySubsetName: canary
+      steps:
+        - setWeight: 10
+        - analysis:
+            templates:
+              - templateName: rust-canary-health
+            args:
+              - name: service
+                value: command-service
+              - name: revision
+                valueFrom:
+                  podTemplateHashValue: Latest
+        - setWeight: 50
+        - analysis:
+            templates:
+              - templateName: rust-canary-health
+            args:
+              - name: service
+                value: command-service
+              - name: revision
+                valueFrom:
+                  podTemplateHashValue: Latest
   selector:
     matchLabels:
+      workload: rollout
       app: command-service
   template:
     metadata:
       labels:
+        workload: rollout
         app: command-service
         sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
+        # Retry the aborted image as a new revision after the template syncs.
+        pfa.io/analysis-revision: "range-v1"
         reloader.stakater.com/auto: "true"
     spec:
       terminationGracePeriodSeconds: 30
@@ -69,7 +111,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: command-service
-          image: 127.0.0.1:30500/finance/command-service:648d6422a5bd@sha256:b3d7139fbe8faedd1d5729a808a415ccc72880b008a76af76d1ad8b7a95aa6b5
+          image: 127.0.0.1:30500/finance/command-service:f12eda19fffc@sha256:f34769d5399577f6d7ddf57b4deae8e4189a78de37e68ba23fa12230203c0f06
           imagePullPolicy: IfNotPresent
           securityContext:
             runAsNonRoot: true

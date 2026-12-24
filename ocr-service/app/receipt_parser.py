@@ -130,9 +130,19 @@ RECURRING_RE = re.compile(r"netflix|spotify|hotstar|prime\s+video|disney\+|hulu|
 RENT_EXCEPTION_RE = re.compile(r"rental\s+car|car\s+rental|rent\s+a\s+car", re.I)
 
 ITEM_SKIP_RE = re.compile(
-    r"(sub\s*-?\s*total|subtotal|\btotal\b|\btax\b|\bgst\b|\bhst\b|\bpst\b|"
-    r"\bvat\b|\b[csig]gst\b|roun[dc]\s*[.-]?\s*off|gratuity|\btip\b|balance|\bchange\b|tendered?|\bcash\b|"
+    r"(sub\s*-?\s*total|subtotal|\btotal\b|\btax(?:able)?(?![a-z])|\bgst\b|\bhst\b|\bpst\b|"
+    r"\bvat\b|\b[csig]gst\b|roun[dc]\s*[.-]?\s*off|gratuity|\btips?\b|ba\s*lance|\bchange\b|tendered?|\bcash\b|"
+    r"\b(?:service|serv\.?|delivery|processing)\s*(?:fees?|charges?)\b|"
+    r"\b(?:grat|reprint|acct)(?![a-z])|"
+    r"^(?:check|guests?|transaction|batch)\s*[#:]?\s*\d+|"
+    r"(?:\*|x){3,}\s*\d{2,}|^(?:due|net)\s*:?$|"
     r"visa|mastercard|amex|debit|\bcredit\b|discount|savings)", re.I)
+
+
+# Unit prices sometimes travel with the name while the extended price
+# appears in the next OCR cell, e.g. "Chang2@$3.50" followed by "$7.00".
+UNIT_PRICE_RE = re.compile(
+    r"\s*\(?(?:\d{1,3}\s*)?@\s*[$₹€£¥]?\s*\d+[.,]\d{2}(?:/ea)?\)?$", re.I)
 
 
 # ── Text helpers ─────────────────────────────────────────────────────────────
@@ -168,6 +178,10 @@ def extract_items(text):
 
     def add(name):
         name = re.sub(r"^(?:\d{1,4}\s*[#):.,-]*\s*)+", "", name)
+        if quantity_table:
+            # A merged row can retain both quantity and rate before the amount.
+            name = re.sub(r"\s+[1-9]\d{0,2}\s+[$₹€£¥]?\d+[.,]\d{2}$", "", name)
+        name = UNIT_PRICE_RE.sub("", name)
         name = name.strip(" .,:;#-|")
         if re.fullmatch(r"pcs|units?|INR|USD|EUR|GBP|CAD|AUD", name, re.I):
             return
@@ -179,8 +193,16 @@ def extract_items(text):
         seen.add(key)
         items.append(name)
 
+    quantity_table = False
     for i, line in enumerate(lines):
-        if ITEM_SKIP_RE.search(line) or TOTAL_LABEL_RE.search(line) or NOTICE_RE.search(line):
+        if re.search(r"\b(?:qty|quantity)\b", line, re.I) and re.search(
+                r"\b(?:price|rate|amount)\b", line, re.I):
+            quantity_table = True
+            continue
+        if TOTAL_LABEL_RE.search(line):
+            quantity_table = False
+            continue
+        if ITEM_SKIP_RE.search(line) or NOTICE_RE.search(line):
             continue
         m = re.match(r"^(.*?)\s+[$₹€£¥]?\s*(\d{1,3}(?:,\d{3})+\.\d{2}|\d+[.,]\d{2})\s*[A-Za-z]?$", line)
         if m:
@@ -188,9 +210,13 @@ def extract_items(text):
                 add(m.group(1))
             continue
         # PaddleOCR often puts the item name and its price on separate lines.
-        if i + 1 >= len(lines):
+        price_index = i + 1
+        if (quantity_table and price_index < len(lines)
+                and re.fullmatch(r"[1-9]\d{0,2}", lines[price_index])):
+            price_index += 1
+        if price_index >= len(lines):
             continue
-        pm = PRICE_LINE_RE.match(lines[i + 1])
+        pm = PRICE_LINE_RE.match(lines[price_index])
         if not pm or _num_value(pm.group(1)) in (None, 0):
             continue
         if (ADDRESS_RE.search(line) or PHONE_RE.search(line)

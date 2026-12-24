@@ -103,6 +103,11 @@ if ! kubectl get ns argocd >/dev/null 2>&1; then
   kubectl -n argocd patch svc argocd-server --type merge -p '{"spec":{"type":"ClusterIP"}}'
 fi
 
+# This single-cluster setup uses explicit Applications, local login and
+# Grafana notifications. Keep the optional controllers installed but idle.
+kubectl -n argocd scale deployment argocd-applicationset-controller \
+  argocd-dex-server argocd-notifications-controller --replicas=0
+
 kubectl apply -f "${ARGOCD_DIR}/projects.yaml"
 kubectl apply -f "${ARGOCD_DIR}/network-policies.yaml"
 
@@ -111,6 +116,8 @@ kubectl apply -f "${ROOT_DIR}/k8s/00-namespace.yaml"
 if [[ "${1:-}" == "--mesh-only" ]]; then
   exit 0
 fi
+
+"${ARGOCD_DIR}/rollouts/install.sh"
 
 echo "==> Configuring the GitHub webhook secret"
 # Argo CD validates X-Hub-Signature-256 with webhook.github.secret from

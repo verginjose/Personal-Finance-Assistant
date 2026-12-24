@@ -237,3 +237,15 @@ spec:
     - source:
         serviceAccounts:
         - pfa/query-service
+  - to:
+    - operation:
+        ports:
+        - '8100'
+        methods:
+        - GET
+        paths:
+        - /metrics
+    from:
+    - source:
+        serviceAccounts:
+        - pfa/prometheus

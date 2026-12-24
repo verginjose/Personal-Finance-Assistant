@@ -86,11 +86,9 @@ impl Events {
         let conn_id = self.next_conn_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(SUBSCRIBER_QUEUE_CAPACITY);
         let mut map = self.subscribers.lock().await;
-        map.entry(user).or_default().push(Subscriber {
-            conn_id,
-            sid,
-            tx,
-        });
+        map.entry(user)
+            .or_default()
+            .push(Subscriber { conn_id, sid, tx });
         let total: usize = map.values().map(Vec::len).sum();
         metrics::gauge!("sse.active_streams").set(total as f64);
         (conn_id, rx)
@@ -213,8 +211,12 @@ impl Events {
         if let Some(redis) = &self.redis {
             let encoded = serde_json::to_string(&env).unwrap_or_default();
             let mut conn = redis.clone();
-            match redis::AsyncCommands::publish::<_, _, i64>(&mut conn, LIVE_EVENTS_CHANNEL, encoded)
-                .await
+            match redis::AsyncCommands::publish::<_, _, i64>(
+                &mut conn,
+                LIVE_EVENTS_CHANNEL,
+                encoded,
+            )
+            .await
             {
                 Ok(_) => return,
                 Err(error) => {
@@ -301,7 +303,7 @@ pub fn spawn_pubsub_listener(redis_url: String, events: Events) {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.subsec_nanos() as u64 % 250)
                 .unwrap_or(0))
-                .min(250);
+            .min(250);
             tokio::time::sleep(Duration::from_millis(backoff_ms + jitter)).await;
             backoff_ms = (backoff_ms * 2).min(15_000);
         }

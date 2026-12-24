@@ -197,6 +197,9 @@ fi
 # ── 6. verify ────────────────────────────────────────────────────────────────
 step "verify"
 kubectl -n "${NS}" wait --for=condition=available deployment --all --timeout=300s >/dev/null
+if [[ "${SKIP_OCR}" != "true" ]] && kubectl -n "${NS}" get rollouts.argoproj.io/ocr-service >/dev/null 2>&1; then
+  kubectl -n "${NS}" wait rollouts.argoproj.io/ocr-service --for=jsonpath='{.status.phase}'=Healthy --timeout=930s
+fi
 for sts in $(kubectl -n "${NS}" get statefulset -o name); do
   kubectl -n "${NS}" rollout status "${sts}" --timeout=300s >/dev/null
 done

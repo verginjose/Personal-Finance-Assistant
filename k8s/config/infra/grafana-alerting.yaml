@@ -29,25 +29,34 @@ data:
                 datasourceUid: prometheus-ds
                 model:
                   expr: >-
-                    min by (job) (up{job=~"vector|laptop|workload-state|kubelet-cadvisor|istio-proxy"})
+                    min by (job) (up{job=~"vector|laptop|workload-state|kubelet-cadvisor|istio-proxy|coredns"})
                     or (0 * absent(up{job="istio-proxy"}))
                     or (0 * absent(up{job="vector"}))
                     or (0 * absent(up{job="laptop"}))
                     or (0 * absent(up{job="workload-state"}))
                     or (0 * absent(up{job="kubelet-cadvisor"}))
+                    or (0 * absent(up{job="coredns"}))
+                    or up{job="argo-rollouts"}
+                    or (0 * absent(up{job="argo-rollouts"}))
                     or (
-                      min by (job) (up{job=~"edge-router|auth-service|command-service|query-service|grafana|rabbitmq"})
+                      min by (job) (up{job=~"edge-router|auth-service|command-service|query-service|ocr-service|grafana|rabbitmq"})
                       or (0 * absent(up{job="edge-router"}))
                       or (0 * absent(up{job="auth-service"}))
                       or (0 * absent(up{job="command-service"}))
                       or (0 * absent(up{job="query-service"}))
+                      or (0 * absent(up{job="ocr-service"}))
                       or (0 * absent(up{job="grafana"}))
                       or (0 * absent(up{job="rabbitmq"}))
                     ) and on(job) (
                       label_replace(
-                        kube_deployment_status_replicas_ready{job="workload-state",namespace="pfa",deployment=~"edge-router|auth-service|command-service|query-service|grafana"}
-                        >= (kube_deployment_spec_replicas{job="workload-state",namespace="pfa",deployment=~"edge-router|auth-service|command-service|query-service|grafana"} > 0),
+                        kube_deployment_status_replicas_ready{job="workload-state",namespace="pfa",deployment=~"edge-router|grafana"}
+                        >= (kube_deployment_spec_replicas{job="workload-state",namespace="pfa",deployment=~"edge-router|grafana"} > 0),
                         "job", "$1", "deployment", "(.+)"
+                      )
+                      or label_replace(
+                        rollout_info_replicas_available{job="argo-rollouts",namespace="pfa",name=~"auth-service|command-service|query-service|ocr-service"}
+                        >= (rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"auth-service|command-service|query-service|ocr-service"} > 0),
+                        "job", "$1", "name", "(.+)"
                       )
                       or label_replace(
                         kube_statefulset_status_replicas_ready{job="workload-state",namespace="pfa",statefulset=~"rabbitmq"}
@@ -529,13 +538,13 @@ data:
                 model:
                   expr: >-
                     (
-                      (kube_deployment_spec_replicas{namespace="pfa",deployment=~"frontend|edge-router|auth-service|command-service|query-service|ocr-service"} - (kube_deployment_status_replicas_ready{namespace="pfa",deployment=~"frontend|edge-router|auth-service|command-service|query-service|ocr-service"} or 0 * kube_deployment_spec_replicas{namespace="pfa",deployment=~"frontend|edge-router|auth-service|command-service|query-service|ocr-service"}))
-                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="frontend"})
+                      (kube_deployment_spec_replicas{namespace="pfa",deployment=~"edge-router"} - (kube_deployment_status_replicas_ready{namespace="pfa",deployment=~"edge-router"} or 0 * kube_deployment_spec_replicas{namespace="pfa",deployment=~"edge-router"}))
+                      or label_replace(clamp_min(rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service|ocr-service"} - (rollout_info_replicas_available{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service|ocr-service"} or 0 * rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service|ocr-service"}), 0), "deployment", "$1", "name", "(.+)") or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="frontend"}), "deployment", "$1", "name", "(.+)")
                       or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="edge-router"})
-                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="auth-service"})
-                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="command-service"})
-                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="query-service"})
-                      or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="ocr-service"})
+                      or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="auth-service"}), "deployment", "$1", "name", "(.+)")
+                      or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="command-service"}), "deployment", "$1", "name", "(.+)")
+                      or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="query-service"}), "deployment", "$1", "name", "(.+)")
+                      or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="ocr-service"}), "deployment", "$1", "name", "(.+)")
                     ) and on() (up{job="workload-state"} == 1)
                   instant: true
                   intervalMs: 15000
@@ -804,6 +813,58 @@ data:
         folder: Production Alerts
         interval: 1m
         rules:
+          - uid: pfa-laptop-cpu-temp-warn
+            title: Laptop CPU temperature elevated
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus-ds
+                model:
+                  expr: max by (instance) (node_hwmon_temp_celsius{job="laptop"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job="laptop",label=~"Package id [0-9]+|Core [0-9]+"})
+                  instant: true
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  refId: A
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 70
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  refId: C
+                  type: threshold
+            noDataState: OK
+            execErrState: Error
+            for: 2m
+            annotations:
+              summary: "Laptop {{ $labels.instance }} CPU temperature elevated ({{ printf \"%.1f\" $values.A.Value }} C)"
+              description: "CPU package or core temperature exceeded 70 C for 2 minutes."
+            labels:
+              severity: warning
+              category: laptop
+            isPaused: false
+
           - uid: pfa-laptop-cpu-temp
             title: Laptop CPU temperature high
             condition: C
@@ -828,7 +889,7 @@ data:
                   conditions:
                     - evaluator:
                         params:
-                          - 85
+                          - 80
                         type: gt
                       operator:
                         type: and
@@ -850,9 +911,165 @@ data:
             for: 2m
             annotations:
               summary: "Laptop {{ $labels.instance }} CPU temperature high ({{ printf \"%.1f\" $values.A.Value }} C)"
-              description: "CPU package or core temperature exceeded 85 C for 2 minutes."
+              description: "CPU package or core temperature exceeded 80 C for 2 minutes."
             labels:
               severity: critical
+              category: laptop
+            isPaused: false
+
+          - uid: pfa-laptop-gpu-temp-warn
+            title: Laptop GPU temperature elevated
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus-ds
+                model:
+                  expr: max by (instance) (laptop_gpu_temperature_celsius{job="laptop"} and on(instance) (time() - laptop_sample_timestamp_seconds{job="laptop"} < 60))
+                  instant: true
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  refId: A
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 70
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  refId: C
+                  type: threshold
+            noDataState: OK
+            execErrState: Error
+            for: 2m
+            annotations:
+              summary: "Laptop {{ $labels.instance }} GPU temperature elevated ({{ printf \"%.1f\" $values.A.Value }} C)"
+              description: "NVIDIA GPU temperature exceeded 70 C for 2 minutes."
+            labels:
+              severity: warning
+              category: laptop
+            isPaused: false
+
+          - uid: pfa-laptop-gpu-temp
+            title: Laptop GPU temperature high
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus-ds
+                model:
+                  expr: max by (instance) (laptop_gpu_temperature_celsius{job="laptop"} and on(instance) (time() - laptop_sample_timestamp_seconds{job="laptop"} < 60))
+                  instant: true
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  refId: A
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 80
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  refId: C
+                  type: threshold
+            noDataState: OK
+            execErrState: Error
+            for: 2m
+            annotations:
+              summary: "Laptop {{ $labels.instance }} GPU temperature high ({{ printf \"%.1f\" $values.A.Value }} C)"
+              description: "NVIDIA GPU temperature exceeded 80 C for 2 minutes."
+            labels:
+              severity: critical
+              category: laptop
+            isPaused: false
+
+          - uid: pfa-laptop-nvme-temp-warn
+            title: Laptop NVMe sustained elevated temperature
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus-ds
+                model:
+                  expr: (min_over_time(node_hwmon_temp_celsius{job="laptop",sensor="temp1"}[2m]) and (count_over_time(node_hwmon_temp_celsius{job="laptop",sensor="temp1"}[2m]) >= 8)) * on(instance,chip) group_left() node_hwmon_chip_names{job="laptop",chip_name="nvme"}
+                  instant: true
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  refId: A
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 70
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  refId: C
+                  type: threshold
+            noDataState: OK
+            execErrState: Error
+            for: 0s
+            annotations:
+              summary: "Laptop {{ $labels.instance }} {{ $labels.chip }} sustained elevated NVMe temperature ({{ printf \"%.1f\" $values.A.Value }} C)"
+              description: "Every composite reading exceeded 70 C over two minutes with at least eight samples."
+            labels:
+              severity: warning
               category: laptop
             isPaused: false
 
@@ -1113,6 +1330,58 @@ data:
               description: "DIMM temperature sensor exceeded 70 C for 2 minutes."
             labels:
               severity: warning
+              category: laptop
+            isPaused: false
+
+          - uid: pfa-laptop-ram-temp-critical
+            title: Laptop RAM temperature critical
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus-ds
+                model:
+                  expr: max by (instance, chip) (node_hwmon_temp_celsius{job="laptop"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job="laptop",chip_name=~"spd5118|jc42"})
+                  instant: true
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  refId: A
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 80
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  refId: C
+                  type: threshold
+            noDataState: OK
+            execErrState: Error
+            for: 2m
+            annotations:
+              summary: "Laptop {{ $labels.instance }} RAM temperature critical ({{ printf \"%.1f\" $values.A.Value }} C)"
+              description: "DIMM temperature sensor exceeded 80 C for 2 minutes."
+            labels:
+              severity: critical
               category: laptop
             isPaused: false
 
@@ -2016,6 +2285,58 @@ data:
             labels:
               severity: critical
               category: database
+            isPaused: false
+
+          - uid: pfa-synthetic-overdue
+            title: Varavu Cluster Test failed or overdue
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: prometheus-ds
+                model:
+                  expr: 'time() - max(kube_cronjob_status_last_successful_time{job="workload-state",namespace="pfa",cronjob="cluster-test"} or kube_cronjob_created{job="workload-state",namespace="pfa",cronjob="cluster-test"})'
+                  instant: true
+                  intervalMs: 15000
+                  maxDataPoints: 43200
+                  refId: A
+              - refId: C
+                relativeTimeRange:
+                  from: 300
+                  to: 0
+                datasourceUid: __expr__
+                model:
+                  conditions:
+                    - evaluator:
+                        params:
+                          - 2700
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                          - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                  datasource:
+                    type: __expr__
+                    uid: __expr__
+                  expression: A
+                  refId: C
+                  type: threshold
+            noDataState: Alerting
+            execErrState: Error
+            for: 1m
+            annotations:
+              summary: "Varavu Cluster Test failed or overdue"
+              description: "No success recorded in 45 minutes. Check logs for app=cluster-test in pfa for failed steps and slow requests."
+            labels:
+              severity: warning
+              category: application
             isPaused: false
 
           - uid: pfa-dependency-samples

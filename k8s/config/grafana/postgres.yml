@@ -4,7 +4,7 @@ apiVersion: 1
 # dashboard. It points at the PRIMARY on purpose: PostgreSQL's statistics
 # collector is per-instance and is not replicated, so on the standby
 # pg_stat_user_tables.n_live_tup is 0 and cache/scan figures are meaningless.
-# Every panel is a SELECT on lightweight catalog/statistics views.
+# Explore and dashboards can read all application tables, including sensitive columns.
 #
 # Credentials come from the Grafana Deployment's environment, which is fed
 # from the postgres-grafana-secrets Secret (see k8s/infrastructure/grafana.yaml).

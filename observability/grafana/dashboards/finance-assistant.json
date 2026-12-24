@@ -281,6 +281,7 @@
     {
       "id": 6,
       "title": "Requests per second by service",
+      "description": "HTTP requests per second handled by auth, command, and query plus OCR jobs per second processed by ocr-service.",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -290,6 +291,13 @@
         {
           "expr": "sum by (job) (rate(http_server_requests_seconds_count{job=~\"auth-service|command-service|query-service\"}[$__rate_interval]))",
           "refId": "A",
+          "legendFormat": "{{job}}",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "sum by (job) (rate(ocr_job_duration_seconds_count{job=\"ocr-service\"}[$__rate_interval]))",
+          "refId": "B",
           "legendFormat": "{{job}}",
           "instant": false,
           "range": true
@@ -406,6 +414,20 @@
           "legendFormat": "{{job}} p99",
           "instant": false,
           "range": true
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, job) (rate(ocr_job_duration_seconds_bucket{job=\"ocr-service\"}[10m]))) * 1000",
+          "refId": "C",
+          "legendFormat": "{{job}} p95",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le, job) (rate(ocr_job_duration_seconds_bucket{job=\"ocr-service\"}[10m]))) * 1000",
+          "refId": "D",
+          "legendFormat": "{{job}} p99",
+          "instant": false,
+          "range": true
         }
       ],
       "fieldConfig": {
@@ -443,75 +465,184 @@
         "w": 24,
         "h": 8
       },
-      "description": "Time recorded inside each backend application handler, excluding the time before the handler starts and after it returns. Compare with Traefik-to-service p99 above."
+      "description": "Time recorded inside each backend application handler (auth, command, query) plus end-to-end ocr-service job duration over a rolling 10-minute window. Compare with Traefik-to-service p99 above."
     },
     {
-      "id": 9,
-      "title": "Storage routes / min",
-      "type": "stat",
+      "id": 15,
+      "title": "CronJobs status",
+      "type": "table",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus-ds"
       },
-      "description": "Receipt, profile, bill and storage API traffic. These routes are backed by Command after the storage service merge; Traefik keeps the storage route label for visibility.",
+      "description": "Status of all CronJobs in namespace pfa from kube-state-metrics (workload-state).",
       "targets": [
         {
-          "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
+          "expr": "time() - kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\"}",
           "refId": "A",
           "instant": true,
+          "range": false,
           "format": "table"
+        },
+        {
+          "expr": "time() - kube_cronjob_status_last_schedule_time{job=\"workload-state\",namespace=\"pfa\"}",
+          "refId": "B",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "kube_cronjob_status_active{job=\"workload-state\",namespace=\"pfa\"}",
+          "refId": "C",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "expr": "kube_cronjob_spec_suspend{job=\"workload-state\",namespace=\"pfa\"}",
+          "refId": "D",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "instance": true,
+              "job": true,
+              "namespace": true
+            },
+            "indexByName": {
+              "cronjob": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4
+            },
+            "renameByName": {
+              "cronjob": "CronJob",
+              "Value #A": "Last success age",
+              "Value #B": "Last schedule age",
+              "Value #C": "Active",
+              "Value #D": "Suspended"
+            }
+          }
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
-          "decimals": 0,
-          "color": {
-            "mode": "fixed"
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
           },
-          "mappings": [],
-          "noValue": "No data"
-        }
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last success age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Last schedule age"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Suspended"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "No"
+                      },
+                      "1": {
+                        "text": "Yes"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": ""
-        },
-        "graphMode": "area",
-        "textMode": "auto",
-        "colorMode": "none",
-        "justifyMode": "center"
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
       },
       "gridPos": {
         "x": 0,
         "y": 20,
-        "w": 12,
-        "h": 4
+        "w": 24,
+        "h": 6
       }
     },
     {
-      "id": 10,
-      "title": "Storage route errors / min",
+      "id": 13,
+      "title": "Cluster Test last success \u00b7 age",
       "type": "stat",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus-ds"
       },
-      "description": "5xx responses from receipt, profile, bill and storage routes backed by Command.",
+      "description": "Seconds since the last successful run of the Cluster Test CronJob (falls back to CronJob creation time).",
       "targets": [
         {
-          "expr": "(round(sum(rate(traefik_service_requests_total{job=\"edge-router\",service=\"storage@file\",code=~\"5..\"}[$__rate_interval])) * 60) or (0 * sum(traefik_service_requests_total{job=\"edge-router\"}))) and (min(up{job=\"edge-router\"}) == 1)",
+          "expr": "time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"})",
           "refId": "A",
           "instant": true,
+          "range": false,
           "format": "table"
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "s",
           "decimals": 0,
           "color": {
             "mode": "thresholds"
@@ -525,24 +656,26 @@
               },
               {
                 "color": "orange",
-                "value": 1
+                "value": 1800
               },
               {
                 "color": "red",
-                "value": 10
+                "value": 2700
               }
             ]
           },
           "mappings": [],
           "noValue": "No data"
-        }
+        },
+        "overrides": []
       },
       "options": {
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
-          "fields": ""
+          "fields": "",
+          "values": false
         },
         "graphMode": "area",
         "textMode": "auto",
@@ -550,10 +683,262 @@
         "justifyMode": "center"
       },
       "gridPos": {
-        "x": 12,
-        "y": 20,
+        "x": 0,
+        "y": 26,
         "w": 12,
         "h": 4
+      }
+    },
+    {
+      "id": 14,
+      "title": "Cluster Test health",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "description": "Within 45 minutes of the last recorded success or initial creation (matches pfa-synthetic-overdue).",
+      "targets": [
+        {
+          "expr": "(time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"})) <= bool 2700",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Failing / Overdue",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Healthy",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "noValue": "No data"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "graphMode": "none",
+        "textMode": "auto",
+        "colorMode": "background",
+        "justifyMode": "center"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 4
+      }
+    },
+    {
+      "id": 17,
+      "title": "Cluster Test runs (summaries & failures)",
+      "type": "logs",
+      "datasource": {
+        "type": "victoriametrics-logs-datasource",
+        "uid": "victorialogs-ds"
+      },
+      "description": "Recent Cluster Test coverage, timing, OCR processing and failure lines from VictoriaLogs (persisted even after the 3-minute Job TTL removes pods).",
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "instant",
+          "editorMode": "code",
+          "expr": "service:=\"cluster-test\" (_msg:~\"public_api_coverage=|requests=|FAIL|FAILED STEP|SLOW |MISSING |WARN |RETRY |processing_seconds=\") | limit 100"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 8
+      }
+    },
+    {
+      "id": 18,
+      "title": "DNS lookup latency (p95 / p99)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "description": "CoreDNS lookup latency across all cluster queries plus upstream forwarded lookup latency (e.g. 1.1.1.1 / 8.8.8.8). Spikes indicate external DNS lookups or upstream timeouts.",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(coredns_dns_request_duration_seconds_bucket{job=\"coredns\"}[$__rate_interval]))) * 1000",
+          "refId": "A",
+          "legendFormat": "CoreDNS p95",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(coredns_dns_request_duration_seconds_bucket{job=\"coredns\"}[$__rate_interval]))) * 1000",
+          "refId": "B",
+          "legendFormat": "CoreDNS p99",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, to) (rate(coredns_proxy_request_duration_seconds_bucket{job=\"coredns\"}[$__rate_interval]))) * 1000",
+          "refId": "C",
+          "legendFormat": "Upstream {{to}} p95",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum by (le, to) (rate(coredns_proxy_request_duration_seconds_bucket{job=\"coredns\"}[$__rate_interval]))) * 1000",
+          "refId": "D",
+          "legendFormat": "Upstream {{to}} p99",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "decimals": 2,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 19,
+      "title": "DNS lookups / sec (by rcode & upstream)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus-ds"
+      },
+      "description": "CoreDNS responses per second by rcode (NOERROR / NXDOMAIN / SERVFAIL), cache misses, and queries forwarded to upstream resolvers.",
+      "targets": [
+        {
+          "expr": "sum by (rcode) (rate(coredns_dns_responses_total{job=\"coredns\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "{{rcode}}",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "sum(rate(coredns_cache_misses_total{job=\"coredns\"}[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "cache misses",
+          "instant": false,
+          "range": true
+        },
+        {
+          "expr": "sum by (to) (rate(coredns_proxy_request_duration_seconds_count{job=\"coredns\"}[$__rate_interval]))",
+          "refId": "C",
+          "legendFormat": "forwarded \u2192 {{to}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0
+          }
+        }
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 38,
+        "w": 12,
+        "h": 8
       }
     }
   ],
@@ -587,30 +972,6 @@
       "title": "Logs",
       "type": "link",
       "url": "/d/logs-explorer",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Data overview",
-      "type": "link",
-      "url": "/d/data-explorer",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Postgres",
-      "type": "link",
-      "url": "/d/postgres-debug",
-      "keepTime": true,
-      "includeVars": false,
-      "targetBlank": false
-    },
-    {
-      "title": "Redis",
-      "type": "link",
-      "url": "/d/redis-debug",
       "keepTime": true,
       "includeVars": false,
       "targetBlank": false

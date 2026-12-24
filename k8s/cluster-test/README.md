@@ -1,14 +1,15 @@
 # Varavu Cluster Test
 
-The pfa/cluster-test CronJob runs at :00 and :30 IST. It calls the public
-`https://verginjose.cloud` domain over keep-alive HTTPS connections with
-`dnsConfig` `ndots: 1` (preventing search-domain traversal into non-cluster
-domains while keeping clean TLS SNI without a trailing dot). It has no API
-token or mesh sidecar. The `cluster-test-client` NetworkPolicy permits egress
-to cluster DNS, outbound TCP 443 for the public endpoint, and `frontend:80` for
-the Argo Rollouts canary job (which overrides `TARGET_URL` to in-cluster
-`http://frontend.pfa.svc.cluster.local.`). Backend calls keep the frontend mesh
-identity.
+The pfa/cluster-test CronJob runs at :00 and :30 IST with `dnsConfig`
+`ndots: 1`. It runs the full 87-route journey in-cluster against
+`http://frontend.pfa.svc.cluster.local.` over keep-alive HTTP (enforcing the
+200 ms ordinary backend SLA without ISP hairpin latency), plus a lightweight
+`public-edge` check against `https://verginjose.cloud` over keep-alive HTTPS
+(1,500 ms budget) to verify Cloudflare Edge and the `cloudflared` tunnel
+end-to-end. It has no API token or mesh sidecar. The `cluster-test-client`
+NetworkPolicy permits egress to cluster DNS, `frontend:80` for in-cluster
+journeys and Argo Rollouts canary jobs, and outbound TCP 443 for the public
+edge check. Backend calls keep the frontend mesh identity.
 
 Each scheduled job runs two full journeys sequentially with distinct fixture
 IDs and the same test accounts. A failed journey gets up to three attempts

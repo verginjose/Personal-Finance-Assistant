@@ -25,7 +25,9 @@ NOW = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
 DAY = NOW.date()
 RUN = uuid.uuid4().hex[:10]
 SEED = os.environ["SEED"].encode()
-TARGET = os.environ.get("TARGET_URL", "https://verginjose.cloud")
+TARGET = os.environ.get("TARGET_URL", "http://frontend.pfa.svc.cluster.local.")
+PUBLIC_TARGET = os.environ.get("PUBLIC_TARGET_URL", "https://verginjose.cloud")
+PUBLIC_BUDGET_MS = 1500
 TIMINGS = []
 COVERED = set()
 EXPECTED = set(Path(__file__).with_name("routes.txt").read_text().splitlines())
@@ -51,18 +53,24 @@ def budget(path):
     return 200
 
 
-def record(path, method, status, elapsed):
+def record(path, method, status, elapsed, limit_override=None, track_coverage=True):
     route = path.split("?")[0]
     if route.startswith("/api/storage/"):
         route = "/api/storage/:object"
     route = re.sub(r"/(?:[0-9]+|[0-9a-f-]{36})(?=/|$)", "/:id", route)
-    limit = None if method == "GET" and route == "/" else budget(path)
+    if method == "GET" and route == "/":
+        limit = None
+    elif limit_override is not None:
+        limit = limit_override
+    else:
+        limit = budget(path)
     slow = limit is not None and elapsed > limit
     with LOCK:
         TIMINGS.append(elapsed)
-        signature = method + " " + route
-        if 200 <= status < 300 or (signature == "POST /api/auth/register" and status == 400):
-            COVERED.add(signature)
+        if track_coverage:
+            signature = method + " " + route
+            if 200 <= status < 300 or (signature == "POST /api/auth/register" and status == 400):
+                COVERED.add(signature)
         if slow:
             FAILURES.append("slow " + route)
         level = "SLOW" if slow else "WARN" if limit is not None and elapsed > 200 else "HTTP"
@@ -101,19 +109,20 @@ def _parse_target(target):
 
 
 class Client:
-    def __init__(self, slot):
+    def __init__(self, slot, target=None):
         self.name = "probe_" + hmac.digest(SEED, slot.encode(), "sha256").hex()[:12]
         self.email = self.name + "@example.invalid"
         self.password = hmac.digest(SEED, self.email.encode(), "sha256").hex()
         self.alternate = hmac.digest(SEED, (self.email + "-rotate").encode(), "sha256").hex()
         self.token = self.refresh = ""
+        self._target = target
         self._pool = []
         self._pool_lock = threading.Lock()
         self._closed = False
         self._ssl_context = ssl.create_default_context()
 
     def _open_connection(self):
-        scheme, host, port = _parse_target(TARGET)
+        scheme, host, port = _parse_target(self._target or TARGET)
         if scheme == "https":
             return http.client.HTTPSConnection(host, port, timeout=6, context=self._ssl_context)
         return http.client.HTTPConnection(host, port, timeout=6)
@@ -142,7 +151,7 @@ class Client:
             connection.close()
 
     def call(self, path, data=None, method=None, key=None, raw=False, upload=None,
-             allow_missing=False, stream=False, expected=None):
+             allow_missing=False, stream=False, expected=None, limit_ms=None, track_coverage=True):
         global LAST_WRITE
         headers = {
             "Host": "verginjose.cloud",
@@ -225,7 +234,8 @@ class Client:
                 self._release(connection)
             else:
                 connection.close()
-            record(path, method, status, (time.monotonic() - start) * 1000)
+            record(path, method, status, (time.monotonic() - start) * 1000,
+                   limit_override=limit_ms, track_coverage=track_coverage)
 
     def login(self):
         credentials = dict(email=self.email, password=self.password)
@@ -727,9 +737,22 @@ def image_slot(now):
     return now.minute < 15
 
 
+def public_edge():
+    if not PUBLIC_TARGET:
+        return
+    pub = Client("public", target=PUBLIC_TARGET)
+    try:
+        require(b"Varavu" in pub.call("/", raw=True, track_coverage=False), "public frontend")
+        result = pub.call("/api/query/health", limit_ms=PUBLIC_BUDGET_MS, track_coverage=False)
+        require(result["status"] == "UP", "public query health")
+    finally:
+        pub.close()
+
+
 def main(image=False):
     c = Client("primary")
     check("frontend", homepage, c)
+    check("public-edge", public_edge)
     for api in ("auth", "query", "query/analytics"):
         check(api, health, c, api)
     c.login()

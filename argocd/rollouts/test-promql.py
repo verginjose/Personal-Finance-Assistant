@@ -6,7 +6,7 @@ root = Path(__file__).resolve().parents[2]
 template = yaml.safe_load((root / 'k8s/apps/canary-analysis.yaml').read_text())
 queries = [metric['provider']['prometheus']['query']
            .replace('{{args.service}}', 'query-service').replace('{{args.revision}}', 'new')
-           for metric in template['spec']['metrics']]
+           for metric in template['spec']['metrics'] if 'prometheus' in metric['provider']]
 
 
 def series(metric, label, step, revision='new', source='edge-router'):

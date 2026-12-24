@@ -656,11 +656,11 @@
               },
               {
                 "color": "orange",
-                "value": 360
+                "value": 1200
               },
               {
                 "color": "red",
-                "value": 720
+                "value": 1500
               }
             ]
           },
@@ -697,10 +697,10 @@
         "type": "prometheus",
         "uid": "prometheus-ds"
       },
-      "description": "Within 12 minutes of the last recorded success or initial creation (matches pfa-synthetic-overdue).",
+      "description": "Within 25 minutes of the last recorded success or initial creation (matches pfa-synthetic-overdue).",
       "targets": [
         {
-          "expr": "(time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"})) <= bool 720",
+          "expr": "(time() - max(kube_cronjob_status_last_successful_time{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"} or kube_cronjob_created{job=\"workload-state\",namespace=\"pfa\",cronjob=\"cluster-test\"})) <= bool 1500",
           "refId": "A",
           "instant": true,
           "range": false,

@@ -1,7 +1,7 @@
 # Varavu Cluster Test
 
-The pfa/cluster-test CronJob starts one short-lived Python process every three
-minutes starting at minute 01 of each hour. It uses the frontend Service with the public Host header and follows
+The pfa/cluster-test CronJob starts one short-lived Python process every 20
+minutes, at :00, :20 and :40 IST. It uses the frontend Service with the public Host header and follows
 the same HTTP paths as a client. It has no API token or mesh sidecar. The
 existing frontend port 80 exception permits the initial hop. Egress is limited
 to cluster DNS and frontend. Backend calls keep the frontend mesh identity.
@@ -41,8 +41,8 @@ falls back to the bundled `receipt.png`. Both processing endpoints run every
 time. `ocr-service-config` sets `OCR_CACHE_TTL_SECONDS: "0"` so repeated images
 within 24 hours still exercise real PaddleOCR inference. See [the validation
 run](coverage.md) for per-route timings. The deadline is 170 seconds so jobs
-remain under the three-minute interval.
-With 12–24 hours of uptime this runs 144–288 times per day. Small objects,
+remain bounded.
+With 12–24 hours of uptime this runs 36–72 times per day. Small objects,
 soft-deleted records and logs accumulate even after API cleanup.
 
 Seed the `synthetic-receipts` PVC once after deploying it:
@@ -87,11 +87,16 @@ kubectl -n pfa logs -l app=cluster-test --prefix --tail=500 | grep -E 'WARN|SLOW
 ```
 
 Grafana uses the existing workload-state collector. The warning condition
-is 12 minutes since the last successful run, or creation before first success,
-with a one-minute hold. Four runs are scheduled per 12-minute window. Check for missing samples and inspect job logs.
+is 25 minutes since the last successful run, or creation before first success,
+with a one-minute hold. Check for missing samples and inspect job logs.
 No extra monitoring server runs. The CronJob retains one success and two
 failures for up to three minutes. Use `--full` to force image OCR on a one-off Job only when no scheduled test
-will overlap. All runs share the same users.
+will overlap. Scheduled tests share the same users.
+
+Argo starts a separate light probe for each Rust canary step. It uses a
+dedicated synthetic account per service and sends 300 authenticated GET
+requests through the active frontend at up to two per second. It does not run
+the full journey or load the OCR model.
 
 ## Test data
 

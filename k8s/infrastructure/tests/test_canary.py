@@ -10,8 +10,9 @@ APPS = ROOT / 'k8s/apps'
 class CanaryTests(unittest.TestCase):
     def test_analysis_evaluates_three_range_samples(self):
         spec = yaml.safe_load((APPS / 'canary-analysis.yaml').read_text())['spec']
-        self.assertEqual(len(spec['metrics']), 2)
-        for metric in spec['metrics']:
+        metrics = [metric for metric in spec['metrics'] if 'prometheus' in metric['provider']]
+        self.assertEqual(len(metrics), 2)
+        for metric in metrics:
             self.assertGreaterEqual(metric['count'], metric['failureLimit'] +
                                     metric.get('consecutiveSuccessLimit', 0))
             self.assertEqual(metric['count'], 1)

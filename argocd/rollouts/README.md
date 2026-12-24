@@ -22,6 +22,12 @@ rust-canary-health AnalysisTemplate. Stable pods remain available.
 
 ## Automatic analysis
 
+At each Rust canary step, Argo starts a bounded traffic Job after 45 seconds.
+It sends 300 authenticated reads through the frontend and edge-router for the
+service under test, with a dedicated synthetic account per service. The Job
+creates no ledger or receipt fixtures and uses the existing Cluster Test
+network policy. Inspect the Job logs if it fails.
+
 At five minutes each step queries Prometheus for three samples 15 seconds
 apart. Each sample covers the preceding 270 seconds of destination Envoy
 metrics for the latest pod hash. A single range query per metric lets
@@ -34,8 +40,8 @@ Prometheus scrapes canary proxies every 5 seconds, reverting to the usual
 - Three failures for either metric abort it and restore stable traffic.
   The limits are 2% HTTP 5xx and 500 ms p95. Equality passes.
 - Fewer than 10 estimated requests per window, missing data or mixed
-  results make the analysis inconclusive and pause the release. Each window includes at least one
-  scheduled job with two journeys even when the step starts between runs.
+  results make the analysis inconclusive and pause the release. The traffic
+  Job runs within all three measurement windows.
   At 10% weight about 100 eligible service requests yield 10 canary requests
   on average. The first window starts at the beginning of the step so
   earlier traffic cannot qualify a new weight. Allow about 10 minutes for
@@ -103,8 +109,10 @@ revert the image commit. A first install has no previous stable version.
 OCR consumes RabbitMQ messages independently of ingress traffic. A single
 replica, zero surge and one allowed unavailable replica release the GPU
 on updates. Expect a processing gap while Kubernetes starts the new worker.
-Readiness checks the consumer through /ready. The Cluster Test processing checks
-check the complete upload and callback path.
+Readiness checks the consumer through /ready. The hourly Cluster Test
+image run checks inference, upload and completion notification. For an OCR
+release smoke test, submit one image after the new worker is ready and
+verify its completion notification.
 
 The one-time `ocr-handoff-v1` migration resources used during the
 `PruneLast` cutover from `Deployment` to `Rollout` have been retired after

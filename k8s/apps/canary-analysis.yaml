@@ -9,7 +9,7 @@ spec:
   args:
     - name: service
     - name: revision
-  # Each window covers at least one scheduled Cluster Test job at this traffic weight.
+  # The per-step Job sends traffic within all three Prometheus lookback windows.
   metrics:
     - name: http-5xx-fraction
       initialDelay: 300s
@@ -50,3 +50,59 @@ spec:
           query: |
             histogram_quantile(0.95, sum by (le) (rate(istio_request_duration_milliseconds_bucket{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[270s])))
             and (sum(increase(istio_requests_total{job="istio-proxy", reporter="destination", destination_app="{{args.service}}", revision="{{args.revision}}", source_app=~"edge-router|ocr-service"}[270s])) >= 10)
+    - name: canary-traffic
+      initialDelay: 45s
+      count: 1
+      failureLimit: 0
+      provider:
+        job:
+          spec:
+            activeDeadlineSeconds: 210
+            ttlSecondsAfterFinished: 600
+            backoffLimit: 0
+            template:
+              metadata:
+                labels:
+                  app: cluster-test
+                  app.kubernetes.io/part-of: personal-finance-assistant
+                  sidecar.istio.io/inject: "false"
+              spec:
+                serviceAccountName: cluster-test
+                automountServiceAccountToken: false
+                enableServiceLinks: false
+                restartPolicy: Never
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 65534
+                  runAsGroup: 65534
+                  seccompProfile: {type: RuntimeDefault}
+                containers:
+                  - name: check
+                    image: docker.io/library/python:3.13-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+                    imagePullPolicy: IfNotPresent
+                    command: ["python3", "-I", "-B", "-u", "/checks/canary-traffic.py"]
+                    args: ["{{args.service}}"]
+                    env:
+                      - name: SEED
+                        valueFrom:
+                          secretKeyRef: {name: synthetic-credentials, key: seed}
+                    resources:
+                      requests: {cpu: 10m, memory: 20Mi}
+                      limits: {cpu: 150m, memory: 48Mi}
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities: {drop: ["ALL"]}
+                    volumeMounts:
+                      - {name: checks, mountPath: /checks, readOnly: true}
+                volumes:
+                  - name: checks
+                    projected:
+                      sources:
+                        - configMap:
+                            name: cluster-test-script
+                            items:
+                              - {key: check.py, path: check.py}
+                              - {key: routes.txt, path: routes.txt}
+                        - configMap:
+                            name: canary-traffic

@@ -85,7 +85,7 @@ def _format_payload(payload):
 
 
 def record(path, method, status, elapsed, limit_override=None, track_coverage=True, target=None,
-           req_body=None, res_body=None):
+           req_body=None, res_body=None, expected_non_2xx=False, failed=False):
     route = path.split("?")[0]
     if route.startswith("/api/storage/"):
         route = "/api/storage/:object"
@@ -111,9 +111,10 @@ def record(path, method, status, elapsed, limit_override=None, track_coverage=Tr
                 COVERED.add(signature)
         if slow:
             FAILURES.append("slow " + route)
-        level = "SLOW" if slow else "WARN" if limit is not None and elapsed > 200 else "HTTP"
+        level = "ERROR" if failed else "SLOW" if slow else "WARN" if limit is not None and elapsed > 200 else "HTTP"
+        expected_tag = " expected=true" if expected_non_2xx else ""
         suffix = "" if limit is None else f" limit_ms={limit}"
-        print(level, method, url, f"status={status} ms={elapsed:.1f}{suffix}{extra}")
+        print(level, method, url, f"status={status}{expected_tag} ms={elapsed:.1f}{suffix}{extra}")
 
 FAILURES = []
 
@@ -211,6 +212,8 @@ class Client:
                     f'Content-Type: {mime}\r\n\r\n').encode() + content + b"\r\n--probe--\r\n"
         method = method or ("POST" if body else "GET")
         status = 0
+        expected_non_2xx = False
+        failed = True
         response = None
         reusable = False
         connection, reused = self._acquire(stream)
@@ -234,6 +237,9 @@ class Client:
                 res_log = _format_payload(body_preview)
                 reusable = (not stream and len(body_preview) <= 65536
                             and not response.will_close and response.isclosed())
+                if status in expected:
+                    failed = False
+                    expected_non_2xx = not (200 <= status < 300)
                 require(status in expected, f"unexpected HTTP {status}")
                 return status
             if allow_missing and status == 401:
@@ -241,10 +247,13 @@ class Client:
                 res_log = _format_payload(body_preview)
                 reusable = (not stream and len(body_preview) <= 65536
                             and not response.will_close and response.isclosed())
+                failed = False
+                expected_non_2xx = True
                 return None
             if not (200 <= status < 300):
                 res_log = _format_payload(response.read(65536))
                 require(False, f"HTTP {status}")
+            failed = False
             if stream:
                 require("text/event-stream" in response.getheader("Content-Type", ""), "expected SSE")
                 first_line = response.readline(1024)
@@ -281,7 +290,8 @@ class Client:
                 connection.close()
             record(path, method, status, (time.monotonic() - start) * 1000,
                    limit_override=limit_ms, track_coverage=track_coverage,
-                   target=self._target or TARGET, req_body=req_log, res_body=res_log)
+                   target=self._target or TARGET, req_body=req_log, res_body=res_log,
+                   expected_non_2xx=expected_non_2xx, failed=failed)
 
     def login(self):
         credentials = dict(email=self.email, password=self.password)

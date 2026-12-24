@@ -569,6 +569,9 @@ class ClusterTestTests(unittest.TestCase):
             FakeResponse(b'{"error": "boom"}', status=500),
             FakeResponse(png, status=200),
             FakeResponse(b'{"ok": true}', status=200),
+            FakeResponse(b'{"error": "Unauthorized"}', status=401),
+            FakeResponse(b'{"error": "Unauthorized"}', status=401),
+            FakeResponse(b'{"ok": true}', status=200),
         ]
         client = probe.Client("payload-log-test", target="https://verginjose.cloud")
         try:
@@ -586,18 +589,37 @@ class ClusterTestTests(unittest.TestCase):
                 self.assertEqual(client.call("/api/auth/login",
                                              secret_data={"email": "a@example.invalid", "password": "pw"}),
                                  {"ok": True})
+                self.assertEqual(client.call("/api/auth/me", expected=(401, 403)), 401)
+                self.assertIsNone(client.call("/api/auth/me", allow_missing=True))
+                self.assertEqual(client.call("/api/command/groups/1/expenses/2", method="PUT",
+                                             data={"amount": 5}, expected=(200, 404)), 200)
         finally:
             client.close()
 
         lines = output.getvalue().splitlines()
+        self.assertTrue(lines[0].startswith("HTTP "), lines[0])
         self.assertIn("https://verginjose.cloud/api/command/create", lines[0])
         self.assertIn('req={"amount": 10}', lines[0])
         self.assertIn('res={"id": 42, "amount": 10}', lines[0])
+        self.assertNotIn("expected=true", lines[0])
+        self.assertTrue(lines[1].startswith("ERROR "), lines[1])
         self.assertIn("status=500", lines[1])
+        self.assertNotIn("expected=true", lines[1])
         self.assertIn('res={"error": "boom"}', lines[1])
+        self.assertTrue(lines[2].startswith("HTTP "), lines[2])
         self.assertIn(f"res=<binary {len(png)}B>", lines[2])
+        self.assertTrue(lines[3].startswith("HTTP "), lines[3])
         self.assertIn("req=<auth-body>", lines[3])
         self.assertNotIn("pw", lines[3])
+        self.assertTrue(lines[4].startswith("HTTP "), lines[4])
+        self.assertIn("status=401 expected=true", lines[4])
+        self.assertIn('res={"error": "Unauthorized"}', lines[4])
+        self.assertTrue(lines[5].startswith("HTTP "), lines[5])
+        self.assertIn("status=401 expected=true", lines[5])
+        self.assertIn('res={"error": "Unauthorized"}', lines[5])
+        self.assertTrue(lines[6].startswith("HTTP "), lines[6])
+        self.assertIn("status=200", lines[6])
+        self.assertNotIn("expected=true", lines[6])
 
     def test_stale_read_must_recover_twice(self):
         with patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):

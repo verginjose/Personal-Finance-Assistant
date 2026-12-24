@@ -40,9 +40,12 @@ k8s/
 │   ├── redis.yaml             # single cache/token store
 │   ├── rabbitmq.yaml
 │   ├── minio.yaml
-│   ├── clickhouse.yaml
+│   ├── victorialogs.yaml      # active log store (replaced historical ClickHouse)
 │   ├── prometheus.yaml
-│   ├── grafana.yaml
+│   └── grafana.yaml
+├── system/                    # cluster-wide platform components (pfa-system)
+│   ├── buildkit.yaml
+│   ├── laptop-metrics.yaml
 │   └── vector.yaml            # DaemonSet (kubelet log files, not the docker socket)
 ├── apps/
 │   ├── auth-service.yaml
@@ -174,8 +177,8 @@ Everything else lands by one of three routes:
 | `observability/grafana/dashboards/*.json` | Regenerate `k8s/config/infra/grafana-dashboards.yaml` (see below); Argo syncs it, Reloader restarts Grafana |
 | `observability/grafana/provisioning/**` | **Manual**: re-render `grafana-datasources` + `grafana-dashboard-provider`, then restart Grafana |
 | `observability/prometheus/prometheus.yml` | **Manual**: recreate `prometheus-config`, then restart Prometheus (config is not hot-reloaded) |
-| `observability/vector/vector.yaml` | ⚠️ **Unused by k8s** — the cluster runs the inline copy in `k8s/infrastructure/vector.yaml`; compose uses the file |
-| `observability/clickhouse/init/*.sql`, `db-init/*` | ConfigMap only — executed **once, on first init of an empty data dir**; existing databases need the DDL applied by hand |
+| `observability/vector/vector.yaml` | ⚠️ **Compose only** — Kubernetes runs the inline copy in `k8s/system/vector.yaml` |
+| `db-init/*` | ConfigMap only (`k8s/config/infra/postgres-init.yaml`) — executed **once, on first init of an empty data dir**; existing databases need the DDL applied by hand (`observability/clickhouse/init/*.sql` is historical) |
 | `docker-compose.yml` | Local dev only — never touches the cluster |
 
 Use [`apply-observability.sh`](apply-observability.sh) — it recreates the
@@ -204,9 +207,9 @@ Caveats:
   outside Argo tracking are not affected.
 - **CI ignores `**.md` and `k8s/ci/**`** in `paths-ignore`, so doc-only pushes
   do not trigger a run.
-- **Init SQL is first-boot only.** `postgres-init` and `clickhouse-init` are
-  read by the entrypoint when the data directory is empty; editing them later
-  changes nothing on a running database.
+- **Init SQL is first-boot only.** `postgres-init` is read by the entrypoint
+  when the data directory is empty; editing it later changes nothing on a
+  running database.
 
 ### Which pods take part
 
@@ -226,9 +229,9 @@ Caveats:
 **Application pods** — namespace `pfa`: the six services (`frontend`,
 `edge-router`, `auth-service`, `command-service`, `query-service`, `ocr-service`) and their
 dependencies (`postgres-primary/replica`, `redis`,
-`rabbitmq`, `minio`, `clickhouse`, `vector`, `prometheus`, `grafana`) plus
-`cloudflared` for the public URL. These are *consumers* of the flow, not
-participants: they notice it only when their Deployment's `image:` changes.
+`rabbitmq`, `minio`, `victorialogs`, `prometheus`, `grafana`) plus
+`vector` in `pfa-system` and optional `cloudflared` for the public URL. These are *consumers* of the flow, not
+participants: they notice it only when their Rollout or Deployment `image:` changes.
 
 **Cluster plumbing** — `kube-system`: `traefik` (ingress, binds :80),
 `coredns` (Service DNS, e.g. `buildkitd.pfa-system.svc`), `metrics-server`,
@@ -634,22 +637,10 @@ reachable with `port-forward` (they are `ClusterIP` services, matching the
   the Postgres/RabbitMQ/redis StatefulSets are not configured for HA.
 - **`imagePullPolicy: IfNotPresent`** is intentional: it lets k3s use the
   imported images. With a registry and a mutable tag, change it to `Always`.
-- **ClickHouse schema:** `observability/clickhouse/init/02_logs.sql` creates a
-  partitioned `logs` table (per-day) with a 4-day TTL; the compose-era
-  PostgreSQL-engine bridge databases were removed because no dashboard used
-  them (Grafana queries Postgres natively).
-- **ClickHouse tuning:** the `clickhouse-tuning` ConfigMap (inline in
-  `infrastructure/clickhouse.yaml`) disables the image's self-monitoring tables
-  (`text_log`, `trace_log`, `metric_log`, `asynchronous_metric_log`,
-  `query_thread_log`), caps per-query memory at 256 MiB and shrinks the merge
-  pools. Those tables were ~99% of the database (639 MiB vs 2.9 MiB of real
-  logs) and their background inserts were the source of the
-  `MEMORY_LIMIT_EXCEEDED` events and container restarts. Existing volumes keep
-  the old tables: drop them once to reclaim the space
-  (`DROP TABLE system.text_log`, `system.trace_log`, …).
+- **Active log store (VictoriaLogs):** Kubernetes runs `k8s/infrastructure/victorialogs.yaml` (port `9428`, 7-day retention) fed by `k8s/system/vector.yaml`. Historical ClickHouse SQL (`observability/clickhouse/init/02_logs.sql`) and legacy sealed secrets (`k8s/sealed/clickhouse-secrets*.yaml`) remain in Git only as historical artifacts.
 - **Observability profile:** compose gates these behind `--profile observability`;
   the overlay always deploys them. Delete `infrastructure/prometheus.yaml`,
-  `grafana.yaml`, `clickhouse.yaml` and `vector.yaml` (and the `vector` scrape
+  `grafana.yaml`, `victorialogs.yaml` and `system/vector.yaml` (and the `vector` scrape
   job) if you want the leaner app-only footprint.
 - **GPU scheduling:** if no node advertises `nvidia.com/gpu`, the OCR pod stays
   `Pending`. That's the intended signal to either set up the device plugin or

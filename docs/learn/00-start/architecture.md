@@ -1,4 +1,4 @@
-[Understand Varavu](../README.md) / [Next · Dinner](follow-one-expense.md)
+[Understand Varavu](../README.md) / [00 · Start](README.md) / [Next · Repo map](repo-map.md)
 
 # Which process handles a tap?
 

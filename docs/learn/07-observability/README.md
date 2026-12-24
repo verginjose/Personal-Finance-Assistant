@@ -1,52 +1,136 @@
-[Understand Varavu](../README.md) / [Previous · Validation](../08-flows/live-sync-validation.md) / [Next · Log storage](collector-and-log-storage.md)
+[Understand Varavu](../README.md) / 07 · Observability / [Next · Signal map](signal-map.md)
 
-# Where should I look when an update disappears?
+# Where should I look when something breaks in Varavu?
 
-Start with a UTC time window, the affected screen and a synthetic action. A metric tells you how often something happened. Logs can explain an individual failure. Kubernetes events describe scheduling and container lifecycle. The database holds the business result.
+Start with a UTC time window, the affected screen or endpoint, and a synthetic action. Metrics tell you **how often and how fast** something happened (Prometheus). Logs explain **why one request or worker failed** (Vector → VictoriaLogs, or host `journalctl` / `kubectl logs`). Kubernetes events record **scheduling, probes, OOM kills, and container lifecycle**. PostgreSQL tables hold the **authoritative business state**, not an audit log substitute.
 
 ```mermaid
 flowchart LR
-  Pods[Container output] --> V[Vector]
-  V --> VL[VictoriaLogs]
-  V -->|Error counters| P[Prometheus]
-  Apps[Scrape endpoints] --> P
-  P --> G[Grafana]
+  Host["Fedora host & kernel"] --> J["systemd journal"]
+  Pods["Labeled K3s pods"] --> V["Vector (pfa-system)"]
+  V --> VL["VictoriaLogs (7d PVC)"]
+  V -->|"ERROR counter"| P["Prometheus (pfa)"]
+  Targets["App, Envoy, host & K8s exporters"] --> P
+  P --> G["Grafana (5 dashboards)"]
   VL --> G
-  G --> R[Alert rules]
-  R -. UI policy .-> Contact[Contact point]
-  K[Kubernetes events] --> CLI[kubectl]
-  Host[Host services] --> J[Journal]
+  PG["PostgreSQL primary"] -->|"Direct SQL"| G
+  R["Redis"] -->|"Direct plugin"| G
+  G --> A["Alert rules (4 groups)"]
+  A -. "UI-managed policy" .-> CP["Contact point (not in git)"]
+  K["Kubernetes events"] --> CLI["kubectl (short TTL)"]
 ```
 
-Kubernetes logs use [Vector and VictoriaLogs](collector-and-log-storage.md). For metrics, check [scrape targets](prometheus-and-exporters.md). For graphs, use the [dashboard and alert index](grafana-and-alerts.md). The manifests do not establish a continuous distributed trace. A populated trace field in one log line says nothing about propagation through a queue.
+The diagram maps every active telemetry path configured in the repository. Unlabeled pods, host systemd units, and Cloudflare edge requests do not enter VictoriaLogs, so incident triage always pairs Grafana with local read-only CLI checks. Live cluster outputs, runtime disk usage, and UI-managed Grafana alert contact points were not verified against a live cluster for this guide.
 
-## First checks
+## Observability reading path
 
-Use an authorized test context. Inspect logs locally and redact ticket URLs, authorization headers, identities and financial details before sharing.
+1. [Signal map](signal-map.md) — logs, metrics, events, traces (absent end-to-end), and alerts from producer to notification.
+2. [Host and kernel logs](host-and-kernel-logs.md) — Fedora journal, boot correlation, thermal guard, backups, lid suspend, SELinux, OOM, and NVMe.
+3. [K3s and container logs](k3s-and-container-logs.md) — K3s, kubelet, containerd, `/var/log/pods`, `--previous`, events, rotation, and crash survival.
+4. [Network and proxy logs](network-and-proxy-logs.md) — Cloudflare Tunnel, CoreDNS, Ingress, Nginx, Traefik, Envoy, Istiod, and policy visibility.
+5. [Application logs](application-logs.md) — browser console, Android Logcat and native bridge, Auth, Command, Query, background jobs, and OCR.
+6. [Database and queue logs](database-and-queue-logs.md) — PostgreSQL primary/replica, Redis, RabbitMQ, MinIO, and business records vs operational logs.
+7. [Collector and log storage](collector-and-log-storage.md) — Vector transforms, noise filters, PII masking, buffering, VictoriaLogs, and historical ClickHouse.
+8. [Prometheus and exporters](prometheus-and-exporters.md) — scrape jobs, mTLS pod discovery, relabeling, allowlists, and PromQL basics.
+9. [Grafana and alerts](grafana-and-alerts.md) — five dashboards, data sources, four provisioned alert groups, and silent-alert checks.
+10. [Delivery and admin logs](delivery-and-admin-logs.md) — GitHub Actions, self-hosted runner, BuildKit, registry GC, Argo CD, Rollouts, and backups.
+11. [Request correlation](request-correlation.md) — tracing one synthetic request and async flow, what IDs propagate, and where correlation breaks.
+12. [Retention, privacy and cost](retention-privacy-and-cost.md) — retention windows, redaction limits, loss boundaries, SSD write amplification, and label cardinality.
+13. [Troubleshooting labs](troubleshooting-labs.md) — step-by-step walkthroughs for 13 real Varavu failure modes.
+
+## First read-only checks
+
+Use a synthetic test account and redact tokens, stream tickets, emails, and financial details before sharing output.
 
 ```sh
 journalctl --list-boots
 journalctl -b -1 -u k3s --utc -n 40 --no-pager
 journalctl -k --since '10 minutes ago' --utc -n 40 --no-pager
 kubectl -n pfa get events --sort-by=.metadata.creationTimestamp | tail -20
-kubectl -n pfa get pods
-kubectl -n pfa logs deployment/command-service -c command-service --since=5m --tail=40
+kubectl -n pfa get pods -o wide
+kubectl -n pfa logs deploy/command-service -c command-service --since=5m --tail=40
 ```
 
-For a restarted pod, set POD to its actual name and check the prior container. Inspect the sidecar only on an injected pod.
+For a restarted pod, inspect its previous container and (only on Istio-injected pods) its Envoy sidecar:
 
 ```sh
 kubectl -n pfa logs "$POD" -c command-service --previous --tail=40
 kubectl -n pfa logs "$POD" -c istio-proxy --since=5m --tail=40
 ```
 
-If no previous boot appears, the journal may have rotated or lack persistent storage. A deleted pod can disappear from kubectl while its collected lines remain searchable. A log query can miss a line during batching.
+---
 
-## Work a missed Dinner update
+## Logging Coverage Matrix
 
-1. Verify A can still read group 42. If a primary read reports ₹500, inspect B's write response and any 409 first.
-2. If the primary reports ₹700 but a normal read returns ₹500, inspect [replication](../04-data/read-after-write.md). If both return ₹700, compare the actual view request and response generation.
-3. When no request followed the write, check stream heartbeats, reconnects, change cursor and per-process queue drops. Compare both Command instances only in a deployment that has two.
-4. Compare the [notification handler](../../../frontend/js/utils/notifications-center.js) with the silent change handler. No self-notice is expected. Verify recovery by repeating the edit and deletion without reloading.
+Each layer below documents what actually produces logs in this repository, whether Vector collects them into VictoriaLogs, and where blind spots remain. Where runtime host settings or external SaaS settings are not in git, the matrix explicitly marks them **not collected**, **not configured**, or **unknown**.
 
-A sample Prometheus expression is `min by (job) (up)`. A value of 0 indicates at least one known target for that job failed its scrape. An absent series may mean failed discovery. Check the [scrape configuration](../../../k8s/config/infra/prometheus-config.yaml) before concluding a service is down. Live query results and delivery destinations were unavailable for this guide.
+### Layer 1 · Host and kernel ([Host and kernel logs](host-and-kernel-logs.md))
+
+| Component & Namespace/Unit | Log producer | Enabled | Location | Collector | Destination | Retention | Searchable fields | Sample query | Dashboard | Alert | Confidentiality | Known gaps |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Linux kernel (`dmesg` / `kernel`) | Kernel ring buffer & `systemd-journald` | Yes | `/var/log/journal` (host, if persistent) | not collected | Local host journal only | unknown (host `journald.conf` not in git) | `_TRANSPORT=kernel`, `PRIORITY`, `_BOOT_ID`, timestamp | `journalctl -k -b -1 --utc -p warning` | Laptop (metrics only, not logs) | Host thermal/CPU/RAM/NVMe via Prometheus only | Low (may show mount paths, MACs, process names) | Not shipped to VictoriaLogs; volatile if `/var/log/journal` absent |
+| `systemd-logind` (`systemd-logind.service`) | systemd | Yes | Host journal | not collected | Local host journal only | unknown (host `journald.conf`) | `_SYSTEMD_UNIT`, `PRIORITY`, message | `journalctl -u systemd-logind --since "1h ago" --utc` | none | none | Low | Lid-suspend loops only visible locally via journal or [`fix-lid-suspend.sh`](../../../k8s/host/fix-lid-suspend.sh) |
+| `varavu-thermal-guard.service` (host) | [`home_thermal_guard.py`](../../../k8s/host/varavu-thermal-guard.service) | Optional (home-safe) | Host journal | not collected | Local host journal only | unknown (host `journald.conf`) | `_SYSTEMD_UNIT`, timestamp, text | `journalctl -u varavu-thermal-guard.service -n 50 --utc` | Laptop (sensors) | Indirect via thermal/RAM alerts | Low (Redis password passed via `LoadCredential`) | Not shipped to VictoriaLogs; Redis key expiry silently degrades home-safe mode |
+| `varavu-laptop-metrics.service` & `varavu-website-probe.service` (host) | [`laptop_metrics.py`](../../../k8s/host/laptop_metrics.py), [`website_probe.py`](../../../k8s/host/website_probe.py) | Optional (host helper) | Host journal + `/run/varavu-laptop-metrics/*.prom` | Metrics via `laptop-metrics` DaemonSet; logs not collected | Prometheus (metrics); local journal (logs) | Metrics: Prometheus TSDB; logs: unknown | `_SYSTEMD_UNIT`, message | `journalctl -u varavu-laptop-metrics.service --since "15m ago"` | Laptop, System health | `Host collector missing or stale`, `Public route check failed` | Low (process names only, no CLI args) | Service stderr/errors stay in local journal |
+| `varavu-backup.service` & `varavu-restore-check.service` (host user units) | [`backup-postgres.sh`](../../../k8s/host/backup-postgres.sh), [`test-postgres-restore.sh`](../../../k8s/host/test-postgres-restore.sh) | Optional (user timers) | User journal (`~/.local` / `/var/log/journal`) | not collected (freshness timestamp via textfile metric) | Local user journal only | unknown (host `journald.conf`) | `_SYSTEMD_USER_UNIT`, timestamp, message | `journalctl --user -u varavu-backup.service -n 30 --utc` | System health (backup age only) | `Postgres backup missing or overdue` (>24h) | High caution: restore script explicitly suppresses SQL errors to keep user data out of journal | Weekly restore failures are not alerted in Grafana; backup script output is local only |
+| `k3s-node-ip.service`, NetworkManager, firewalld, SELinux audit (`auditd`) | Host OS daemons | Yes (`k3s-node-ip` installed manually) | Host journal & `/var/log/audit/audit.log` | not collected | Local host only | unknown (host OS config) | `_SYSTEMD_UNIT`, `AVC`, `SYSCALL` | `journalctl -u k3s-node-ip.service -u NetworkManager -n 40 --utc` | none | none | Medium (network SSIDs/IPs, file paths) | SELinux denials and Wi-Fi changes are invisible in Grafana |
+
+### Layer 2 · K3s and containers ([K3s and container logs](k3s-and-container-logs.md))
+
+| Component & Namespace/Unit | Log producer | Enabled | Location | Collector | Destination | Retention | Searchable fields | Sample query | Dashboard | Alert | Confidentiality | Known gaps |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| K3s server, API server, controller-manager, scheduler, kubelet (`k3s.service`) | K3s single binary | Yes | Host journal (`k3s.service`) | not collected | Local host journal only | unknown (host `journald.conf`) | `_SYSTEMD_UNIT=k3s.service`, timestamp, text | `journalctl -u k3s --since "30m ago" --utc` | Pods (cAdvisor & kube-state-metrics only) | `Repeated container restarts`, pod availability | Medium (cluster object names, node IPs) | Control-plane errors are not ingested into VictoriaLogs |
+| Containerd runtime (embedded in K3s) | K3s containerd | Yes | `/var/lib/rancher/k3s/agent/containerd/containerd.log` | not collected | Local node filesystem | unknown (K3s default rotation) | Raw text lines | `sudo tail -n 80 /var/lib/rancher/k3s/agent/containerd/containerd.log` | none | none | Low–Medium (image refs, shim errors) | Image pull / OOM / shim failures require host shell access |
+| Kubernetes Events (`pfa`, `pfa-system`, `istio-system`, `argocd`) | Kubelet & controllers | Yes | K3s etcd/SQLite datastore | not collected | Kubernetes API only | ~1 hour default (K3s API default; exact TTL unknown) | `involvedObject`, `reason`, `type`, `message` | `kubectl -n pfa get events --sort-by=.metadata.creationTimestamp` | none | Indirect via pod readiness/restart alerts | Low–Medium (pod names, probe paths, PVC names) | Events vanish after short API TTL; no event exporter deployed |
+| Pod stdout/stderr (`app.kubernetes.io/part-of=personal-finance-assistant`) | Container runtimes (CRI format) | Yes | `/var/log/pods/<ns>_<pod>_<uid>/<container>/*.log` | [`vector`](../../../k8s/system/vector.yaml) (`pfa-system`) | [`victorialogs`](../../../k8s/infrastructure/victorialogs.yaml) (`pfa:9428`) | 7 days or 2 GiB PVC cap (kubelet node rotation unknown) | `service`, `pod`, `compose_project`, `container`, `level`, `logger`, `thread`, `_msg` | `_time:15m compose_project:="pfa" level:="ERROR"` | Logs — Investigation | `Application error log rate high` (via Vector counter) | Medium (Vector masks Bearer, email, password JSON, `ticket=`; imperfect) | Unlabeled pods (e.g., `kube-system`, `istio-system`, `argocd`, `registry-gc`, `buildkit-prune` Job pods) are excluded |
+
+### Layer 3 · Network and proxy ([Network and proxy logs](network-and-proxy-logs.md))
+
+| Component & Namespace/Unit | Log producer | Enabled | Location | Collector | Destination | Retention | Searchable fields | Sample query | Dashboard | Alert | Confidentiality | Known gaps |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Cloudflare Edge (WAF, DNS, Tunnel edge) | Cloudflare SaaS | unknown (managed in Cloudflare dashboard) | Cloudflare dashboard / Logpush (not in repo) | not collected | Cloudflare only | unknown (plan-dependent) | Ray ID, edge status, client IP (external) | N/A (external UI) | none | Indirect via `Public route check failed` | High (client IPs, headers) | No Logpush or local copy configured in repo |
+| `cloudflared` (`pfa`) | [`cloudflared`](../../../k8s/optional/cloudflared.yaml) stdout/stderr | Optional deployment | `/var/log/pods/.../cloudflared/` | Vector (`part-of` label present) | VictoriaLogs | 7d / 2 GiB PVC | `service:="cloudflared"`, `level`, `_msg` | `_time:15m service:="cloudflared" level:in("WARN","ERROR")` | Logs — Investigation | `Application error log rate high` (ERROR only; client cancels downgraded to WARN) | Medium (can log full SSE URL; Vector masks `ticket=`) | Connector errors only; cannot see requests blocked at Cloudflare edge |
+| CoreDNS (`kube-system`, `coredns`) | CoreDNS ([`coredns-custom.yaml`](../../../k8s/infrastructure/coredns-custom.yaml)) | Errors plugin on Tailscale zone; default K3s Corefile otherwise | `/var/log/pods/kube-system_coredns...` | Logs not collected; metrics scraped by Prometheus | Kubelet node files (logs); Prometheus (metrics) | Kubelet log rotation (unknown) | Raw text (`kubectl logs`) | `kubectl -n kube-system logs -l k8s-app=kube-dns --since=15m` | none (PromQL in Explore) | `Metrics endpoint unavailable` (`coredns` job) | Low | No `part-of` label on `kube-system` pods, so logs stay out of VictoriaLogs; query logging not enabled |
+| K3s Ingress Traefik (`kube-system`) | Built-in K3s Traefik | Yes (K3s default) | `/var/log/pods/kube-system_traefik...` | not collected | Kubelet node files only | Kubelet log rotation (unknown) | Raw text (`kubectl logs`) | `kubectl -n kube-system logs -l app.kubernetes.io/name=traefik --since=15m` | none | none | Low–Medium | Not labeled `part-of=personal-finance-assistant`; access log status depends on K3s defaults (unknown) |
+| `frontend` Nginx (`pfa`) | [`frontend/nginx.conf`](../../../frontend/nginx.conf) (`pfa_access`) | Yes (`access_log` + error log) | `/var/log/nginx/access.log` symlinked to stdout/stderr in `nginx:alpine` | Vector (`part-of` label present) | VictoriaLogs | 7d / 2 GiB PVC | `service:="frontend"`, `container:="frontend"`, `level`, `_msg` | `_time:15m service:="frontend" container:="frontend" " 50"` | Logs — Investigation | `Application error log rate high` | Good: custom `pfa_access` uses `$uri` (omits query string / SSE `ticket=`) | Plain-text lines; Vector regex infers level; no request ID |
+| `edge-router` Traefik (`pfa`) | [`edge-router/traefik.yaml`](../../../edge-router/traefik.yaml) | Yes (`log` INFO JSON + `accessLog` JSON) | Pod stdout/stderr | Vector (`part-of` label present) | VictoriaLogs + Prometheus (`:9090/metrics`) | 7d / 2 GiB PVC | `service:="edge-router"`, `level`, `_msg`, JSON access fields | `_time:15m service:="edge-router" container:="edge-router" "DownstreamStatus"` | Production Overview, Logs | `edge-router HTTP 5xx/4xx rate high`, `upstream p99 latency high` | Good: headers, `RequestPath`, `RequestLine`, `ClientAddr`, `ClientHost` explicitly dropped | Dropping `RequestPath`/`RequestLine` protects tickets & PII but hides exact URL in edge access logs |
+| Envoy sidecar (`istio-proxy` in 7 `pfa` workloads) | Istio 1.32.2 Envoy ([`istiod.yaml`](../../../argocd/istio/istiod.yaml)) | Access logs **not configured** (default off); Envoy operational logs on | Pod stdout/stderr (`-c istio-proxy`) | Vector collects `istio-proxy` container on labeled pods | VictoriaLogs (operational logs) + Prometheus (`:15090/stats/prometheus`) | 7d / 2 GiB PVC | `service`, `container:="istio-proxy"`, `level`, `_msg` | `_time:15m container:="istio-proxy" level:in("WARN","ERROR")` | Istio / Production Overview, Logs | `Istio upstream routing failures`, `Ready workload missing Envoy target` | Low (no HTTP bodies/headers logged) | **No per-request Envoy access logs** configured in `meshConfig`; rely on Envoy `response_flags` metrics (`UC`, `UF`, `UH`, `NR`) |
+| `istiod` & `istio-cni-node` (`istio-system`) | Istio control plane & CNI | Yes | `/var/log/pods/istio-system_...` | not collected | Kubelet node files only | Kubelet log rotation (unknown) | Raw text (`kubectl logs`) | `kubectl -n istio-system logs deploy/istiod --since=15m` | Pods (CPU/mem only via cAdvisor) | none directly (indirect via Envoy alerts) | Low–Medium (workload SPIFFE identities) | No `part-of` label; xDS push or cert errors require `kubectl logs` |
+| Kubernetes NetworkPolicy (`kube-router` in K3s) | K3s network policy controller | Enforced; **packet drop logging not configured** | Not logged | not collected | none | none | none | Verify rules via `kubectl -n pfa get networkpolicy` | none | none | Low | Silent TCP drops look like timeouts (`UF`/`dialTimeout`), never a log line |
+
+### Layer 4 · Application ([Application logs](application-logs.md))
+
+| Component & Namespace/Unit | Log producer | Enabled | Location | Collector | Destination | Retention | Searchable fields | Sample query | Dashboard | Alert | Confidentiality | Known gaps |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Web browser SPA (`frontend/js/`) | Browser `console.error` / DevTools | Client-side only | User browser memory | not collected | Browser DevTools only | Tab lifetime | Console text, Network tab | DevTools Console / Network filter `/api/` | none | none | High (device local; never ship JWTs) | Zero remote client error reporting (no Sentry/RUM) |
+| Android app (`mobile/android/`) | Capacitor WebView + Android system (`Logcat`) | Device-side only | Android Logcat ring buffer | not collected | Device / `adb logcat` only | Volatile device ring buffer | Logcat tags (`Capacitor`, `Chromium`, `SQLCipher`) | `adb logcat -s Capacitor:V Chromium:W` | none | none | High (local SQLCipher DB & user actions) | Custom Java plugins (`Varavu*Plugin.java`) emit almost no explicit `Log.*` lines; no crash telemetry |
+| `auth-service` (`pfa`, Rollout, 2 replicas) | Rust `tracing_subscriber` JSON ([`startup.rs`](../../../auth-service/rust/startup.rs), [`observability.rs`](../../../auth-service/rust/observability.rs)) | Yes (`RUST_LOG` default `info`) | Pod stdout | Vector | VictoriaLogs + Prometheus (`:9090/actuator/prometheus`) | 7d / 2 GiB PVC | `service:="auth-service"`, `pod`, `level`, `logger`, `_msg` (`method=`, `uri=`, `status=`, `elapsed_ms=`, `error=`) | `_time:15m service:="auth-service" container:="auth-service" "status=5"` | Production Overview, Logs | `Backend API HTTP 5xx/4xx rate high`, `Application error log rate high` | Good: logs matched route only; omits headers/bodies; Vector masks emails/Bearer | No request ID or trace ID emitted; 401/403/429 logged at `INFO` without rejection reason |
+| `command-service` (`pfa`, Rollout, 2 replicas) | Rust `tracing_subscriber` JSON ([`observability.rs`](../../../command-service/rust/observability.rs), [`jobs.rs`](../../../command-service/rust/jobs.rs), [`events.rs`](../../../command-service/rust/notifications/events.rs)) | Yes (default `info`; `/actuator/*` at `debug`) | Pod stdout | Vector | VictoriaLogs + Prometheus (`:8081/actuator/prometheus`) | 7d / 2 GiB PVC | `service:="command-service"`, `pod`, `level`, `logger`, `_msg` | `_time:15m service:="command-service" ("outbox" OR "pubsub" OR "status=5")` | Production Overview, System health, Logs | `Backend API HTTP 5xx/4xx`, `Outbox processing delayed`, `Redis or outbox sampling failed` | Medium: business events log `user=<uuid>` and entity `id`; Vector masks emails/Bearer | Vector flattens only `message`, `method`, `uri`, `status`, `elapsed_ms`, `error`; other Rust `fields.*` (like `id`, `user`, `attempt`) are dropped by `del(.fields)`! |
+| `query-service` (`pfa`, Rollout, 2 replicas) | Rust `tracing_subscriber` JSON ([`observability.rs`](../../../query-service/rust/observability.rs), [`replica.rs`](../../../query-service/rust/replica.rs)) | Yes (default `info`; `/actuator/*` at `debug`) | Pod stdout | Vector | VictoriaLogs + Prometheus (`:8084/actuator/prometheus`) | 7d / 2 GiB PVC | `service:="query-service"`, `pod`, `level`, `logger`, `_msg` | `_time:15m service:="query-service" ("replica watermark" OR "query failed")` | Production Overview, Logs | `Backend API HTTP 5xx/4xx`, `Application error log rate high` | Good: route templates normalize IDs (`/query/groups/{id}`) | Same `del(.fields)` truncation in Vector for custom fields outside the 5 flattened keys |
+| `ocr-service` (`pfa`, Rollout, 1 GPU replica) | Python `logging` (`INFO`) + Uvicorn ([`main.py`](../../../ocr-service/app/main.py)) | Yes | Pod stdout/stderr | Vector | VictoriaLogs + Prometheus (`:8100/metrics`) | 7d / 2 GiB PVC | `service:="ocr-service"`, `level`, `_msg` | `_time:30m service:="ocr-service" ("Parked OCR job" OR "OCR callback" OR "ERROR")` | Production Overview, Logs | `Application error log rate high` | Medium: logs `user_id`, `receipt_id`, `s3://bucket/object`; RabbitMQ URL deliberately never logged | Plain text (not JSON); no structured `receipt_id` field; single-replica restarts create processing gap |
+
+### Layer 5 · Data and queue ([Database and queue logs](database-and-queue-logs.md))
+
+| Component & Namespace/Unit | Log producer | Enabled | Location | Collector | Destination | Retention | Searchable fields | Sample query | Dashboard | Alert | Confidentiality | Known gaps |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `postgres-primary` (`pfa`, StatefulSet) | PostgreSQL 15 stderr ([`postgres-primary.yaml`](../../../k8s/infrastructure/postgres-primary.yaml)) | Yes (default PostgreSQL logging) | Pod stderr | Vector (`part-of` label present) | VictoriaLogs (logs); Grafana direct SQL (metrics/stats) | 7d / 2 GiB PVC | `service:="postgres-primary"`, `level`, `_msg` | `_time:30m service:="postgres-primary" level:in("WARN","ERROR","FATAL")` | System health, Logs | `Postgres replication lag high`, `replica disconnected`, `connection pressure`, `backup overdue` | Medium (failed SQL statements may include literals if logged) | `log_min_duration_statement`, `log_checkpoints`, and `log_lock_waits` are **not configured** in args |
+| `postgres-replica` (`pfa`, StatefulSet) | PostgreSQL 15 stderr + `basebackup` initContainer ([`postgres-replica.yaml`](../../../k8s/infrastructure/postgres-replica.yaml)) | Yes (default logging) | Pod stderr | Vector (`part-of` label present) | VictoriaLogs | 7d / 2 GiB PVC | `service:="postgres-replica"`, `container`, `level`, `_msg` | `_time:30m service:="postgres-replica" ("replication" OR "recovery" OR "ERROR")` | System health (queried via primary), Logs | `Postgres replication lag high`, `replica disconnected` | Medium | Same slow-query/lock logging gaps; Grafana Postgres datasource points only at primary |
+| `redis` (`pfa`, StatefulSet) | `redis-server` stdout ([`redis.yaml`](../../../k8s/infrastructure/redis.yaml)) | Yes (default notice level) | Pod stdout | Vector (`part-of` label present) | VictoriaLogs (logs); Command sampler → Prometheus; Grafana Redis plugin | 7d / 2 GiB PVC | `service:="redis"`, `level`, `_msg` | `_time:30m service:="redis" ("AOF" OR "OOM" OR "WARN" OR "ERROR")` | System health, Logs | `Redis memory pressure`, `Redis evictions detected`, `Redis or outbox sampling failed` | Low (passwords not logged; AOF rewrite events only) | No `maxmemory` configured (relies on 256 MiB cgroup limit); slowlog is in-memory only (`SLOWLOG GET`), not shipped |
+| `rabbitmq` (`pfa`, StatefulSet) | RabbitMQ stdout ([`rabbitmq.yaml`](../../../k8s/infrastructure/rabbitmq.yaml)) | Yes (default broker logs) | Pod stdout | Vector (`part-of` label present) | VictoriaLogs (logs); Prometheus (`:15692/metrics`) | 7d / 2 GiB PVC | `service:="rabbitmq"`, `level`, `_msg` | `_time:30m service:="rabbitmq" ("alarm" OR "error" OR "warning")` | System health, Logs | `RabbitMQ backlog growing` (`rabbitmq_queue_messages_ready`) | Low | Only `rabbitmq_queue_messages_ready` is kept by Prometheus relabeling; per-message delivery/NACK events are not logged |
+| `minio` (`pfa`, StatefulSet) | MinIO stdout/stderr ([`minio.yaml`](../../../k8s/infrastructure/minio.yaml)) | Yes (startup/errors only; audit webhook not configured) | Pod stdout/stderr | Vector (`part-of` label present; `GOMAXPROCS` filtered) | VictoriaLogs | 7d / 2 GiB PVC | `service:="minio"`, `level`, `_msg` | `_time:30m service:="minio" level:in("WARN","ERROR")` | Logs — Investigation | Indirect via pod availability & Command/OCR errors | Low (no object contents logged) | No Prometheus scrape job for MinIO; no S3 access/audit log configured |
+
+### Layer 6 · Delivery, admin, and observability ([Delivery and admin logs](delivery-and-admin-logs.md))
+
+| Component & Namespace/Unit | Log producer | Enabled | Location | Collector | Destination | Retention | Searchable fields | Sample query | Dashboard | Alert | Confidentiality | Known gaps |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| GitHub Actions workflows (`.github/workflows/`) | GitHub Actions SaaS | Yes | GitHub Actions UI / API | not collected | GitHub SaaS | 90 days default (GitHub repo setting; exact value unknown) | Workflow, job, step, commit SHA | GitHub Actions UI or `gh run list` | none | GitHub Actions email/notifications (`.github/workflows/uptime.yml` runs every 5m) | Medium (secrets masked by GitHub) | External to cluster; not correlated automatically in VictoriaLogs |
+| `ci-runner` (`pfa`) | Self-hosted GitHub runner + `mint-registration-token` sidecar ([`runner.yaml`](../../../k8s/ci/runner.yaml)) | Yes | Pod stdout/stderr | Vector (`part-of` label present) | VictoriaLogs | 7d / 2 GiB PVC | `service:="ci-runner"`, `container`, `level`, `_msg` | `_time:1h service:="ci-runner" level:in("WARN","ERROR")` | Pods (`ci` group), Logs | Pod restarts/availability | High caution: registration token minted in isolated sidecar; Vector masks Bearer | Only runner lifecycle logs appear here; per-step job output lives in GitHub Actions |
+| `buildkitd` (`pfa-system`, replicas=0 when idle) | Rootless BuildKit daemon ([`buildkit.yaml`](../../../k8s/system/buildkit.yaml)) | On-demand (scaled by CI) | Pod stdout/stderr | Vector (`part-of` label present) | VictoriaLogs | 7d / 2 GiB PVC | `service:="buildkitd"`, `compose_project:="pfa-system"`, `level` | `_time:1h service:="buildkitd"` | Pods (`ci` group), Logs | none (replicas=0 by design) | Low–Medium (build layer refs) | Scaled to 0 when idle; `buildkit-prune` CronJob is suspended (`suspend: true`) and its pod template lacks `part-of` label |
+| `registry` (`pfa`) & `registry-gc` CronJob (`pfa`) | OCI Distribution registry ([`registry.yaml`](../../../k8s/ci/registry.yaml)) & GC script ([`registry-gc-cron.yaml`](../../../k8s/ci/registry-gc-cron.yaml)) | Yes (`registry-gc` hourly at `:17`) | Pod stdout/stderr | `registry`: Vector; **`registry-gc` pods: not collected** | `registry` → VictoriaLogs; `registry-gc` → kubelet only | `registry`: 7d; `registry-gc`: `ttlSecondsAfterFinished: 180` (3 min!) | `service:="registry"`, `level`, `_msg` | `_time:1h service:="registry" "http.response.status=5"` | Pods, Logs | Pod availability | Low (mTLS probe EOFs filtered out by Vector) | **`registry-gc` pod template omits `app.kubernetes.io/part-of=personal-finance-assistant`** despite manifest comment, so Vector skips it and TTL deletes pods after 180s |
+| `cluster-test` CronJob & canary traffic Jobs (`pfa`) | [`check.py`](../../../k8s/cluster-test/check.py), [`canary-traffic.py`](../../../k8s/apps/canary-traffic.py) | Yes (every 30m IST + per canary step) | Pod stdout/stderr | Vector (`part-of` label present on pod template) | VictoriaLogs | 7d / 2 GiB PVC (pod TTL 180s / 600s) | `service:="cluster-test"`, `level` (tag-classified by Vector), `_msg` | `_time:2h service:="cluster-test" level:="ERROR"` | System health, Logs | `Varavu Cluster Test failed or overdue` | Medium (synthetic credentials only; logs HTTP payloads) | Tag classification relies on leading prefixes (`FAIL `, `PASS `, `HTTP `) |
+| Argo CD (`argocd`) & Argo Rollouts (`argo-rollouts`) | Argo controllers | Yes | `/var/log/pods/argocd_...` & `argo-rollouts_...` | Logs **not collected**; Rollouts metrics scraped (`argo-rollouts` job) | Kubelet node files (logs); Prometheus (Rollouts metrics) | Kubelet log rotation (unknown) | Raw text (`kubectl logs`) | `kubectl -n argo-rollouts logs deploy/argo-rollouts --since=30m` | System health (Rollout replicas) | `Metrics endpoint unavailable` (`argo-rollouts`), `Application pod availability low` | Low–Medium (repo URLs, manifest diffs) | Neither `argocd` nor `argo-rollouts` carries the `part-of` label; sync/abort reasons require `kubectl` or Argo UI |
+| `vector` (`pfa-system`), `victorialogs`, `prometheus`, `grafana` (`pfa`) | Monitoring stack itself | Yes (`victorialogs` at `WARN`, `grafana` at `warn`) | Pod stdout/stderr | `victorialogs`, `prometheus`, `grafana`: Vector; **`vector`: excluded (`exclude_self`)** | VictoriaLogs (except Vector itself) | 7d / 2 GiB PVC (Vector: kubelet only) | `service`, `level`, `_msg` | `kubectl -n pfa-system logs ds/vector --since=15m` | System health, Pods, Logs | `Metrics endpoint unavailable` (`vector`, `grafana`, `workload-state`) | Medium (Grafana has direct Postgres/Redis access; anonymous disabled) | Vector cannot ship its own crash/backpressure logs; VictoriaLogs outage breaks log ingestion silently (`healthcheck.enabled: false`); `GF_UNIFIED_ALERTING_STATE_HISTORY_ENABLED=false` |
+
+## What to read next
+
+Follow the [Signal map](signal-map.md) to trace how each signal type moves from producer to dashboard and alert, or jump straight to [Troubleshooting labs](troubleshooting-labs.md) if you are working an active symptom.

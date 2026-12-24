@@ -1,6 +1,6 @@
 # Varavu
 
-**[Understand Varavu](docs/learn/README.md)** · Architecture, a shared expense walkthrough and live sync diagnostics
+**[Understand Varavu](docs/learn/README.md)** · Complete illustrated guide to architecture, networking, K3s, data, async jobs, operations, observability, and end-to-end flows
 
 *Personal finance, kept straight.*
 
@@ -17,7 +17,7 @@
 [![Redis](https://img.shields.io/badge/redis-cache%20%26%20sessions-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
 [![RabbitMQ](https://img.shields.io/badge/rabbitmq-4.2-FF6600?style=for-the-badge&logo=rabbitmq&logoColor=white)](https://www.rabbitmq.com/)
 [![MinIO](https://img.shields.io/badge/minio-object%20storage-C7202C?style=for-the-badge&logo=minio&logoColor=white)](https://minio.io/)
-[![ClickHouse](https://img.shields.io/badge/clickhouse-24.8-FFCC01?style=for-the-badge&logo=clickhouse&logoColor=black)](https://clickhouse.com/)
+[![VictoriaLogs](https://img.shields.io/badge/victorialogs-1.56-621773?style=for-the-badge)](https://docs.victoriametrics.com/victorialogs/)
 [![Vector](https://img.shields.io/badge/vector-0.63.0-000000?style=for-the-badge&logo=vector&logoColor=white)](https://vector.dev/)
 [![Prometheus](https://img.shields.io/badge/prometheus-3.17-E6522C?style=for-the-badge&logo=prometheus&logoColor=white)](https://prometheus.io/)
 [![Grafana](https://img.shields.io/badge/grafana-dashboards%20%26%20alerts-F46800?style=for-the-badge&logo=grafana&logoColor=white)](https://grafana.com/)
@@ -51,11 +51,11 @@ flowchart LR
         Objects["MinIO · private receipts"]
         OCR["Python OCR worker · GPU"]
         Vector["Vector · pod logs"]
-        ClickHouse["ClickHouse · log analytics"]
-        HostMetrics["Host telemetry · node-exporter + SMART"]
-        Prometheus["Prometheus + kube-state-metrics"]
-        Grafana["Grafana · 8 dashboards + alerts"]
-        GitOps["Argo CD + Sealed Secrets + Reloader"]
+        VictoriaLogs["VictoriaLogs · log store"]
+        HostMetrics["Host telemetry · laptop-metrics + SMART"]
+        Prometheus["Prometheus + kubelet cAdvisor"]
+        Grafana["Grafana · 5 dashboards + 44 alerts"]
+        GitOps["Argo CD + Argo Rollouts + Sealed Secrets"]
     end
     GitHub["GitHub Actions · CI builds, Android APK, uptime"]
     Browser --> Cloudflare
@@ -81,7 +81,7 @@ flowchart LR
     Command -.->|"SSE via edge"| Android
     Command -.-> Vector
     Query -.-> Vector
-    Vector --> ClickHouse --> Grafana
+    Vector --> VictoriaLogs --> Grafana
     HostMetrics --> Prometheus
     Prometheus -->|"Scrape metrics"| Command
     Prometheus -->|"Scrape metrics"| Query
@@ -160,9 +160,9 @@ All API traffic passes through **Traefik** (`edge-router:8080`).
 
 ### 5. Telemetry & Observability Pipeline
 A robust, enterprise-grade observability stack monitors the entire cluster.
-- **Log Aggregation (Vector & ClickHouse)**: Every microservice outputs structured JSON logs. **Vector** acts as an ultra-fast, lightweight log aggregator that reads Kubernetes pod logs, sanitizes the payloads (redacting PII like emails and passwords), and ships the logs in bulk to **ClickHouse**—a columnar database optimized for massive analytical queries.
-- **Metrics Scraping (Prometheus)**: Every backend service exposes `/actuator/prometheus`. **Prometheus** periodically scrapes these endpoints to collect HTTP latencies, connection-pool statuses and process metrics. It also scrapes kubelet's **cAdvisor** endpoint (`/metrics/cadvisor`), which is where per-pod CPU, memory and restart metrics come from. Additionally, Vector computes real-time error rates from the log streams and exposes them as native Prometheus metrics.
-- **Visualization & Alerting (Grafana)**: **Grafana** serves as the single pane of glass with Prometheus, ClickHouse, PostgreSQL, and Redis data sources, **eight provisioned dashboards** (*Varavu — System health*, *Finance Assistant — Overview & Debug*, *Pods*, *Laptop — Temperature & resources*, *Logs Explorer*, *Data Explorer*, *Postgres — Debug & Runbook*, and *Redis — Debug & Runbook*), and provisioned **Grafana Unified Alerting** rules (HTTP 5xx/4xx, latency, pod health, PostgreSQL replication & verified backup freshness, Redis, RabbitMQ, and laptop CPU/RAM/NVMe thermals & SMART). External public-route uptime checks also run every 5 minutes via GitHub Actions. See [`observability/grafana/README.md`](observability/grafana/README.md).
+- **Log Aggregation (Vector & VictoriaLogs)**: Every microservice outputs structured JSON logs. **Vector** reads Kubernetes pod logs, parses and normalizes fields while redacting sensitive values, and ships them to **VictoriaLogs** (`victorialogs:9428`, 7-day retention in Kubernetes). Historical ClickHouse schema files remain in `observability/clickhouse/` for reference only and are not part of the active stack.
+- **Metrics Scraping (Prometheus)**: Every backend service exposes `/actuator/prometheus` (and OCR exposes `/metrics`). **Prometheus** scrapes these targets (30 s global interval; 15 s for `laptop-metrics`), plus Envoy sidecars, Argo Rollouts, RabbitMQ, Grafana, Vector, CoreDNS, and kubelet **cAdvisor** (`/metrics/cadvisor`). Vector also derives log-error counters for Prometheus.
+- **Visualization & Alerting (Grafana)**: **Grafana** connects to Prometheus, VictoriaLogs, PostgreSQL, and Redis data sources with **five provisioned dashboards** (*Varavu — System health*, *Finance Assistant — Production Overview*, *Pods — App, CI & Infrastructure*, *Laptop — Temperature & resources*, and *Logs — Investigation*) and **44 provisioned Grafana Unified Alerting rules** (HTTP 5xx/4xx, latency, pod health, PostgreSQL replication & verified backup freshness, Redis, RabbitMQ, Cluster Test health, and laptop CPU/GPU/RAM/NVMe thermals & SMART). External public-route uptime checks also run every 5 minutes via GitHub Actions. See [`observability/grafana/README.md`](observability/grafana/README.md) and [Observability guides](docs/learn/07-observability/README.md).
 
 ---
 
@@ -170,7 +170,7 @@ A robust, enterprise-grade observability stack monitors the entire cluster.
 
 | If you want to… | Read |
 |---|---|
-| Understand the concepts (gateway, JWT, CQRS, SSE, event flow) | this file, §Architecture |
+| Learn the whole system visually, layer by layer (network, K3s, Rust/web/Android, Postgres/Redis, async, CI/CD, logging & flows) | **[Understand Varavu](docs/learn/README.md)** |
 | Look up **one service or pod**: what it does, its port, config, health check, logs, debug commands, common failures | [`k8s/SERVICES.md`](k8s/SERVICES.md) |
 | Operate it day to day: deploy, access, debug, Grafana, data queries | [`k8s/RUNBOOK.md`](k8s/RUNBOOK.md) |
 | Start/stop safely and prove no data was lost | [`k8s/START-STOP.md`](k8s/START-STOP.md) |
@@ -211,7 +211,7 @@ Services and their in-network ports (see `docker-compose.yml` and
 | `ocr-service` | 8100 | internal only |
 | `grafana` | 3000 | http://localhost:3000 |
 | `prometheus` | 9090 | http://localhost:9090 |
-| `clickhouse` | 8123 | internal only |
+| `victorialogs` | 9428 | http://127.0.0.1:9428 |
 
 ### 3. Verify System Health
 ```bash
@@ -252,28 +252,28 @@ and exempts local tests from normal application rate limits unless
 background traffic. The ten scenario users and receipt uploads add traffic on
 top. Set `--ocr-rps` from `0` (disabled) to `5`.
 
-The [Cluster Test](k8s/cluster-test/README.md) runs every three minutes
+The [Cluster Test](k8s/cluster-test/README.md) runs every 30 minutes (`0,30 * * * *`)
 through the internal frontend and checks the full public route inventory.
 
 ---
 ## Kubernetes Deployment (local k3s)
 
-**[Istio sidecar runbook](argocd/istio/README.md)** · The six application pods use Envoy and
-dedicated service accounts. Internal application calls require mTLS. Frontend
+**[Istio sidecar runbook](argocd/istio/README.md)** · Application pods opt in to Envoy sidecars and
+dedicated service accounts. Internal application calls require strict mTLS. Frontend
 port 80 accepts existing ingress traffic. Prometheus collects Envoy metrics for
-the **Istio • Service traffic** Grafana dashboard and the optional Kiali graph.
+cluster health alerting and the optional Kiali graph.
 Run `./start.sh --with-kiali` to enable Kiali on localhost port 20001. Use the runbook for access, installation order and rollback.
 
 The local [k3s](https://k3s.io) cluster runs one Finance deployment, with
 application workloads in `pfa` and platform services in `pfa-system`. Argo CD
-manages both namespaces from `master`.
+manages both namespaces from `master`, and Argo Rollouts manages canary promotion for Auth, Command, Query, Frontend, and OCR (`edge-router` remains a Deployment).
 
 ```text
 Merge source PR → GitHub Actions on the in-cluster runner
                 → on-demand BuildKit builds the changed service images
                 → push images to the in-cluster registry
                 → merge the image-promotion PR
-                → Argo CD syncs the Deployment image references
+                → Argo CD syncs the Rollout / Deployment image references
 ```
 
 Argo also syncs infrastructure, observability manifests, and encrypted secrets.

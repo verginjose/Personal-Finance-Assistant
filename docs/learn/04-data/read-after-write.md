@@ -1,4 +1,4 @@
-[Understand Varavu](../README.md) / [Previous · Dinner](../00-start/follow-one-expense.md) / [Next · Streaming](../05-async/sse-and-reconnect.md)
+[Understand Varavu](../README.md) / [Data layer](README.md) / [Previous · Replication & lag](replication-and-lag.md) / [Next · Redis keys & TTL](redis-keys-and-ttl.md)
 
 # Why might a deleted expense briefly return?
 

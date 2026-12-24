@@ -69,6 +69,38 @@ class ClusterTestTests(unittest.TestCase):
             self.assertIn("RETRY journey=1", output.getvalue())
             sleep.assert_called_once_with(10)
 
+    def test_passed_ocr_is_kept_when_a_different_step_needs_a_retry(self):
+        modes = []
+
+        def journey(image):
+            modes.append(image)
+            probe.COVERED.add("route")
+            if len(modes) == 1:
+                probe.FAILURES.append("slow /api/query/groups")
+            return image  # Image processing succeeded on the first attempt.
+
+        with patch.object(probe, "main", journey), patch.object(probe, "RUN", ""), \
+             patch.object(probe, "EXPECTED", {"route"}), patch.object(probe, "COVERED", set()), \
+             patch.object(probe, "FAILURES", []), patch.object(probe.time, "sleep"), \
+             redirect_stdout(io.StringIO()):
+            probe.run_journeys(full=True)
+            self.assertEqual(modes, [True, False, False])
+            self.assertEqual(probe.FAILURES, [])
+
+    def test_ocr_rejection_is_specific_and_keeps_receipt_details_private(self):
+        client = unittest.mock.Mock(uid="synthetic-user")
+        client.call.side_effect = [
+            {"receiptId": "receipt-123"},
+            {"items": [{"status": "ERROR", "payload": '{"receiptId": "receipt-123"}',
+                        "message": "Failed to parse bill: Receipt has no reliable amount; private text"}]},
+        ]
+        with patch.object(probe.time, "sleep"), patch.object(probe, "FAILURES", []), \
+             redirect_stdout(io.StringIO()) as output:
+            self.assertFalse(probe.check("image-ocr", lambda: probe.submit_and_wait(
+                client, "process", ("sample.png", "image/png", b"test"), polls=(0,), max_seconds=15)))
+            self.assertEqual(probe.FAILURES, ["image-ocr"])
+            self.assertEqual(output.getvalue().strip(), "FAIL image-ocr receipt has no reliable amount")
+
     def test_three_failed_attempts_fail_job_and_second_journey_still_runs(self):
         calls = []
 
@@ -250,6 +282,38 @@ class ClusterTestTests(unittest.TestCase):
                         self.assertGreater(ttl, 0)
                         self.assertLessEqual(ttl, 180)
         self.assertTrue({"cluster-test", "buildkit-prune", "registry-gc"}.issubset(found), found)
+
+    def test_resolve_absolute_service_once_keep_host_and_measure_slow_dns(self):
+        probe.frontend_address.cache_clear()
+        self.addCleanup(probe.frontend_address.cache_clear)
+        with patch.object(probe.socket, "getaddrinfo", return_value=[
+                (probe.socket.AF_INET, probe.socket.SOCK_STREAM, 6, "", ("10.43.0.2", 80))]) as resolve, \
+             patch.object(probe.http.client, "HTTPConnection") as connection, \
+             patch.object(probe.time, "monotonic", side_effect=[0, .255, .256, .265, 1, 1, 1.001, 1.01]), \
+             patch.object(probe, "COVERED", set()), patch.object(probe, "TIMINGS", []), \
+             patch.object(probe, "FAILURES", []), redirect_stdout(io.StringIO()) as output:
+            connection.return_value.getresponse.return_value.status = 200
+            for account in ("primary", "peer"):
+                probe.Client(account).call("/api/auth/me", expected=(200,))
+            resolve.assert_called_once_with("frontend.pfa.svc.cluster.local.", 80, type=probe.socket.SOCK_STREAM)
+            self.assertEqual(connection.call_count, 2)
+            connection.assert_called_with("10.43.0.2", timeout=6)
+            self.assertEqual(connection.return_value.request.call_args.args[3]["Host"], "verginjose.cloud")
+            self.assertIn("dns_ms=255.0 connect_ms=1.0 http_ms=9.0", output.getvalue())
+            self.assertEqual(probe.FAILURES, ["slow /api/auth/me"])
+
+    def test_dns_error_is_counted_and_next_lookup_recovers(self):
+        probe.frontend_address.cache_clear()
+        self.addCleanup(probe.frontend_address.cache_clear)
+        with patch.object(probe.socket, "getaddrinfo", side_effect=[
+                probe.socket.gaierror(), [(2, 1, 6, "", ("10.43.0.2", 80))]]), \
+             patch.object(probe, "TIMINGS", []), patch.object(probe, "FAILURES", []), \
+             redirect_stdout(io.StringIO()) as output:
+            with self.assertRaises(probe.socket.gaierror):
+                probe.Client("primary").call("/api/auth/me")
+            self.assertIn("status=0", output.getvalue())
+            self.assertEqual(len(probe.TIMINGS), 1)
+            self.assertEqual(probe.frontend_address(), "10.43.0.2")
 
     def test_homepage_timing_is_informational(self):
         with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []), \

@@ -10,8 +10,10 @@ from pathlib import Path
 import random
 import re
 import resource
+import socket
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 import sys
 import time
 import uuid
@@ -23,7 +25,8 @@ NOW = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
 DAY = NOW.date()
 RUN = uuid.uuid4().hex[:10]
 SEED = os.environ["SEED"].encode()
-TARGET = "frontend.pfa.svc.cluster.local"
+# An absolute DNS name prevents ndots:5 from trying the pod's search suffixes.
+TARGET = "frontend.pfa.svc.cluster.local."
 TIMINGS = []
 COVERED = set()
 EXPECTED = set(Path(__file__).with_name("routes.txt").read_text().splitlines())
@@ -34,6 +37,12 @@ IMAGE_MIMES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
 OCR_WARM_MIN = int(os.environ.get("OCR_WARM_MIN", "10"))
 OCR_WARM_MAX = int(os.environ.get("OCR_WARM_MAX", "20"))
 JOURNEY_ATTEMPTS = 3
+
+
+@cache
+def frontend_address():
+    # The Service IP is stable for this short Job, including parallel requests.
+    return socket.getaddrinfo(TARGET, 80, type=socket.SOCK_STREAM)[0][4][0]
 
 
 def budget(path):
@@ -49,7 +58,7 @@ def budget(path):
     return 200
 
 
-def record(path, method, status, elapsed):
+def record(path, method, status, elapsed, *, dns_ms=0, connect_ms=0):
     route = path.split("?")[0]
     if route.startswith("/api/storage/"):
         route = "/api/storage/:object"
@@ -65,6 +74,9 @@ def record(path, method, status, elapsed):
             FAILURES.append("slow " + route)
         level = "SLOW" if slow else "WARN" if limit is not None and elapsed > 200 else "HTTP"
         suffix = "" if limit is None else f" limit_ms={limit}"
+        if slow or status == 0:
+            http_ms = max(0, elapsed - dns_ms - connect_ms)
+            suffix += f" dns_ms={dns_ms:.1f} connect_ms={connect_ms:.1f} http_ms={http_ms:.1f}"
         print(level, method, route, f"status={status} ms={elapsed:.1f}{suffix}")
 
 FAILURES = []
@@ -83,10 +95,13 @@ def check(label, action, *args):
     previous = len(FAILURES)
     try:
         action(*args)
-        print("PASS" if previous == len(FAILURES) else "FAILED STEP", label)
+        passed = previous == len(FAILURES)
+        print("PASS" if passed else "FAILED STEP", label)
+        return passed
     except Exception as exc:
         FAILURES.append(label)
         print("FAIL", label, str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
+        return False
 
 
 class Client:
@@ -114,11 +129,17 @@ class Client:
             headers["Content-Type"] = "multipart/form-data; boundary=probe"
             body = (f'--probe\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
                     f'Content-Type: {mime}\r\n\r\n').encode() + content + b"\r\n--probe--\r\n"
-        connection = http.client.HTTPConnection(TARGET, timeout=6)
         method = method or ("POST" if body else "GET")
         status = 0
+        connection = None
+        resolved = connected = None
         start = time.monotonic()
         try:
+            address = frontend_address()
+            resolved = time.monotonic()
+            connection = http.client.HTTPConnection(address, timeout=6)
+            connection.connect()
+            connected = time.monotonic()
             connection.request(method, path, body, headers)
             response = connection.getresponse()
             status = response.status
@@ -156,8 +177,13 @@ class Client:
                 require(result["message"], "missing acknowledgement")
             return result
         finally:
-            connection.close()
-            record(path, method, status, (time.monotonic() - start) * 1000)
+            if connection is not None:
+                connection.close()
+            end = time.monotonic()
+            resolve_end = resolved if resolved is not None else end
+            connect_end = connected if connected is not None else end
+            record(path, method, status, (end - start) * 1000,
+                   dns_ms=(resolve_end - start) * 1000, connect_ms=(connect_end - resolve_end) * 1000)
 
     def login(self):
         credentials = dict(email=self.email, password=self.password)
@@ -585,6 +611,8 @@ def submit_and_wait(c, route, fixture, *, polls, max_seconds):
         time.sleep(delay)
         for row in c.call("/api/command/notifications")["items"]:
             if upload["receiptId"] in (row.get("payload") or ""):
+                if row["status"] == "ERROR" and "Receipt has no reliable amount" in (row.get("message") or ""):
+                    raise CheckError("receipt has no reliable amount")
                 require(row["status"] == "SUCCESS", "statement processing failed")
                 elapsed = time.monotonic() - started
                 require(elapsed <= max_seconds, "processing latency")
@@ -691,9 +719,10 @@ def main(image=False):
         check("files", files, c)
         # Both processing routes run every time. Rotate the single-document
         # fixture to limit the image model load to the hourly check.
-        check("image-ocr" if image else "single-statement", statement, c, False, image)
+        single_passed = check("image-ocr" if image else "single-statement", statement, c, False, image)
         check("batch-statement", statement, c, True)
         check("inbox", inbox, c)
+        return image and single_passed
     finally:
         check("logout", c.logout)
 
@@ -708,7 +737,10 @@ def run_journeys(full=False):
             COVERED.clear()
             print(f"journey={journey} attempt={attempt}/{JOURNEY_ATTEMPTS}")
             try:
-                main(journey == 1 and include_image)
+                # Keep the hourly image result after unrelated failures. The CSV
+                # fixture still covers the processing route in every retry.
+                if main(journey == 1 and include_image):
+                    include_image = False
             except Exception as exc:
                 FAILURES.append("journey")
                 print("FAIL journey", str(exc) if isinstance(exc, CheckError) else type(exc).__name__)

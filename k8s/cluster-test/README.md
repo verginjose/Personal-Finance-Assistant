@@ -1,16 +1,19 @@
 # Varavu Cluster Test
 
 The pfa/cluster-test CronJob runs at :00 and :30 IST. It uses the frontend
-Service with the public Host header and follows
-the same HTTP paths as a client. It has no API token or mesh sidecar. The
-existing frontend port 80 exception permits the initial hop. Egress is limited
+Service with the public Host header. It resolves the absolute Service DNS name
+once per process and connects to the ClusterIP. Cloudflare is outside this path.
+The test has no API token or mesh sidecar. The existing frontend port 80
+exception permits the initial hop. Egress is limited
 to cluster DNS and frontend. Backend calls keep the frontend mesh identity.
 
 Each scheduled job runs two full journeys sequentially with distinct fixture
 IDs and the same test accounts. A failed journey gets up to three attempts
 with fresh fixture IDs and full route coverage on each attempt. Retries pause
 for 10 and 20 seconds. The job fails if either journey exhausts its attempts.
-Only the first journey of the :00 job runs image OCR.
+Only the first journey of the :00 job runs image OCR. After the image batch
+passes, later attempts use the CSV fixture for that route. A failed image
+check still requires a successful image batch before the job can pass.
 
 Each journey checks the app shell, manifest, worker, health endpoints, login,
 refresh, current identity, notification stream ping, inbox, logout and
@@ -68,7 +71,8 @@ They do not inspect Redis keys, drive a browser or test every UI state.
 
 ## Timings and troubleshooting
 
-HTTP timings include connection setup and reading the response, up to the
+Slow requests log DNS lookup, TCP connect and HTTP times separately. The
+total latency budget includes all three phases. HTTP timing runs through the
 first ping for streaming. The homepage GET logs elapsed time without a latency
 threshold. Its six-second socket timeout, HTTP success and Varavu content
 checks still apply. Log WARN above 200 ms and fail above 200 ms for

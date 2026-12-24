@@ -257,7 +257,8 @@ class ClusterTestTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []), \
              patch.object(probe, "COVERED", set()), patch.object(probe, "TIMINGS", []):
             probe.record("/", "GET", 200, 2798.7)
-            self.assertEqual(output.getvalue().strip(), "HTTP GET / status=200 ms=2798.7")
+            self.assertEqual(output.getvalue().strip(),
+                             "HTTP GET http://frontend.pfa.svc.cluster.local/ status=200 ms=2798.7")
             self.assertEqual(probe.TIMINGS, [2798.7])
             self.assertIn("GET /", probe.COVERED)
             self.assertFalse(probe.FAILURES)
@@ -270,6 +271,8 @@ class ClusterTestTests(unittest.TestCase):
             self.assertFalse(probe.FAILURES)
             probe.record("/api/command/delete/123?userId=secret", "DELETE", 200, 201)
             self.assertEqual(len(probe.FAILURES), 1)
+            self.assertIn("http://frontend.pfa.svc.cluster.local/api/command/delete/:id",
+                          output.getvalue())
             self.assertNotIn("secret", output.getvalue())
             self.assertNotIn("123", output.getvalue())
 
@@ -516,13 +519,13 @@ class ClusterTestTests(unittest.TestCase):
              patch.object(probe, "TIMINGS", []), \
              redirect_stdout(io.StringIO()) as output:
             probe.record("/api/query/health", "GET", 200, 500.0,
-                         limit_override=1500, track_coverage=False)
-            self.assertIn("WARN GET /api/query/health status=200 ms=500.0 limit_ms=1500",
+                         limit_override=1500, track_coverage=False, target=probe.PUBLIC_TARGET)
+            self.assertIn("WARN GET https://verginjose.cloud/api/query/health status=200 ms=500.0 limit_ms=1500",
                           output.getvalue())
             self.assertEqual(probe.FAILURES, [])
             self.assertEqual(probe.COVERED, set())
             probe.record("/api/query/health", "GET", 200, 1501.0,
-                         limit_override=1500, track_coverage=False)
+                         limit_override=1500, track_coverage=False, target=probe.PUBLIC_TARGET)
             self.assertEqual(probe.FAILURES, ["slow /api/query/health"])
             self.assertEqual(probe.COVERED, set())
 

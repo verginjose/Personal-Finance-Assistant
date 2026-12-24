@@ -1,4 +1,4 @@
-"""Bounded Cluster Test checks. Never print bodies, cookies, URLs or credentials."""
+"""Bounded Cluster Test checks. Never print bodies, cookies, query strings, IDs or credentials."""
 import base64
 import datetime as dt
 import hashlib
@@ -53,7 +53,23 @@ def budget(path):
     return 200
 
 
-def record(path, method, status, elapsed, limit_override=None, track_coverage=True):
+def _parse_target(target):
+    parsed = urlsplit(target if "://" in target else "http://" + target)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"unsupported TARGET_URL scheme or host: {scheme!r}")
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return scheme, parsed.hostname, port
+
+
+def _target_origin(target):
+    scheme, host, port = _parse_target(target)
+    default_port = 443 if scheme == "https" else 80
+    host = host.rstrip(".")
+    return f"{scheme}://{host}" if port == default_port else f"{scheme}://{host}:{port}"
+
+
+def record(path, method, status, elapsed, limit_override=None, track_coverage=True, target=None):
     route = path.split("?")[0]
     if route.startswith("/api/storage/"):
         route = "/api/storage/:object"
@@ -65,6 +81,7 @@ def record(path, method, status, elapsed, limit_override=None, track_coverage=Tr
     else:
         limit = budget(path)
     slow = limit is not None and elapsed > limit
+    url = _target_origin(target or TARGET) + route
     with LOCK:
         TIMINGS.append(elapsed)
         if track_coverage:
@@ -75,7 +92,7 @@ def record(path, method, status, elapsed, limit_override=None, track_coverage=Tr
             FAILURES.append("slow " + route)
         level = "SLOW" if slow else "WARN" if limit is not None and elapsed > 200 else "HTTP"
         suffix = "" if limit is None else f" limit_ms={limit}"
-        print(level, method, route, f"status={status} ms={elapsed:.1f}{suffix}")
+        print(level, method, url, f"status={status} ms={elapsed:.1f}{suffix}")
 
 FAILURES = []
 
@@ -97,15 +114,6 @@ def check(label, action, *args):
     except Exception as exc:
         FAILURES.append(label)
         print("FAIL", label, str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
-
-
-def _parse_target(target):
-    parsed = urlsplit(target if "://" in target else "http://" + target)
-    scheme = parsed.scheme.lower()
-    if scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError(f"unsupported TARGET_URL scheme or host: {scheme!r}")
-    port = parsed.port or (443 if scheme == "https" else 80)
-    return scheme, parsed.hostname, port
 
 
 class Client:
@@ -235,7 +243,8 @@ class Client:
             else:
                 connection.close()
             record(path, method, status, (time.monotonic() - start) * 1000,
-                   limit_override=limit_ms, track_coverage=track_coverage)
+                   limit_override=limit_ms, track_coverage=track_coverage,
+                   target=self._target or TARGET)
 
     def login(self):
         credentials = dict(email=self.email, password=self.password)

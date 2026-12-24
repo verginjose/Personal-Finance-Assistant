@@ -37,6 +37,7 @@ def run_canary(service):
         require(successes > 0, "no successful canary probe requests")
     finally:
         client.logout()
+        client.close()
 
 
 if __name__ == "__main__":

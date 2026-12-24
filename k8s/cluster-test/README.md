@@ -1,10 +1,14 @@
 # Varavu Cluster Test
 
-The pfa/cluster-test CronJob runs at :00 and :30 IST. It uses the frontend
-Service with the public Host header and follows
-the same HTTP paths as a client. It has no API token or mesh sidecar. The
-existing frontend port 80 exception permits the initial hop. Egress is limited
-to cluster DNS and frontend. Backend calls keep the frontend mesh identity.
+The pfa/cluster-test CronJob runs at :00 and :30 IST. It calls the public
+`https://verginjose.cloud` domain over keep-alive HTTPS connections with
+`dnsConfig` `ndots: 1` (preventing search-domain traversal into non-cluster
+domains while keeping clean TLS SNI without a trailing dot). It has no API
+token or mesh sidecar. The `cluster-test-client` NetworkPolicy permits egress
+to cluster DNS, outbound TCP 443 for the public endpoint, and `frontend:80` for
+the Argo Rollouts canary job (which overrides `TARGET_URL` to in-cluster
+`http://frontend.pfa.svc.cluster.local.`). Backend calls keep the frontend mesh
+identity.
 
 Each scheduled job runs two full journeys sequentially with distinct fixture
 IDs and the same test accounts. A failed journey gets up to three attempts
@@ -68,8 +72,10 @@ They do not inspect Redis keys, drive a browser or test every UI state.
 
 ## Timings and troubleshooting
 
-HTTP timings include connection setup and reading the response, up to the
-first ping for streaming. The homepage GET logs elapsed time without a latency
+HTTP timings measure the request and reading the response over a per-client
+keep-alive connection pool (including cold connection setup on new or replaced
+sockets), up to the first ping for streaming. The homepage GET logs elapsed
+time without a latency
 threshold. Its six-second socket timeout, HTTP success and Varavu content
 checks still apply. Log WARN above 200 ms and fail above 200 ms for
 ordinary requests. Exceptions allow 500 ms for analytics, exports and queries
@@ -94,9 +100,10 @@ failures for up to three minutes. Use `--full` to force image OCR on a one-off J
 will overlap. Scheduled tests share the same users.
 
 Argo starts a separate light probe for each Rust canary step. It uses a
-dedicated synthetic account per service and sends 300 authenticated GET
-requests through the active frontend at up to two per second. It does not run
-the full journey or load the OCR model.
+dedicated synthetic account per service, overrides `TARGET_URL` to in-cluster
+`http://frontend.pfa.svc.cluster.local.` with `ndots: 1`, and sends 300
+authenticated GET requests through the active frontend at up to two per second.
+It does not run the full journey or load the OCR model.
 
 ## Test data
 

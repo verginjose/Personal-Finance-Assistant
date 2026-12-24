@@ -71,6 +71,10 @@ spec:
                 automountServiceAccountToken: false
                 enableServiceLinks: false
                 restartPolicy: Never
+                dnsConfig:
+                  options:
+                    - name: ndots
+                      value: "1"
                 securityContext:
                   runAsNonRoot: true
                   runAsUser: 65534
@@ -86,6 +90,8 @@ spec:
                       - name: SEED
                         valueFrom:
                           secretKeyRef: {name: synthetic-credentials, key: seed}
+                      - name: TARGET_URL
+                        value: http://frontend.pfa.svc.cluster.local.
                     resources:
                       requests: {cpu: 10m, memory: 20Mi}
                       limits: {cpu: 150m, memory: 48Mi}

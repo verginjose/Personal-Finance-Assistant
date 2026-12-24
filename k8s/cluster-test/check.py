@@ -1,4 +1,4 @@
-"""Bounded Cluster Test checks. Never print bodies, cookies, URLs or credentials."""
+"""Bounded Cluster Test checks. Logs full request/response payloads for synthetic test traffic."""
 import base64
 import datetime as dt
 import hashlib
@@ -53,7 +53,39 @@ def budget(path):
     return 200
 
 
-def record(path, method, status, elapsed, limit_override=None, track_coverage=True):
+def _parse_target(target):
+    parsed = urlsplit(target if "://" in target else "http://" + target)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"unsupported TARGET_URL scheme or host: {scheme!r}")
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return scheme, parsed.hostname, port
+
+
+def _target_origin(target):
+    scheme, host, port = _parse_target(target)
+    default_port = 443 if scheme == "https" else 80
+    host = host.rstrip(".")
+    return f"{scheme}://{host}" if port == default_port else f"{scheme}://{host}:{port}"
+
+
+def _format_payload(payload):
+    if not payload:
+        return None
+    if isinstance(payload, bytes):
+        if payload.startswith((b"\x89PNG", b"\xff\xd8", b"RIFF")):
+            return f"<binary {len(payload)}B>"
+        try:
+            text = payload.decode("utf-8")
+        except UnicodeDecodeError:
+            return f"<binary {len(payload)}B>"
+    else:
+        text = str(payload)
+    return text.replace("\r", "").replace("\n", "\\n")
+
+
+def record(path, method, status, elapsed, limit_override=None, track_coverage=True, target=None,
+           req_body=None, res_body=None):
     route = path.split("?")[0]
     if route.startswith("/api/storage/"):
         route = "/api/storage/:object"
@@ -65,6 +97,12 @@ def record(path, method, status, elapsed, limit_override=None, track_coverage=Tr
     else:
         limit = budget(path)
     slow = limit is not None and elapsed > limit
+    url = _target_origin(target or TARGET) + path
+    extra = ""
+    if req_body is not None:
+        extra += f" req={req_body}"
+    if res_body is not None:
+        extra += f" res={res_body}"
     with LOCK:
         TIMINGS.append(elapsed)
         if track_coverage:
@@ -75,7 +113,7 @@ def record(path, method, status, elapsed, limit_override=None, track_coverage=Tr
             FAILURES.append("slow " + route)
         level = "SLOW" if slow else "WARN" if limit is not None and elapsed > 200 else "HTTP"
         suffix = "" if limit is None else f" limit_ms={limit}"
-        print(level, method, route, f"status={status} ms={elapsed:.1f}{suffix}")
+        print(level, method, url, f"status={status} ms={elapsed:.1f}{suffix}{extra}")
 
 FAILURES = []
 
@@ -97,15 +135,6 @@ def check(label, action, *args):
     except Exception as exc:
         FAILURES.append(label)
         print("FAIL", label, str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
-
-
-def _parse_target(target):
-    parsed = urlsplit(target if "://" in target else "http://" + target)
-    scheme = parsed.scheme.lower()
-    if scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError(f"unsupported TARGET_URL scheme or host: {scheme!r}")
-    port = parsed.port or (443 if scheme == "https" else 80)
-    return scheme, parsed.hostname, port
 
 
 class Client:
@@ -151,7 +180,8 @@ class Client:
             connection.close()
 
     def call(self, path, data=None, method=None, key=None, raw=False, upload=None,
-             allow_missing=False, stream=False, expected=None, limit_ms=None, track_coverage=True):
+             allow_missing=False, stream=False, expected=None, limit_ms=None, track_coverage=True,
+             secret_data=None):
         global LAST_WRITE
         headers = {
             "Host": "verginjose.cloud",
@@ -163,12 +193,20 @@ class Client:
         if key:
             headers["X-Idempotency-Key"] = key
         body = None
+        req_log = None
+        res_log = None
         if data is not None:
             headers["Content-Type"] = "application/json"
-            body = json.dumps(data).encode()
+            req_log = json.dumps(data)
+            body = req_log.encode()
+        elif secret_data is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(secret_data).encode()
+            req_log = "<auth-body>"
         if upload:
             name, mime, content = upload
             headers["Content-Type"] = "multipart/form-data; boundary=probe"
+            req_log = _format_payload(content) if mime.startswith("text/") else f"<upload {mime} {len(content)}B>"
             body = (f'--probe\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
                     f'Content-Type: {mime}\r\n\r\n').encode() + content + b"\r\n--probe--\r\n"
         method = method or ("POST" if body else "GET")
@@ -193,25 +231,32 @@ class Client:
             status = response.status
             if expected is not None:
                 body_preview = response.read(65537)
+                res_log = _format_payload(body_preview)
                 reusable = (not stream and len(body_preview) <= 65536
                             and not response.will_close and response.isclosed())
                 require(status in expected, f"unexpected HTTP {status}")
                 return status
             if allow_missing and status == 401:
                 body_preview = response.read(65537)
+                res_log = _format_payload(body_preview)
                 reusable = (not stream and len(body_preview) <= 65536
                             and not response.will_close and response.isclosed())
                 return None
-            require(200 <= status < 300, f"HTTP {status}")
+            if not (200 <= status < 300):
+                res_log = _format_payload(response.read(65536))
+                require(False, f"HTTP {status}")
             if stream:
                 require("text/event-stream" in response.getheader("Content-Type", ""), "expected SSE")
-                require(response.readline(1024).strip() == b"event: ping", "missing initial SSE ping")
+                first_line = response.readline(1024)
+                res_log = _format_payload(first_line)
+                require(first_line.strip() == b"event: ping", "missing initial SSE ping")
                 response.close()
                 return
             cookies = SimpleCookie(response.getheader("Set-Cookie", ""))
             if "pfa_refresh" in cookies:
                 self.refresh = cookies["pfa_refresh"].value
             content = response.read(1048577)
+            res_log = _format_payload(content)
             require(len(content) <= 1048576, "response exceeds 1 MiB")
             reusable = not response.will_close and response.isclosed()
             if method != "GET" and path.startswith("/api/command/"):
@@ -235,27 +280,29 @@ class Client:
             else:
                 connection.close()
             record(path, method, status, (time.monotonic() - start) * 1000,
-                   limit_override=limit_ms, track_coverage=track_coverage)
+                   limit_override=limit_ms, track_coverage=track_coverage,
+                   target=self._target or TARGET, req_body=req_log, res_body=res_log)
 
     def login(self):
         credentials = dict(email=self.email, password=self.password)
-        result = self.call("/api/auth/login", credentials, allow_missing=True)
+        result = self.call("/api/auth/login", secret_data=credentials, allow_missing=True)
         if result is None:
             # Also recover if a run stopped mid-password check.
-            result = self.call("/api/auth/login", dict(credentials, password=self.alternate),
+            result = self.call("/api/auth/login", secret_data=dict(credentials, password=self.alternate),
                                allow_missing=True)
             if result is not None:
                 self.password, self.alternate = self.alternate, self.password
         if result is None:
-            self.call("/api/auth/register", dict(credentials, username=self.name, defaultCurrency="INR"))
-            result = self.call("/api/auth/login", credentials)
+            self.call("/api/auth/register",
+                      secret_data=dict(credentials, username=self.name, defaultCurrency="INR"))
+            result = self.call("/api/auth/login", secret_data=credentials)
         self.uid = str(uuid.UUID(result["userId"]))
         self.token = result["token"]
         require(result["email"] == self.email and result["role"] == "USER" and self.refresh,
                 "unexpected login identity or missing cookie")
 
     def logout(self):
-        response = self.call("/api/auth/logout", {"refreshToken": self.refresh})
+        response = self.call("/api/auth/logout", secret_data={"refreshToken": self.refresh})
         require(response["message"] == "Logged out successfully", "logout acknowledgement")
         self.call("/api/auth/me", expected=(401, 403))
 
@@ -276,14 +323,15 @@ class Client:
 
 def password_cycle(c):
     for _ in range(2):
-        c.call("/api/auth/change-password", dict(currentPassword=c.password, newPassword=c.alternate))
+        c.call("/api/auth/change-password",
+               secret_data=dict(currentPassword=c.password, newPassword=c.alternate))
         c.password, c.alternate = c.alternate, c.password
         c.token = c.refresh = ""
         c.login()
 
 
 def session(c):
-    refreshed = c.call("/api/auth/refresh", {"refreshToken": c.refresh})
+    refreshed = c.call("/api/auth/refresh", secret_data={"refreshToken": c.refresh})
     require(refreshed["userId"] == c.uid, "refresh changed identity")
     c.token = refreshed["token"]
     require(c.call("/api/auth/me")["email"] == c.email, "identity mismatch")
@@ -760,7 +808,8 @@ def main(image=False):
         check("session", session, c)
         check("bill", health, c, "bill")
         check("duplicate registration", lambda: c.call(
-            "/api/auth/register", dict(email=c.email, username=c.name, password=c.password),
+            "/api/auth/register",
+            secret_data=dict(email=c.email, username=c.name, password=c.password),
             expected=(400,)))
         reports(c)
         for fn in (ledger, planning, recurring, bulk, directory):

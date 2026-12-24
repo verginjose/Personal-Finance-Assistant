@@ -257,21 +257,22 @@ class ClusterTestTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []), \
              patch.object(probe, "COVERED", set()), patch.object(probe, "TIMINGS", []):
             probe.record("/", "GET", 200, 2798.7)
-            self.assertEqual(output.getvalue().strip(), "HTTP GET / status=200 ms=2798.7")
+            self.assertEqual(output.getvalue().strip(),
+                             "HTTP GET http://frontend.pfa.svc.cluster.local/ status=200 ms=2798.7")
             self.assertEqual(probe.TIMINGS, [2798.7])
             self.assertIn("GET /", probe.COVERED)
             self.assertFalse(probe.FAILURES)
             probe.record("/manifest.webmanifest", "GET", 200, 201)
             self.assertEqual(probe.FAILURES, ["slow /manifest.webmanifest"])
 
-    def test_latency_and_redaction(self):
+    def test_latency_and_full_url_logging(self):
         with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []):
             probe.record("/api/command/delete/123?userId=secret", "DELETE", 200, 200)
             self.assertFalse(probe.FAILURES)
             probe.record("/api/command/delete/123?userId=secret", "DELETE", 200, 201)
             self.assertEqual(len(probe.FAILURES), 1)
-            self.assertNotIn("secret", output.getvalue())
-            self.assertNotIn("123", output.getvalue())
+            self.assertIn("http://frontend.pfa.svc.cluster.local/api/command/delete/123?userId=secret",
+                          output.getvalue())
 
     def test_bad_totals_and_pages_fail(self):
         with self.assertRaises(probe.CheckError):
@@ -516,15 +517,87 @@ class ClusterTestTests(unittest.TestCase):
              patch.object(probe, "TIMINGS", []), \
              redirect_stdout(io.StringIO()) as output:
             probe.record("/api/query/health", "GET", 200, 500.0,
-                         limit_override=1500, track_coverage=False)
-            self.assertIn("WARN GET /api/query/health status=200 ms=500.0 limit_ms=1500",
+                         limit_override=1500, track_coverage=False, target=probe.PUBLIC_TARGET)
+            self.assertIn("WARN GET https://verginjose.cloud/api/query/health status=200 ms=500.0 limit_ms=1500",
                           output.getvalue())
             self.assertEqual(probe.FAILURES, [])
             self.assertEqual(probe.COVERED, set())
             probe.record("/api/query/health", "GET", 200, 1501.0,
-                         limit_override=1500, track_coverage=False)
+                         limit_override=1500, track_coverage=False, target=probe.PUBLIC_TARGET)
             self.assertEqual(probe.FAILURES, ["slow /api/query/health"])
             self.assertEqual(probe.COVERED, set())
+
+    def test_client_logs_full_request_and_response_bodies(self):
+        class FakeResponse:
+            def __init__(self, body, status=200):
+                self._body = io.BytesIO(body)
+                self.status = status
+                self.will_close = True
+                self._closed = False
+
+            def getheader(self, name, default=""):
+                return ""
+
+            def read(self, amt=-1):
+                data = self._body.read(amt)
+                if len(data) < amt or amt == -1:
+                    self._closed = True
+                return data
+
+            def isclosed(self):
+                return self._closed
+
+            def close(self):
+                self._closed = True
+
+        class FakeConnection:
+            def __init__(self, resp):
+                self.resp = resp
+
+            def request(self, method, path, body, headers):
+                pass
+
+            def getresponse(self):
+                return self.resp
+
+            def close(self):
+                pass
+
+        png = b"\x89PNG\r\n\x1a\n1234"
+        responses = [
+            FakeResponse(b'{"id": 42, "amount": 10}', status=201),
+            FakeResponse(b'{"error": "boom"}', status=500),
+            FakeResponse(png, status=200),
+            FakeResponse(b'{"ok": true}', status=200),
+        ]
+        client = probe.Client("payload-log-test", target="https://verginjose.cloud")
+        try:
+            with patch.object(probe.http.client, "HTTPSConnection",
+                              side_effect=lambda *a, **kw: FakeConnection(responses.pop(0))), \
+                 patch.object(probe, "LAST_WRITE", 0), \
+                 patch.object(probe, "FAILURES", []), \
+                 patch.object(probe, "TIMINGS", []), \
+                 redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(client.call("/api/command/create", {"amount": 10}),
+                                 {"id": 42, "amount": 10})
+                with self.assertRaises(probe.CheckError):
+                    client.call("/api/query/groups/9/expenses")
+                self.assertEqual(client.call("/api/storage/pic.png", raw=True), png)
+                self.assertEqual(client.call("/api/auth/login",
+                                             secret_data={"email": "a@example.invalid", "password": "pw"}),
+                                 {"ok": True})
+        finally:
+            client.close()
+
+        lines = output.getvalue().splitlines()
+        self.assertIn("https://verginjose.cloud/api/command/create", lines[0])
+        self.assertIn('req={"amount": 10}', lines[0])
+        self.assertIn('res={"id": 42, "amount": 10}', lines[0])
+        self.assertIn("status=500", lines[1])
+        self.assertIn('res={"error": "boom"}', lines[1])
+        self.assertIn(f"res=<binary {len(png)}B>", lines[2])
+        self.assertIn("req=<auth-body>", lines[3])
+        self.assertNotIn("pw", lines[3])
 
     def test_stale_read_must_recover_twice(self):
         with patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):

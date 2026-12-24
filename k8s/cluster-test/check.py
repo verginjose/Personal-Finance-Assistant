@@ -84,6 +84,46 @@ def _format_payload(payload):
     return text.replace("\r", "").replace("\n", "\\n")
 
 
+def _redact_sensitive_payload(payload):
+    if payload is None:
+        return None
+
+    sensitive_keys = {
+        "password", "currentPassword", "newPassword",
+        "token", "refreshToken", "authorization", "Authorization"
+    }
+
+    def _mask(value):
+        return "<redacted>" if value is not None else None
+
+    def _walk(value):
+        if isinstance(value, dict):
+            return {
+                k: _mask(v) if k in sensitive_keys else _walk(v)
+                for k, v in value.items()
+            }
+        if isinstance(value, list):
+            return [_walk(item) for item in value]
+        return value
+
+    if isinstance(payload, str):
+        try:
+            parsed = json.loads(payload)
+            return json.dumps(_walk(parsed), separators=(",", ":"))
+        except (json.JSONDecodeError, TypeError, ValueError):
+            redacted = payload
+            for key in ("password", "currentPassword", "newPassword", "token", "refreshToken"):
+                redacted = re.sub(
+                    rf'("{key}"\s*:\s*")[^"]*(")',
+                    rf'\1<redacted>\2',
+                    redacted,
+                    flags=re.IGNORECASE,
+                )
+            return redacted
+
+    return payload
+
+
 def record(path, method, status, elapsed, limit_override=None, track_coverage=True, target=None,
            req_body=None, res_body=None):
     route = path.split("?")[0]
@@ -100,9 +140,9 @@ def record(path, method, status, elapsed, limit_override=None, track_coverage=Tr
     url = _target_origin(target or TARGET) + path
     extra = ""
     if req_body is not None:
-        extra += f" req={req_body}"
+        extra += f" req={_redact_sensitive_payload(req_body)}"
     if res_body is not None:
-        extra += f" res={res_body}"
+        extra += f" res={_redact_sensitive_payload(res_body)}"
     with LOCK:
         TIMINGS.append(elapsed)
         if track_coverage:

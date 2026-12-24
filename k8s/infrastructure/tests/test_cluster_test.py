@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +19,10 @@ spec = importlib.util.spec_from_file_location("cluster-test", SOURCE)
 probe = importlib.util.module_from_spec(spec)
 with patch.dict(os.environ, SEED="dummy-test-seed"):
     spec.loader.exec_module(probe)
+canary_spec = importlib.util.spec_from_file_location("canary-traffic", K8S / "apps/canary-traffic.py")
+canary = importlib.util.module_from_spec(canary_spec)
+with patch.dict(sys.modules, check=probe), patch.object(sys, "path", sys.path.copy()):
+    canary_spec.loader.exec_module(canary)
 
 
 class ClusterTestTests(unittest.TestCase):
@@ -36,7 +41,7 @@ class ClusterTestTests(unittest.TestCase):
 
     def test_image_slots_allow_delayed_starts(self):
         for delay in range(3):
-            slots = [(h, m) for h in range(24) for m in range(1, 60, 3)
+            slots = [(h, m) for h in range(24) for m in (0, 20, 40)
                      if probe.image_slot(probe.NOW.replace(hour=h, minute=m) + probe.dt.timedelta(minutes=delay))]
             self.assertEqual(slots, [(hour, 40) for hour in range(24)])
 
@@ -60,7 +65,7 @@ class ClusterTestTests(unittest.TestCase):
     def test_schedule_is_bounded(self):
         cron, = [d["spec"] for d in yaml.safe_load_all((K8S / "apps/cluster-test.yaml").read_text())
                  if d["kind"] == "CronJob"]
-        self.assertEqual(cron["schedule"], "1-59/3 * * * *")
+        self.assertEqual(cron["schedule"], "*/20 * * * *")
         self.assertEqual(cron["concurrencyPolicy"], "Forbid")
         job = cron["jobTemplate"]["spec"]
         self.assertEqual(job["activeDeadlineSeconds"], 170)
@@ -71,6 +76,48 @@ class ClusterTestTests(unittest.TestCase):
         labels = job["template"]["metadata"]["labels"]
         self.assertEqual(labels["app"], "cluster-test")
         self.assertEqual(labels["app.kubernetes.io/part-of"], "personal-finance-assistant")
+
+    def test_canary_job_generates_only_targeted_reads(self):
+        for service, path in canary.CANARY_ROUTES.items():
+            with self.subTest(service=service), patch.object(canary, "Client") as client_type, \
+                 patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):
+                client = client_type.return_value
+                client.uid = "canary-user"
+                client.call.side_effect = [502] + [200] * (canary.CANARY_REQUESTS - 1)
+                canary.run_canary(service)
+                client_type.assert_called_once_with("canary-" + service)
+                client.login.assert_called_once_with()
+                client.logout.assert_called_once_with()
+                expected = path + "&userId=canary-user" if service == "query-service" else path
+                self.assertEqual(client.call.call_count, canary.CANARY_REQUESTS)
+                self.assertTrue(all(call.args == (expected,) for call in client.call.call_args_list))
+
+    def test_canary_job_fails_without_successful_responses(self):
+        with patch.object(canary, "Client") as client_type, patch.object(probe.time, "sleep"), \
+             redirect_stdout(io.StringIO()):
+            client = client_type.return_value
+            client.call.return_value = 503
+            with self.assertRaises(probe.CheckError):
+                canary.run_canary("auth-service")
+            client.logout.assert_called_once_with()
+
+    def test_canary_job_uses_existing_frontend_access_inside_analysis_window(self):
+        template = yaml.safe_load((K8S / "apps/canary-analysis.yaml").read_text())
+        metric, = [metric for metric in template["spec"]["metrics"] if "job" in metric["provider"]]
+        job = metric["provider"]["job"]["spec"]
+        self.assertGreaterEqual(int(metric["initialDelay"][:-1]), 30)
+        self.assertLess(int(metric["initialDelay"][:-1]) + job["activeDeadlineSeconds"], 270)
+        self.assertEqual(metric["count"], 1)
+        pod = job["template"]["spec"]
+        self.assertEqual(pod["serviceAccountName"], "cluster-test")
+        self.assertEqual(job["template"]["metadata"]["labels"]["app"], "cluster-test")
+        self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertEqual(pod["containers"][0]["args"], ["{{args.service}}"])
+        volume, = pod["volumes"]
+        self.assertEqual(volume["name"], "checks")
+        client, traffic = [s["configMap"] for s in volume["projected"]["sources"]]
+        self.assertEqual([item["key"] for item in client["items"]], ["check.py", "routes.txt"])
+        self.assertEqual(traffic["name"], "canary-traffic")
 
     def test_receipts_pvc_and_ocr_cache_config(self):
         docs = list(yaml.safe_load_all((K8S / "apps/cluster-test.yaml").read_text()))

@@ -44,7 +44,7 @@ metadata:
     app: cluster-test
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
-  schedule: "1-59/3 * * * *"
+  schedule: "*/20 * * * *"
   timeZone: Asia/Kolkata
   startingDeadlineSeconds: 90
   concurrencyPolicy: Forbid

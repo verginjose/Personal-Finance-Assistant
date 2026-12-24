@@ -16,3 +16,10 @@ resources:
   - canary-analysis.yaml
   - cluster-test-script.yaml
   - cluster-test.yaml
+configMapGenerator:
+  - name: canary-traffic
+    namespace: pfa
+    files:
+      - canary-traffic.py
+    options:
+      disableNameSuffixHash: true

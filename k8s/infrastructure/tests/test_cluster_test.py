@@ -280,7 +280,9 @@ class ClusterTestTests(unittest.TestCase):
             probe.verify_read("entries", dict(content=[], numberOfElements=1, totalElements=1))
 
     def test_public_target_and_dns_and_network_policy(self):
-        self.assertEqual(probe.TARGET, "https://verginjose.cloud")
+        self.assertEqual(probe.TARGET, "http://frontend.pfa.svc.cluster.local.")
+        self.assertEqual(probe.PUBLIC_TARGET, "https://verginjose.cloud")
+        self.assertEqual(probe.PUBLIC_BUDGET_MS, 1500)
         self.assertEqual(probe.budget("/api/query/groups/1/expenses"), 200)
         self.assertEqual(probe._parse_target("https://verginjose.cloud"), ("https", "verginjose.cloud", 443))
         self.assertEqual(probe._parse_target("http://frontend.pfa.svc.cluster.local."),
@@ -493,6 +495,36 @@ class ClusterTestTests(unittest.TestCase):
         self.assertIn("tail2d69d0.ts.net:53", server_block)
         self.assertIn("prometheus :9153", server_block)
         self.assertIn("rcode NXDOMAIN", server_block)
+
+    def test_public_edge_uses_public_target_and_1500ms_budget(self):
+        with patch.object(probe, "Client") as client_type, \
+             patch.object(probe, "FAILURES", []), \
+             redirect_stdout(io.StringIO()):
+            pub = client_type.return_value
+            pub.call.side_effect = [b"<html>Varavu</html>", {"status": "UP"}]
+            probe.public_edge()
+            client_type.assert_called_once_with("public", target=probe.PUBLIC_TARGET)
+            self.assertEqual(pub.call.call_args_list[0].args, ("/",))
+            self.assertEqual(pub.call.call_args_list[0].kwargs, {"raw": True, "track_coverage": False})
+            self.assertEqual(pub.call.call_args_list[1].args, ("/api/query/health",))
+            self.assertEqual(pub.call.call_args_list[1].kwargs,
+                             {"limit_ms": 1500, "track_coverage": False})
+            pub.close.assert_called_once_with()
+
+        with patch.object(probe, "FAILURES", []), \
+             patch.object(probe, "COVERED", set()), \
+             patch.object(probe, "TIMINGS", []), \
+             redirect_stdout(io.StringIO()) as output:
+            probe.record("/api/query/health", "GET", 200, 500.0,
+                         limit_override=1500, track_coverage=False)
+            self.assertIn("WARN GET /api/query/health status=200 ms=500.0 limit_ms=1500",
+                          output.getvalue())
+            self.assertEqual(probe.FAILURES, [])
+            self.assertEqual(probe.COVERED, set())
+            probe.record("/api/query/health", "GET", 200, 1501.0,
+                         limit_override=1500, track_coverage=False)
+            self.assertEqual(probe.FAILURES, ["slow /api/query/health"])
+            self.assertEqual(probe.COVERED, set())
 
     def test_stale_read_must_recover_twice(self):
         with patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):

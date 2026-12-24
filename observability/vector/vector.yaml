@@ -70,6 +70,18 @@ transforms:
             lvl = "WARN"
          }
       }
+      # cluster-test logs full HTTP payloads (including expected 4xx JSON errors
+      # and service-worker.js). Classify by its leading tag so response/request
+      # body text never turns expected or 200 OK lines into ERROR/WARN.
+      if .service == "cluster-test" {
+         if match(msg, r'^(ERROR|FAIL|FAILED STEP|SLOW|MISSING) ') || starts_with(msg, "Traceback (most recent call last):") {
+            lvl = "ERROR"
+         } else if match(msg, r'^(WARN|RETRY) ') {
+            lvl = "WARN"
+         } else if match(msg, r'^(HTTP |PASS |journey=|public_api_coverage=|requests=|processing_seconds=|canary_service=)') {
+            lvl = "INFO"
+         }
+      }
       if lvl == "ERROR" {
          if .service == "grafana" && starts_with(msg, "logger=plugin.prometheus ") && contains(msg, "Partial data response error") && contains(msg, ": context canceled\"") {
             lvl = "WARN"

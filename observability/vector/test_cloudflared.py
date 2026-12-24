@@ -22,6 +22,19 @@ CASES = [
     ("registry", 'time="2026-12-23T10:07:51Z" level=error msg="response completed with error" err.code="unknown" http.request.method=PUT http.response.status=500', "ERROR"),
     ("ci-runner", '[RUNNER 2026-12-23 10:26:52Z ERR  BrokerServer]    at System.Net.Sockets.Socket.AwaitableSocketAsyncEventArgs.ThrowException(SocketError error, CancellationToken cancellationToken)', "INFO"),
     ("ci-runner", '[RUNNER 2026-12-23 10:26:52Z ERR  JobDispatcher] Error starting worker', "ERROR"),
+    ("cluster-test", 'HTTP GET http://frontend.pfa.svc.cluster.local/api/auth/me status=401 expected=true ms=4.8 limit_ms=200 res={"error":"Unauthorized","message":"Invalid or expired token"}', "INFO"),
+    ("cluster-test", 'HTTP POST http://frontend.pfa.svc.cluster.local/api/auth/register status=400 expected=true ms=65.3 limit_ms=1500 req=<auth-body> res={"error":"Bad Request","message":"Email or username already registered"}', "INFO"),
+    ("cluster-test", 'HTTP GET http://frontend.pfa.svc.cluster.local/service-worker.js status=200 ms=1.6 limit_ms=200 res=if (!shell.ok) { throw new Error("mismatch"); }', "INFO"),
+    ("cluster-test", 'HTTP GET http://frontend.pfa.svc.cluster.local/api/query/analytics/ai-insights?userId=1 status=200 ms=9.3 limit_ms=500 res={"insights":[{"type":"WARNING"}]}', "INFO"),
+    ("cluster-test", 'WARN GET https://verginjose.cloud/api/query/health status=200 ms=343.9 limit_ms=1500 res={"error":"none","status":"UP"}', "WARN"),
+    ("cluster-test", 'RETRY journey=1 failed_checks=1', "WARN"),
+    ("cluster-test", 'ERROR GET http://frontend.pfa.svc.cluster.local/api/query/groups/9/expenses status=500 ms=12.0 limit_ms=200 res={"error":"boom"}', "ERROR"),
+    ("cluster-test", 'FAIL group_expenses HTTP 500', "ERROR"),
+    ("cluster-test", 'FAILED STEP group_expenses', "ERROR"),
+    ("cluster-test", 'SLOW GET http://frontend.pfa.svc.cluster.local/api/query/groups/9/expenses status=200 ms=250.0 limit_ms=200 res={"items":[]}', "ERROR"),
+    ("cluster-test", "MISSING ['GET /api/query/health']", "ERROR"),
+    ("cluster-test", 'PASS auth_flow', "INFO"),
+    ("cluster-test", 'requests=500 max_ms=340.0 seconds=30.00 failures=0', "INFO"),
 ]
 
 

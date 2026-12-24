@@ -4,7 +4,7 @@ use super::helpers::{
     require_admin, send_notices,
 };
 use super::models::{AddMember, MemberRow};
-use crate::{App, JsonBody, Result};
+use crate::{App, JsonBody, Result, notifications};
 use crate::{bad, cache, forbidden, not_found};
 use axum::{
     Json,
@@ -59,6 +59,17 @@ pub(crate) async fn add_member(
         .iter()
         .map(|m| m.user_id)
         .collect();
+    let changes = notifications::record_change(
+        &mut tx,
+        &affected,
+        "group",
+        "member-added",
+        &group_id.to_string(),
+        Some(group_id),
+        None,
+        None,
+    )
+    .await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
@@ -74,6 +85,7 @@ pub(crate) async fn add_member(
         )],
     )
     .await;
+    a.events.publish_changes(changes).await;
     Ok((StatusCode::CREATED, Json(member_json(&row))).into_response())
 }
 
@@ -114,6 +126,17 @@ pub(crate) async fn accept_invitation(
         .iter()
         .map(|x| x.user_id)
         .collect();
+    let changes = notifications::record_change(
+        &mut tx,
+        &affected,
+        "group",
+        "member-accepted",
+        &group_id.to_string(),
+        Some(group_id),
+        None,
+        None,
+    )
+    .await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
@@ -130,6 +153,7 @@ pub(crate) async fn accept_invitation(
         )
         .await;
     }
+    a.events.publish_changes(changes).await;
     Ok(Json(json!({"message":"Invitation accepted"})).into_response())
 }
 
@@ -167,8 +191,22 @@ pub(crate) async fn reject_invitation(
         .iter()
         .map(|x| x.user_id)
         .collect();
+    let mut change_users = affected.clone();
+    change_users.push(user);
+    let changes = notifications::record_change(
+        &mut tx,
+        &change_users,
+        "group",
+        "invite-rejected",
+        &group_id.to_string(),
+        Some(group_id),
+        None,
+        None,
+    )
+    .await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
+    a.events.publish_changes(changes).await;
     Ok(Json(json!({"message":"Invitation rejected"})).into_response())
 }

@@ -59,6 +59,7 @@ http:
         customRequestHeaders:
           X-PFA-Local-Test: ''
           X-User-Id: ''
+          X-Session-Id: ''
           X-User-Email: ''
           X-User-Role: ''
           X-Forwarded-Uri: ''
@@ -77,7 +78,7 @@ http:
         trustForwardHeader: false
         maxResponseBodySize: 65536
         authRequestHeaders: [Authorization, X-Real-IP, X-PFA-Local-Test]
-        authResponseHeaders: [X-User-Id]
+        authResponseHeaders: [X-User-Id, X-Session-Id]
     strip-api:
       stripPrefix:
         prefixes: [/api]

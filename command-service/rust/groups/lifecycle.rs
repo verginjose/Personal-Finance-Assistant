@@ -5,7 +5,7 @@ use super::helpers::{
     require_accepted_member, require_admin,
 };
 use super::models::{CreateGroup, GroupRow, UpdateGroup};
-use crate::{App, JsonBody, Params, Result};
+use crate::{App, JsonBody, Params, Result, notifications};
 use crate::{bad, cache, forbidden};
 use axum::{
     Json,
@@ -80,9 +80,21 @@ pub(crate) async fn create_group(
         group.id,
     )
     .await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "group",
+        "create",
+        &group.id.to_string(),
+        Some(group.id),
+        None,
+        None,
+    )
+    .await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group.id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group.id, &[user]).await;
+    a.events.publish_changes(changes).await;
     tracing::info!(id = group.id, name = %group.name, "group created");
     Ok((StatusCode::CREATED, Json(group_json(&group))).into_response())
 }
@@ -153,9 +165,21 @@ pub(crate) async fn update_group(
         .iter()
         .map(|m| m.user_id)
         .collect();
+    let changes = notifications::record_change(
+        &mut tx,
+        &affected,
+        "group",
+        "update",
+        &group_id.to_string(),
+        Some(group_id),
+        None,
+        None,
+    )
+    .await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
+    a.events.publish_changes(changes).await;
     Ok(Json(group_json(&updated)).into_response())
 }
 
@@ -181,9 +205,21 @@ pub(crate) async fn delete_group(
         .iter()
         .map(|m| m.user_id)
         .collect();
+    let changes = notifications::record_change(
+        &mut tx,
+        &affected,
+        "group",
+        "access-revoked",
+        &group_id.to_string(),
+        Some(group_id),
+        None,
+        None,
+    )
+    .await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
+    a.events.publish_changes(changes).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -204,8 +240,20 @@ pub(crate) async fn archive_group(
         .bind(archive)
         .execute(&mut *tx)
         .await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "group",
+        "archived",
+        &group_id.to_string(),
+        Some(group_id),
+        None,
+        None,
+    )
+    .await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &[user]).await;
+    a.events.publish_changes(changes).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }

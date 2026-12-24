@@ -7,7 +7,7 @@ mod entries;
 mod groups;
 mod idempotency;
 mod jobs;
-mod notifications;
+pub mod notifications;
 mod planning;
 mod schedule;
 pub mod storage;

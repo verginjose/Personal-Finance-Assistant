@@ -47,16 +47,18 @@ pub(crate) async fn register(State(app): State<App>, Json(body): Json<Value>) ->
             .unwrap_or("INR"),
     )?;
     let password = hash(&app, password.into()).await?;
-    let result = sqlx::query_as::<_,User>("INSERT INTO auth.users (email,username,password,role,default_currency) VALUES ($1,$2,$3,'USER',$4) RETURNING *").bind(email).bind(name).bind(password).bind(currency).fetch_one(db(&app)).await;
-    let user = result.map_err(|e| {
-        if e.as_database_error()
-            .is_some_and(|e| e.is_unique_violation())
-        {
-            Error::bad("Email or username already registered")
-        } else {
-            Error::internal(e)
-        }
-    })?;
+    let user = sqlx::query_as::<_, User>(
+        "INSERT INTO auth.users (email,username,password,role,default_currency)
+         VALUES ($1,$2,$3,'USER',$4) ON CONFLICT DO NOTHING RETURNING *",
+    )
+    .bind(email)
+    .bind(name)
+    .bind(password)
+    .bind(currency)
+    .fetch_optional(db(&app))
+    .await
+    .map_err(Error::internal)?
+    .ok_or_else(|| Error::bad("Email or username already registered"))?;
     Ok((StatusCode::CREATED, Json(json!({"userId":user.id,"email":user.email,"username":user.username,"role":user.role,"defaultCurrency":user.default_currency}))).into_response())
 }
 pub(crate) async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
@@ -154,6 +156,18 @@ pub(crate) async fn change_password(
     // failure the database transaction rolls back and the request fails closed.
     redis::Script::new(r#"local tokens=redis.call('SMEMBERS',KEYS[1]); for _,t in ipairs(tokens) do redis.call('DEL','refresh_token:'..t) end; redis.call('DEL',KEYS[1]); return redis.call('INCR',KEYS[2])"#).key(format!("user_tokens:{}",c.sub)).key(format!("session_version:{}",c.user_id)).invoke_async::<i64>(&mut app.redis.clone()).await.map_err(Error::internal)?;
     transaction.commit().await.map_err(Error::internal)?;
+    let control = json!({
+        "kind": "session-revoked",
+        "userId": c.user_id,
+        "sid": serde_json::Value::Null,
+        "allSessions": true,
+    });
+    let _ = redis::AsyncCommands::publish::<_, _, i64>(
+        &mut app.redis.clone(),
+        "pfa:live:control",
+        control.to_string(),
+    )
+    .await;
     let mut response = Json(json!({"message":"Password changed successfully"})).into_response();
     response
         .headers_mut()

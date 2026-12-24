@@ -9,7 +9,8 @@ use super::models::{ExpenseRequest, ExpenseRow, GroupRow, MemberRow, SplitRow};
 use super::personal_entries::{create_personal_transactions, delete_personal_transactions};
 use super::splits::{insert_splits, receipt_owned};
 use crate::format::parse_amount;
-use crate::{App, JsonBody, Result};
+use crate::notifications::changes::ChangeEvent;
+use crate::{App, JsonBody, Result, notifications};
 use crate::{bad, cache, forbidden, idempotency, not_found};
 use axum::{
     Json,
@@ -68,6 +69,7 @@ pub(crate) struct ExpenseOutcome {
     pub(crate) evict_users: Vec<Uuid>,
     pub(crate) affected: Vec<Uuid>,
     pub(crate) notices: Vec<Notice>,
+    pub(crate) changes: Vec<(Uuid, ChangeEvent)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -245,12 +247,31 @@ pub(super) async fn add_expense_core(
             })
             .collect()
     };
+    let mut change_users = affected.clone();
+    change_users.push(user);
+    let entity_name = if split_type == "SETTLEMENT" {
+        "group-settlement"
+    } else {
+        "group-expense"
+    };
+    let changes = notifications::record_change(
+        tx,
+        &change_users,
+        entity_name,
+        "create",
+        &expense.id.to_string(),
+        Some(group_id),
+        Some(expense.revision),
+        None,
+    )
+    .await?;
     Ok(ExpenseOutcome {
         expense_id: expense.id,
         json: expense_with_splits(&expense, &splits, user),
         evict_users,
         affected,
         notices,
+        changes,
     })
 }
 
@@ -258,6 +279,7 @@ pub(crate) async fn apply_outcome(a: &App, group_id: i64, outcome: ExpenseOutcom
     cache::evict_users(a, &outcome.evict_users).await;
     cache::evict_group(a, group_id, &outcome.affected).await;
     send_notices(a, outcome.notices).await;
+    a.events.publish_changes(outcome.changes).await;
 }
 
 pub(crate) async fn add_expense(
@@ -400,12 +422,26 @@ pub(crate) async fn update_expense(
         )
         .await?;
         let affected = all.iter().map(|member| member.user_id).collect::<Vec<_>>();
+        let mut change_users = affected.clone();
+        change_users.push(user);
+        let changes = notifications::record_change(
+            &mut tx,
+            &change_users,
+            "group-expense",
+            "update",
+            &expense_id.to_string(),
+            Some(group_id),
+            Some(expense.revision),
+            key,
+        )
+        .await?;
         let response = expense_json(&expense);
         idempotency::finish(&mut tx, user, key, &response).await?;
         crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
         tx.commit().await?;
         cache::evict_users(&a, &users).await;
         cache::evict_group(&a, group_id, &affected).await;
+        a.events.publish_changes(changes).await;
         return Ok(Json(response).into_response());
     }
     let paid_by = body.paid_by.ok_or_else(|| bad("paidBy is required"))?;
@@ -571,6 +607,22 @@ pub(crate) async fn update_expense(
             )
         })
         .collect();
+    let mut change_users = affected.clone();
+    change_users.push(user);
+    for split in old_splits.iter().chain(splits.iter()) {
+        change_users.push(split.user_id);
+    }
+    let change_events = notifications::record_change(
+        &mut tx,
+        &change_users,
+        "group-expense",
+        "update",
+        &expense_id.to_string(),
+        Some(group_id),
+        Some(expense.revision),
+        key,
+    )
+    .await?;
     let response = expense_with_splits(&expense, &splits, user);
     idempotency::finish(&mut tx, user, key, &response).await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
@@ -580,6 +632,7 @@ pub(crate) async fn update_expense(
     cache::evict_users(&a, &evict_users).await;
     cache::evict_group(&a, group_id, &affected).await;
     send_notices(&a, notices).await;
+    a.events.publish_changes(change_events).await;
     Ok(Json(response).into_response())
 }
 
@@ -691,6 +744,22 @@ pub(crate) async fn delete_expense(
             )
         })
         .collect();
+    let mut change_users = affected.clone();
+    change_users.push(user);
+    for split in &splits {
+        change_users.push(split.user_id);
+    }
+    let change_events = notifications::record_change(
+        &mut tx,
+        &change_users,
+        "group-expense",
+        "delete",
+        &expense_id.to_string(),
+        Some(group_id),
+        Some(expense.revision),
+        key,
+    )
+    .await?;
     let response = json!({"message":"Expense deleted successfully"});
     idempotency::finish(&mut tx, user, key, &response).await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
@@ -700,6 +769,7 @@ pub(crate) async fn delete_expense(
     cache::evict_users(&a, &evict_users).await;
     cache::evict_group(&a, group_id, &affected).await;
     send_notices(&a, notices).await;
+    a.events.publish_changes(change_events).await;
     Ok(Json(response).into_response())
 }
 

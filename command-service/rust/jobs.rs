@@ -1,5 +1,5 @@
 use super::App;
-use crate::{cache, entries, schedule, subscriptions};
+use crate::{cache, entries, notifications, schedule, subscriptions};
 use chrono::{NaiveDateTime, Utc};
 use rust_decimal::Decimal;
 use std::collections::HashSet;
@@ -72,7 +72,7 @@ async fn process_recurring(a: &App) -> sqlx::Result<()> {
 }
 
 async fn process_one(a: &App, id: i64) -> sqlx::Result<()> {
-    if let Some((user, notifications, backlogged)) =
+    if let Some((user, notifications, changes, backlogged)) =
         process_source(&a.db, id, Utc::now().naive_utc()).await?
     {
         metrics::counter!("recurring.occurrences").increment(notifications.len() as u64);
@@ -80,13 +80,19 @@ async fn process_one(a: &App, id: i64) -> sqlx::Result<()> {
             metrics::counter!("recurring.backlogged_sources").increment(1);
         }
         for payload in notifications {
-            a.events.publish(user, payload.to_string()).await;
+            a.events.publish_notification(user, payload.to_string()).await;
         }
+        a.events.publish_changes(changes).await;
     }
     Ok(())
 }
 
-type CommittedOccurrences = (Uuid, Vec<serde_json::Value>, bool);
+type CommittedOccurrences = (
+    Uuid,
+    Vec<serde_json::Value>,
+    Vec<(Uuid, notifications::changes::ChangeEvent)>,
+    bool,
+);
 
 async fn process_source(
     db: &sqlx::PgPool,
@@ -129,6 +135,7 @@ async fn process_source(
     }
 
     let mut notifications = Vec::new();
+    let mut changes = Vec::new();
     for _ in 0..32 {
         if due > now {
             break;
@@ -192,6 +199,29 @@ async fn process_source(
             .await?;
             payload["notificationId"] = notification_id.into();
             notifications.push(payload);
+            let change_id: i64 = sqlx::query_scalar(
+                "INSERT INTO finance.change_events \
+                 (user_id,entity,operation,entity_id,created_at) \
+                 VALUES ($1,'transaction','create',$2,now()) RETURNING id",
+            )
+            .bind(current.user_id)
+            .bind(entry_id.to_string())
+            .fetch_one(&mut *tx)
+            .await?;
+            changes.push((
+                current.user_id,
+                notifications::changes::ChangeEvent {
+                    schema_version: 1,
+                    event_id: format!("evt-{change_id}"),
+                    cursor: notifications::changes::format_cursor(change_id),
+                    entity: "transaction".into(),
+                    operation: "create".into(),
+                    entity_id: entry_id.to_string(),
+                    group_id: None,
+                    revision: None,
+                    mutation_id: None,
+                },
+            ));
         }
         due = next;
     }
@@ -205,7 +235,7 @@ async fn process_source(
         .await?;
     tx.commit().await?;
 
-    Ok(Some((current.user_id, notifications, due <= now)))
+    Ok(Some((current.user_id, notifications, changes, due <= now)))
 }
 
 async fn outbox(a: App) {
@@ -450,6 +480,14 @@ async fn maintenance(a: App) {
         {
             tracing::warn!(error = %e, "notification prune failed");
         }
+        if let Err(e) = sqlx::query(
+            "DELETE FROM finance.change_events WHERE created_at < now() - interval '24 hours'",
+        )
+        .execute(&a.db)
+        .await
+        {
+            tracing::warn!(error = %e, "change events prune failed");
+        }
         tokio::time::sleep(Duration::from_secs(24 * 3600)).await;
     }
 }
@@ -534,7 +572,7 @@ mod tests {
         let notifications: Vec<_> = [first.unwrap(), second.unwrap()]
             .into_iter()
             .flatten()
-            .flat_map(|(_, payloads, _)| payloads)
+            .flat_map(|(_, payloads, _, _)| payloads)
             .collect();
         assert_eq!(notifications.len(), 3);
         assert!(
@@ -579,7 +617,7 @@ mod tests {
         .execute(&db)
         .await
         .unwrap();
-        let (_, notifications, _) = process_source(&db, id, now).await.unwrap().unwrap();
+        let (_, notifications, _, _) = process_source(&db, id, now).await.unwrap().unwrap();
         assert!(notifications.is_empty());
     }
 
@@ -617,7 +655,7 @@ mod tests {
             _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("worker did not reach the lock"),
         }
         edit.commit().await.unwrap();
-        let (_, notifications, backlogged) = worker.await.unwrap().unwrap();
+        let (_, notifications, _, backlogged) = worker.await.unwrap().unwrap();
         assert_eq!(notifications.len(), 32);
         assert!(backlogged);
         assert!(
@@ -625,7 +663,7 @@ mod tests {
                 .iter()
                 .all(|p| p["currency"] == "GBP" && p["amount"] == "25.70")
         );
-        let (_, notifications, backlogged) = process_source(&db, id, at("2024-04-01"))
+        let (_, notifications, _, backlogged) = process_source(&db, id, at("2024-04-01"))
             .await
             .unwrap()
             .unwrap();

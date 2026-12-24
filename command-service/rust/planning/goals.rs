@@ -1,6 +1,7 @@
 use super::{parse_amount, query_user, same_user};
 use crate::{
-    App, JsonBody, Params, Result, bad, cache, forbidden, idempotency, money, not_found, ts,
+    App, JsonBody, Params, Result, bad, cache, forbidden, idempotency, money, not_found,
+    notifications, ts,
 };
 use axum::{
     Json,
@@ -143,8 +144,20 @@ pub(super) async fn create(
     .await?;
     let response = goal_json(&row);
     idempotency::finish(&mut tx, user, key, &response).await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "goal",
+        "create",
+        &row.id.to_string(),
+        None,
+        None,
+        key,
+    )
+    .await?;
     tx.commit().await?;
     cache::evict_users(a, &[user]).await;
+    a.events.publish_changes(changes).await;
     tracing::info!(id = row.id, %user, "goal created");
     Ok((StatusCode::CREATED, Json(response)).into_response())
 }
@@ -263,8 +276,33 @@ pub(super) async fn add_contribution(
     .await?;
     let response = goal_json(&updated);
     idempotency::finish(&mut tx, user, key, &response).await?;
+    let mut changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "goal",
+        "update",
+        &id.to_string(),
+        None,
+        None,
+        key,
+    )
+    .await?;
+    changes.extend(
+        notifications::record_change(
+            &mut tx,
+            &[user],
+            "transaction",
+            "create",
+            &entry_id.to_string(),
+            None,
+            None,
+            key,
+        )
+        .await?,
+    );
     tx.commit().await?;
     cache::evict_users(a, &[user]).await;
+    a.events.publish_changes(changes).await;
     tracing::info!(goal = id, %user, "goal contribution");
     Ok(Json(response).into_response())
 }
@@ -276,10 +314,11 @@ pub(super) async fn delete_goal(
     Query(q): Query<Params>,
 ) -> Result<Response> {
     let user = query_user(&h, &q)?;
+    let mut tx = a.db.begin().await?;
     let owner: Option<Uuid> =
-        sqlx::query_scalar("SELECT user_id FROM finance.savings_goals WHERE id=$1")
+        sqlx::query_scalar("SELECT user_id FROM finance.savings_goals WHERE id=$1 FOR UPDATE")
             .bind(id)
-            .fetch_optional(&a.db)
+            .fetch_optional(&mut *tx)
             .await?;
     let owner = owner.ok_or_else(|| not_found(&format!("Goal not found: {id}")))?;
     if owner != user {
@@ -287,8 +326,21 @@ pub(super) async fn delete_goal(
     }
     sqlx::query("UPDATE finance.savings_goals SET active=false WHERE id=$1")
         .bind(id)
-        .execute(&a.db)
+        .execute(&mut *tx)
         .await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "goal",
+        "delete",
+        &id.to_string(),
+        None,
+        None,
+        None,
+    )
+    .await?;
+    tx.commit().await?;
     cache::evict_users(&a, &[user]).await;
+    a.events.publish_changes(changes).await;
     Ok(StatusCode::OK.into_response())
 }

@@ -63,12 +63,14 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     tracing::info!(host = %redis_host, port = %redis_port, "connected to redis");
 
     let storage = std::sync::Arc::new(Storage::new().await?);
+    let events = notifications::Events::with_redis(redis.clone());
+    notifications::spawn_pubsub_listener(redis_url.to_string(), events.clone());
     let app = App {
-        storage,
+        storage: storage.clone(),
         db,
         redis,
         metrics,
-        events: notifications::Events::new(),
+        events,
     };
     jobs::spawn_all(app.clone());
     tokio::spawn(crate::dependency_metrics::collect(app.clone()));
@@ -80,7 +82,7 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let api = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
     let mgmt = tokio::net::TcpListener::bind(format!("0.0.0.0:{management_port}")).await?;
     tracing::info!(port = %port, management_port = %management_port, "listening");
-    tokio::try_join!(
+    let result = tokio::try_join!(
         async {
             axum::serve(api, router)
                 .with_graceful_shutdown(shutdown())
@@ -91,7 +93,9 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
                 .with_graceful_shutdown(shutdown())
                 .await
         }
-    )?;
+    );
+    storage.close_rabbit().await;
+    result?;
     Ok(())
 }
 

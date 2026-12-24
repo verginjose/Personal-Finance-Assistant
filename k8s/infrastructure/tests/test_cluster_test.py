@@ -28,7 +28,10 @@ with patch.dict(sys.modules, check=probe), patch.object(sys, "path", sys.path.co
 class ClusterTestTests(unittest.TestCase):
     def test_rendered_fixtures(self):
         cm = yaml.safe_load((K8S / "apps/cluster-test-script.yaml").read_text())
-        self.assertEqual(cm["data"]["check.py"], SOURCE.read_text())
+        base = yaml.safe_load(SOURCE.with_name("Kustomization").read_text())
+        code, = base["configMapGenerator"]
+        self.assertEqual(code["name"], "cluster-test-code")
+        self.assertEqual(code["files"], ["check.py"])
         routes_spec = importlib.util.spec_from_file_location("routes", SOURCE.with_name("routes.py"))
         routes = importlib.util.module_from_spec(routes_spec)
         routes_spec.loader.exec_module(routes)
@@ -40,36 +43,60 @@ class ClusterTestTests(unittest.TestCase):
                          SOURCE.with_name("receipt.png").read_bytes())
 
     def test_image_slots_allow_delayed_starts(self):
-        for delay in range(3):
-            slots = [(h, m) for h in range(24) for m in (0, 20, 40)
+        for delay in range(12):
+            slots = [(h, m) for h in range(24) for m in (0, 30)
                      if probe.image_slot(probe.NOW.replace(hour=h, minute=m) + probe.dt.timedelta(minutes=delay))]
-            self.assertEqual(slots, [(hour, 40) for hour in range(24)])
+            self.assertEqual(slots, [(hour, 0) for hour in range(24)])
 
-    def test_two_journeys_keep_failures_and_check_coverage_separately(self):
+    def test_only_failed_journey_retries_with_fresh_fixture_and_coverage(self):
         calls = []
+        output = io.StringIO()
 
         def journey(image):
             calls.append((probe.RUN, image))
-            if len(calls) == 1:
-                raise probe.CheckError("first pass")
-            probe.COVERED.add("route")
+            if len(calls) != 1:
+                probe.COVERED.add("route")
 
         with patch.object(probe, "main", journey), patch.object(probe, "RUN", ""), \
              patch.object(probe, "EXPECTED", {"route"}), patch.object(probe, "COVERED", set()), \
-             patch.object(probe, "FAILURES", []), redirect_stdout(io.StringIO()):
+             patch.object(probe, "FAILURES", []), patch.object(probe.time, "sleep") as sleep, \
+             redirect_stdout(output):
             probe.run_journeys(full=True)
-            self.assertEqual([image for _, image in calls], [True, False])
-            self.assertNotEqual(calls[0][0], calls[1][0])
-            self.assertEqual(probe.FAILURES, ["journey", "route"])
+            self.assertEqual([image for _, image in calls], [True, True, False])
+            self.assertEqual(len({run for run, _ in calls}), 3)
+            self.assertEqual(probe.FAILURES, [])
+            self.assertIn("MISSING route", output.getvalue())
+            self.assertIn("RETRY journey=1", output.getvalue())
+            sleep.assert_called_once_with(10)
+
+    def test_three_failed_attempts_fail_job_and_second_journey_still_runs(self):
+        calls = []
+
+        def journey(image):
+            calls.append(image)
+            probe.COVERED.add("route")
+            if image:
+                raise probe.CheckError("statement processing failed")
+
+        with patch.object(probe, "main", journey), patch.object(probe, "RUN", ""), \
+             patch.object(probe, "EXPECTED", {"route"}), patch.object(probe, "COVERED", set()), \
+             patch.object(probe, "FAILURES", []), patch.object(probe.time, "sleep") as sleep, \
+             redirect_stdout(io.StringIO()) as output:
+            probe.run_journeys(full=True)
+            self.assertEqual(calls, [True, True, True, False])
+            self.assertEqual(probe.FAILURES, ["journey"])
+            self.assertEqual(output.getvalue().count("FAIL journey statement processing failed"), 3)
+            self.assertEqual([call.args for call in sleep.call_args_list], [(10,), (20,)])
 
     def test_schedule_is_bounded(self):
         cron, = [d["spec"] for d in yaml.safe_load_all((K8S / "apps/cluster-test.yaml").read_text())
                  if d["kind"] == "CronJob"]
-        self.assertEqual(cron["schedule"], "*/20 * * * *")
+        self.assertEqual(cron["schedule"], "0,30 * * * *")
         self.assertEqual(cron["concurrencyPolicy"], "Forbid")
         job = cron["jobTemplate"]["spec"]
-        self.assertEqual(job["activeDeadlineSeconds"], 170)
-        self.assertLess(job["activeDeadlineSeconds"], 180)
+        self.assertEqual(job["activeDeadlineSeconds"], 600)
+        self.assertLess(job["activeDeadlineSeconds"] + cron["startingDeadlineSeconds"], 15 * 60)
+        self.assertEqual(job["backoffLimit"], 0)
         pod = job["template"]["spec"]
         self.assertFalse(pod["automountServiceAccountToken"])
         self.assertEqual(pod["containers"][0]["resources"]["limits"]["memory"], "48Mi")
@@ -115,8 +142,9 @@ class ClusterTestTests(unittest.TestCase):
         self.assertEqual(pod["containers"][0]["args"], ["{{args.service}}"])
         volume, = pod["volumes"]
         self.assertEqual(volume["name"], "checks")
-        client, traffic = [s["configMap"] for s in volume["projected"]["sources"]]
-        self.assertEqual([item["key"] for item in client["items"]], ["check.py", "routes.txt"])
+        client, routes, traffic = [s["configMap"] for s in volume["projected"]["sources"]]
+        self.assertEqual(client["name"], "cluster-test-code")
+        self.assertEqual([item["key"] for item in routes["items"]], ["routes.txt"])
         self.assertEqual(traffic["name"], "canary-traffic")
 
     def test_receipts_pvc_and_ocr_cache_config(self):

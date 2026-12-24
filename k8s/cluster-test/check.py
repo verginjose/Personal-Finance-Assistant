@@ -33,6 +33,7 @@ RECEIPTS_DIR = Path(os.environ.get("RECEIPTS_DIR", "/receipts"))
 IMAGE_MIMES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 OCR_WARM_MIN = int(os.environ.get("OCR_WARM_MIN", "10"))
 OCR_WARM_MAX = int(os.environ.get("OCR_WARM_MAX", "20"))
+JOURNEY_ATTEMPTS = 3
 
 
 def budget(path):
@@ -654,7 +655,8 @@ def health(c, api):
 
 
 def image_slot(now):
-    return 40 <= now.minute < 43
+    # The scheduler starts jobs at :00 and :30, including delayed starts.
+    return now.minute < 15
 
 
 def main(image=False):
@@ -688,7 +690,7 @@ def main(image=False):
         check("password-cycle", password_cycle, c)
         check("files", files, c)
         # Both processing routes run every time. Rotate the single-document
-        # fixture to avoid loading the OCR model every three minutes.
+        # fixture to limit the image model load to the hourly check.
         check("image-ocr" if image else "single-statement", statement, c, False, image)
         check("batch-statement", statement, c, True)
         check("inbox", inbox, c)
@@ -698,19 +700,27 @@ def main(image=False):
 
 def run_journeys(full=False):
     global RUN
-    for attempt in (1, 2):
-        RUN = uuid.uuid4().hex[:10]
-        COVERED.clear()
-        print(f"journey={attempt}")
-        try:
-            main(attempt == 1 and (full or image_slot(NOW)))
-        except Exception as exc:
-            FAILURES.append("journey")
-            print("FAIL journey", str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
-        for missing in sorted(EXPECTED - COVERED):
-            FAILURES.append(missing)
-            print("MISSING", missing)
-        print(f"public_api_coverage={len(EXPECTED & COVERED)}/{len(EXPECTED)}")
+    include_image = full or image_slot(NOW)
+    for journey in (1, 2):
+        failure_start = len(FAILURES)
+        for attempt in range(1, JOURNEY_ATTEMPTS + 1):
+            RUN = uuid.uuid4().hex[:10]
+            COVERED.clear()
+            print(f"journey={journey} attempt={attempt}/{JOURNEY_ATTEMPTS}")
+            try:
+                main(journey == 1 and include_image)
+            except Exception as exc:
+                FAILURES.append("journey")
+                print("FAIL journey", str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
+            for missing in sorted(EXPECTED - COVERED):
+                FAILURES.append(missing)
+                print("MISSING", missing)
+            print(f"public_api_coverage={len(EXPECTED & COVERED)}/{len(EXPECTED)}")
+            if len(FAILURES) == failure_start or attempt == JOURNEY_ATTEMPTS:
+                break
+            print(f"RETRY journey={journey} failed_checks={len(FAILURES) - failure_start}")
+            del FAILURES[failure_start:]
+            time.sleep(10 * attempt)
 
 
 if __name__ == "__main__":

@@ -2310,7 +2310,7 @@ data:
                   conditions:
                     - evaluator:
                         params:
-                          - 1500
+                          - 2700
                         type: gt
                       operator:
                         type: and
@@ -2332,7 +2332,7 @@ data:
             for: 1m
             annotations:
               summary: "Varavu Cluster Test failed or overdue"
-              description: "No success recorded in 25 minutes. Check logs for app=cluster-test in pfa for failed steps and slow requests."
+              description: "No success recorded in 45 minutes. Check logs for app=cluster-test in pfa for failed steps and slow requests."
             labels:
               severity: warning
               category: application

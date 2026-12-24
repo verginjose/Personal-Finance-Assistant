@@ -100,9 +100,10 @@ spec:
                     projected:
                       sources:
                         - configMap:
+                            name: cluster-test-code
+                        - configMap:
                             name: cluster-test-script
                             items:
-                              - {key: check.py, path: check.py}
                               - {key: routes.txt, path: routes.txt}
                         - configMap:
                             name: canary-traffic

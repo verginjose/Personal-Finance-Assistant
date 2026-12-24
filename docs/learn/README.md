@@ -1,46 +1,79 @@
-[Varavu](../../README.md) / Learning guides
+[Varavu](../../README.md) / Understand Varavu
 
 # Understand Varavu
 
-Where should you start if a shared bill looks different on two phones? Follow one expense from the screen to PostgreSQL, then follow the signal that tells the other screen to refresh.
+How does a tap on a phone travel through Cloudflare, a Fedora laptop running K3s, Rust microservices, PostgreSQL replication, Redis, RabbitMQ, and back to a second device in milliseconds—and how do you prove what happened when something breaks?
+
+These guides explain every layer of Varavu from the repository source and manifests. Start at `00-start`, or jump straight to the layer you are learning or debugging.
 
 ```mermaid
 flowchart LR
-  UI[Browser or Android] --> Front[Frontend Nginx]
-  Front --> Edge[API router]
-  Edge --> Auth
-  Edge --> Command
-  Edge --> Query
-  Command --> Primary[(PostgreSQL)]
-  Primary -. replication .-> Replica[(Replica)]
-  Replica --> Query
-  Command -. live events .-> Redis
-  Redis -. fan out .-> Command
-  Command -. stream via edge .-> UI
+  S0["00 · Start"] --> S1["01 · Network"]
+  S1 --> S2["02 · Host & K3s"]
+  S2 --> S3["03 · App"]
+  S3 --> S4["04 · Data"]
+  S4 --> S5["05 · Async"]
+  S5 --> S6["06 · Operations"]
+  S6 --> S7["07 · Observability"]
+  S7 --> S8["08 · Flows"]
 ```
 
-The diagram shows the intended application route. A device initiates the stream. Follow the arrows back to the screen for responses and asynchronous updates. The configured public tunnel origin and running replicas require separate verification.
+The diagram shows the recommended learning order from network packets and Linux host plumbing up through application logic, storage, delivery pipelines, telemetry, and end-to-end user journeys.
 
-## Reading order
+## Choose a reading path
 
-1. [Architecture and service boundaries](00-start/architecture.md)
-2. [Follow Dinner from ₹500 to ₹700 and deletion](00-start/follow-one-expense.md)
-3. [Read after write and replica lag](04-data/read-after-write.md)
-4. [Stream delivery and reconnect](05-async/sse-and-reconnect.md)
-5. [Reproduce the browser run and check Android](08-flows/live-sync-validation.md)
-6. [Find logs, metrics and alerts](07-observability/README.md)
+| Goal | Start here |
+|---|---|
+| **New reader learning Varavu end-to-end** | [00 · Start Here](00-start/README.md) → [Architecture](00-start/architecture.md) → [Repo map](00-start/repo-map.md) → [Follow one expense](00-start/follow-one-expense.md) |
+| **Learning Kubernetes & Linux networking on a single-node laptop** | [01 · Network](01-network/README.md) → [02 · Host & K3s](02-host-and-k3s/README.md) → [06 · Operations](06-operations/README.md) |
+| **Working on Rust services, offline sync, or PostgreSQL/Redis** | [03 · App](03-app/README.md) → [04 · Data](04-data/README.md) → [05 · Async](05-async/README.md) |
+| **Debugging an incident or finding logs/metrics/alerts** | [07 · Observability & Logging Matrix](07-observability/README.md) → [Troubleshooting labs](07-observability/troubleshooting-labs.md) → [k8s/RUNBOOK.md](../../k8s/RUNBOOK.md) |
+| **Tracing a specific API route, job, or user journey** | [08 · End-to-End Flows](08-flows/README.md) → [Route & job index](08-flows/route-and-job-index.md) |
 
-For an incident, start with [the cluster runbook](../../k8s/RUNBOOK.md). For code ownership, see [Rust module layout](../rust-module-layout.md). For local writes, see [offline ledger reliability](../offline-ledger-reliability.md).
+## Complete section inventory
 
-## Evidence and coverage
+| Section | Landing page | Guides | Focus |
+|---|---|---:|---|
+| `00-start` | [00 · Start Here](00-start/README.md) | 4 | [Architecture](00-start/architecture.md), [Repo map](00-start/repo-map.md), [Glossary](00-start/glossary.md), [Follow one expense](00-start/follow-one-expense.md) |
+| `01-network` | [01 · Network](01-network/README.md) | 9 | DNS/TLS, Cloudflare Tunnel, Wi-Fi/NAT/conntrack, Linux packet path, CoreDNS, Ingress/Nginx, Traefik API, Istio/Envoy, NetworkPolicies |
+| `02-host-and-k3s` | [02 · Host & K3s](02-host-and-k3s/README.md) | 9 | Fedora systemd, `dummy0` node IP & routing, K3s control plane, containerd & pods, Flannel CNI, scheduling & limits, probes & Argo Rollouts, PVCs/storage, NVIDIA GPU runtime |
+| `03-app` | [03 · App](03-app/README.md) | 9 | Web startup, Android Capacitor & Java plugins, Rust Axum/Tokio, Auth & sessions, Authorization, Rate limits & Home-Safe, CQRS, Offline ledgers, Conflicts & replay |
+| `04-data` | [04 · Data](04-data/README.md) | 10 | PostgreSQL schema, transactions & locks, indexes & plans, WAL & checkpoints, replication & lag, [Read after write](04-data/read-after-write.md), Redis keys & TTL, cache invalidation, Redis persistence, backup & restore |
+| `05-async` | [05 · Async](05-async/README.md) | 8 | Transactional outbox, RabbitMQ routing, acks/retries/DLX, recurring jobs, MinIO receipt storage, GPU OCR worker, notification inbox, [SSE & reconnect](05-async/sse-and-reconnect.md) |
+| `06-operations` | [06 · Operations](06-operations/README.md) | 8 | BuildKit & local registry, GitHub Actions, Argo CD sync, Sealed Secrets & rotation, Android release, start/stop & recovery, capacity & NVMe health, incident runbooks |
+| `07-observability` | [07 · Observability](07-observability/README.md) | 13 | Signal map, host/kernel logs, K3s/container logs, network/proxy logs, app logs, DB/queue logs, Vector & VictoriaLogs, Prometheus & exporters, Grafana & alerts, delivery/admin logs, request correlation, retention/privacy/cost, 13 troubleshooting labs + layered **Logging Coverage Matrix** |
+| `08-flows` | [08 · End-to-End Flows](08-flows/README.md) | 18 | Complete [Route & job index](08-flows/route-and-job-index.md), 16 user/ops walkthroughs, and [Live sync validation](08-flows/live-sync-validation.md) |
 
-| Area | Evidence | Limits |
-|---|---|---|
-| Service layout | Rendered application manifests | Live cluster state unknown |
-| Expense conflicts and recovery | Automated browser and unit tests | Mock server, desktop Chromium |
-| Redis delivery | Two in-memory hubs | Real replica isolation and failover unverified |
-| Logs and metrics | Kubernetes manifests and dashboards | Ingestion, retention in practice and contact points unverified |
-| Optional mesh | [Istio runbook](../../argocd/istio/README.md) | Check injection per pod |
-| Further study | [Accounting](../transaction-accounting.md), [OCR recovery](../ocr-rabbitmq-recovery.md), [mobile builds](../../mobile/README.md) | Comprehensive route, job, host and business-flow guides remain incomplete |
+## Companion repository docs
 
-When changing a route, follow the gateway middleware, service handler, migration, event, cache and rendering code together. Re-render manifests, rerun the linked tests and refresh the screenshots using synthetic accounts. Keep measured results separate from diagrams of intended behavior.
+These existing engineering documents stay authoritative for their deep-dive topics and are linked from the relevant guides:
+
+- Operations: [k8s/README.md](../../k8s/README.md), [k8s/SERVICES.md](../../k8s/SERVICES.md), [k8s/RUNBOOK.md](../../k8s/RUNBOOK.md), [k8s/START-STOP.md](../../k8s/START-STOP.md), [k8s/CHEATSHEET.md](../../k8s/CHEATSHEET.md)
+- Mesh & progressive delivery: [argocd/istio/README.md](../../argocd/istio/README.md), [argocd/rollouts/README.md](../../argocd/rollouts/README.md)
+- Offline & data contracts: [Offline capability matrix](../offline-capability-matrix.md), [Offline ledger reliability](../offline-ledger-reliability.md), [Transaction accounting](../transaction-accounting.md), [OCR RabbitMQ recovery](../ocr-rabbitmq-recovery.md)
+- Code & mobile: [Rust module layout](../rust-module-layout.md), [Rust code guide](../rust-code-guide.md), [frontend/README.md](../../frontend/README.md), [mobile/README.md](../../mobile/README.md), [observability/grafana/README.md](../../observability/grafana/README.md)
+
+## Coverage and verification status
+
+Each guide distinguishes **checked-in defaults** from **local Compose**, **optional components**, **historical files**, and **live runtime state** that requires cluster, host, or Cloudflare access.
+
+| Area | Status | Checked-in evidence | Unverified / environment-dependent |
+|---|---|---|---|
+| Application & API routes (90 public + internal) | Documented | `auth-service/rust/`, `command-service/rust/`, `query-service/rust/`, `ocr-service/app/`, `edge-router/routes.yaml`, `k8s/cluster-test/routes.txt` | Live production traffic rates and error ratios |
+| Database schema, WAL, replication & backups | Documented | `db-init/001`–`028`, `k8s/infrastructure/postgres-*.yaml`, `k8s/host/backup-postgres.sh`, `k8s/host/test-postgres-restore.sh` | Live replication lag bytes, checkpoint frequency, actual backup archive sizes |
+| Live sync, notifications & conflicts | Documented | `command-service/rust/notifications/`, `frontend/js/utils/{live-sync,notifications-center}.js`, `frontend/browser/live-sync.mjs` | Installed Android APK on physical device, two-pod live Redis failover |
+| Networking, K3s host & Istio mesh | Documented | `k8s/apps/`, `k8s/host/`, `k8s/infrastructure/coredns-custom.yaml`, `argocd/istio/` | Cloudflare dashboard tunnel origins/Access rules, host Wi-Fi/NAT/conntrack counters, live pod IPs & cert expiry |
+| Optional components | Documented (labeled optional) | `k8s/optional/cloudflared.yaml`, `k8s/optional/ocr-local/`, `argocd/istio/kiali.yaml`, `k8s/home-safe/` | Whether each optional manifest is applied in the active cluster |
+| Historical remnants | Documented (labeled historical) | `observability/clickhouse/init/02_logs.sql`, `k8s/sealed/clickhouse-secrets*.yaml`, `k8s/ci/buildkit-prune-cron.yaml` (`suspend: true`) | Confirm no legacy ClickHouse PVCs remain on host disk |
+| Observability & alerting | Documented | `k8s/system/vector.yaml`, `k8s/infrastructure/victorialogs.yaml`, `k8s/config/infra/{prometheus-config,grafana-datasources,grafana-dashboards,grafana-alerting}.yaml` | Grafana UI-managed contact points & mute timings, live daily VictoriaLogs ingestion rate & NVMe SMART counters |
+| Background push (FCM / Web Push) | Not implemented (future work) | Foreground SSE + Android local notifications only | Requires separate opt-in, credentials, and privacy design |
+
+## Maintenance checklist for future changes
+
+When modifying Varavu, keep these guides accurate alongside the code:
+
+1. **New or changed HTTP route**: update `docs/offline-capability-matrix.md`, `scripts/check-offline-capabilities.py`, `k8s/cluster-test/{routes.py,check.py,routes.txt}`, `k8s/apps/cluster-test-script.yaml`, and [08-flows/route-and-job-index.md](08-flows/route-and-job-index.md).
+2. **New service-to-service call**: check both ends of [k8s/apps/network-policies.yaml](../../k8s/apps/network-policies.yaml) and [k8s/apps/mesh-policies.yaml](../../k8s/apps/mesh-policies.yaml), then update [01-network/network-policies.md](01-network/network-policies.md) and [01-network/istio-envoy.md](01-network/istio-envoy.md).
+3. **Database migration**: add numbered SQL in `db-init/`, re-render `k8s/config/infra/postgres-init.yaml`, run `test_postgres_init.py`, and update [04-data/postgres-schema.md](04-data/postgres-schema.md).
+4. **Observability change**: update source under `observability/` AND rendered ConfigMaps under `k8s/config/infra/`, run `observability/grafana/tests`, and update the matrix in [07-observability/README.md](07-observability/README.md) plus `prometheus-and-exporters.md` / `grafana-and-alerts.md`.
+5. **Before committing docs**: verify zero broken relative links, valid Mermaid diagrams, and zero real credentials, JWTs, or personal financial payloads.

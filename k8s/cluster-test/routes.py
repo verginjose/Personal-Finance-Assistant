@@ -31,7 +31,8 @@ def routes():
     # These dispatchers parse IDs and match the remaining suffix.
     for path in ('entries/:id', 'goals/:id/transactions', 'analytics/goals/:id/forecast',
                  'groups/:id', 'groups/:id/balances', 'groups/:id/expenses',
-                 'groups/:id/members', 'groups/:id/activity', 'groups/:id/spending'):
+                 'groups/:id/expenses/:id', 'groups/:id/members', 'groups/:id/activity',
+                 'groups/:id/spending'):
         result.add('GET /api/query/' + path)
     return sorted(result)
 

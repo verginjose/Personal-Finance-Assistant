@@ -465,6 +465,8 @@ def recurring(c):
 
 def inbox(c):
     path = "notifications"
+    changes = c.call("/api/command/notifications/changes?limit=1")
+    require(isinstance(changes.get("events"), list), "change feed format")
     rows = c.call("/api/command/" + path)["items"]
     if rows:
         ids = [int(row["id"]) for row in rows]
@@ -491,6 +493,8 @@ def verify_read(route, value):
         require(isinstance(value["labels"], list) and isinstance(value["datasets"], list), "chart format")
     elif route == "analytics/ai-insights":
         require("insights" in value and "summary" in value, "missing insights")
+    elif route == "dashboard":
+        require("summary" in value and "recentEntries" in value, "invalid dashboard")
     elif route == "ledger/snapshot":
         require("snapshot" in value and isinstance(value["content"], list), "invalid snapshot")
     elif route == "entries" or route == "search" or route.endswith(("/expenses", "/activity")) or route.startswith(("analytics/transaction-", "analytics/transactions/")):
@@ -499,6 +503,8 @@ def verify_read(route, value):
         require(value["groupId"] == int(route.split("/")[1]), "balance group")
     elif route.endswith("/forecast"):
         require(value["goalId"] == int(route.split("/")[2]), "wrong forecast")
+    elif re.fullmatch(r"groups/[0-9]+/expenses/[0-9]+", route):
+        require(value["id"] == int(route.split("/")[3]), "wrong expense")
     elif route != "groups/members" and re.fullmatch(r"(groups|entries)/[0-9]+", route):
         require(value["id"] == int(route.split("/")[1]), "wrong record")
 
@@ -641,6 +647,8 @@ def group(c, peer):
         with ExitStack() as remove:
             remove.callback(c.delete, item)
             c.write(item, dict(expense, amount=24), "PUT")
+            fetched = c.query(item + "?consistency=primary")
+            require(float(fetched["amount"]) == 24, "single expense read mismatch")
             debts = c.query(path + "/balances?consistency=primary")["simplifiedDebts"]
             require(len(debts) == 1 and float(debts[0]["amount"]) == 12, "incorrect split")
         csv = ("Date,Description,Category,Cost,Currency,Alex,Sam\n"
@@ -682,7 +690,7 @@ def homepage(c):
 
 def reports(c):
     dates = f"&startDate={DAY - dt.timedelta(days=7)}&endDate={DAY}"
-    for path in ("entries?page=0&size=10", "summary", "ledger/snapshot", "subscriptions",
+    for path in ("dashboard", "entries?page=0&size=10", "summary", "ledger/snapshot", "subscriptions",
                  "goals", "budgets", "recurring", "groups", "groups/friends", "groups/shared-people",
                  "analytics/category-pie-chart", "analytics/timeline-chart", "analytics/comprehensive",
                  "analytics/transaction-entries", "analytics/budgets/trends", "analytics/ai-insights",

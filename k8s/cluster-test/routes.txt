@@ -12,6 +12,7 @@ GET /api/auth/users/:id
 GET /api/auth/users/search
 GET /api/bill/health
 GET /api/command/notifications
+GET /api/command/notifications/changes
 GET /api/command/notifications/stream
 GET /api/query/analytics/ai-insights
 GET /api/query/analytics/budgets/trends
@@ -24,6 +25,7 @@ GET /api/query/analytics/transaction-entries
 GET /api/query/analytics/transactions/by-type
 GET /api/query/analytics/transactions/income-by-category
 GET /api/query/budgets
+GET /api/query/dashboard
 GET /api/query/entries
 GET /api/query/entries/:id
 GET /api/query/entries/export
@@ -34,6 +36,7 @@ GET /api/query/groups/:id
 GET /api/query/groups/:id/activity
 GET /api/query/groups/:id/balances
 GET /api/query/groups/:id/expenses
+GET /api/query/groups/:id/expenses/:id
 GET /api/query/groups/:id/members
 GET /api/query/groups/:id/spending
 GET /api/query/groups/friends

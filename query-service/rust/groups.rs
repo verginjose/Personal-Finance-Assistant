@@ -458,6 +458,24 @@ pub async fn handle(a: &App, id: Uuid, path: &str, p: &Params) -> Result<Value> 
         .await?;
         return Ok(group_shape(camel(row)));
     }
+    if parts.len() == 3 && parts[1] == "expenses" {
+        let expense_id = parts[2]
+            .parse::<i64>()
+            .map_err(|_| bad("Invalid expense ID"))?;
+        let row = sqlx::query_scalar::<_, Value>(
+            "SELECT to_jsonb(e)||jsonb_build_object('amount_decimal',e.amount::text,'my_share',(SELECT sum(amount) FROM groups.expense_splits WHERE shared_expense_id=e.id AND user_id=$3),'splits',(SELECT coalesce(jsonb_agg(jsonb_build_object('user_id',s.user_id,'amount',s.amount) ORDER BY s.id),'[]'::jsonb) FROM groups.expense_splits s WHERE s.shared_expense_id=e.id),'paid_by_name',(SELECT name FROM groups.group_members WHERE group_id=e.group_id AND user_id=e.paid_by LIMIT 1),'settlement_to_name',(SELECT user_name FROM groups.expense_splits WHERE shared_expense_id=e.id AND user_id<>e.paid_by AND e.split_type='SETTLEMENT' ORDER BY id DESC LIMIT 1)) FROM groups.shared_expenses e WHERE group_id=$1 AND id=$2",
+        )
+        .bind(g)
+        .bind(expense_id)
+        .bind(id)
+        .fetch_optional(&a.db)
+        .await?
+        .ok_or_else(|| Error(StatusCode::NOT_FOUND, "Expense not found".into()))?;
+        return Ok(camel(row));
+    }
+    if parts.len() > 2 {
+        return Err(Error(StatusCode::NOT_FOUND, "Not found".into()));
+    }
     match parts[1] {
         "members" => Ok(Value::Array(members(a, id, g).await?)),
         "balances" => {

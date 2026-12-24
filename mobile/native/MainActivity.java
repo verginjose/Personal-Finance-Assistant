@@ -49,8 +49,8 @@ public class MainActivity extends BridgeActivity {
     private void forwardNotificationIntent(Intent intent) {
         if (intent == null || getBridge() == null) return;
         PluginHandle handle = getBridge().getPlugin("VaravuNotifications");
-        if (handle != null && handle.getInstance() instanceof VaravuNotificationsPlugin plugin) {
-            plugin.handleIntent(intent);
+        if (handle != null && handle.getInstance() instanceof VaravuNotificationsPlugin) {
+            ((VaravuNotificationsPlugin) handle.getInstance()).handleIntent(intent);
         }
     }
 }

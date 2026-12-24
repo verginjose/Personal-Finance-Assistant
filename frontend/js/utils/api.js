@@ -1145,8 +1145,14 @@ export const api = {
     }
     const group = path.match(GROUP_EXPENSE_ONE);
     if (group && body && !opts?.raw) {
-      return writeGroup('update', Number(group[1]), { ...body, id: Number(group[2]) }, opts,
-        () => request('PUT', path, { body, ...opts }));
+      const rev = body.revision != null && Number.isSafeInteger(Number(body.revision)) && Number(body.revision) >= 0
+        ? Number(body.revision) : null;
+      const { revision: _ignored, ...cleanBody } = body;
+      return writeGroup('update', Number(group[1]), { ...body, id: Number(group[2]) }, opts, () => request('PUT', path, {
+        body: cleanBody,
+        ...opts,
+        headers: { ...(opts?.headers || {}), ...(rev !== null ? { 'X-Expense-Revision': String(rev) } : {}) },
+      }));
     }
     return request('PUT', path, { body, ...opts });
   },
@@ -1211,9 +1217,14 @@ export const api = {
     }
     const group = path.match(GROUP_EXPENSE_ONE);
     if (group && (!params?.userId || params.userId === Auth.getUserId())) {
+      const rev = entry?.revision != null && Number.isSafeInteger(Number(entry.revision)) && Number(entry.revision) >= 0
+        ? Number(entry.revision) : null;
       return writeGroup('delete', Number(group[1]), {
-        id: Number(group[2]), description: entry?.description, revision: entry?.revision,
-      }, undefined, () => request('DELETE', path, { params }));
+        id: Number(group[2]), description: entry?.description, ...(rev !== null ? { revision: rev } : {}),
+      }, undefined, () => request('DELETE', path, {
+        params,
+        headers: rev !== null ? { 'X-Expense-Revision': String(rev) } : {},
+      }));
     }
     return request('DELETE', path, { params });
   },

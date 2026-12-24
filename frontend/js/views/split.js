@@ -1016,9 +1016,10 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       container.querySelectorAll('.revert-btn').forEach(btn => {
         btn.addEventListener('click', async (e) => {
           const expenseId = e.currentTarget.dataset.id;
+          const settlement = (expenses?.content || []).find(item => String(item.id) === String(expenseId));
           if (await confirmModal('Revert settlement', 'The balances will go back to what they were before this payment.', 'Revert')) {
             try {
-              const result = await api.delete(`/command/groups/${groupId}/expenses/${expenseId}`, { userId });
+              const result = await api.delete(`/command/groups/${groupId}/expenses/${expenseId}`, { userId }, settlement);
               toast(result?.pendingSync ? 'Reversal pending sync' : 'Settlement reverted', 'success');
               loadGroupDetail(groupId, userId, { preserveView: true });
             } catch (err) { toast(err.message, 'error'); }

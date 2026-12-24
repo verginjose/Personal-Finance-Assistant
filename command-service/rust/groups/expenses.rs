@@ -969,4 +969,34 @@ mod tests {
             "Alice deleted \"Coffee\" (180 INR) in Trip"
         );
     }
+
+    #[test]
+    fn expense_revision_header_and_conflict_checks_handle_zero_and_mismatch() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(expense_revision(&headers).unwrap(), None);
+
+        headers.insert("x-expense-revision", "0".parse().unwrap());
+        assert_eq!(expense_revision(&headers).unwrap(), Some(0));
+
+        headers.insert("x-expense-revision", "7".parse().unwrap());
+        assert_eq!(expense_revision(&headers).unwrap(), Some(7));
+
+        headers.insert("x-expense-revision", "-1".parse().unwrap());
+        assert!(expense_revision(&headers).is_err());
+
+        headers.insert("x-expense-revision", "abc".parse().unwrap());
+        assert!(expense_revision(&headers).is_err());
+
+        let mut expense = sample_expense("Dinner", 500, Uuid::from_u128(1));
+        expense.revision = 0;
+        assert!(check_revision(&expense, None).is_ok());
+        assert!(check_revision(&expense, Some(0)).is_ok());
+        let err = check_revision(&expense, Some(1)).unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
+
+        expense.revision = 8;
+        assert!(check_revision(&expense, Some(8)).is_ok());
+        let stale = check_revision(&expense, Some(7)).unwrap_err();
+        assert_eq!(stale.0, StatusCode::CONFLICT);
+    }
 }

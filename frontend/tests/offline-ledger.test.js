@@ -340,7 +340,7 @@ it('freezes an attempted group create through response loss, dependent edits/del
     }
     if (method === 'PUT' || method === 'DELETE') {
       expect(path).toBe('/command/groups/5/expenses/77');
-      expect(opts.headers['X-Expense-Revision']).toBeUndefined();
+      expect(opts.headers['X-Expense-Revision']).toBe(method === 'PUT' ? '0' : '1');
       sent.push(opts.headers['X-Idempotency-Key']);
       return { id: 77, revision: 1, description: 'Dinner edited' };
     }

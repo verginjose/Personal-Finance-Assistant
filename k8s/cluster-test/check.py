@@ -10,6 +10,7 @@ from pathlib import Path
 import random
 import re
 import resource
+import ssl
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import sys
@@ -17,13 +18,14 @@ import time
 import uuid
 from contextlib import ExitStack
 from http.cookies import SimpleCookie
+from urllib.parse import urlsplit
 
 START = time.monotonic()
 NOW = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
 DAY = NOW.date()
 RUN = uuid.uuid4().hex[:10]
 SEED = os.environ["SEED"].encode()
-TARGET = "frontend.pfa.svc.cluster.local"
+TARGET = os.environ.get("TARGET_URL", "https://verginjose.cloud")
 TIMINGS = []
 COVERED = set()
 EXPECTED = set(Path(__file__).with_name("routes.txt").read_text().splitlines())
@@ -89,6 +91,15 @@ def check(label, action, *args):
         print("FAIL", label, str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
 
 
+def _parse_target(target):
+    parsed = urlsplit(target if "://" in target else "http://" + target)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"unsupported TARGET_URL scheme or host: {scheme!r}")
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return scheme, parsed.hostname, port
+
+
 class Client:
     def __init__(self, slot):
         self.name = "probe_" + hmac.digest(SEED, slot.encode(), "sha256").hex()[:12]
@@ -96,11 +107,48 @@ class Client:
         self.password = hmac.digest(SEED, self.email.encode(), "sha256").hex()
         self.alternate = hmac.digest(SEED, (self.email + "-rotate").encode(), "sha256").hex()
         self.token = self.refresh = ""
+        self._pool = []
+        self._pool_lock = threading.Lock()
+        self._closed = False
+        self._ssl_context = ssl.create_default_context()
+
+    def _open_connection(self):
+        scheme, host, port = _parse_target(TARGET)
+        if scheme == "https":
+            return http.client.HTTPSConnection(host, port, timeout=6, context=self._ssl_context)
+        return http.client.HTTPConnection(host, port, timeout=6)
+
+    def _acquire(self, stream):
+        if stream:
+            return self._open_connection(), False
+        with self._pool_lock:
+            if self._pool:
+                return self._pool.pop(), True
+        return self._open_connection(), False
+
+    def _release(self, connection):
+        with self._pool_lock:
+            if not self._closed:
+                self._pool.append(connection)
+                return
+        connection.close()
+
+    def close(self):
+        with self._pool_lock:
+            self._closed = True
+            connections = self._pool
+            self._pool = []
+        for connection in connections:
+            connection.close()
 
     def call(self, path, data=None, method=None, key=None, raw=False, upload=None,
              allow_missing=False, stream=False, expected=None):
         global LAST_WRITE
-        headers = {"Host": "verginjose.cloud", "User-Agent": "VaravuClusterTest/1"}
+        headers = {
+            "Host": "verginjose.cloud",
+            "User-Agent": "VaravuClusterTest/1",
+            "Connection": "close" if stream else "keep-alive",
+        }
         if self.token and not stream:
             headers["Authorization"] = "Bearer " + self.token
         if key:
@@ -114,20 +162,36 @@ class Client:
             headers["Content-Type"] = "multipart/form-data; boundary=probe"
             body = (f'--probe\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
                     f'Content-Type: {mime}\r\n\r\n').encode() + content + b"\r\n--probe--\r\n"
-        connection = http.client.HTTPConnection(TARGET, timeout=6)
         method = method or ("POST" if body else "GET")
         status = 0
+        response = None
+        reusable = False
+        connection, reused = self._acquire(stream)
         start = time.monotonic()
         try:
-            connection.request(method, path, body, headers)
-            response = connection.getresponse()
+            for attempt in (0, 1):
+                try:
+                    connection.request(method, path, body, headers)
+                    response = connection.getresponse()
+                    break
+                except (http.client.RemoteDisconnected, http.client.CannotSendRequest,
+                        http.client.BadStatusLine, BrokenPipeError, ConnectionResetError):
+                    connection.close()
+                    if not reused or attempt == 1:
+                        raise
+                    connection = self._open_connection()
+                    reused = False
             status = response.status
             if expected is not None:
-                response.read(4096)
+                body_preview = response.read(65537)
+                reusable = (not stream and len(body_preview) <= 65536
+                            and not response.will_close and response.isclosed())
                 require(status in expected, f"unexpected HTTP {status}")
                 return status
             if allow_missing and status == 401:
-                response.read(4096)
+                body_preview = response.read(65537)
+                reusable = (not stream and len(body_preview) <= 65536
+                            and not response.will_close and response.isclosed())
                 return None
             require(200 <= status < 300, f"HTTP {status}")
             if stream:
@@ -140,6 +204,7 @@ class Client:
                 self.refresh = cookies["pfa_refresh"].value
             content = response.read(1048577)
             require(len(content) <= 1048576, "response exceeds 1 MiB")
+            reusable = not response.will_close and response.isclosed()
             if method != "GET" and path.startswith("/api/command/"):
                 LAST_WRITE = time.monotonic()
             if status == 204 or (method == "DELETE" and not content and
@@ -156,7 +221,10 @@ class Client:
                 require(result["message"], "missing acknowledgement")
             return result
         finally:
-            connection.close()
+            if reusable:
+                self._release(connection)
+            else:
+                connection.close()
             record(path, method, status, (time.monotonic() - start) * 1000)
 
     def login(self):
@@ -687,6 +755,7 @@ def main(image=False):
                 check("peer-inbox", inbox, peer)
             finally:
                 check("peer-logout", peer.logout)
+                peer.close()
         check("password-cycle", password_cycle, c)
         check("files", files, c)
         # Both processing routes run every time. Rotate the single-document
@@ -696,6 +765,7 @@ def main(image=False):
         check("inbox", inbox, c)
     finally:
         check("logout", c.logout)
+        c.close()
 
 
 def run_journeys(full=False):

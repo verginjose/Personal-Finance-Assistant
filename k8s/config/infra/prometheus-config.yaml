@@ -1,4 +1,8 @@
 apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+  namespace: pfa
 data:
   prometheus.yml: |
     # K3s scrape configuration. Docker Compose uses compose.yml.
@@ -260,7 +264,12 @@ data:
           - source_labels: [__name__]
             regex: 'node_(cpu_(seconds|core_throttles)_total|memory_(MemTotal|MemAvailable)_bytes|hwmon_(temp_celsius|chip_names|sensor_label)|disk_written_bytes_total|power_supply_(capacity|online)|textfile_scrape_error|scrape_collector_success)|laptop_(website_(timestamp_seconds|up)|process_single_cpu_cores|backup_success_seconds|nvme_(updated_seconds|critical_warning|percent_used|avail_spare|spare_thresh|media_errors|warning_temp_time|critical_temp_time)|sample_timestamp_seconds|gpu_temperature_celsius|fs_(size|available)_bytes)'
             action: keep
-kind: ConfigMap
-metadata:
-  name: prometheus-config
-  namespace: pfa
+
+      - job_name: coredns
+        scrape_interval: 30s
+        static_configs:
+          - targets: ['kube-dns.kube-system.svc.cluster.local:9153']
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: 'coredns_(dns_request_duration_seconds_bucket|dns_responses_total|cache_misses_total|proxy_request_duration_seconds_(bucket|count))'
+            action: keep

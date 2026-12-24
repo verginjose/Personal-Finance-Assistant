@@ -10,6 +10,11 @@
 #
 # k3s imports /etc/coredns/custom/*.override before its built-in
 # `forward . /etc/resolv.conf`, so this replaces the host-derived upstream.
+# It also imports /etc/coredns/custom/*.server at the top level.
+#
+# The host's Tailscale MagicDNS search domain (tail2d69d0.ts.net) is inherited
+# into pod /etc/resolv.conf alongside ndots:5. Answering NXDOMAIN locally keeps
+# unresolvable search-domain queries off 1.1.1.1/8.8.8.8.
 #
 # ConfigMap changes need a CoreDNS restart to take effect:
 #   kubectl -n kube-system rollout restart deploy/coredns
@@ -23,3 +28,11 @@ metadata:
 data:
   forward.override: |
     forward . 1.1.1.1 8.8.8.8
+  tailscale-nxdomain.server: |
+    tail2d69d0.ts.net:53 {
+        errors
+        prometheus :9153
+        template IN ANY {
+            rcode NXDOMAIN
+        }
+    }

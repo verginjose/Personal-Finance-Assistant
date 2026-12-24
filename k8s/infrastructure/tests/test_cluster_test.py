@@ -115,6 +115,7 @@ class ClusterTestTests(unittest.TestCase):
                 client_type.assert_called_once_with("canary-" + service)
                 client.login.assert_called_once_with()
                 client.logout.assert_called_once_with()
+                client.close.assert_called_once_with()
                 expected = path + "&userId=canary-user" if service == "query-service" else path
                 self.assertEqual(client.call.call_count, canary.CANARY_REQUESTS)
                 self.assertTrue(all(call.args == (expected,) for call in client.call.call_args_list))
@@ -127,6 +128,7 @@ class ClusterTestTests(unittest.TestCase):
             with self.assertRaises(probe.CheckError):
                 canary.run_canary("auth-service")
             client.logout.assert_called_once_with()
+            client.close.assert_called_once_with()
 
     def test_canary_job_uses_existing_frontend_access_inside_analysis_window(self):
         template = yaml.safe_load((K8S / "apps/canary-analysis.yaml").read_text())
@@ -276,6 +278,221 @@ class ClusterTestTests(unittest.TestCase):
             probe.verify_read("summary", dict(totalIncome=10, totalExpense=4, netBalance=7))
         with self.assertRaises(probe.CheckError):
             probe.verify_read("entries", dict(content=[], numberOfElements=1, totalElements=1))
+
+    def test_public_target_and_dns_and_network_policy(self):
+        self.assertEqual(probe.TARGET, "https://verginjose.cloud")
+        self.assertEqual(probe.budget("/api/query/groups/1/expenses"), 200)
+        self.assertEqual(probe._parse_target("https://verginjose.cloud"), ("https", "verginjose.cloud", 443))
+        self.assertEqual(probe._parse_target("http://frontend.pfa.svc.cluster.local."),
+                         ("http", "frontend.pfa.svc.cluster.local.", 80))
+
+        docs = list(yaml.safe_load_all((K8S / "apps/cluster-test.yaml").read_text()))
+        netpol, = [d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "cluster-test-client"]
+        self.assertEqual(netpol["spec"]["egress"], [
+            {"to": [{"podSelector": {"matchLabels": {"app": "frontend"}}}],
+             "ports": [{"protocol": "TCP", "port": 80}]},
+            {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}],
+             "ports": [{"protocol": "TCP", "port": 443}]},
+        ])
+        cron, = [d["spec"] for d in docs if d["kind"] == "CronJob"]
+        self.assertEqual(cron["jobTemplate"]["spec"]["template"]["spec"]["dnsConfig"],
+                         {"options": [{"name": "ndots", "value": "1"}]})
+
+        template = yaml.safe_load((K8S / "apps/canary-analysis.yaml").read_text())
+        metric, = [metric for metric in template["spec"]["metrics"] if "job" in metric["provider"]]
+        canary_pod = metric["provider"]["job"]["spec"]["template"]["spec"]
+        self.assertEqual(canary_pod["dnsConfig"], {"options": [{"name": "ndots", "value": "1"}]})
+        env = {item["name"]: item for item in canary_pod["containers"][0]["env"]}
+        self.assertEqual(env["TARGET_URL"]["value"], "http://frontend.pfa.svc.cluster.local.")
+
+    def test_client_keep_alive_pool_retry_and_stream_isolation(self):
+        class FakeResponse:
+            def __init__(self, body=b'{"ok": true}', status=200, will_close=False, headers=None):
+                self._body = io.BytesIO(body)
+                self.status = status
+                self.will_close = will_close
+                self._headers = headers or {}
+                self._closed = False
+
+            def getheader(self, name, default=""):
+                return self._headers.get(name, default)
+
+            def read(self, amt=-1):
+                data = self._body.read(amt)
+                if len(data) < amt or amt == -1:
+                    self._closed = True
+                return data
+
+            def readline(self, limit=-1):
+                return self._body.readline(limit)
+
+            def isclosed(self):
+                return self._closed
+
+            def close(self):
+                self._closed = True
+
+        class FakeConnection:
+            def __init__(self, behaviors):
+                self.behaviors = behaviors
+                self.requests = []
+                self.closed = False
+
+            def request(self, method, path, body, headers):
+                self.requests.append((method, path, headers))
+
+            def getresponse(self):
+                action = self.behaviors.pop(0)
+                if isinstance(action, Exception):
+                    raise action
+                return action
+
+            def close(self):
+                self.closed = True
+
+        created = []
+        plan = [
+            [FakeResponse(), probe.http.client.RemoteDisconnected("closed")],
+            [FakeResponse(), FakeResponse()],
+        ]
+
+        def fake_https(host, port, timeout=6, context=None):
+            self.assertEqual((host, port, timeout), ("verginjose.cloud", 443, 6))
+            conn = FakeConnection(plan.pop(0))
+            created.append(conn)
+            return conn
+
+        client = probe.Client("pool-test")
+        try:
+            with patch.object(probe, "TARGET", "https://verginjose.cloud"), \
+                 patch.object(probe.http.client, "HTTPSConnection", side_effect=fake_https), \
+                 patch.object(probe, "FAILURES", []), \
+                 patch.object(probe, "TIMINGS", []), \
+                 redirect_stdout(io.StringIO()):
+                # 1st call opens conn[0] and returns it to pool.
+                self.assertEqual(client.call("/api/query/health"), {"ok": True})
+                self.assertEqual(len(created), 1)
+                self.assertEqual(len(client._pool), 1)
+
+                # 2nd call reuses conn[0], hits RemoteDisconnected, retries once on conn[1].
+                self.assertEqual(client.call("/api/query/health"), {"ok": True})
+                self.assertEqual(len(created), 2)
+                self.assertTrue(created[0].closed)
+                self.assertEqual(len(client._pool), 1)
+
+                # 3rd call reuses conn[1] without opening a new socket.
+                self.assertEqual(client.call("/api/query/health"), {"ok": True})
+                self.assertEqual(len(created), 2)
+                self.assertEqual(len(client._pool), 1)
+        finally:
+            client.close()
+        self.assertTrue(created[1].closed)
+        self.assertEqual(len(client._pool), 0)
+
+    def test_client_closes_will_close_and_stream_connections(self):
+        class FakeResponse:
+            def __init__(self, body=b'{"ok": true}', status=200, will_close=False, headers=None):
+                self._body = io.BytesIO(body)
+                self.status = status
+                self.will_close = will_close
+                self._headers = headers or {}
+                self._closed = False
+
+            def getheader(self, name, default=""):
+                return self._headers.get(name, default)
+
+            def read(self, amt=-1):
+                data = self._body.read(amt)
+                if len(data) < amt or amt == -1:
+                    self._closed = True
+                return data
+
+            def readline(self, limit=-1):
+                return self._body.readline(limit)
+
+            def isclosed(self):
+                return self._closed
+
+            def close(self):
+                self._closed = True
+
+        class FakeConnection:
+            def __init__(self, resp):
+                self.resp = resp
+                self.closed = False
+                self.headers = None
+
+            def request(self, method, path, body, headers):
+                self.headers = headers
+
+            def getresponse(self):
+                return self.resp
+
+            def close(self):
+                self.closed = True
+
+        created = []
+        responses = [
+            FakeResponse(will_close=True),
+            FakeResponse(body=b"event: ping\n\n", headers={"Content-Type": "text/event-stream"}),
+        ]
+
+        def fake_https(host, port, timeout=6, context=None):
+            conn = FakeConnection(responses.pop(0))
+            created.append(conn)
+            return conn
+
+        client = probe.Client("close-test")
+        try:
+            with patch.object(probe, "TARGET", "https://verginjose.cloud"), \
+                 patch.object(probe.http.client, "HTTPSConnection", side_effect=fake_https), \
+                 patch.object(probe, "FAILURES", []), \
+                 patch.object(probe, "TIMINGS", []), \
+                 redirect_stdout(io.StringIO()):
+                self.assertEqual(client.call("/api/query/health"), {"ok": True})
+                self.assertTrue(created[0].closed)
+                self.assertEqual(created[0].headers["Connection"], "keep-alive")
+                self.assertEqual(len(client._pool), 0)
+
+                client.call("/api/command/notifications/stream?ticket=abc", stream=True)
+                self.assertTrue(created[1].closed)
+                self.assertEqual(created[1].headers["Connection"], "close")
+                self.assertEqual(len(client._pool), 0)
+        finally:
+            client.close()
+
+    def test_prometheus_scrapes_coredns_with_matching_network_policy(self):
+        root = K8S.parent
+        prom_source = yaml.safe_load((root / "observability/prometheus/prometheus.yml").read_text())
+        prom_cm = yaml.safe_load((K8S / "config/infra/prometheus-config.yaml").read_text())
+        prom_rendered = yaml.safe_load(prom_cm["data"]["prometheus.yml"])
+        source_job = next(j for j in prom_source["scrape_configs"] if j["job_name"] == "coredns")
+        rendered_job = next(j for j in prom_rendered["scrape_configs"] if j["job_name"] == "coredns")
+        self.assertEqual(source_job, rendered_job)
+        self.assertEqual(source_job["static_configs"],
+                         [{"targets": ["kube-dns.kube-system.svc.cluster.local:9153"]}])
+
+        policies = {d["metadata"]["name"]: d["spec"]
+                    for d in yaml.safe_load_all((K8S / "apps/network-policies.yaml").read_text())}
+        egress = policies["prometheus-ingress"]["egress"]
+        self.assertTrue(any(
+            any(
+                target.get("namespaceSelector", {}).get("matchLabels", {})
+                .get("kubernetes.io/metadata.name") == "kube-system"
+                and target.get("podSelector", {}).get("matchLabels", {})
+                .get("k8s-app") == "kube-dns"
+                for target in rule.get("to", [])
+            )
+            and any(p == {"protocol": "TCP", "port": 9153} for p in rule.get("ports", []))
+            for rule in egress
+        ))
+
+        coredns_cm = yaml.safe_load((K8S / "infrastructure/coredns-custom.yaml").read_text())
+        self.assertEqual(coredns_cm["data"]["forward.override"].strip(), "forward . 1.1.1.1 8.8.8.8")
+        server_block = coredns_cm["data"]["tailscale-nxdomain.server"]
+        self.assertIn("tail2d69d0.ts.net:53", server_block)
+        self.assertIn("prometheus :9153", server_block)
+        self.assertIn("rcode NXDOMAIN", server_block)
 
     def test_stale_read_must_recover_twice(self):
         with patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):

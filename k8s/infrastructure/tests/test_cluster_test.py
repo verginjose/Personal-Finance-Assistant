@@ -568,6 +568,7 @@ class ClusterTestTests(unittest.TestCase):
             FakeResponse(b'{"id": 42, "amount": 10}', status=201),
             FakeResponse(b'{"error": "boom"}', status=500),
             FakeResponse(png, status=200),
+            FakeResponse(b'{"ok": true}', status=200),
         ]
         client = probe.Client("payload-log-test", target="https://verginjose.cloud")
         try:
@@ -582,6 +583,9 @@ class ClusterTestTests(unittest.TestCase):
                 with self.assertRaises(probe.CheckError):
                     client.call("/api/query/groups/9/expenses")
                 self.assertEqual(client.call("/api/storage/pic.png", raw=True), png)
+                self.assertEqual(client.call("/api/auth/login",
+                                             secret_data={"email": "a@example.invalid", "password": "pw"}),
+                                 {"ok": True})
         finally:
             client.close()
 
@@ -592,6 +596,8 @@ class ClusterTestTests(unittest.TestCase):
         self.assertIn("status=500", lines[1])
         self.assertIn('res={"error": "boom"}', lines[1])
         self.assertIn(f"res=<binary {len(png)}B>", lines[2])
+        self.assertIn("req=<auth-body>", lines[3])
+        self.assertNotIn("pw", lines[3])
 
     def test_stale_read_must_recover_twice(self):
         with patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):

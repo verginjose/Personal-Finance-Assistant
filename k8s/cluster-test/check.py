@@ -180,7 +180,8 @@ class Client:
             connection.close()
 
     def call(self, path, data=None, method=None, key=None, raw=False, upload=None,
-             allow_missing=False, stream=False, expected=None, limit_ms=None, track_coverage=True):
+             allow_missing=False, stream=False, expected=None, limit_ms=None, track_coverage=True,
+             secret_data=None):
         global LAST_WRITE
         headers = {
             "Host": "verginjose.cloud",
@@ -198,6 +199,10 @@ class Client:
             headers["Content-Type"] = "application/json"
             req_log = json.dumps(data)
             body = req_log.encode()
+        elif secret_data is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(secret_data).encode()
+            req_log = "<auth-body>"
         if upload:
             name, mime, content = upload
             headers["Content-Type"] = "multipart/form-data; boundary=probe"
@@ -280,23 +285,24 @@ class Client:
 
     def login(self):
         credentials = dict(email=self.email, password=self.password)
-        result = self.call("/api/auth/login", credentials, allow_missing=True)
+        result = self.call("/api/auth/login", secret_data=credentials, allow_missing=True)
         if result is None:
             # Also recover if a run stopped mid-password check.
-            result = self.call("/api/auth/login", dict(credentials, password=self.alternate),
+            result = self.call("/api/auth/login", secret_data=dict(credentials, password=self.alternate),
                                allow_missing=True)
             if result is not None:
                 self.password, self.alternate = self.alternate, self.password
         if result is None:
-            self.call("/api/auth/register", dict(credentials, username=self.name, defaultCurrency="INR"))
-            result = self.call("/api/auth/login", credentials)
+            self.call("/api/auth/register",
+                      secret_data=dict(credentials, username=self.name, defaultCurrency="INR"))
+            result = self.call("/api/auth/login", secret_data=credentials)
         self.uid = str(uuid.UUID(result["userId"]))
         self.token = result["token"]
         require(result["email"] == self.email and result["role"] == "USER" and self.refresh,
                 "unexpected login identity or missing cookie")
 
     def logout(self):
-        response = self.call("/api/auth/logout", {"refreshToken": self.refresh})
+        response = self.call("/api/auth/logout", secret_data={"refreshToken": self.refresh})
         require(response["message"] == "Logged out successfully", "logout acknowledgement")
         self.call("/api/auth/me", expected=(401, 403))
 
@@ -317,14 +323,15 @@ class Client:
 
 def password_cycle(c):
     for _ in range(2):
-        c.call("/api/auth/change-password", dict(currentPassword=c.password, newPassword=c.alternate))
+        c.call("/api/auth/change-password",
+               secret_data=dict(currentPassword=c.password, newPassword=c.alternate))
         c.password, c.alternate = c.alternate, c.password
         c.token = c.refresh = ""
         c.login()
 
 
 def session(c):
-    refreshed = c.call("/api/auth/refresh", {"refreshToken": c.refresh})
+    refreshed = c.call("/api/auth/refresh", secret_data={"refreshToken": c.refresh})
     require(refreshed["userId"] == c.uid, "refresh changed identity")
     c.token = refreshed["token"]
     require(c.call("/api/auth/me")["email"] == c.email, "identity mismatch")
@@ -801,7 +808,8 @@ def main(image=False):
         check("session", session, c)
         check("bill", health, c, "bill")
         check("duplicate registration", lambda: c.call(
-            "/api/auth/register", dict(email=c.email, username=c.name, password=c.password),
+            "/api/auth/register",
+            secret_data=dict(email=c.email, username=c.name, password=c.password),
             expected=(400,)))
         reports(c)
         for fn in (ledger, planning, recurring, bulk, directory):

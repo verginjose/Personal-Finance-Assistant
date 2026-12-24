@@ -16,6 +16,7 @@ let batchTimer = null;
 let pendingBatch = [];
 let catchUpInFlight = null;
 let currentOwner = null;
+let generation = 0;
 const dirtyViews = new Set();
 const listeners = new Set();
 
@@ -58,6 +59,9 @@ export function isViewDirty(viewId) {
 }
 
 function resetForAccount(owner) {
+  generation++;
+  catchUpInFlight = null;
+  state.lastSyncAt = null;
   clearTimeout(batchTimer);
   batchTimer = null;
   pendingBatch = [];
@@ -137,7 +141,6 @@ function flushBatch(resync = false) {
     if (ev.entity) entities.add(ev.entity);
     if (ev.groupId != null) groupIds.add(String(ev.groupId));
     if (ev.operation) operations.add(ev.operation);
-    if (ev.cursor) SseManager.setCursor(owner, ev.cursor);
   }
 
   if (resync) {
@@ -170,11 +173,12 @@ function queueEvent(ev) {
 }
 
 async function refreshPendingCount() {
+  const attempt = generation;
   try {
     const st = await mobileLedgerStatus();
-    state.pendingCount = st?.pending || 0;
+    if (attempt === generation) state.pendingCount = st?.pending || 0;
   } catch {
-    state.pendingCount = 0;
+    if (attempt === generation) state.pendingCount = 0;
   }
 }
 
@@ -192,7 +196,10 @@ export async function catchUp({ force = false } = {}) {
   }
   if (catchUpInFlight && !force) return catchUpInFlight;
 
+  const attempt = ++generation;
+  const active = () => generation === attempt && Auth.getUserId() === owner && Auth.isLoggedIn();
   const run = (async () => {
+    state.caughtUp = false;
     state.status = 'syncing';
     state.lastError = null;
     notifyStatus();
@@ -201,31 +208,46 @@ export async function catchUp({ force = false } = {}) {
       let resync = false;
       const collected = [];
       for (let page = 0; page < 5; page++) {
-        if (Auth.getUserId() !== owner || !Auth.isLoggedIn()) return;
+        if (!active()) return;
         const params = cursor ? { cursor, limit: 200 } : { limit: 1 };
         const result = await api.get('/command/notifications/changes', params, { cacheFallback: false });
-        if (Auth.getUserId() !== owner || !Auth.isLoggedIn()) return;
+        if (!active()) return;
         if (Array.isArray(result?.events) && result.events.length) {
           collected.push(...result.events);
         }
         if (result?.resyncRequired) resync = true;
         if (result?.nextCursor) cursor = result.nextCursor;
-        if (!result?.hasMore || !result?.nextCursor) break;
+        if (!result?.hasMore) break;
+        if (!result.nextCursor) throw new Error('Missing replay cursor');
+        if (page === 4) {
+          // Bound replay work. Invalidate every view when history exceeds 1,000 changes.
+          const latest = await api.get('/command/notifications/changes', { limit: 1 }, { cacheFallback: false });
+          if (!active()) return;
+          if (!latest?.nextCursor) throw new Error('Missing snapshot cursor');
+          cursor = latest.nextCursor;
+          resync = true;
+        }
       }
       if (collected.length) {
-        pendingBatch.push(...collected);
+        for (const event of collected) {
+          if (!event.eventId || SseManager._rememberEvent(owner, 'c', event.eventId)) pendingBatch.push(event);
+        }
       }
       flushBatch(resync);
+      if (!active()) return;
       if (cursor) SseManager.setCursor(owner, cursor);
       state.caughtUp = true;
       state.lastSyncAt = Date.now();
       state.lastError = null;
       await refreshPendingCount();
+      if (!active()) return;
       state.status = navigator.onLine === false ? 'offline' : (SseManager.eventSource ? 'live' : 'reconnecting');
       notifyStatus();
     } catch (error) {
+      if (!active()) return;
       state.lastError = error?.message || 'Could not sync latest updates.';
       await refreshPendingCount();
+      if (!active()) return;
       state.status = navigator.onLine === false ? 'offline' : 'failed';
       notifyStatus();
     }
@@ -253,8 +275,8 @@ export function initLiveSync() {
   });
 
   window.addEventListener('app-resync-required', ({ detail }) => {
-    const owner = Auth.getUserId();
-    if (owner && detail?.nextCursor) SseManager.setCursor(owner, detail.nextCursor);
+    // A truncated stream is a hint, not proof that its prefix was applied.
+    if (detail?.reason === 'cursor-expired') flushBatch(true);
     catchUp({ force: true });
   });
 

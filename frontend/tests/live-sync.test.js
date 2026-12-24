@@ -57,6 +57,51 @@ describe('shared live change handler', () => {
     expect(getSyncState().lastSyncAt).toBeTypeOf('number');
   });
 
+  it('keeps a missed change recoverable when a newer live event arrives first', async () => {
+    SseManager.setCursor('user-a', 'v1:4');
+    const { seen, stop } = collectUpdates();
+    window.dispatchEvent(new CustomEvent('app-change', {
+      detail: { entity: 'transaction', operation: 'update', cursor: 'v1:6' },
+    }));
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    expect(SseManager.getCursor('user-a')).toBe('v1:4');
+    global.fetch.mockImplementation(async () => json({
+      events: [{ entity: 'transaction', operation: 'delete', cursor: 'v1:5' }],
+      nextCursor: 'v1:6', hasMore: false,
+    }));
+    await catchUp({ force: true });
+    stop();
+    expect(seen.at(-1).events[0].operation).toBe('delete');
+    expect(SseManager.getCursor('user-a')).toBe('v1:6');
+  });
+
+  it('ignores a superseded replay response', async () => {
+    SseManager.setCursor('user-a', 'v1:1');
+    let release;
+    global.fetch.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+      .mockImplementationOnce(async () => json({ events: [], nextCursor: 'v1:3' }));
+    const older = catchUp({ force: true });
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    await catchUp({ force: true });
+    release(json({ events: [], nextCursor: 'v1:2' }));
+    await older;
+    expect(SseManager.getCursor('user-a')).toBe('v1:3');
+  });
+
+  it('invalidates all views when replay exceeds the page budget', async () => {
+    SseManager.setCursor('user-a', 'v1:0');
+    let pages = 0;
+    global.fetch.mockImplementation(async url => new URL(url).searchParams.has('cursor')
+      ? json({ events: [], hasMore: true, nextCursor: `v1:${++pages * 200}` })
+      : json({ events: [], nextCursor: 'v1:1042' }));
+    const { seen, stop } = collectUpdates();
+    await catchUp({ force: true });
+    stop();
+    expect(pages).toBe(5);
+    expect(seen.at(-1).resync).toBe(true);
+    expect(SseManager.getCursor('user-a')).toBe('v1:1042');
+  });
+
   it('marks sync failed and keeps the cursor when catch-up fails', async () => {
     SseManager.setCursor('user-a', 'keep-me');
     global.fetch.mockRejectedValue(new Error('offline'));

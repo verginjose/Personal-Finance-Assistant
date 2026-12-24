@@ -2079,7 +2079,10 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
     ].filter(Boolean).join(' · ');
   }
 
+  let deletedRemotely = false;
   function showExpenseConflict(kind, actor = 'Someone') {
+    if (deletedRemotely) return;
+    deletedRemotely = kind === 'deleted';
     if (!conflictBanner || !overlay.isConnected) return;
     conflictBanner.hidden = false;
     if (kind === 'deleted') {
@@ -2137,10 +2140,13 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
     const onExpenseLiveUpdate = (event) => {
       const detail = event?.detail || {};
       if (!overlay.isConnected || detail.owner !== userId) return;
-      const hit = (detail.events || []).find(item =>
+      const matches = (detail.events || []).filter(item =>
         (item?.entity === 'group-expense' || item?.entity === 'group-settlement')
         && String(item.entityId) === String(initialData.id)
         && (!item.groupId || String(item.groupId) === String(groupId)));
+      // A single batch can contain create, edit and delete for the same ID.
+      const hit = matches.find(item => item.operation === 'delete')
+        || matches.findLast(item => ['update', 'edit', 'upsert'].includes(item.operation));
       if (!hit) return;
       const actor = hit.payload?.actorName || hit.payload?.actor || 'Someone';
       if (hit.operation === 'delete') {

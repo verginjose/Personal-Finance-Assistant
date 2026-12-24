@@ -60,6 +60,21 @@ describe('editing a shared expense that changes remotely', () => {
     expect(banner.querySelector('#ae-close-conflict')).toBeTruthy();
   });
 
+  it('handles edits after a create and keeps deletion terminal across replay', () => {
+    addExpenseModal(42, members, userId, dinner, 'INR', 'Goa Trip');
+    const batch = (...operations) => window.dispatchEvent(new CustomEvent('varavu-live-update', {
+      detail: { owner: userId, events: operations.map(operation => ({
+        entity: 'group-expense', operation, entityId: '456', groupId: 42,
+      })) },
+    }));
+    batch('create', 'update');
+    expect(document.querySelector('#ae-review-changes')).toBeTruthy();
+    batch('update', 'delete', 'update');
+    liveUpdate('update');
+    expect(document.querySelector('#ae-copy-draft')).toBeTruthy();
+    expect(document.querySelector('#ae-form [type="submit"]').disabled).toBe(true);
+  });
+
   it('ignores updates scoped to another account', () => {
     addExpenseModal(42, members, userId, dinner, 'INR', 'Goa Trip');
     liveUpdate('delete', otherId);

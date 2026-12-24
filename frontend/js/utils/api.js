@@ -242,7 +242,7 @@ export const SseManager = {
       try {
         const data = JSON.parse(e.data);
         if (data?.eventId && !this._rememberEvent(owner, 'c', data.eventId)) return;
-        if (data?.cursor) this.setCursor(owner, data.cursor);
+        // Live delivery can overtake missed changes. Only replay confirms a contiguous cursor.
         window.dispatchEvent(new CustomEvent('app-change', { detail: data }));
       } catch (err) {
         console.error('Failed to parse SSE change event', err);

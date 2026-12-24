@@ -1,4 +1,4 @@
-[Understand Varavu](../README.md) / [Previous · Replica lag](../04-data/read-after-write.md) / [Next · Test the flow](../08-flows/live-sync-validation.md)
+[Understand Varavu](../README.md) / [Async](README.md) / [Previous · Notification inbox](notification-inbox.md) / [Next · Operations](../06-operations/README.md)
 
 # How does the second device catch up?
 

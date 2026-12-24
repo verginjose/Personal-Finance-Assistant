@@ -2,8 +2,8 @@ import { ledgerSummary, reportType } from './ledger-summary.js';
 import { instant } from './ledger-time.js';
 import { localAnalytics } from './offline/analytics.js';
 import {
-  fetchGroupExpense, groupExpenseMatches, isAlreadyDeletedError, isConflictError,
-  mergeGroupExpense, mergePersonalEntry, personalEntryMatches,
+  fetchGroupExpense, groupExpenseMatches, hasGroupExpenseConflict,
+  isAlreadyDeletedError, isConflictError, mergeGroupExpense, mergePersonalEntry, personalEntryMatches,
 } from './offline/merge.js';
 const KEY_PREFIX = 'varavu-offline:';
 const REFRESH_INTERVAL = 60_000;
@@ -89,6 +89,11 @@ const saveEntry = (owner, entry) => sql(
   owner, entry.id, JSON.stringify(entry),
 );
 const versionOf = (entry) => entry.updatedAt ?? 'none';
+const parseRevision = (value) => {
+  if (value === undefined || value === null || value === '') return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+};
 const timestampOf = (entry) => {
   try { return instant(entry.createdAt).getTime(); } catch { return 0; }
 };
@@ -465,15 +470,33 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     return result;
   }
 
+  async function findCachedGroupExpense(db, owner, groupId, target) {
+    if (!Number.isSafeInteger(target) || target <= 0) return null;
+    const rows = await db.query('SELECT request, body FROM cached_reads WHERE owner=?', [owner]);
+    const prefix = `/query/groups/${groupId}/expenses?`;
+    for (const row of rows) {
+      if (!row.request.startsWith(prefix)) continue;
+      const page = storedEntry(row.body);
+      const match = Array.isArray(page?.content) && page.content.find((e) => e.id === target);
+      if (match) return match;
+    }
+    return null;
+  }
+
   function writeGroup(owner, kind, groupId, input, key) {
     const result = writes.then(async () => {
       assertOwner(owner);
       const group = Number(groupId);
-      const body = kind === 'create' ? { ...input, expenseDate: input.expenseDate ?? new Date().toISOString() } : input;
+      let body = kind === 'create' ? { ...input, expenseDate: input.expenseDate ?? new Date().toISOString() } : { ...input };
       const target = kind === 'create' ? null : await local(async db => {
         const id = Number(input.id);
         return (await groupAlias(db, owner, group, id))?.id ?? id;
       });
+      if (kind !== 'create' && target > 0 && parseRevision(body.revision) === null) {
+        const cached = await local(db => findCachedGroupExpense(db, owner, group, target));
+        const rev = parseRevision(cached?.revision);
+        if (rev !== null) body.revision = rev;
+      }
       const pending = await local(db => groupQueueRows(db, owner));
       if (key.startsWith('ocr-') || globalThis.navigator?.onLine === false || target < 0
           || pending.some(op => op.key === key)
@@ -561,9 +584,14 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       }
 
       const label = input.description || input.name;
+      let revision = kind !== 'create' ? parseRevision(input.revision) : null;
+      if (kind !== 'create' && revision === null && target > 0) {
+        const cached = await findCachedGroupExpense(db, owner, group, target);
+        revision = parseRevision(cached?.revision);
+      }
       const body = kind === 'delete'
-        ? { description: label || '', ...(input.revision != null ? { revision: input.revision } : {}) }
-        : { ...input };
+        ? { description: label || '', ...(revision !== null ? { revision } : {}) }
+        : { ...input, ...(revision !== null ? { revision } : {}) };
       if (body && kind !== 'delete') {
         delete body.id;
         if (kind === 'create') body.expenseDate ??= new Date().toISOString();
@@ -669,12 +697,17 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     };
     const group = op.kind.startsWith('group-');
     const kind = op.kind.replace('group-', '');
+    const parsedBody = op.body ? storedEntry(op.body) : {};
+    const revision = group ? parseRevision(parsedBody.revision) : null;
+    if (group && ['update', 'delete'].includes(kind) && revision !== null) {
+      headers['X-Expense-Revision'] = String(revision);
+    }
     const path = group ? `/command/groups/${op.group_id}/expenses${kind === 'create' ? '' : `/${op.target}`}`
       : kind === 'delete' ? `/command/delete/${op.target}` : `/command/${kind}`;
     const options = { headers };
     if (kind === 'delete') options.params = { userId: owner };
     else {
-      options.body = { ...storedEntry(op.body) };
+      options.body = { ...parsedBody };
       if (group) delete options.body.revision;
       if (kind === 'create') delete options.body.id;
       else options.body.id = op.target;
@@ -777,19 +810,30 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
               resolved = true;
               break;
             }
+            // Never silently adopt a newer server revision for a destructive delete
+            // or an overlapping/unbased edit: surface the conflict for user review.
+            if (op.kind === 'group-delete') {
+              lastError = Object.assign(
+                new Error('This shared expense changed on the server before your deletion synced. Review the latest expense before deleting.'),
+                { rejected: true, status: 409 },
+              );
+              break;
+            }
+            if (hasGroupExpenseConflict(base, draft, server)) {
+              lastError = Object.assign(
+                new Error('This shared expense changed on the server. Review changes before applying your draft.'),
+                { rejected: true, status: 409 },
+              );
+              break;
+            }
             const kind = op.kind.replace('group-', '');
             const freshKey = `varavu-group:${kind}:${crypto.randomUUID()}`;
             const headers = { 'X-Idempotency-Key': freshKey };
             if (server.revision != null) headers['X-Expense-Revision'] = String(server.revision);
             const path = `/command/groups/${op.group_id}/expenses/${op.target}`;
-            let retryReq;
-            if (kind === 'delete') {
-              retryReq = { method: 'DELETE', path, options: { headers, params: { userId: owner } } };
-            } else {
-              const merged = mergeGroupExpense(base, draft, server);
-              delete merged.revision;
-              retryReq = { method: 'PUT', path, options: { headers, body: { ...merged, id: op.target } } };
-            }
+            const merged = mergeGroupExpense(base, draft, server);
+            delete merged.revision;
+            const retryReq = { method: 'PUT', path, options: { headers, body: { ...merged, id: op.target } } };
             try {
               response = await sendAndVerify(op, retryReq);
               resolved = true;
@@ -912,13 +956,30 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
         page.reconciliationPending = true;
         writes.push(sql('UPDATE cached_reads SET body=? WHERE owner=? AND request=?', JSON.stringify(page), owner, row.request));
       }
+      const nextRevision = parseRevision(response?.revision);
+      if ((op.kind === 'group-create' || op.kind === 'group-update') && nextRevision !== null && op.target != null) {
+        const [nextOp] = await db.query(
+          `SELECT p.seq, p.body FROM group_pending p
+           JOIN ledger_operations o ON o.owner = p.owner AND o.key = p.key
+           WHERE p.owner = ? AND p.group_id = ? AND p.target = ? AND o.state = 'queued'
+           ${op.seq != null ? 'AND p.seq <> ?' : ''}
+           ORDER BY p.seq LIMIT 1`,
+          op.seq != null ? [owner, op.group_id, op.target, op.seq] : [owner, op.group_id, op.target],
+        );
+        if (nextOp) {
+          const nextBody = nextOp.body ? storedEntry(nextOp.body) : {};
+          nextBody.revision = nextRevision;
+          writes.push(sql(
+            'UPDATE group_pending SET body = ? WHERE owner = ? AND seq = ?',
+            JSON.stringify(nextBody), owner, nextOp.seq,
+          ));
+        }
+      }
       if (op.kind === 'group-create' && op.seq != null) {
         writes.push(sql(
           'INSERT OR REPLACE INTO group_aliases (owner, group_id, temporary, id) VALUES (?, ?, ?, ?)',
           owner, op.group_id, op.target, response.id,
         ));
-        // Later updates/deletes queued against the temporary ID now follow
-        // the server ID.
         writes.push(sql(
           `UPDATE group_pending SET target = ? WHERE owner = ? AND group_id = ? AND target = ?
            AND key IN (SELECT key FROM ledger_operations WHERE owner=? AND state='queued')`,

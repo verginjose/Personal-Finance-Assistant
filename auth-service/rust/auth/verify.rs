@@ -1,6 +1,6 @@
 use super::{
     rate_limit::{AdmissionError, active_user, is_local_test, rate},
-    tokens::{bearer, validate},
+    tokens::{bearer, validate_with_optional_key},
 };
 use crate::app::App;
 use crate::error::Error;
@@ -31,6 +31,17 @@ pub(crate) fn should_inject_alert_test_5xx(
         || configured.contains(&user_id.to_ascii_lowercase())
 }
 
+async fn apply_thermal_hold(app: &App, state: Option<String>) -> Result<bool, AdmissionError> {
+    let ceiling = match state.as_deref() {
+        Some("normal") => 50,
+        Some("warm" | "recovery") => 25,
+        _ => 10,
+    };
+    let limit = f64::from(ceiling.min(app.home_public_rps));
+    rate(app, "home:global", limit, limit).await?;
+    Ok(ceiling < 50)
+}
+
 pub(crate) async fn verify(
     State(app): State<App>,
     headers: HeaderMap,
@@ -53,26 +64,17 @@ pub(crate) async fn verify(
             return Err(Error::bad("userId must be a valid UUID").into());
         }
     }
-    let thermal_hold = if app.home_safe && path.trim_end_matches('/') != "/api/auth/logout" {
-        use redis::AsyncCommands;
-        let state: Option<String> = app
-            .redis
-            .clone()
-            .get("pfa:home-safe:thermal")
-            .await
-            .map_err(Error::internal)?;
-        let ceiling = match state.as_deref() {
-            Some("normal") => 50,
-            Some("warm" | "recovery") => 25,
-            _ => 10,
-        };
-        let limit = f64::from(ceiling.min(app.home_public_rps));
-        rate(&app, "home:global", limit, limit).await?;
-        ceiling < 50
-    } else {
-        false
-    };
     if path.starts_with("/api/auth/") {
+        if app.home_safe && path.trim_end_matches('/') != "/api/auth/logout" {
+            use redis::AsyncCommands;
+            let state: Option<String> = app
+                .redis
+                .clone()
+                .get("pfa:home-safe:thermal")
+                .await
+                .map_err(Error::internal)?;
+            apply_thermal_hold(&app, state).await?;
+        }
         let ip = headers
             .get("x-real-ip")
             .and_then(|v| v.to_str().ok())
@@ -107,6 +109,16 @@ pub(crate) async fn verify(
         ]
         .contains(&path)
     {
+        if app.home_safe {
+            use redis::AsyncCommands;
+            let state: Option<String> = app
+                .redis
+                .clone()
+                .get("pfa:home-safe:thermal")
+                .await
+                .map_err(Error::internal)?;
+            apply_thermal_hold(&app, state).await?;
+        }
         return Ok(StatusCode::OK.into_response());
     }
     let stream = path.starts_with("/api/command/notifications/stream");
@@ -119,7 +131,19 @@ pub(crate) async fn verify(
         .map(str::to_owned)
         .or(if stream { query_ticket } else { None })
         .ok_or_else(Error::unauthorized)?;
-    let claims = validate(&app, &token, stream).await?;
+    // Batch the read-only thermal state lookup with token validation in home-safe mode.
+    let (claims, thermal_state) = validate_with_optional_key(
+        &app,
+        &token,
+        stream,
+        app.home_safe.then_some("pfa:home-safe:thermal"),
+    )
+    .await?;
+    let thermal_hold = if app.home_safe {
+        apply_thermal_hold(&app, thermal_state).await?
+    } else {
+        false
+    };
     if headers.get("authorization").is_none() && claims.purpose.as_deref() != Some("stream") {
         return Err(Error::unauthorized().into());
     }
@@ -196,6 +220,12 @@ pub(crate) async fn verify(
         "x-user-id",
         HeaderValue::from_str(&claims.user_id).map_err(Error::internal)?,
     );
+    if let Some(sid) = claims.sid {
+        response.headers_mut().insert(
+            "x-session-id",
+            HeaderValue::from_str(&sid.to_string()).map_err(Error::internal)?,
+        );
+    }
     Ok(response)
 }
 

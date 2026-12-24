@@ -697,6 +697,20 @@ function bindEvents(uid) {
 }
 
 
+let goalsLiveTimer = null;
+window.addEventListener('varavu-live-update', ({ detail }) => {
+  const owner = Auth.getUserId();
+  if (!owner || detail?.owner !== owner || !document.getElementById('goals-list')) return;
+  const entities = detail.entities;
+  if (!detail.resync && entities && !['goal', 'budget', 'transaction', 'group-expense'].some(name => entities.has(name))) return;
+  clearTimeout(goalsLiveTimer);
+  goalsLiveTimer = setTimeout(() => {
+    if (owner !== Auth.getUserId() || !document.getElementById('goals-list')) return;
+    loadGoals(owner);
+    loadBudgets(owner);
+  }, 150);
+});
+
 window.addEventListener('offline-planning-change', () => {
   const owner = Auth.getUserId();
   if (!owner || !document.getElementById('goals-list')) return;

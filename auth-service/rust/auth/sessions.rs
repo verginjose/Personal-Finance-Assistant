@@ -295,6 +295,18 @@ pub(crate) async fn logout(
     if !allowed {
         return Err(Error(StatusCode::FORBIDDEN, "Access denied".into()));
     }
+    let control = json!({
+        "kind": "session-revoked",
+        "userId": c.user_id,
+        "sid": c.sid,
+        "allSessions": c.sid.is_none(),
+    });
+    let _ = redis::AsyncCommands::publish::<_, _, i64>(
+        &mut app.redis.clone(),
+        "pfa:live:control",
+        control.to_string(),
+    )
+    .await;
     let mut response = Json(json!({"message":"Logged out successfully"})).into_response();
     response
         .headers_mut()

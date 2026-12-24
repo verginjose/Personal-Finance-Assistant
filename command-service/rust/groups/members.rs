@@ -4,7 +4,7 @@ use super::helpers::{
     require_admin, send_notices,
 };
 use super::settlements::settle_debt_core;
-use crate::{App, Params, Result};
+use crate::{App, Params, Result, notifications};
 use crate::{bad, cache, not_found};
 use axum::{
     Json,
@@ -73,9 +73,34 @@ pub(crate) async fn remove_or_leave(
             .iter()
             .map(|x| x.user_id)
             .collect();
+        let mut changes = notifications::record_change(
+            &mut tx,
+            &[user],
+            "group",
+            "access-revoked",
+            &group_id.to_string(),
+            Some(group_id),
+            None,
+            None,
+        )
+        .await?;
+        changes.extend(
+            notifications::record_change(
+                &mut tx,
+                &affected,
+                "group",
+                "member-removed",
+                &group_id.to_string(),
+                Some(group_id),
+                None,
+                None,
+            )
+            .await?,
+        );
         crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
         tx.commit().await?;
         cache::evict_group(&a, group_id, &affected).await;
+        a.events.publish_changes(changes).await;
         return Ok(Json(json!({"message":"Successfully left the group"})).into_response());
     }
 
@@ -109,6 +134,30 @@ pub(crate) async fn remove_or_leave(
             .iter()
             .map(|x| x.user_id)
             .collect();
+        let mut changes = notifications::record_change(
+            &mut tx,
+            &[m.user_id],
+            "group",
+            "access-revoked",
+            &group_id.to_string(),
+            Some(group_id),
+            None,
+            None,
+        )
+        .await?;
+        changes.extend(
+            notifications::record_change(
+                &mut tx,
+                &affected,
+                "group",
+                "member-removed",
+                &group_id.to_string(),
+                Some(group_id),
+                None,
+                None,
+            )
+            .await?,
+        );
         crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
         tx.commit().await?;
         cache::evict_group(&a, group_id, &affected).await;
@@ -123,6 +172,7 @@ pub(crate) async fn remove_or_leave(
             )],
         )
         .await;
+        a.events.publish_changes(changes).await;
         return Ok(Json(json!({"message":"Member removed from the group"})).into_response());
     }
 
@@ -137,6 +187,7 @@ pub(crate) async fn remove_or_leave(
     let mut notices = Vec::new();
     let mut settle_users = Vec::new();
     let mut settle_affected = Vec::new();
+    let mut settle_changes = Vec::new();
     if settle_first {
         for _ in 0..10 {
             let bals = balances(&mut tx, &group).await?;
@@ -157,6 +208,7 @@ pub(crate) async fn remove_or_leave(
                     notices.extend(outcome.notices);
                     settle_users.extend(outcome.evict_users);
                     settle_affected.extend(outcome.affected);
+                    settle_changes.extend(outcome.changes);
                 }
             }
         }
@@ -196,6 +248,33 @@ pub(crate) async fn remove_or_leave(
         .map(|x| x.user_id)
         .collect();
     affected.extend(settle_affected);
+    let mut changes = settle_changes;
+    changes.extend(
+        notifications::record_change(
+            &mut tx,
+            &[member_user_id],
+            "group",
+            "access-revoked",
+            &group_id.to_string(),
+            Some(group_id),
+            None,
+            None,
+        )
+        .await?,
+    );
+    changes.extend(
+        notifications::record_change(
+            &mut tx,
+            &affected,
+            "group",
+            "member-removed",
+            &group_id.to_string(),
+            Some(group_id),
+            None,
+            None,
+        )
+        .await?,
+    );
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_users(&a, &settle_users).await;
@@ -208,6 +287,7 @@ pub(crate) async fn remove_or_leave(
         "INFO",
     ));
     send_notices(&a, notices).await;
+    a.events.publish_changes(changes).await;
     Ok(Json(json!({"message":"Member removed from the group"})).into_response())
 }
 
@@ -267,6 +347,17 @@ pub(crate) async fn set_admin(
         .iter()
         .map(|x| x.user_id)
         .collect();
+    let changes = notifications::record_change(
+        &mut tx,
+        &affected,
+        "group",
+        "admin-changed",
+        &group_id.to_string(),
+        Some(group_id),
+        None,
+        None,
+    )
+    .await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
     cache::evict_group(&a, group_id, &affected).await;
@@ -286,5 +377,6 @@ pub(crate) async fn set_admin(
         )],
     )
     .await;
+    a.events.publish_changes(changes).await;
     Ok(Json(json!({"message":label})).into_response())
 }

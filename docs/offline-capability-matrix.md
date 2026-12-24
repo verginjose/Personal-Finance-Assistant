@@ -36,6 +36,7 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | GET | `/auth/users/{id}` | Directory and identity lookup | Online only | Online only | No global directory download |
 | GET | `/storage/{bucket}/{*name}` | Profile and receipt viewer | Online | Online | Storage authorization |
 | GET | `/query/budgets` | Planning pages | Cached | Encrypted snapshot | Latest visited query, no pending projection |
+| GET | `/query/dashboard` | Dashboard initial load | Cached | Encrypted snapshot | Aggregated summary, recent entries, breakdown and subscriptions |
 | GET | `/query/entries` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
 | GET | `/query/entries/export` | Transactions and analytics export | Online | Online | Query response or CSV stream |
 | GET | `/query/entries/{id}` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |
@@ -49,10 +50,12 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | GET | `/query/groups/{group_id}/activity` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
 | GET | `/query/groups/{group_id}/balances` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
 | GET | `/query/groups/{group_id}/expenses` | Group feed | Cached plus expense overlay | Online | Reconcile expense revisions and alias |
+| GET | `/query/groups/{group_id}/expenses/{expense_id}` | Group expense deep link and conflict review | Cached | Online | Membership checked online |
 | GET | `/query/groups/{group_id}/members` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
 | GET | `/query/groups/{group_id}/spending` | Groups and dashboard | Cached | Online | Membership and permissions checked online |
 | GET | `/query/ledger/snapshot` | Ledger sync | Primary bootstrap | Online | Snapshot token and complete-page swap |
 | GET | `/command/notifications` | Inbox and badge | Cached with read overlay | Encrypted snapshot with read overlay | Confirmed server snapshot |
+| GET | `/command/notifications/changes` | Live sync catch-up | Online only | Online only | Commit-safe account cursor replay |
 | GET | `/command/notifications/stream` | Notification delivery | Online only | Online only | SSE hint with short-lived ticket |
 | GET | `/query/recurring` | Transactions and analytics export | Online | Online | Query response or CSV stream |
 | GET | `/query/search` | Dashboard and transactions | Local ledger | Encrypted snapshot | Android overlay, web exact query cache |

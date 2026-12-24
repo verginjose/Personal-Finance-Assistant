@@ -227,10 +227,20 @@ export async function renderAnalytics(container) {
   };
 
   wireLegend();
+  // Remote changes refresh the selected filters in place (debounced through
+  // scheduleLoad) instead of resetting the range or currency.
+  const onLive = ({ detail }) => {
+    if (detail?.owner !== userId) return;
+    const entities = detail.entities;
+    if (!detail.resync && entities && !['transaction', 'group-expense', 'group-settlement', 'goal', 'budget'].some(name => entities.has(name))) return;
+    scheduleLoad();
+  };
+  window.addEventListener('varavu-live-update', onLive);
   window.addEventListener('view-unmount', () => {
     clearTimeout(debounceTimer);
     loadToken++;
     destroyOverlayPickers(container);
+    window.removeEventListener('varavu-live-update', onLive);
   }, { once: true });
   updateResetVisibility();
   // Rotation or a window resize changes the KPI column width; re-check whether

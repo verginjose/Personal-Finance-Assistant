@@ -53,12 +53,15 @@ export const Auth = {
   isLoggedIn()     { return !!accessToken || this.hasSession(); },
 
   save(data) {
-    if (this.getUserId() !== String(data.userId)) {
+    const previousOwner = this.getUserId();
+    if (previousOwner !== String(data.userId)) {
       webReadStore?.lock();
+      SseManager.clearCursor(previousOwner);
       SseManager.disconnect();
       clearNativeNotifications();
     }
     sessionRevision++;
+    invalidateReadCache();
     accessToken = data.token || null;
     localStorage.setItem('pfa_userId',  data.userId);
     localStorage.setItem('pfa_email',   data.email);
@@ -74,11 +77,13 @@ export const Auth = {
     SseManager.disconnect();
     clearNativeNotifications();
     sessionRevision++;
+    invalidateReadCache();
     accessToken = null;
     webReadStore?.lock();
   },
 
   clear() {
+    SseManager.clearCursor(this.getUserId());
     this.clearInMemory();
     ['pfa_token','pfa_refresh','pfa_userId','pfa_email','pfa_name','pfa_defaultCurrency', SESSION_FLAG]
       .forEach(k => localStorage.removeItem(k));
@@ -88,12 +93,65 @@ export const Auth = {
 export const isFriendRequestNotification = (item) =>
   item.event === 'friend-invite' || item.event === 'friend-invite-accepted';
 
+const CURSOR_PREFIX = 'pfa_live_cursor:';
+const WATCHDOG_TIMEOUT_MS = 45_000;
+
 export const SseManager = {
   eventSource: null,
   _reconnectTimer: null,
+  _watchdogTimer: null,
   _connecting: null,
-  _retryDelay: 3000,
+  _retryDelay: 1500,
   _maxRetryDelay: 30000,
+  _status: 'idle',
+  _seenEvents: new Set(),
+
+  getCursor(owner = Auth.getUserId()) {
+    if (!owner) return null;
+    try { return globalThis.sessionStorage?.getItem(CURSOR_PREFIX + owner) || null; }
+    catch { return null; }
+  },
+
+  setCursor(owner, cursor) {
+    if (!owner || !cursor) return;
+    try { globalThis.sessionStorage?.setItem(CURSOR_PREFIX + owner, String(cursor)); }
+    catch { /* storage unavailable */ }
+  },
+
+  clearCursor(owner) {
+    if (!owner) return;
+    try { globalThis.sessionStorage?.removeItem(CURSOR_PREFIX + owner); }
+    catch { /* storage unavailable */ }
+  },
+
+  _setStatus(status) {
+    if (this._status === status) return;
+    this._status = status;
+    window.dispatchEvent(new CustomEvent('live-sync-status', { detail: { status } }));
+  },
+
+  _rememberEvent(owner, kind, id) {
+    if (!id) return true;
+    const key = `${owner}:${kind}:${id}`;
+    if (this._seenEvents.has(key)) return false;
+    this._seenEvents.add(key);
+    if (this._seenEvents.size > 500) {
+      const oldest = this._seenEvents.values().next().value;
+      this._seenEvents.delete(oldest);
+    }
+    return true;
+  },
+
+  _resetWatchdog() {
+    clearTimeout(this._watchdogTimer);
+    if (!this.eventSource) return;
+    this._watchdogTimer = setTimeout(() => {
+      if (!this.eventSource) return;
+      this._closeSource();
+      this._setStatus('reconnecting');
+      this._scheduleReconnect();
+    }, WATCHDOG_TIMEOUT_MS);
+  },
 
   connect() {
     if (this.eventSource) return;          // already connected
@@ -102,6 +160,8 @@ export const SseManager = {
 
     const userId = Auth.getUserId();
     if (!userId || !Auth.isLoggedIn()) return;
+
+    this._setStatus(this._status === 'reconnecting' ? 'reconnecting' : 'connecting');
 
     // EventSource cannot set an Authorization header. Rather than put the
     // long-lived access token in the URL (history, Referer, nginx logs), ask
@@ -112,12 +172,19 @@ export const SseManager = {
       .then((data) => {
         if (this._connecting !== pending || Auth.getUserId() !== userId || !Auth.isLoggedIn()) return;
         if (!data || !data.ticket) throw new Error('No stream ticket');
+        const cursor = this.getCursor(userId);
+        const query = `ticket=${encodeURIComponent(data.ticket)}`
+          + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : '');
         this.eventSource = new EventSource(
-          `${apiOrigin()}${API_BASE}/command/notifications/stream?ticket=${encodeURIComponent(data.ticket)}`);
+          `${apiOrigin()}${API_BASE}/command/notifications/stream?${query}`);
         this._wireSource(userId);
+        this._resetWatchdog();
       })
       .catch(() => {
-        if (this._connecting === pending) this._scheduleReconnect();
+        if (this._connecting === pending) {
+          this._setStatus('reconnecting');
+          this._scheduleReconnect();
+        }
       })
       .finally(() => {
         if (this._connecting === pending) this._connecting = null;
@@ -128,37 +195,40 @@ export const SseManager = {
     const source = this.eventSource;
     source.onopen = () => {
       if (source !== this.eventSource) return;
-      console.log('SSE connected');
-      this._retryDelay = 3000;             // reset backoff on successful connect
+      this._retryDelay = 1500;
+      this._resetWatchdog();
+      this._setStatus('connected');
     };
 
-    // Listen to heartbeat pings so the browser doesn't treat them as unknown events
-    source.addEventListener('ping', () => { /* heartbeat — keep alive */ });
+    source.addEventListener('ping', (e) => {
+      if (source !== this.eventSource || !owner || owner !== Auth.getUserId()) return;
+      this._resetWatchdog();
+      if (typeof e?.data === 'string' && e.data.startsWith('v1:') && !this.getCursor(owner)) {
+        this.setCursor(owner, e.data);
+      }
+    });
 
     source.addEventListener('notification', (e) => {
       if (source !== this.eventSource || !owner || owner !== Auth.getUserId() || !Auth.isLoggedIn()) return;
+      this._resetWatchdog();
       try {
         const data = JSON.parse(e.data);
+        if (data.notificationId != null && !this._rememberEvent(owner, 'n', data.notificationId)) {
+          return;
+        }
         if (isFriendRequestNotification(data)) {
-          // Invitations remain in their dedicated in-app view.
-          if (isNativeMobile()) showSystemNotification(data);
+          if (isNativeMobile() && document.visibilityState !== 'visible') showSystemNotification(data);
+          window.dispatchEvent(new CustomEvent(data.event, { detail: data }));
+          window.dispatchEvent(new CustomEvent('app-notification', { detail: data }));
           return;
         }
         if (data.status === 'SUCCESS' || data.status === 'ERROR' || data.status === 'INFO') {
-          const type = data.status === 'SUCCESS' ? 'success' : (data.status === 'ERROR' ? 'error' : 'info');
-          // When the tab is in the background, an OS notification is the only
-          // thing the user will actually see; in the foreground a toast is.
-          showSystemNotification(data);
-          if (document.visibilityState === 'visible') toast(data.message, type, { duration: 1000 });
-
-          // Dispatch specific event if provided, otherwise a generic one
+          if (document.visibilityState !== 'visible') showSystemNotification(data);
           if (data.event) {
             window.dispatchEvent(new CustomEvent(data.event, { detail: data }));
           } else {
-             // Fallback for old OCR events
-             window.dispatchEvent(new CustomEvent('ocr-completed', { detail: data }));
+            window.dispatchEvent(new CustomEvent('ocr-completed', { detail: data }));
           }
-          // Also dispatch a generic notification event
           window.dispatchEvent(new CustomEvent('app-notification', { detail: data }));
         }
       } catch (err) {
@@ -166,23 +236,40 @@ export const SseManager = {
       }
     });
 
+    source.addEventListener('change', (e) => {
+      if (source !== this.eventSource || !owner || owner !== Auth.getUserId() || !Auth.isLoggedIn()) return;
+      this._resetWatchdog();
+      try {
+        const data = JSON.parse(e.data);
+        if (data?.eventId && !this._rememberEvent(owner, 'c', data.eventId)) return;
+        // Live delivery can overtake missed changes. Only replay confirms a contiguous cursor.
+        window.dispatchEvent(new CustomEvent('app-change', { detail: data }));
+      } catch (err) {
+        console.error('Failed to parse SSE change event', err);
+      }
+    });
+
+    source.addEventListener('resync-required', (e) => {
+      if (source !== this.eventSource || !owner || owner !== Auth.getUserId() || !Auth.isLoggedIn()) return;
+      this._resetWatchdog();
+      let detail = {};
+      try { detail = JSON.parse(e.data || '{}'); } catch { /* ignore */ }
+      window.dispatchEvent(new CustomEvent('app-resync-required', { detail }));
+    });
+
     source.onerror = () => {
       if (source !== this.eventSource) return;
-      // EventSource fires onerror for both transient network hiccups AND
-      // permanent failures. If readyState is CONNECTING, the browser is
-      // already retrying automatically — don't pile on a manual retry.
-      if (source.readyState === EventSource.CONNECTING) {
-        console.debug('SSE reconnecting (browser auto-retry)...');
-        return;
-      }
-
-      console.warn('SSE connection closed. Will reconnect in', this._retryDelay / 1000, 's');
+      // Always close and mint a fresh short-lived stream ticket on reconnect;
+      // never let EventSource reuse a potentially expired single-use ticket.
       this._closeSource();
+      this._setStatus('reconnecting');
       this._scheduleReconnect();
     };
   },
 
   _closeSource() {
+    clearTimeout(this._watchdogTimer);
+    this._watchdogTimer = null;
     if (this.eventSource) {
       this.eventSource.close();
       this.eventSource = null;
@@ -191,11 +278,12 @@ export const SseManager = {
 
   _scheduleReconnect() {
     if (this._reconnectTimer) return;      // already scheduled
+    const jitter = Math.floor(Math.random() * 400);
     this._reconnectTimer = setTimeout(() => {
       this._reconnectTimer = null;
       this.connect();
-    }, this._retryDelay);
-    // Exponential backoff: 3s → 6s → 12s → 24s → 30s (capped)
+    }, this._retryDelay + jitter);
+    // Exponential backoff: 1.5s → 3s → 6s → 12s → 24s → 30s (capped)
     this._retryDelay = Math.min(this._retryDelay * 2, this._maxRetryDelay);
   },
 
@@ -205,8 +293,10 @@ export const SseManager = {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;
     }
-    this._retryDelay = 3000;
+    this._seenEvents.clear();
+    this._retryDelay = 1500;
     this._closeSource();
+    this._setStatus('idle');
   }
 };
 
@@ -418,7 +508,59 @@ document.addEventListener('visibilitychange', () => {
 
 scheduleProactiveRefresh();
 
-async function request(method, path, { body, params, headers = {}, raw = false, syncOwner, cachedRead = false, timeout } = {}) {
+const inflightGets = new Map();
+const privateReadCache = new Map();
+let readCacheGeneration = 0;
+
+function readCacheTtl(path) {
+  if (path === '/query/groups') return 60_000;
+  if (/^\/query\/groups\/\d+\/members$/.test(path)) return 300_000;
+  if (path === '/auth/me') return 300_000;
+  return 0;
+}
+
+export function invalidateReadCache(prefixes = null) {
+  readCacheGeneration++;
+  if (!prefixes || !prefixes.length) {
+    privateReadCache.clear();
+    inflightGets.clear();
+    return;
+  }
+  for (const [key, entry] of privateReadCache.entries()) {
+    if (prefixes.some(prefix => entry.path.startsWith(prefix))) privateReadCache.delete(key);
+  }
+  for (const [key, entry] of inflightGets.entries()) {
+    if (prefixes.some(prefix => entry.path.startsWith(prefix))) inflightGets.delete(key);
+  }
+}
+
+function normalizedGetKey(owner, revision, path, params) {
+  const sp = new URLSearchParams();
+  if (params && typeof params === 'object') {
+    for (const [k, v] of Object.entries(params)) {
+      if (v != null && k !== 'consistency') sp.set(k, String(v));
+    }
+    sp.sort();
+  }
+  return `${owner || 'anon'}:${revision}:${path}?${sp.toString()}`;
+}
+
+function withCallerAbort(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); },
+    );
+  });
+}
+
+async function rawRequest(method, path, { body, params, headers = {}, raw = false, syncOwner, cachedRead = false, timeout } = {}) {
   if (path === '/auth/login' && webLogout) await webLogout;
   const url = new URL(API_BASE + path, apiOrigin() || location.origin);
   if (params) Object.entries(params).forEach(([k, v]) => { if (v != null) url.searchParams.set(k, v); });
@@ -521,7 +663,47 @@ async function request(method, path, { body, params, headers = {}, raw = false, 
   if (cachedRead && (!data || typeof data !== 'object')) {
     throw Object.assign(new Error('The server returned an invalid response.'), { transient: true });
   }
+  if (method !== 'GET' && !['/auth/stream-ticket', '/auth/refresh', '/auth/login'].includes(path)) {
+    invalidateReadCache();
+  }
   return data;
+}
+
+async function request(method, path, opts = {}) {
+  const { params, raw = false, syncOwner, signal, noDedup = false } = opts;
+  if (method !== 'GET' || raw || syncOwner || noDedup || params?.refresh || path === '/command/notifications/changes') {
+    return withCallerAbort(rawRequest(method, path, opts), signal);
+  }
+  const owner = Auth.getUserId() || 'anon';
+  const key = normalizedGetKey(owner, sessionRevision, path, params);
+  const ttl = readCacheTtl(path);
+  const cached = ttl > 0 ? privateReadCache.get(key) : null;
+  if (cached && cached.generation === readCacheGeneration && cached.expiresAt > Date.now()) {
+    return withCallerAbort(Promise.resolve(structuredClone(cached.value)), signal);
+  }
+  const existing = inflightGets.get(key);
+  if (existing) {
+    return withCallerAbort(existing.promise, signal);
+  }
+  const generation = readCacheGeneration;
+  const sharedPromise = rawRequest('GET', path, opts)
+    .then((value) => {
+      if (ttl > 0 && generation === readCacheGeneration && value !== undefined) {
+        privateReadCache.set(key, {
+          path,
+          value: structuredClone(value),
+          expiresAt: Date.now() + ttl,
+          generation,
+        });
+      }
+      return value;
+    })
+    .finally(() => {
+      const current = inflightGets.get(key);
+      if (current?.promise === sharedPromise) inflightGets.delete(key);
+    });
+  inflightGets.set(key, { path, promise: sharedPromise });
+  return withCallerAbort(sharedPromise, signal);
 }
 
 const webOwner = () => Auth.hasSession() ? Auth.getUserId() : null;
@@ -950,7 +1132,7 @@ if (offlineLedger || webReadStore) {
 }
 
 export const api = {
-  get: (path, params, { cacheFallback = true } = {}) => {
+  get: (path, params, { cacheFallback = true, timeout, signal } = {}) => {
     params = reportBounds(params);
     const browserOwner = webOwner();
     const notificationsOwner = activeOfflineOwner() || browserWriteOwner();
@@ -1046,7 +1228,12 @@ export const api = {
     }
     const groupExpenses = GROUP_EXPENSE_PAGE.test(path);
     if (groupExpenses) params = { ...params, consistency: 'primary' };
-    return request('GET', path, { params, cachedRead: isPersonalRead || isPlanningRead || groupExpenses });
+    return request('GET', path, {
+      params,
+      cachedRead: isPersonalRead || isPlanningRead || groupExpenses,
+      timeout,
+      signal,
+    });
   },
   post: (path, body, opts) => {
     if (!activeOfflineOwner() && path === '/command/create' && body && body.createdAt == null) body = { ...body, createdAt: new Date().toISOString() };
@@ -1145,8 +1332,14 @@ export const api = {
     }
     const group = path.match(GROUP_EXPENSE_ONE);
     if (group && body && !opts?.raw) {
-      return writeGroup('update', Number(group[1]), { ...body, id: Number(group[2]) }, opts,
-        () => request('PUT', path, { body, ...opts }));
+      const rev = body.revision != null && Number.isSafeInteger(Number(body.revision)) && Number(body.revision) >= 0
+        ? Number(body.revision) : null;
+      const { revision: _ignored, ...cleanBody } = body;
+      return writeGroup('update', Number(group[1]), { ...body, id: Number(group[2]) }, opts, () => request('PUT', path, {
+        body: cleanBody,
+        ...opts,
+        headers: { ...(opts?.headers || {}), ...(rev !== null ? { 'X-Expense-Revision': String(rev) } : {}) },
+      }));
     }
     return request('PUT', path, { body, ...opts });
   },
@@ -1154,6 +1347,27 @@ export const api = {
     const owner = activeOfflineOwner();
     const account = webOwner();
     const [pathname, query] = path.split('?');
+    if (pathname === '/command/notifications' && body && Array.isArray(body.ids)) {
+      const notificationOwner = owner || account;
+      if (notificationOwner) {
+        const key = `varavu-notifications:${body.action}:${crypto.randomUUID()}`;
+        const mark = markOwner => notificationReads.markObserved(markOwner, body.action, body.ids).then(result => {
+          scheduleSharedSync();
+          broadcastChange(markOwner, 'notifications');
+          return result;
+        });
+        return writeThroughVault({
+          key,
+          writeUnlocked: mark,
+          queueWrite: mark,
+          onlineWrite: (opKey) => request('PATCH', path, {
+            body,
+            params,
+            headers: { 'X-Idempotency-Key': opKey || key },
+          }),
+        });
+      }
+    }
     const goal = pathname.match(/^\/command\/goals\/(-?\d+)\/contribute$/);
     const requestedOwner = params?.userId ?? new URLSearchParams(query).get('userId');
     if (goal && body && (!requestedOwner || requestedOwner === (owner || account))) {
@@ -1211,9 +1425,14 @@ export const api = {
     }
     const group = path.match(GROUP_EXPENSE_ONE);
     if (group && (!params?.userId || params.userId === Auth.getUserId())) {
+      const rev = entry?.revision != null && Number.isSafeInteger(Number(entry.revision)) && Number(entry.revision) >= 0
+        ? Number(entry.revision) : null;
       return writeGroup('delete', Number(group[1]), {
-        id: Number(group[2]), description: entry?.description, revision: entry?.revision,
-      }, undefined, () => request('DELETE', path, { params }));
+        id: Number(group[2]), description: entry?.description, ...(rev !== null ? { revision: rev } : {}),
+      }, undefined, () => request('DELETE', path, {
+        params,
+        headers: rev !== null ? { 'X-Expense-Revision': String(rev) } : {},
+      }));
     }
     return request('DELETE', path, { params });
   },

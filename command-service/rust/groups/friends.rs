@@ -1,5 +1,5 @@
 use super::helpers::{Notice, actor, display_name, send_notices};
-use crate::{App, JsonBody, Result, bad, cache};
+use crate::{App, JsonBody, Result, bad, cache, notifications};
 use axum::{
     Json,
     extract::State,
@@ -85,6 +85,17 @@ pub(crate) async fn add_friend(
     .bind(&peer_name)
     .execute(&mut *tx)
     .await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user, peer],
+        "group",
+        "friend-invite",
+        &group_id.to_string(),
+        Some(group_id),
+        None,
+        None,
+    )
+    .await?;
     crate::entries::outbox(&mut tx, user, "GROUP_CACHE", group_id).await?;
     tx.commit().await?;
 
@@ -100,6 +111,7 @@ pub(crate) async fn add_friend(
         )],
     )
     .await;
+    app.events.publish_changes(changes).await;
 
     Ok((
         StatusCode::CREATED,

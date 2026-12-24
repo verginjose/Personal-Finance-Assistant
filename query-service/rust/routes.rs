@@ -3,7 +3,7 @@
 use crate::app::App;
 use crate::error::{Result, bad};
 use crate::request::{Params, required, user};
-use crate::{analytics, groups, ledger, planning};
+use crate::{analytics, dashboard, groups, ledger, planning};
 use crate::{
     categories::CATEGORIES, health::health, observability::observe, replica::fallback_required,
 };
@@ -99,7 +99,9 @@ async fn handle(
         a.db = a.primary.clone();
         a.is_primary = true;
     }
-    let result = if path.starts_with("/query/groups") {
+    let result = if path == "/query/dashboard" {
+        dashboard::dashboard(&a, id, &p).await?
+    } else if path.starts_with("/query/groups") {
         groups::handle(&a, id, path, &p).await?
     } else if analytics_read {
         analytics::handle(&a, id, path, &p).await?

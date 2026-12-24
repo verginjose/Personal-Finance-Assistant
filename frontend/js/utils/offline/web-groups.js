@@ -1,20 +1,33 @@
 import { instant } from '../ledger-time.js';
 import {
-  fetchGroupExpense, groupExpenseMatches, isAlreadyDeletedError, isConflictError, mergeGroupExpense,
+  fetchGroupExpense, groupExpenseMatches, hasGroupExpenseConflict,
+  isAlreadyDeletedError, isConflictError, mergeGroupExpense,
 } from './merge.js';
 
 const empty = () => ({ pending: [], pages: {}, nextId: -1, epoch: 0 });
 const expensePath = group => `/command/groups/${group}/expenses`;
 const sameExpense = (left, right) => left.group === right.group && left.target === right.target;
+const parseRevision = (value) => {
+  if (value === undefined || value === null || value === '') return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+};
 
 export function groupExpenseRequest(owner, { kind, group, target, body, key }) {
   const headers = { 'X-Idempotency-Key': key };
-  if (body.revision != null) headers['X-Expense-Revision'] = String(body.revision);
+  const revision = parseRevision(body?.revision);
+  if (revision !== null && kind !== 'create') headers['X-Expense-Revision'] = String(revision);
   const creating = kind === 'create';
   const path = expensePath(group) + (creating ? '' : '/' + target);
   const method = { create: 'POST', update: 'PUT', delete: 'DELETE' }[kind];
-  const options = kind === 'delete' ? { headers, params: { userId: owner } }
-    : { headers, body: creating ? body : { ...body, id: target } };
+  let options;
+  if (kind === 'delete') {
+    options = { headers, params: { userId: owner } };
+  } else {
+    const clean = { ...(body || {}) };
+    delete clean.revision;
+    options = { headers, body: creating ? clean : { ...clean, id: target } };
+  }
   return { method, path, options };
 }
 
@@ -193,10 +206,22 @@ export function createWebGroups({ store, transport, onChange }) {
               resolved = true;
               break;
             }
+            if (op.kind === 'delete') {
+              lastError = Object.assign(
+                new Error('This shared expense changed on the server before your deletion synced. Review the latest expense before deleting.'),
+                { rejected: true, status: 409 },
+              );
+              break;
+            }
+            if (hasGroupExpenseConflict(op.base, op.body, server)) {
+              lastError = Object.assign(
+                new Error('This shared expense changed on the server. Review changes before applying your draft.'),
+                { rejected: true, status: 409 },
+              );
+              break;
+            }
             const freshKey = `varavu-group:${op.kind}:${crypto.randomUUID()}`;
-            const mergedBody = op.kind === 'update'
-              ? mergeGroupExpense(op.base, op.body, server)
-              : { ...op.body, revision: server.revision };
+            const mergedBody = mergeGroupExpense(op.base, op.body, server);
             const retryReq = groupExpenseRequest(owner, {
               kind: op.kind,
               group: op.group,
@@ -239,7 +264,12 @@ export function createWebGroups({ store, transport, onChange }) {
         state.epoch++;
         state.pending = state.pending.filter(item => item.key !== op.key);
         const dependent = state.pending.find(item => sameExpense(item, op));
-        if (dependent && response?.revision != null) dependent.body.revision = response.revision;
+        if (dependent && parseRevision(response?.revision) !== null) {
+          dependent.body.revision = parseRevision(response.revision);
+          if (dependent.request?.options?.headers && ['update', 'delete'].includes(dependent.kind)) {
+            dependent.request.options.headers['X-Expense-Revision'] = String(dependent.body.revision);
+          }
+        }
         if (op.kind === 'create') {
           for (const item of state.pending.filter(item => sameExpense(item, op))) item.target = response.id;
         }

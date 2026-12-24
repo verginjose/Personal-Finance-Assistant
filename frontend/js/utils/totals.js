@@ -7,8 +7,9 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 import { api, Auth } from './api.js';
 
-const CACHE_TTL_MS = 15_000;
+const CACHE_TTL_MS = 60_000;
 const cache = new Map();
+let cacheGeneration = 0;
 
 export const PERIODS = [
   { id: 'month', label: 'This month' },
@@ -157,7 +158,8 @@ function rangeKey({ startDate, endDate }) {
 
 /**
  * Fetch the shared totals for a period id or an explicit date range.
- * Identical ranges share a short-lived cache and in-flight request.
+ * Identical ranges share a short-lived cache and in-flight request, guarded
+ * by cacheGeneration so late responses from before an invalidation cannot stick.
  */
 export async function getTotals({ period = null, startDate = null, endDate = null, currency = null, force = false } = {}) {
   const userId = Auth.getUserId();
@@ -169,26 +171,33 @@ export async function getTotals({ period = null, startDate = null, endDate = nul
   const key = `${userId}:${currency || Auth.getDefaultCurrency()}:${tzOffsetMinutes}:${rangeKey({ startDate: start, endDate: end })}`;
   const now = Date.now();
   const hit = cache.get(key);
-  if (!force && hit && now - hit.at < CACHE_TTL_MS) return hit.promise;
+  if (!force && hit && hit.generation === cacheGeneration && now - hit.at < CACHE_TTL_MS) {
+    return hit.promise;
+  }
 
-  // Date ranges are the user's local wall-clock dates; the server shifts them
-  // to UTC itself so a 1 Dec 00:00 IST entry still counts as December.
+  const generation = cacheGeneration;
   const params = { userId, tzOffsetMinutes };
   if (currency) params.currency = currency;
   if (start) params.startDate = start;
   if (end) params.endDate = end;
   const promise = api.get('/query/summary', params)
-    .then(summary => normalizeTotals(summary))
+    .then(summary => {
+      if (generation !== cacheGeneration) cache.delete(key);
+      return normalizeTotals(summary);
+    })
     .catch(err => {
       cache.delete(key);
       throw err;
     });
-  cache.set(key, { at: now, promise });
+  cache.set(key, { at: now, generation, promise });
   return promise;
 }
 
 export function clearTotalsCache() {
+  cacheGeneration++;
   cache.clear();
 }
 
-window.addEventListener('mobile-ledger-change', () => cache.clear());
+window.addEventListener('mobile-ledger-change', clearTotalsCache);
+window.addEventListener('varavu-live-update', clearTotalsCache);
+window.addEventListener('auth-change', clearTotalsCache);

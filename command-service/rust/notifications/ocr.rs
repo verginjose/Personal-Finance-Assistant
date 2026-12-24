@@ -74,5 +74,33 @@ async fn handle_ocr(a: &App, body: &mut Value, batch: bool) -> Result<Response> 
     let status = body["status"].as_str().unwrap_or("INFO");
     tracing::info!(%user, status, batch, "OCR completion notification");
     send_raw(a, user, body.clone()).await;
+    let entity_id = body["receiptId"]
+        .as_str()
+        .or_else(|| body["jobId"].as_str())
+        .unwrap_or("ocr")
+        .to_string();
+    let op = if status == "ERROR" {
+        "ocr-failed"
+    } else if batch {
+        "batch-ocr-completed"
+    } else {
+        "ocr-completed"
+    };
+    if let Ok(mut tx) = a.db.begin().await
+        && let Ok(changes) = super::record_change(
+            &mut tx,
+            &[user],
+            "receipt",
+            op,
+            &entity_id,
+            None,
+            None,
+            None,
+        )
+        .await
+        && tx.commit().await.is_ok()
+    {
+        a.events.publish_changes(changes).await;
+    }
     Ok(StatusCode::OK.into_response())
 }

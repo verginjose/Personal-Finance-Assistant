@@ -155,6 +155,18 @@ pub(crate) async fn change_password(
     // failure the database transaction rolls back and the request fails closed.
     redis::Script::new(r#"local tokens=redis.call('SMEMBERS',KEYS[1]); for _,t in ipairs(tokens) do redis.call('DEL','refresh_token:'..t) end; redis.call('DEL',KEYS[1]); return redis.call('INCR',KEYS[2])"#).key(format!("user_tokens:{}",c.sub)).key(format!("session_version:{}",c.user_id)).invoke_async::<i64>(&mut app.redis.clone()).await.map_err(Error::internal)?;
     transaction.commit().await.map_err(Error::internal)?;
+    let control = json!({
+        "kind": "session-revoked",
+        "userId": c.user_id,
+        "sid": serde_json::Value::Null,
+        "allSessions": true,
+    });
+    let _ = redis::AsyncCommands::publish::<_, _, i64>(
+        &mut app.redis.clone(),
+        "pfa:live:control",
+        control.to_string(),
+    )
+    .await;
     let mut response = Json(json!({"message":"Password changed successfully"})).into_response();
     response
         .headers_mut()

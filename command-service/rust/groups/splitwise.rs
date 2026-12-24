@@ -589,6 +589,7 @@ pub(crate) async fn import(
     let previous = imported_occurrences(&mut tx, group_id, &fingerprints).await?;
     let flags = new_row_flags(&csv, &previous);
     let mut evict = HashSet::new();
+    let mut changes = Vec::new();
     let mut imported = 0;
     let mut skipped = 0;
     for (row, is_new) in csv.rows.iter().zip(flags) {
@@ -610,6 +611,7 @@ pub(crate) async fn import(
             .execute(&mut *tx)
             .await?;
         evict.extend(outcome.evict_users);
+        changes.extend(outcome.changes);
         imported += 1;
     }
     remember_imported_rows(&mut tx, group_id, &csv).await?;
@@ -630,6 +632,7 @@ pub(crate) async fn import(
             .collect::<Vec<_>>(),
     )
     .await;
+    app.events.publish_changes(changes).await;
     Ok(Json(response))
 }
 

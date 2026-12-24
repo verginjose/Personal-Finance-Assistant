@@ -1,7 +1,7 @@
 use super::ENTRY_COLS;
 use super::models::{EntryRequest, EntryRow, Validated};
 use super::validation::{group_link_exists, outbox, reportable, validate, validate_patched};
-use crate::{App, Result, bad, forbidden, illegal_state, money, not_found, ts};
+use crate::{App, Result, bad, forbidden, illegal_state, money, not_found, notifications, ts};
 use crate::{cache, format::parse_amount, idempotency, subscriptions};
 use axum::http::StatusCode;
 use chrono::{NaiveDateTime, Utc};
@@ -78,12 +78,24 @@ pub async fn create(
     let response = mutation_response(&row, key);
     idempotency::finish(&mut tx, user, key, &response).await?;
     outbox(&mut tx, user, "CREATE", row.id).await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "transaction",
+        "create",
+        &row.id.to_string(),
+        None,
+        None,
+        key,
+    )
+    .await?;
     tx.commit().await?;
 
     if row.recurring && row.r#type == "EXPENSE" && reportable_text(&row) {
         detect_subscription(a, &row).await;
     }
     cache::evict_users(a, &[user]).await;
+    a.events.publish_changes(changes).await;
     metrics::counter!("transactions.create.success").increment(1);
     tracing::info!(id = row.id, user = %user, recurring = row.recurring, "transaction created");
     Ok(response)
@@ -142,6 +154,17 @@ pub async fn create_bulk(
     }
     let response = Value::Array(rows.iter().map(entry_response).collect());
     idempotency::finish(&mut tx, user, key, &response).await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "transaction",
+        "create",
+        "bulk",
+        None,
+        None,
+        key,
+    )
+    .await?;
     tx.commit().await?;
 
     for row in &rows {
@@ -150,14 +173,19 @@ pub async fn create_bulk(
         }
     }
     cache::evict_users(a, &[user]).await;
+    a.events.publish_changes(changes).await;
     metrics::counter!("transactions.create.success").increment(rows.len() as u64);
     tracing::info!(count = rows.len(), user = %user, "batch created transaction entries");
     Ok(response)
 }
 
 pub(crate) async fn detect_subscription(a: &App, row: &EntryRow) {
-    if let Err(e) = subscriptions::reconcile(&a.db, row.id, true).await {
-        tracing::warn!(error = %e, id = row.id, "subscription detection failed");
+    reconcile_subscription(a, row.id, true).await;
+}
+
+async fn reconcile_subscription(a: &App, id: i64, newly_created: bool) {
+    if let Err(e) = subscriptions::reconcile(&a.db, id, newly_created).await {
+        tracing::warn!(error = %e, id, "subscription reconciliation failed");
     }
 }
 
@@ -258,8 +286,23 @@ pub async fn update(
     let response = mutation_response(&row, key);
     idempotency::finish(&mut tx, user, key, &response).await?;
     outbox(&mut tx, user, "UPDATE", id).await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "transaction",
+        "update",
+        &id.to_string(),
+        None,
+        None,
+        key,
+    )
+    .await?;
     tx.commit().await?;
+    if existing.recurring || row.recurring {
+        reconcile_subscription(a, row.id, !existing.recurring && row.recurring).await;
+    }
     cache::evict_users(a, &[user]).await;
+    a.events.publish_changes(changes).await;
     tracing::info!(id, "transaction updated");
     Ok(response)
 }
@@ -327,8 +370,23 @@ pub async fn patch_amount(
     let response = mutation_response(&row, key);
     idempotency::finish(&mut tx, user, key, &response).await?;
     outbox(&mut tx, user, "PATCH", id).await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "transaction",
+        "update",
+        &id.to_string(),
+        None,
+        None,
+        key,
+    )
+    .await?;
     tx.commit().await?;
+    if existing.recurring {
+        reconcile_subscription(a, row.id, false).await;
+    }
     cache::evict_users(a, &[user]).await;
+    a.events.publish_changes(changes).await;
     tracing::info!(id, "transaction amount patched");
     Ok(response)
 }
@@ -349,7 +407,7 @@ pub async fn delete(
         cache::evict_users(a, &[user]).await;
         return Ok(());
     }
-    delete_in_transaction(&mut tx, id, user, version).await?;
+    let was_recurring = delete_in_transaction(&mut tx, id, user, version).await?;
     idempotency::finish(
         &mut tx,
         user,
@@ -357,8 +415,23 @@ pub async fn delete(
         &json!({"message": "Entry deleted successfully"}),
     )
     .await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "transaction",
+        "delete",
+        &id.to_string(),
+        None,
+        None,
+        key,
+    )
+    .await?;
     tx.commit().await?;
+    if was_recurring {
+        reconcile_subscription(a, id, false).await;
+    }
     cache::evict_users(a, &[user]).await;
+    a.events.publish_changes(changes).await;
     metrics::counter!("transactions.delete.success").increment(1);
     tracing::info!(id, user = %user, "transaction deleted");
     Ok(())
@@ -383,14 +456,36 @@ pub async fn delete_bulk(a: &App, user: Uuid, ids: &[i64], key: Option<&str>) ->
     .bind(user)
     .execute(&mut *tx)
     .await?;
+    let mut recurring_ids = Vec::new();
     for &id in ids {
-        delete_in_transaction(&mut tx, id, user, None).await?;
+        if delete_in_transaction(&mut tx, id, user, None).await? {
+            recurring_ids.push(id);
+        }
     }
     let response = json!({"message": "Entries deleted successfully", "count": ids.len()});
     idempotency::finish(&mut tx, user, key, &response).await?;
+    let changes = if ids.is_empty() {
+        Vec::new()
+    } else {
+        notifications::record_change(
+            &mut tx,
+            &[user],
+            "transaction",
+            "delete",
+            "bulk",
+            None,
+            None,
+            key,
+        )
+        .await?
+    };
     tx.commit().await?;
+    for id in recurring_ids {
+        reconcile_subscription(a, id, false).await;
+    }
     if !ids.is_empty() {
         cache::evict_users(a, &[user]).await;
+        a.events.publish_changes(changes).await;
         metrics::counter!("transactions.delete.success").increment(ids.len() as u64);
     }
     Ok(response)
@@ -401,7 +496,7 @@ async fn delete_in_transaction(
     id: i64,
     user: Uuid,
     version: Option<&str>,
-) -> Result<()> {
+) -> Result<bool> {
     let existing = sqlx::query_as::<_, EntryRow>(&format!(
         "SELECT {ENTRY_COLS} FROM finance.transaction_entries \
          WHERE id=$1 FOR UPDATE"
@@ -416,7 +511,7 @@ async fn delete_in_transaction(
         ));
     }
     if existing.deleted_at.is_some() {
-        return Ok(());
+        return Ok(false);
     }
     check_version(&existing, version)?;
     require_personal_entry(tx, &existing).await?;
@@ -429,7 +524,7 @@ async fn delete_in_transaction(
     .execute(&mut **tx)
     .await?;
     outbox(tx, user, "DELETE", id).await?;
-    Ok(())
+    Ok(existing.recurring)
 }
 
 // Group projections are inserted with their links in one transaction. Group

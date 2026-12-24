@@ -47,7 +47,7 @@ async fn category_with_currency(a: &App, id: Uuid, p: &Params, currency: &str) -
     )
 }
 
-async fn category(a: &App, id: Uuid, p: &Params) -> Result<Value> {
+pub(crate) async fn category(a: &App, id: Uuid, p: &Params) -> Result<Value> {
     let currency = ledger::report_currency(a, id, p).await?;
     category_with_currency(a, id, p, &currency).await
 }

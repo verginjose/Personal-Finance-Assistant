@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  groupExpenseMatches, mergeGroupExpense, mergePersonalEntry, personalEntryMatches,
+  groupExpenseMatches, hasGroupExpenseConflict, mergeGroupExpense, mergePersonalEntry, personalEntryMatches,
 } from '../js/utils/offline/merge.js';
 import { createWebLedger } from '../js/utils/offline/web-ledger.js';
-import { createWebGroups } from '../js/utils/offline/web-groups.js';
+import { createWebGroups, groupExpenseRequest } from '../js/utils/offline/web-groups.js';
 import { createOfflinePlanning } from '../js/utils/offline/planning.js';
 
 const owner = 'u-1';
@@ -189,6 +189,60 @@ describe('automatic conflict resolution without user prompts', () => {
     await planning.enqueue(owner, 'delete_budget', null, 9);
     await planning.enqueue(owner, 'create_budget', { expenseCategory: 'FOOD', budgetAmount: 500, currency: 'INR', period: 'MONTHLY' });
     await planning.sync(owner);
-    expect(await planning.failures(owner)).toEqual([]);
+    const st = await planning.failures(owner);
+    expect(st).toEqual([]);
+  });
+
+  it('sends X-Expense-Revision including 0 and never silently overwrites overlapping group edits or deletes', async () => {
+    const req0 = groupExpenseRequest(owner, {
+      kind: 'update',
+      group: 5,
+      target: 31,
+      body: { description: 'Dinner', amount: 500, revision: 0 },
+      key: 'varavu-group:update:zero',
+    });
+    expect(req0.options.headers['X-Expense-Revision']).toBe('0');
+    expect(req0.options.body.revision).toBeUndefined();
+
+    const store = memoryStore();
+    const base = {
+      id: 31, description: 'Dinner', amount: 500, currency: 'INR', paidBy: owner,
+      splitType: 'EQUAL', expenseCategory: 'FOOD', revision: 7,
+      expenseDate: '2026-12-19T10:00:00Z',
+    };
+    const serverLatest = { ...base, amount: 700, revision: 8 };
+    let deleteAttempts = 0;
+    const transport = vi.fn(async (_o, method, path, opts) => {
+      if (method === 'GET' && path === '/query/groups/5/expenses') {
+        return { content: [serverLatest], totalPages: 1, totalElements: 1 };
+      }
+      if (method === 'PUT' && path === '/command/groups/5/expenses/31') {
+        expect(opts.headers['X-Expense-Revision']).toBe('7');
+        expect(opts.body.revision).toBeUndefined();
+        throw reject('This shared expense changed on the server.', 409);
+      }
+      if (method === 'DELETE' && path === '/command/groups/5/expenses/31') {
+        deleteAttempts++;
+        expect(opts.headers['X-Expense-Revision']).toBe('7');
+        throw reject('This shared expense changed on the server.', 409);
+      }
+      throw new Error(`Unexpected ${method} ${path}`);
+    });
+    const groups = createWebGroups({ store, transport, onChange: vi.fn() });
+    await groups.read(owner, 5, '/query/groups/5/expenses?page=0', { page: 0 },
+      async () => ({ content: [base], totalPages: 1, totalElements: 1 }), async () => null, true);
+
+    expect(hasGroupExpenseConflict(base, { ...base, amount: 650 }, serverLatest)).toBe(true);
+    await groups.enqueue(owner, 'update', 5, { ...base, amount: 650 }, 'varavu-group:update:overlap');
+    await groups.sync(owner);
+    const updateStatus = await groups.status(owner);
+    expect(updateStatus.failure?.message).toContain('changed on the server');
+    await groups.discard(owner, 31, 5);
+
+    await groups.enqueue(owner, 'delete', 5, { id: 31, description: 'Dinner', revision: 7 }, 'varavu-group:delete:stale');
+    await groups.sync(owner);
+    const deleteStatus = await groups.status(owner);
+    expect(deleteAttempts).toBe(1);
+    expect(deleteStatus.failure?.message).toContain('changed on the server');
   });
 });

@@ -1,6 +1,7 @@
 import { localDate } from '../utils/ledger-time.js';
 import { api, Auth, toast } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
+import { getSyncState, onSyncStateChange } from '../utils/live-sync.js';
 import {
   transactionKindLabel, aiPanelHtml, renderAiData, categoryIconHtml,
   formatMoney, formatNativeTotals, formatCategory, formatDayLabel, formatDue, dateTooltip, daysUntilDate, esc,
@@ -9,7 +10,7 @@ import {
 } from '../utils/ui.js';
 import {
   PERIODS, periodRange, periodRangeDateTime, previousRange, periodHeading, periodScopeLabel,
-  comparisonLabel, getTotals,
+  comparisonLabel, getTotals, normalizeTotals,
 } from '../utils/totals.js';
 
 import { addPersonalTransaction, openTransactionDetailsModal } from './transactions.js';
@@ -21,21 +22,9 @@ export async function openDashboardTransaction(onSaved) {
   if (openingTransaction) return;
   openingTransaction = true;
   const userId = Auth.getUserId();
-  let activeGroups = [];
-  try {
-    const result = await api.get('/query/groups', { userId });
-    activeGroups = (result || []).filter(group => !group.isArchived && group.currentUserStatus === 'ACCEPTED');
-  } catch {
-    activeGroups = [];
-  } finally {
-    openingTransaction = false;
-  }
 
-  if (!activeGroups.length) {
-    addPersonalTransaction(userId, onSaved);
-    return;
-  }
-
+  // Render the destination picker synchronously so users can start a personal
+  // entry immediately without blocking on the shared-groups lookup.
   const { overlay, close } = openModal('Add entry', `
     <form>
       <div class="form-group">
@@ -43,22 +32,77 @@ export async function openDashboardTransaction(onSaved) {
         <select id="transaction-destination" class="form-select" data-searchable-group>
           <option value="">Personal entries</option>
         </select>
-        <p class="meta" role="status"></p>
+        <p class="meta" id="d-groups-status" role="status">Loading shared groups…</p>
+        <div id="d-groups-error" hidden>
+          <button type="button" class="btn btn-secondary btn-sm" id="d-groups-retry">Retry loading groups</button>
+        </div>
       </div>
       ${modalActions('Cancel', 'Continue')}
     </form>`, { variant: 'centered' });
-  const form = overlay.querySelector('form');
-  const destination = form.querySelector('select');
-  const submit = form.querySelector('[type="submit"]');
-  const status = form.querySelector('[role="status"]');
-  const groups = new Map();
 
-  for (const group of activeGroups) {
-    const value = String(group.id);
-    groups.set(value, group);
-    destination.add(new Option(group.name, value));
-  }
-  setupGroupSearch(destination);
+  overlay.addEventListener('overlay-close', () => {
+    openingTransaction = false;
+  }, { once: true });
+
+  const form = overlay.querySelector('form');
+  const destination = form.querySelector('#transaction-destination');
+  const submit = form.querySelector('[type="submit"]');
+  const status = form.querySelector('#d-groups-status');
+  const errorBox = form.querySelector('#d-groups-error');
+  const retryBtn = form.querySelector('#d-groups-retry');
+  const groups = new Map();
+  let searchWired = false;
+  let lookupToken = 0;
+
+  const populateGroups = (activeGroups) => {
+    groups.clear();
+    const selected = destination.value;
+    while (destination.options.length > 1) destination.remove(1);
+    for (const group of activeGroups) {
+      const value = String(group.id);
+      groups.set(value, group);
+      destination.add(new Option(group.name, value));
+    }
+    if (selected && groups.has(selected)) destination.value = selected;
+    else destination.value = '';
+
+    if (activeGroups.length) {
+      if (!searchWired) {
+        setupGroupSearch(destination);
+        searchWired = true;
+      } else if (destination.tomselect) {
+        destination.tomselect.clearOptions();
+        destination.tomselect.addOption({ value: '', text: 'Personal entries' });
+        for (const group of activeGroups) {
+          destination.tomselect.addOption({ value: String(group.id), text: group.name });
+        }
+        destination.tomselect.refreshOptions(false);
+      }
+      status.textContent = 'Choose Personal entries or a shared group.';
+    } else {
+      status.textContent = 'No shared groups yet — Personal entries is selected.';
+    }
+  };
+
+  const loadAuthorizedGroups = async () => {
+    const token = ++lookupToken;
+    errorBox.hidden = true;
+    status.textContent = 'Loading shared groups…';
+    try {
+      const result = await api.get('/query/groups', { userId }, { timeout: 5000 });
+      if (!overlay.isConnected || token !== lookupToken) return;
+      const activeGroups = (result || []).filter(group => !group.isArchived && group.currentUserStatus === 'ACCEPTED');
+      populateGroups(activeGroups);
+    } catch (err) {
+      if (!overlay.isConnected || token !== lookupToken) return;
+      status.textContent = err?.name === 'AbortError'
+        ? 'Loading shared groups timed out. Retry or continue with Personal entries.'
+        : 'Could not load shared groups. Retry or continue with Personal entries.';
+      errorBox.hidden = false;
+    }
+  };
+
+  if (retryBtn) retryBtn.onclick = () => { loadAuthorizedGroups(); };
 
   form.onsubmit = async event => {
     event.preventDefault();
@@ -72,18 +116,20 @@ export async function openDashboardTransaction(onSaved) {
     submit.disabled = true;
     status.textContent = 'Loading group members…';
     try {
-      const members = await api.get(`/query/groups/${group.id}/members`);
+      const members = await api.get(`/query/groups/${group.id}/members`, {}, { timeout: 5000 });
       if (!overlay.isConnected) return;
-      const accepted = members.filter(member => member.status === 'ACCEPTED');
+      const accepted = (members || []).filter(member => member.status === 'ACCEPTED');
       if (!accepted.length) throw new Error('This group has no active members.');
       close();
       addExpenseModal(group.id, accepted, userId, null, group.currency, group.name, onSaved);
     } catch (err) {
-      status.textContent = err.message || 'Could not load group members.';
+      status.textContent = err?.message || 'Could not load group members.';
     } finally {
       submit.disabled = false;
     }
   };
+
+  await loadAuthorizedGroups();
 }
 
 function loadRecentTransactions(userId) {
@@ -153,6 +199,7 @@ export async function renderDashboard(container) {
           <p class="statement-sentence" id="d-sentence"></p>
           <div class="dash-pace" id="d-pace"></div>
           <div id="d-currencies"></div>
+          <p class="meta dash-snapshot-note" id="d-snapshot-note" hidden></p>
 
         </section>
 
@@ -200,17 +247,32 @@ export async function renderDashboard(container) {
     btn.onclick = () => window.navigateTo(btn.dataset.nav);
   });
 
-  const loadSummary = (refresh = false) => {
+  const snapshotNote = container.querySelector('#d-snapshot-note');
+  const updateSnapshotNote = (syncState = getSyncState()) => {
+    if (!snapshotNote?.isConnected) return;
+    if (syncState.status === 'offline' || syncState.status === 'reconnecting' || syncState.status === 'failed') {
+      const age = syncState.lastSyncAt
+        ? `Last synced ${new Date(syncState.lastSyncAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}`
+        : 'Showing cached snapshot';
+      snapshotNote.textContent = `${syncState.label} · ${age}. Balances will refresh automatically when connected.`;
+      snapshotNote.hidden = false;
+    } else {
+      snapshotNote.hidden = true;
+    }
+  };
+  const unsubscribeSyncState = onSyncStateChange(updateSnapshotNote);
+
+  const loadSummary = (refresh = false, force = true) => {
     const revision = periodRevision;
     const range = periodRange(currentPeriod);
     const prev = previousRange(currentPeriod);
 
-    const totals = getTotals({ ...range, force: true });
+    const totals = getTotals({ ...range, force });
     totals
       .then(summary => {
         if (!isCurrentPeriod(revision)) return;
         if (!prev) { renderFigures(summary, null); return; }
-        getTotals({ ...prev, force: true })
+        getTotals({ ...prev, force })
           .then(previous => { if (isCurrentPeriod(revision)) renderFigures(summary, previous); })
           .catch(() => { if (isCurrentPeriod(revision)) renderFigures(summary, null); });
       })
@@ -218,6 +280,18 @@ export async function renderDashboard(container) {
 
     loadRecentTransactions(userId);
     return loadInsights(totals, range, refresh);
+  };
+
+  const applyTopCategory = (pie) => {
+    const labels = pie?.labels || [];
+    const values = pie?.datasets?.[0]?.data || [];
+    let best = null;
+    labels.forEach((label, i) => {
+      const value = Number(values[i]) || 0;
+      if (!best || value > best.value) best = { label, value };
+    });
+    lastTopCategory = best && best.value > 0 ? best.label : null;
+    updateSentence();
   };
 
   // The top expense category lets the statement say "most of it went to X"
@@ -236,15 +310,7 @@ export async function renderDashboard(container) {
       transactionFilter: 'EXPENSE',
     }).then((pie) => {
       if (!isCurrentPeriod(revision)) return;
-      const labels = pie?.labels || [];
-      const values = pie?.datasets?.[0]?.data || [];
-      let best = null;
-      labels.forEach((label, i) => {
-        const value = Number(values[i]) || 0;
-        if (!best || value > best.value) best = { label, value };
-      });
-      lastTopCategory = best && best.value > 0 ? best.label : null;
-      updateSentence();
+      applyTopCategory(pie);
     }).catch(() => { /* the sentence simply omits the category */ });
   };
 
@@ -275,26 +341,86 @@ export async function renderDashboard(container) {
     }
   };
 
-  loadSummary();
-  summaryReload = loadSummary;
-  loadComposition();
+  let liveTimer = null;
+  const onLiveUpdate = (event) => {
+    const detail = event?.detail || {};
+    if (!isCurrentPeriod(periodRevision) || detail.owner !== userId) return;
+    const entities = detail.entities;
+    if (!detail.resync && entities && !['transaction', 'group-expense', 'group-settlement', 'goal', 'subscription'].some(e => entities.has(e))) {
+      return;
+    }
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(() => {
+      if (!isCurrentPeriod(periodRevision)) return;
+      loadSummary(false, true);
+      loadComposition();
+      api.get('/query/subscriptions', {
+        userId,
+        tzOffsetMinutes: -new Date().getTimezoneOffset(),
+      }).then((subs) => {
+        if (document.getElementById('d-comingup')) renderComingUp(subs);
+      }).catch(() => {});
+    }, 120);
+  };
+  window.addEventListener('varavu-live-update', onLiveUpdate);
+
+  const loadInitialDashboard = async () => {
+    const revision = periodRevision;
+    const range = periodRange(currentPeriod);
+    const prev = previousRange(currentPeriod);
+    const dash = await api.get('/query/dashboard', {
+      userId,
+      ...range,
+      ...(prev?.startDate && prev?.endDate ? { prevStartDate: prev.startDate, prevEndDate: prev.endDate } : {}),
+      size: RECENT_LIMIT,
+      tzOffsetMinutes: -new Date().getTimezoneOffset(),
+    }, { cacheFallback: true }).catch(() => null);
+
+    if (!isCurrentPeriod(revision)) return;
+
+    if (dash && !Array.isArray(dash) && dash.summary && dash.recentEntries) {
+      const summary = normalizeTotals(dash.summary);
+      const previous = dash.previousSummary ? normalizeTotals(dash.previousSummary) : null;
+      renderFigures(summary, previous);
+      renderRecent(dash.recentEntries);
+      if (dash.categoryBreakdown) applyTopCategory(dash.categoryBreakdown);
+      else loadComposition();
+      if (dash.subscriptions) renderComingUp(dash.subscriptions);
+      else {
+        api.get('/query/subscriptions', { userId, tzOffsetMinutes: -new Date().getTimezoneOffset() })
+          .then((subs) => { if (document.getElementById('d-comingup')) renderComingUp(subs); })
+          .catch(() => {});
+      }
+      loadInsights(Promise.resolve(summary), range, false);
+      return;
+    }
+
+    loadSummary(false, true);
+    loadComposition();
+    try {
+      const subscriptions = await api.get('/query/subscriptions', {
+        userId,
+        tzOffsetMinutes: -new Date().getTimezoneOffset(),
+      }).catch(() => []);
+      if (!document.getElementById('d-comingup')) return;
+      renderComingUp(subscriptions);
+    } catch (err) {
+      toast('Failed to load dashboard: ' + err.message, 'error');
+    }
+  };
+
+  summaryReload = () => loadSummary(false, true);
 
   window.addEventListener('view-unmount', () => {
     periodRevision++;
     recentRequest++;
     summaryReload = null;
+    clearTimeout(liveTimer);
+    unsubscribeSyncState();
+    window.removeEventListener('varavu-live-update', onLiveUpdate);
   }, { once: true });
 
-  try {
-    const subscriptions = await api.get('/query/subscriptions', {
-      userId,
-      tzOffsetMinutes: -new Date().getTimezoneOffset(),
-    }).catch(() => []);
-    if (!document.getElementById('d-comingup')) return; // navigated away
-    renderComingUp(subscriptions);
-  } catch (err) {
-    toast('Failed to load dashboard: ' + err.message, 'error');
-  }
+  await loadInitialDashboard();
 }
 
 function renderFigures(totals, previous) {

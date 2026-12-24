@@ -13,15 +13,22 @@ import { openSplitwiseImport } from './splitwise-import.js';
 
 let currentGroupId = null;
 let ledgerRefreshTimer;
-window.addEventListener('mobile-ledger-change', ({ detail }) => {
-  if (!detail?.entriesChanged || !currentGroupId || !document.querySelector('#sp-group-menu-btn')) return;
+function scheduleGroupRefresh(groupId, owner, { forceList = false } = {}) {
   clearTimeout(ledgerRefreshTimer);
-  const owner = Auth.getUserId();
   ledgerRefreshTimer = setTimeout(() => {
-    if (owner === Auth.getUserId() && document.querySelector('#sp-group-menu-btn')) {
+    const stillMounted = document.querySelector('#sp-content') || document.querySelector('#sp-group-menu-btn');
+    if (!stillMounted || owner !== Auth.getUserId()) return;
+    if (!forceList && currentGroupId && (!groupId || String(groupId) === String(currentGroupId))) {
       loadGroupDetail(currentGroupId, owner, { preserveView: true });
+    } else if (!currentGroupId) {
+      loadGroups(owner);
     }
   }, 150);
+}
+
+window.addEventListener('mobile-ledger-change', ({ detail }) => {
+  if (!detail?.entriesChanged || !currentGroupId || !document.querySelector('#sp-group-menu-btn')) return;
+  scheduleGroupRefresh(currentGroupId, Auth.getUserId());
 });
 let splitMode = 'groups';
 let groupListRequest = 0;
@@ -43,17 +50,99 @@ window.addEventListener('group-invite', () => {
 
 window.addEventListener('expense-added', (e) => {
   const userId = Auth.getUserId();
-  const data = e.detail;
-  if (userId && currentGroupId && String(data.groupId) === String(currentGroupId) && document.getElementById('sp-content')) {
-    loadGroupDetail(currentGroupId, userId, { preserveView: true });
+  const data = e.detail || {};
+  if (userId && document.getElementById('sp-content')) {
+    if (currentGroupId && String(data.groupId) === String(currentGroupId)) {
+      loadGroupDetail(currentGroupId, userId, { preserveView: true });
+    } else if (!currentGroupId) {
+      loadGroups(userId);
+    }
+  }
+});
+
+window.addEventListener('expense-updated', (e) => {
+  const userId = Auth.getUserId();
+  const data = e.detail || {};
+  if (userId && document.getElementById('sp-content')) {
+    if (currentGroupId && String(data.groupId) === String(currentGroupId)) {
+      loadGroupDetail(currentGroupId, userId, { preserveView: true });
+    } else if (!currentGroupId) {
+      loadGroups(userId);
+    }
+  }
+});
+
+window.addEventListener('expense-deleted', (e) => {
+  const userId = Auth.getUserId();
+  const data = e.detail || {};
+  if (userId && document.getElementById('sp-content')) {
+    if (currentGroupId && String(data.groupId) === String(currentGroupId)) {
+      loadGroupDetail(currentGroupId, userId, { preserveView: true });
+    } else if (!currentGroupId) {
+      loadGroups(userId);
+    }
   }
 });
 
 window.addEventListener('debt-settled', (e) => {
   const userId = Auth.getUserId();
-  const data = e.detail;
+  const data = e.detail || {};
+  if (userId && document.getElementById('sp-content')) {
+    if (currentGroupId && String(data.groupId) === String(currentGroupId)) {
+      loadGroupDetail(currentGroupId, userId, { preserveView: true });
+    } else if (!currentGroupId) {
+      loadGroups(userId);
+    }
+  }
+});
+
+window.addEventListener('group-removed', (e) => {
+  const userId = Auth.getUserId();
+  const data = e.detail || {};
+  if (!userId || !document.getElementById('sp-content')) return;
+  if (currentGroupId && String(data.groupId) === String(currentGroupId)) {
+    currentGroupId = null;
+    toast('You no longer have access to this group', 'info');
+    loadGroups(userId);
+  } else if (!currentGroupId) {
+    loadGroups(userId);
+  }
+});
+
+window.addEventListener('group-admin-changed', (e) => {
+  const userId = Auth.getUserId();
+  const data = e.detail || {};
   if (userId && currentGroupId && String(data.groupId) === String(currentGroupId) && document.getElementById('sp-content')) {
     loadGroupDetail(currentGroupId, userId, { preserveView: true });
+  }
+});
+
+window.addEventListener('varavu-live-update', (event) => {
+  const detail = event?.detail || {};
+  const userId = Auth.getUserId();
+  if (!userId || detail.owner !== userId || !document.getElementById('sp-content')) return;
+  const entities = detail.entities;
+  if (!detail.resync && entities && !['group-expense', 'group-settlement', 'group'].some(name => entities.has(name))) {
+    return;
+  }
+
+  const revoked = (detail.events || []).find(item =>
+    item?.entity === 'group'
+    && ['access-revoked', 'remove', 'delete'].includes(item.operation)
+    && (!currentGroupId || String(item.groupId || item.entityId) === String(currentGroupId)));
+  if (revoked && currentGroupId) {
+    currentGroupId = null;
+    toast('You no longer have access to this group', 'info');
+    loadGroups(userId);
+    return;
+  }
+
+  if (currentGroupId) {
+    if (detail.resync || detail.groupIds?.has(String(currentGroupId))) {
+      scheduleGroupRefresh(currentGroupId, userId);
+    }
+  } else {
+    scheduleGroupRefresh(null, userId, { forceList: true });
   }
 });
 
@@ -767,7 +856,26 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         next.focus();
       };
     });
+    const requestedPanel = !opts.preserveView ? new URLSearchParams(location.search).get('panel') : null;
+    if (['expenses', 'activity', 'spending'].includes(requestedPanel)) activePanel = requestedPanel;
     setPanel(activePanel);
+
+    const targetExpenseId = window._pfaOpenExpenseId
+      || (!opts.preserveView ? new URLSearchParams(location.search).get('expense') : null);
+    if (window._pfaOpenExpenseId) delete window._pfaOpenExpenseId;
+    if (targetExpenseId) {
+      let target = expenses.find(item => String(item.id) === String(targetExpenseId));
+      if (!target) {
+        target = await api.get(`/query/groups/${groupId}/expenses/${targetExpenseId}`, { userId }).catch(() => null);
+      }
+      if (!isCurrent()) return;
+      if (target) {
+        openExpenseDetailsModal({ ...target, paidByName: nameOf(target.paidBy) }, groupId, userId, eligibleMembers, iAmAdmin);
+      } else {
+        setPanel('activity');
+        toast('That expense is no longer available — showing group activity', 'info');
+      }
+    }
 
     document.getElementById('sp-add-expense').onclick = () => addExpenseModal(groupId, eligibleMembers, userId, null, currency, title);
 
@@ -1016,9 +1124,10 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       container.querySelectorAll('.revert-btn').forEach(btn => {
         btn.addEventListener('click', async (e) => {
           const expenseId = e.currentTarget.dataset.id;
+          const settlement = (expenses?.content || []).find(item => String(item.id) === String(expenseId));
           if (await confirmModal('Revert settlement', 'The balances will go back to what they were before this payment.', 'Revert')) {
             try {
-              const result = await api.delete(`/command/groups/${groupId}/expenses/${expenseId}`, { userId });
+              const result = await api.delete(`/command/groups/${groupId}/expenses/${expenseId}`, { userId }, settlement);
               toast(result?.pendingSync ? 'Reversal pending sync' : 'Settlement reverted', 'success');
               loadGroupDetail(groupId, userId, { preserveView: true });
             } catch (err) { toast(err.message, 'error'); }
@@ -1685,11 +1794,13 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
           <input type="hidden" id="ae-receipt-url" value="${defaultReceipt}">
         </div>
       </details>
+      <div id="ae-conflict-banner" class="conflict-banner" role="alert" hidden></div>
       ${modalActions('Cancel', isEdit ? 'Save changes' : 'Add expense')}
     </form>`, {
     onSubmit: async (form) => {
       const fieldValue = (id) => form.querySelector(`#${id}`)?.value ?? '';
       const category = fieldValue('ae-cat') || 'OTHERS';
+      try {
       if (isEdit && otherFieldValues(form) === initialFields) {
         if (category !== defaultCategory) {
           const result = await api.put(`/command/groups/${groupId}/expenses/${initialData.id}`, { expenseCategory: category, ...(initialData.revision != null ? { revision: initialData.revision } : {}) });
@@ -1768,6 +1879,12 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
         toast(result?.pendingSync ? 'Expense saved on this device. Syncs when the server is reachable.' : 'Expense added', 'success');
       }
       refreshAfterSave();
+      } catch (err) {
+        if (isEdit && (err?.status === 409 || /conflict|revision/i.test(String(err?.message || '')))) {
+          showExpenseConflict('updated', 'Someone');
+        }
+        throw err;
+      }
     }
   });
 
@@ -1950,4 +2067,97 @@ export function addExpenseModal(groupId, members, userId, initialData = null, gr
   };
   renderSplitDetails();
   initialFields = otherFieldValues(overlay.querySelector('form'));
+
+  const conflictBanner = overlay.querySelector('#ae-conflict-banner');
+  const submitBtn = overlay.querySelector('#ae-form [type="submit"]');
+
+  function buildDraftSummary() {
+    return [
+      field('ae-desc')?.value?.trim(),
+      field('ae-amt')?.value?.trim(),
+      field('ae-date')?.value?.trim(),
+    ].filter(Boolean).join(' · ');
+  }
+
+  let deletedRemotely = false;
+  function showExpenseConflict(kind, actor = 'Someone') {
+    if (deletedRemotely) return;
+    deletedRemotely = kind === 'deleted';
+    if (!conflictBanner || !overlay.isConnected) return;
+    conflictBanner.hidden = false;
+    if (kind === 'deleted') {
+      if (submitBtn) submitBtn.disabled = true;
+      conflictBanner.innerHTML = `
+        <p class="conflict-banner-text">${esc(actor)} deleted this expense while you were editing.</p>
+        <div class="conflict-banner-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="ae-copy-draft">Copy draft</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="ae-close-conflict">Close</button>
+        </div>`;
+      conflictBanner.querySelector('#ae-copy-draft')?.addEventListener('click', async () => {
+        const draft = buildDraftSummary();
+        try { await navigator.clipboard?.writeText?.(draft); } catch { /* clipboard optional */ }
+        toast('Draft copied', 'info');
+      });
+      conflictBanner.querySelector('#ae-close-conflict')?.addEventListener('click', () => {
+        overlay.querySelector('.modal-close')?.click();
+      });
+      return;
+    }
+
+    conflictBanner.innerHTML = `
+      <p class="conflict-banner-text">${esc(actor)} updated this expense</p>
+      <div class="conflict-banner-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="ae-review-changes">Review changes</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="ae-keep-editing">Keep editing</button>
+      </div>`;
+    conflictBanner.querySelector('#ae-keep-editing')?.addEventListener('click', () => {
+      conflictBanner.hidden = true;
+    });
+    conflictBanner.querySelector('#ae-review-changes')?.addEventListener('click', async () => {
+      const latest = await api.get(`/query/groups/${groupId}/expenses/${initialData.id}`, { userId }).catch(() => null);
+      if (!overlay.isConnected) return;
+      if (!latest) {
+        showExpenseConflict('deleted', actor);
+        return;
+      }
+      conflictBanner.innerHTML = `
+        <p class="conflict-banner-text">Latest saved version: <strong>${esc(latest.description || '')}</strong> · ${esc(formatMoney(latest.amount, latest.currency || defaultCur))} (rev ${esc(String(latest.revision ?? '—'))})</p>
+        <div class="conflict-banner-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="ae-load-latest">Load latest</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="ae-keep-editing">Keep editing</button>
+        </div>`;
+      conflictBanner.querySelector('#ae-keep-editing')?.addEventListener('click', () => {
+        conflictBanner.hidden = true;
+      });
+      conflictBanner.querySelector('#ae-load-latest')?.addEventListener('click', () => {
+        overlay.querySelector('.modal-close')?.click();
+        addExpenseModal(groupId, members, userId, latest, groupCurrency, groupName, onSaved);
+      });
+    });
+  }
+
+  if (isEdit && initialData?.id != null) {
+    const onExpenseLiveUpdate = (event) => {
+      const detail = event?.detail || {};
+      if (!overlay.isConnected || detail.owner !== userId) return;
+      const matches = (detail.events || []).filter(item =>
+        (item?.entity === 'group-expense' || item?.entity === 'group-settlement')
+        && String(item.entityId) === String(initialData.id)
+        && (!item.groupId || String(item.groupId) === String(groupId)));
+      // A single batch can contain create, edit and delete for the same ID.
+      const hit = matches.find(item => item.operation === 'delete')
+        || matches.findLast(item => ['update', 'edit', 'upsert'].includes(item.operation));
+      if (!hit) return;
+      const actor = hit.payload?.actorName || hit.payload?.actor || 'Someone';
+      if (hit.operation === 'delete') {
+        showExpenseConflict('deleted', actor);
+      } else if (hit.operation === 'update' || hit.operation === 'edit' || hit.operation === 'upsert') {
+        showExpenseConflict('updated', actor);
+      }
+    };
+    window.addEventListener('varavu-live-update', onExpenseLiveUpdate);
+    overlay.addEventListener('overlay-close', () => {
+      window.removeEventListener('varavu-live-update', onExpenseLiveUpdate);
+    }, { once: true });
+  }
 }

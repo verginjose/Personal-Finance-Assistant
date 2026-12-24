@@ -43,10 +43,12 @@ def query_routes():
         if not path.endswith("/")
     }
     routes.update({
+        "/query/dashboard",
         "/query/entries/{id}",
         "/query/goals/{id}/transactions",
         "/query/analytics/goals/{id}/forecast",
         "/query/groups/{group_id}",
+        "/query/groups/{group_id}/expenses/{expense_id}",
     })
     groups = source("query-service/rust/groups.rs")
     dispatch = groups.split("match parts[1] {", 1)[1].split("\n        _ =>", 1)[0]

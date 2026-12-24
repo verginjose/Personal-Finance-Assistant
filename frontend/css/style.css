@@ -3475,3 +3475,220 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
 
 .group-refresh-warning { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s3); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); color: var(--text-2); }
 .group-refresh-warning p { flex: 1 1 220px; font-size: var(--fs-sm); }
+
+/* ── Live sync status pill ──────────────────────────────────────────────── */
+.mobile-header-tools { display: flex; align-items: center; gap: var(--s2); }
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  margin-bottom: var(--s2);
+  width: fit-content;
+}
+.sync-pill:hover { background: var(--hover); color: var(--text); }
+.sync-pill--compact { margin-bottom: 0; min-height: 36px; padding-inline: 10px; }
+.sync-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--text-2);
+  flex-shrink: 0;
+}
+.sync-pill[data-sync-status="live"] .sync-pill-dot { background: var(--pos); }
+.sync-pill[data-sync-status="syncing"] .sync-pill-dot,
+.sync-pill[data-sync-status="reconnecting"] .sync-pill-dot { background: var(--brand); }
+.sync-pill[data-sync-status="failed"] .sync-pill-dot { background: var(--neg); }
+.sync-pill-pending {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 99px;
+  background: var(--brand-soft);
+  color: var(--text);
+  font-size: 11px;
+}
+.sidebar-collapsed .sync-pill-label { display: none; }
+.sidebar-collapsed .sync-pill { margin-inline: auto; padding-inline: 8px; }
+.sync-detail-card { border: 1px solid var(--line); border-radius: var(--r-control); overflow: hidden; }
+
+/* ── Redesigned notification drawer / sheet ─────────────────────────────── */
+.notif-drawer {
+  width: min(400px, 100vw);
+  background: var(--raised);
+}
+.notif-drawer-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s3);
+  padding: max(var(--s4), var(--app-safe-top)) var(--s4) var(--s3);
+  background: var(--raised);
+  border-bottom: 1px solid var(--line);
+}
+.notif-drawer-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+.notif-drawer-heading { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
+.notif-drawer-heading h2 { font-size: var(--fs-lg); margin: 0; }
+.notif-drawer-header .notif-unread-count { flex-basis: auto; font-size: var(--fs-xs); }
+.notif-close, .notif-more-btn {
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-control);
+}
+.notif-close:hover, .notif-more-btn:hover { background: var(--hover); }
+.notif-drawer-header .notif-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin-bottom: 0;
+}
+.notif-toolbar-actions { display: flex; align-items: center; gap: 4px; }
+.notif-toolbar-actions .btn { min-height: 44px; }
+.notif-overflow-wrap { position: relative; }
+.notif-overflow-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 210px;
+  padding: var(--s1);
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  box-shadow: var(--shadow-float);
+  z-index: 10;
+}
+.notif-drawer-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--s3) var(--s4) max(var(--s5), var(--app-safe-bottom));
+}
+.notif-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  padding: var(--s3);
+  margin-bottom: var(--s3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-align: left;
+  min-height: 44px;
+}
+.notif-banner--friends { background: var(--brand-soft); border-color: var(--brand); }
+.notif-banner--friends:hover { filter: brightness(0.98); }
+.notif-banner-text { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 2px; }
+.notif-banner-text span { color: var(--text-2); font-size: var(--fs-xs); }
+.notif-banner--error { border-color: var(--neg); justify-content: space-between; }
+.notif-banner--muted { color: var(--text-2); }
+.notif-day-group + .notif-day-group { margin-top: var(--s4); }
+.notif-day-heading {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+  margin: 0 0 var(--s2);
+}
+.notif-drawer .notif-list { max-height: none; overflow: visible; gap: var(--s2); }
+.notif-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 99px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  flex-shrink: 0;
+}
+.notif-icon.is-pos { color: var(--pos); }
+.notif-icon.is-neg { color: var(--neg); }
+.notif-item.is-unread .notif-icon { border-color: var(--brand); color: var(--brand); }
+.notif-context { font-size: var(--fs-xs); color: var(--text-2); overflow-wrap: anywhere; }
+.notif-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--s2);
+  padding: var(--s6) var(--s4);
+  color: var(--text-2);
+}
+.notif-empty-title { color: var(--text); font-weight: 600; margin: 0; }
+.notif-more-wrap { display: flex; justify-content: center; padding-top: var(--s3); }
+.notif-more-wrap .btn { min-height: 44px; }
+.notif-skeletons { display: flex; flex-direction: column; gap: var(--s2); }
+.notif-toast { gap: 10px; }
+.toast-dismiss {
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-control);
+  color: var(--text-2);
+}
+.toast-dismiss:hover { background: var(--hover); color: var(--text); }
+
+@media (max-width: 880px) {
+  .notif-drawer {
+    width: 100%;
+    max-width: 100%;
+    inset: 0;
+    border-left: 0;
+  }
+}
+
+/* ── Remote edit / delete conflict banners inside open forms ────────────── */
+.conflict-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s3);
+  margin-bottom: var(--s3);
+  border-radius: var(--r-control);
+  border: 1px solid var(--brand);
+  background: var(--brand-soft);
+  font-size: var(--fs-sm);
+}
+.conflict-banner--danger {
+  border-color: var(--neg);
+  background: color-mix(in srgb, var(--neg) 12%, var(--surface));
+}
+.conflict-banner-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.conflict-banner-actions .btn { min-height: 40px; }
+.conflict-diff {
+  margin: 0;
+  padding: var(--s2);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  white-space: pre-wrap;
+}

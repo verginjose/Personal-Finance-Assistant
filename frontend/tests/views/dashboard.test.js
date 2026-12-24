@@ -146,23 +146,39 @@ describe('dashboard transaction destination', () => {
     Auth.save({ token: 't', refreshToken: 'r', userId, email: 'a@b.com' });
   });
 
-  it('opens personal transactions directly when groups cannot load', async () => {
+  it('offers Retry and an explicit Personal option when groups cannot load', async () => {
     global.fetch.mockRejectedValue(new Error('Offline'));
     await openDashboardTransaction(vi.fn());
+    // Never silently choose a destination.
+    expect(document.querySelector('#txn-form')).toBeNull();
+    const destination = document.querySelector('#transaction-destination');
+    expect(destination).toBeTruthy();
+    expect([...destination.options].map(o => o.textContent)).toEqual(['Personal entries']);
+    expect(document.querySelector('#d-groups-error').hidden).toBe(false);
+    expect(document.querySelector('#d-groups-status').textContent).toMatch(/Could not load shared groups/);
+
+    global.fetch.mockImplementation(async () => jsonResponse([
+      { id: 7, name: 'Trip', currentUserStatus: 'ACCEPTED' },
+    ]));
+    document.querySelector('#d-groups-retry').click();
+    await vi.waitFor(() => expect([...destination.options].map(o => o.textContent)).toEqual(['Personal entries', 'Trip']));
+    expect(document.querySelector('#d-groups-error').hidden).toBe(true);
+
+    destination.form.requestSubmit();
     expect(document.querySelector('#txn-form')).toBeTruthy();
-    expect(document.querySelector('#transaction-destination')).toBeNull();
-    expect(document.querySelector('#ae-form')).toBeNull();
-    expect(document.querySelectorAll('.modal')).toHaveLength(1);
   });
 
-  it('opens personal transactions directly when there are no active groups', async () => {
+  it('distinguishes an empty group list from a failed lookup', async () => {
     global.fetch.mockImplementation(async () => jsonResponse([
       { id: 8, name: 'Archived', isArchived: true, currentUserStatus: 'ACCEPTED' },
       { id: 9, name: 'Pending', currentUserStatus: 'PENDING' },
     ]));
     await openDashboardTransaction(vi.fn());
+    expect(document.querySelector('#transaction-destination')).toBeTruthy();
+    expect(document.querySelector('#d-groups-error').hidden).toBe(true);
+    expect(document.querySelector('#d-groups-status').textContent).toMatch(/No shared groups yet/);
+    document.querySelector('#transaction-destination').form.requestSubmit();
     expect(document.querySelector('#txn-form')).toBeTruthy();
-    expect(document.querySelector('#transaction-destination')).toBeNull();
   });
 
   it('includes "spent" in the monthly pace copy and hides it when spending is zero', async () => {

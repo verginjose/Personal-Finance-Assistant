@@ -24,6 +24,24 @@ pub fn confirmed_publish(confirmation: lapin::publisher_confirm::Confirmation) -
 }
 
 impl Storage {
+    // Complete the AMQP close handshake while Tokio can still drive socket I/O.
+    pub(crate) async fn close_rabbit(&self) {
+        let close = async {
+            let rabbit = self.rabbit.lock().await;
+            if rabbit.0.status().connected()
+                && let Err(error) = rabbit.0.close(200, "Service shutdown").await
+            {
+                tracing::warn!(%error, "RabbitMQ shutdown failed");
+            }
+        };
+        if tokio::time::timeout(std::time::Duration::from_secs(3), close)
+            .await
+            .is_err()
+        {
+            tracing::warn!("RabbitMQ shutdown timed out");
+        }
+    }
+
     pub(super) async fn connect_rabbit() -> Result<(Connection, Channel)> {
         let mut url = url::Url::parse(&format!(
             "amqp://{}:{}/%2f",

@@ -1,5 +1,7 @@
 # Varavu
 
+**[Understand Varavu](docs/learn/README.md)** · Architecture, a shared expense walkthrough and live sync diagnostics
+
 *Personal finance, kept straight.*
 
 **Live Website:** [https://verginjose.cloud](https://verginjose.cloud) · **Android APK:** [GitHub Releases](https://github.com/verginjose/Personal-Finance-Assistant/releases) · **API Docs:** [`endpoints.md`](endpoints.md) / [`openapi.yaml`](openapi.yaml)

@@ -1,14 +1,16 @@
-//! Notification routes. Inbox reads, SSE delivery and OCR callbacks have separate modules.
+//! Notification routes. Inbox reads, durable change feed, SSE delivery and OCR callbacks have separate modules.
 
 use crate::{App, Result, bad};
 use axum::{Router, http::HeaderMap, routing as rt};
 use uuid::Uuid;
 
-mod events;
+pub mod changes;
+pub mod events;
 mod inbox;
 mod ocr;
 
-pub(crate) use events::{BatchNotification, Events, send_batch};
+pub(crate) use changes::record_change;
+pub(crate) use events::{BatchNotification, Events, send_batch, spawn_pubsub_listener};
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -22,6 +24,7 @@ pub fn routes() -> Router<App> {
             "/notifications/stream",
             rt::get(inbox::stream_notifications),
         )
+        .route("/notifications/changes", rt::get(inbox::list_changes))
         .route("/notifications/{id}/read", rt::post(inbox::mark_read))
         .route("/notifications/read-all", rt::post(inbox::mark_all_read))
         .route("/internal/ocr-admission", rt::get(ocr::ocr_admission))
@@ -38,4 +41,10 @@ fn user_header(h: &HeaderMap) -> Result<Uuid> {
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| bad("Invalid user context"))?;
     Uuid::parse_str(raw).map_err(|_| bad("Invalid user context"))
+}
+
+fn session_header(h: &HeaderMap) -> Option<Uuid> {
+    h.get("x-session-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| Uuid::parse_str(v.trim()).ok())
 }

@@ -632,6 +632,22 @@ window.addEventListener('mobile-ledger-change', ({ detail }) => {
   if (detail.entriesChanged) refreshTransactions(Auth.getUserId());
 });
 
+let liveRefreshTimer = null;
+window.addEventListener('varavu-live-update', ({ detail }) => {
+  const owner = Auth.getUserId();
+  if (!owner || detail?.owner !== owner || !document.getElementById('t-body')) return;
+  const entities = detail.entities;
+  if (!detail.resync && entities && !['transaction', 'group-expense', 'group-settlement'].some(name => entities.has(name))) return;
+  // Search text, filters and loaded pages are read from the DOM, so a refresh
+  // keeps them; the scroll position is restored after rendering.
+  clearTimeout(liveRefreshTimer);
+  liveRefreshTimer = setTimeout(async () => {
+    const scrollY = window.scrollY;
+    await refreshTransactions(owner);
+    if (Math.abs(window.scrollY - scrollY) > 1) window.scrollTo({ top: scrollY, behavior: 'instant' });
+  }, 120);
+});
+
 function refreshTransactions(userId) {
   return loadTransactions(userId, true);
 }
@@ -1009,6 +1025,7 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
           <input type="hidden" id="m-receipt-url" value="${escAttr(existing?.receiptUrl || '')}">
         </div>
       </details>
+      <div id="m-conflict-banner" class="conflict-banner" role="alert" hidden></div>
       ${modalActions('Cancel', submitLabel)}
     </form>`, {
     onSubmit: async () => {
@@ -1084,6 +1101,44 @@ async function showModal(userId, existing, onDone, originalExpense = null) {
       await onDone();
     }
   });
+
+  if (isEdit) {
+    const banner = document.getElementById('m-conflict-banner');
+    const overlayEl = banner?.closest('.modal-overlay');
+    const onLive = ({ detail }) => {
+      if (!banner?.isConnected || detail?.owner !== userId) return;
+      const hit = (detail.events || []).find(item => item?.entity === 'transaction' && String(item.entityId) === String(existing.id));
+      if (!hit) return;
+      banner.hidden = false;
+      const submit = document.querySelector('#txn-form button[type="submit"]');
+      if (hit.operation === 'delete') {
+        if (submit) submit.disabled = true;
+        banner.innerHTML = `<p class="conflict-banner-text">This entry was deleted on another device.</p>
+          <div class="conflict-banner-actions"><button type="button" class="btn btn-secondary btn-sm" data-copy>Copy draft</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-close>Close</button></div>`;
+        banner.querySelector('[data-copy]').onclick = async () => {
+          const draft = [document.getElementById('m-name')?.value, document.getElementById('m-amount')?.value, document.getElementById('m-desc')?.value].filter(Boolean).join(' · ');
+          try { await navigator.clipboard?.writeText?.(draft); } catch { /* optional */ }
+          toast('Draft copied', 'info');
+        };
+        banner.querySelector('[data-close]').onclick = () => overlayEl?.querySelector('.modal-close')?.click();
+      } else {
+        banner.innerHTML = `<p class="conflict-banner-text">This entry was updated on another device.</p>
+          <div class="conflict-banner-actions"><button type="button" class="btn btn-secondary btn-sm" data-review>Review changes</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-keep>Keep editing</button></div>`;
+        banner.querySelector('[data-keep]').onclick = () => { banner.hidden = true; };
+        banner.querySelector('[data-review]').onclick = async () => {
+          const latest = await api.get(`/query/entries/${existing.id}`, { userId }).catch(() => null);
+          if (!banner.isConnected) return;
+          banner.querySelector('.conflict-banner-text').textContent = latest
+            ? `Latest saved: ${latest.name} · ${formatMoney(latest.amount, latest.currency)}`
+            : 'This entry is no longer available.';
+        };
+      }
+    };
+    window.addEventListener('varavu-live-update', onLive);
+    overlayEl?.addEventListener('overlay-close', () => window.removeEventListener('varavu-live-update', onLive), { once: true });
+  }
 
   document.getElementById('m-receipt-remove')?.addEventListener('click', () => clearReceiptPreview());
 

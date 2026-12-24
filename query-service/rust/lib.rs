@@ -4,6 +4,7 @@ mod app;
 mod cache;
 mod categories;
 mod config;
+mod dashboard;
 mod data;
 mod debt_plan;
 pub mod error;

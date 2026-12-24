@@ -125,6 +125,46 @@ export function groupExpenseMatches(draft, server) {
   return true;
 }
 
+/**
+ * Detect whether applying a queued group-expense edit onto `server` would
+ * silently overwrite changes made concurrently by another member, or whether
+ * the common ancestor `base` is missing.
+ */
+export function hasGroupExpenseConflict(base, draft, server) {
+  if (!base || !draft || !server) return true;
+  const baseSplits = serverSplitDetails(base);
+  const latestSplits = serverSplitDetails(server);
+  const draftAmountChanged = Object.hasOwn(draft, 'amount') && draft.amount !== undefined
+    && !sameValue('amount', draft.amount, base.amount);
+  const draftSplitTypeChanged = Object.hasOwn(draft, 'splitType') && draft.splitType !== undefined
+    && !sameValue('splitType', draft.splitType, base.splitType);
+  const serverAmountChanged = !sameValue('amount', server.amount, base.amount);
+  const serverSplitTypeChanged = !sameValue('splitType', server.splitType, base.splitType);
+
+  for (const field of GROUP_FIELDS) {
+    if (field === 'splitDetails') {
+      const hasDraftSplits = Array.isArray(draft.splitDetails);
+      const draftSplitsChanged = hasDraftSplits
+        && (!baseSplits || draftAmountChanged || draftSplitTypeChanged
+          || !sameValue('splitDetails', draft.splitDetails, baseSplits));
+      const serverSplitsChanged = serverAmountChanged || serverSplitTypeChanged
+        || (baseSplits && latestSplits && !sameValue('splitDetails', latestSplits, baseSplits));
+      if (draftSplitsChanged && serverSplitsChanged
+          && (!latestSplits || !sameValue('splitDetails', draft.splitDetails, latestSplits))) {
+        return true;
+      }
+      continue;
+    }
+    if (!Object.hasOwn(draft, field) || draft[field] === undefined) continue;
+    const draftChanged = !sameValue(field, draft[field], base[field]);
+    const serverChanged = !sameValue(field, server[field], base[field]);
+    if (draftChanged && serverChanged && !sameValue(field, draft[field], server[field])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function fetchGroupExpense(transport, owner, group, target) {
   for (let page = 0; page < 5; page++) {
     const res = await transport(owner, 'GET', `/query/groups/${group}/expenses`, {

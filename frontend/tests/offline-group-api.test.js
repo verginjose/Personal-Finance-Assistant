@@ -71,9 +71,9 @@ beforeAll(async () => {
   startMobileLedgerSync = mod.startMobileLedgerSync;
 });
 
-function signIn() {
+function signIn(id = owner) {
   storage.clear();
-  Auth.save({ token: `x.${Buffer.from(JSON.stringify({ userId: owner })).toString('base64url')}.x`, userId: owner, email: 'a@b.test', name: 'Test' });
+  Auth.save({ token: `x.${Buffer.from(JSON.stringify({ userId: id })).toString('base64url')}.x`, userId: id, email: 'a@b.test', name: 'Test' });
 }
 
 it('queues group create, edit and delete instead of throwing Failed to fetch', async () => {
@@ -196,4 +196,60 @@ it('queues goals, contributions to an unsynced goal, and budgets in Android offl
   startMobileLedgerSync();
   await vi.waitFor(() => expect(results.map(op => op.type)).toEqual(['create_goal', 'contribute', 'create_budget']));
   expect(results[1].goal).toBe(744);
+});
+
+it('sends X-Expense-Revision on initial PUT/DELETE including 0 and blocks silent overwrite or delete on revision 7->8 conflict', async () => {
+  const revOwner = 'user-43';
+  signIn(revOwner);
+  const revPage = {
+    content: [
+      { id: 70, description: 'Dinner', amount: 500, paidBy: revOwner, splitType: 'EQUAL', currency: 'INR', revision: 7 },
+      { id: 71, description: 'Snacks', amount: 100, paidBy: revOwner, splitType: 'EQUAL', currency: 'INR', revision: 0 },
+    ],
+    totalElements: 2, totalPages: 1,
+  };
+  const seenHeaders = [];
+  let current70 = { ...revPage.content[0], amount: 700, revision: 8 };
+
+  network.onLine = true;
+  global.fetch = async (url, opts = {}) => {
+    const path = new URL(String(url)).pathname.replace(/^\/api/, '');
+    if ((opts.method || 'GET') === 'GET' && path === groupPath) {
+      return { status: 200, ok: true, text: async () => JSON.stringify({ ...revPage, content: [current70, revPage.content[1]] }) };
+    }
+    if (path === `${groupWritePath}/71` && opts.method === 'PUT') {
+      seenHeaders.push({ method: 'PUT', rev: opts.headers['X-Expense-Revision'], bodyRev: JSON.parse(opts.body).revision });
+      return { status: 200, ok: true, text: async () => JSON.stringify({ ...revPage.content[1], expenseCategory: 'FOOD', revision: 1 }) };
+    }
+    if (path === `${groupWritePath}/70` && (opts.method === 'PUT' || opts.method === 'DELETE')) {
+      seenHeaders.push({ method: opts.method, rev: opts.headers['X-Expense-Revision'], bodyRev: opts.body ? JSON.parse(opts.body).revision : undefined });
+      return {
+        status: 409, ok: false,
+        text: async () => JSON.stringify({ error: 'Conflict', message: 'This shared expense changed on the server.' }),
+      };
+    }
+    if (path.endsWith('/ledger/snapshot')) {
+      return { status: 200, ok: true, text: async () => JSON.stringify({ outboxProtocol: 1, snapshot: 's1', content: [], next: null }) };
+    }
+    throw new Error(`Unexpected ${opts.method || 'GET'} ${path}`);
+  };
+
+  // Seed cache while offline-capable page is fetched, and check online rev=0 PUT strips body.revision.
+  await api.put(`${groupWritePath}/71`, { expenseCategory: 'FOOD', revision: 0 });
+  expect(seenHeaders[0]).toEqual({ method: 'PUT', rev: '0', bodyRev: undefined });
+
+  // Online stale edit (rev 7 vs server rev 8) must fail with 409 immediately without silently succeeding.
+  await expect(api.put(`${groupWritePath}/70`, {
+    description: 'Dinner', amount: 650, paidBy: revOwner, splitType: 'EQUAL', currency: 'INR', revision: 7,
+  })).rejects.toMatchObject({ status: 409 });
+  expect(seenHeaders[1]).toEqual({ method: 'PUT', rev: '7', bodyRev: undefined });
+
+  // Offline stale delete (rev 7 vs server rev 8) must queue rev 7 and stop in failure review without adopting rev 8.
+  network.onLine = false;
+  await api.delete(`${groupWritePath}/70`, { userId: revOwner }, { id: 70, description: 'Dinner', revision: 7 });
+  network.onLine = true;
+  startMobileLedgerSync();
+  await vi.waitFor(async () => expect((await mobileLedgerStatus()).failure).toMatchObject({ target: 70 }));
+  const deleteAttempts = seenHeaders.filter((entry) => entry.method === 'DELETE');
+  expect(deleteAttempts).toEqual([{ method: 'DELETE', rev: '7', bodyRev: undefined }]);
 });

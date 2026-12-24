@@ -1,5 +1,5 @@
 use super::{parse_amount, query_user};
-use crate::{App, JsonBody, Params, Result, bad, forbidden, money, not_found};
+use crate::{App, JsonBody, Params, Result, bad, forbidden, money, not_found, notifications};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -157,8 +157,20 @@ pub(super) async fn update_subscription(
     .bind(locked)
     .fetch_one(&mut *tx)
     .await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "subscription",
+        "update",
+        &id.to_string(),
+        None,
+        None,
+        None,
+    )
+    .await?;
     tx.commit().await?;
     crate::cache::evict_users(&a, &[user]).await;
+    a.events.publish_changes(changes).await;
     tracing::info!(id, %user, "subscription updated");
     Ok(Json(subscription_json(&updated)).into_response())
 }
@@ -170,10 +182,11 @@ pub(super) async fn deactivate_subscription(
     Query(q): Query<Params>,
 ) -> Result<Response> {
     let user = query_user(&h, &q)?;
+    let mut tx = a.db.begin().await?;
     let owner: Option<Uuid> =
-        sqlx::query_scalar("SELECT user_id FROM finance.subscriptions WHERE id=$1")
+        sqlx::query_scalar("SELECT user_id FROM finance.subscriptions WHERE id=$1 FOR UPDATE")
             .bind(id)
-            .fetch_optional(&a.db)
+            .fetch_optional(&mut *tx)
             .await?;
     let owner = owner.ok_or_else(|| not_found(&format!("Subscription not found: {id}")))?;
     if owner != user {
@@ -181,9 +194,22 @@ pub(super) async fn deactivate_subscription(
     }
     sqlx::query("UPDATE finance.subscriptions SET active=false WHERE id=$1")
         .bind(id)
-        .execute(&a.db)
+        .execute(&mut *tx)
         .await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "subscription",
+        "delete",
+        &id.to_string(),
+        None,
+        None,
+        None,
+    )
+    .await?;
+    tx.commit().await?;
     crate::cache::evict_users(&a, &[user]).await;
+    a.events.publish_changes(changes).await;
     tracing::info!(id, %user, "subscription deactivated");
     Ok(StatusCode::OK.into_response())
 }

@@ -1,5 +1,7 @@
 use super::{parse_amount, query_user, same_user};
-use crate::{App, JsonBody, Params, Result, bad, forbidden, idempotency, money, not_found};
+use crate::{
+    App, JsonBody, Params, Result, bad, forbidden, idempotency, money, not_found, notifications,
+};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -237,8 +239,20 @@ pub(super) async fn create(
     .await?;
     let response = budget_json(&row, spent);
     idempotency::finish(&mut tx, user, key, &response).await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "budget",
+        "create",
+        &row.id.to_string(),
+        None,
+        None,
+        key,
+    )
+    .await?;
     tx.commit().await?;
     crate::cache::evict_users(a, &[user]).await;
+    a.events.publish_changes(changes).await;
     tracing::info!(id = row.id, %user, "budget created");
     Ok((StatusCode::CREATED, Json(response)).into_response())
 }
@@ -250,10 +264,11 @@ pub(super) async fn delete_budget(
     Query(q): Query<Params>,
 ) -> Result<Response> {
     let user = query_user(&h, &q)?;
+    let mut tx = a.db.begin().await?;
     let owner: Option<Uuid> =
-        sqlx::query_scalar("SELECT user_id FROM finance.category_budgets WHERE id=$1")
+        sqlx::query_scalar("SELECT user_id FROM finance.category_budgets WHERE id=$1 FOR UPDATE")
             .bind(id)
-            .fetch_optional(&a.db)
+            .fetch_optional(&mut *tx)
             .await?;
     let owner = owner.ok_or_else(|| not_found(&format!("Budget not found: {id}")))?;
     if owner != user {
@@ -261,8 +276,21 @@ pub(super) async fn delete_budget(
     }
     sqlx::query("UPDATE finance.category_budgets SET active=false WHERE id=$1")
         .bind(id)
-        .execute(&a.db)
+        .execute(&mut *tx)
         .await?;
+    let changes = notifications::record_change(
+        &mut tx,
+        &[user],
+        "budget",
+        "delete",
+        &id.to_string(),
+        None,
+        None,
+        None,
+    )
+    .await?;
+    tx.commit().await?;
     crate::cache::evict_users(&a, &[user]).await;
+    a.events.publish_changes(changes).await;
     Ok(StatusCode::OK.into_response())
 }

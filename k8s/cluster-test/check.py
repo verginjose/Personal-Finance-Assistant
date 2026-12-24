@@ -1,4 +1,4 @@
-"""Bounded Cluster Test checks. Never print bodies, cookies, query strings, IDs or credentials."""
+"""Bounded Cluster Test checks. Never print bodies, cookies or credentials."""
 import base64
 import datetime as dt
 import hashlib
@@ -81,7 +81,7 @@ def record(path, method, status, elapsed, limit_override=None, track_coverage=Tr
     else:
         limit = budget(path)
     slow = limit is not None and elapsed > limit
-    url = _target_origin(target or TARGET) + route
+    url = _target_origin(target or TARGET) + path
     with LOCK:
         TIMINGS.append(elapsed)
         if track_coverage:

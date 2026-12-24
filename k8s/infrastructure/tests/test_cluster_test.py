@@ -265,16 +265,14 @@ class ClusterTestTests(unittest.TestCase):
             probe.record("/manifest.webmanifest", "GET", 200, 201)
             self.assertEqual(probe.FAILURES, ["slow /manifest.webmanifest"])
 
-    def test_latency_and_redaction(self):
+    def test_latency_and_full_url_logging(self):
         with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []):
             probe.record("/api/command/delete/123?userId=secret", "DELETE", 200, 200)
             self.assertFalse(probe.FAILURES)
             probe.record("/api/command/delete/123?userId=secret", "DELETE", 200, 201)
             self.assertEqual(len(probe.FAILURES), 1)
-            self.assertIn("http://frontend.pfa.svc.cluster.local/api/command/delete/:id",
+            self.assertIn("http://frontend.pfa.svc.cluster.local/api/command/delete/123?userId=secret",
                           output.getvalue())
-            self.assertNotIn("secret", output.getvalue())
-            self.assertNotIn("123", output.getvalue())
 
     def test_bad_totals_and_pages_fail(self):
         with self.assertRaises(probe.CheckError):

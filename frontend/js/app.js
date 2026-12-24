@@ -5,9 +5,13 @@ import { closeOverlays, hasOpenOverlay, showOverlay } from './utils/overlays.js'
 import {
   signOut, webLedgerEnabled, webOfflineAvailable, webOfflineConfigured, webOfflineUnlocked, openWebOffline, lockWebOffline,
   webOfflineShellAvailable, webOfflineUnavailableReason,
-  Auth, SseManager, api, toast, requestNotificationPermission, ensureSession,
-  isNativeMobile, isFriendRequestNotification, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
+  Auth, SseManager, api, toast, ensureSession,
+  isNativeMobile, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
 } from './utils/api.js';
+import { initLiveSync, getSyncState, onSyncStateChange, retrySync } from './utils/live-sync.js';
+import {
+  initNotificationCenter, openNotificationsPanel, openNotificationTarget, refreshNotifications,
+} from './utils/notifications-center.js';
 import { icon } from './utils/icons.js';
 import { downloadOfflineData } from './utils/offline-download.js';
 import { renderAuth }          from './views/auth.js';
@@ -52,196 +56,50 @@ const MORE_VIEWS = NAV_ITEMS
 let currentView = viewFromPath();
 let renderedPath = location.pathname + location.search;
 
-/* ── Notification inbox ─────────────────────────────────────────────────── */
-const NOTIF = { items: [], unread: 0, announced: false };
+initLiveSync();
+initNotificationCenter({ navigate: navigateTo });
 
-async function refreshNotifications() {
-  if (!Auth.isLoggedIn()) return;
-  const owner = Auth.getUserId();
-  try {
-    const page = await api.get('/command/notifications', { page: 0, size: 25 });
-    if (!Auth.isLoggedIn() || Auth.getUserId() !== owner) return;
-    const items = page.items || [];
-    NOTIF.items = items.filter(item => !isFriendRequestNotification(item));
-    const hiddenUnread = items.filter(item => !item.readAt && isFriendRequestNotification(item)).length;
-    NOTIF.unread = Math.max(0, (page.unread ?? 0) - hiddenUnread);
-    updateNotifBadges();
-    if (!NOTIF.announced && NOTIF.unread > 0) {
-      NOTIF.announced = true;
-      toast(`${NOTIF.unread} notification${NOTIF.unread === 1 ? '' : 's'} while you were away`,
-        'info', { duration: 1000 });
+function formatSyncTime(ts) {
+  if (!ts) return 'Not synced yet';
+  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function updateShellSyncButtons(syncState) {
+  const buttons = [document.getElementById('shell-sync-status'), document.getElementById('mobile-sync-status')];
+  for (const btn of buttons) {
+    if (!btn) continue;
+    btn.dataset.syncStatus = syncState.status;
+    btn.setAttribute('aria-label', `Sync status: ${syncState.label}${syncState.pendingCount ? `, ${syncState.pendingCount} pending` : ''}`);
+    const label = btn.querySelector('.sync-pill-label');
+    if (label) label.textContent = syncState.label;
+    const count = btn.querySelector('.sync-pill-pending');
+    if (count) {
+      count.textContent = syncState.pendingCount > 0 ? String(syncState.pendingCount) : '';
+      count.hidden = syncState.pendingCount <= 0;
     }
-  } catch { /* the inbox is best-effort; never break the shell for it */ }
+  }
 }
 
-function updateNotifBadges() {
-  document.querySelectorAll('[data-notif-badge]').forEach(b => {
-    if (NOTIF.unread > 0) {
-      b.textContent = NOTIF.unread > 99 ? '99+' : String(NOTIF.unread);
-      b.hidden = false;
-    } else {
-      b.hidden = true;
-    }
-  });
-}
-
-function notifTime(value) {
-  if (!value) return '';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return '';
-  const diff = Date.now() - d.getTime();
-  if (diff < 60_000) return 'just now';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-}
-
-function openNotificationsPanel() {
-  const rows = NOTIF.items.map((item, index) => {
-    const text = `
-      <span class="notif-dot ${item.status === 'ERROR' ? 'is-neg' : item.status === 'SUCCESS' ? 'is-pos' : ''}" aria-hidden="true"></span>
-      <span class="notif-body">
-        <span class="notif-msg" id="notif-message-${index}">${esc(item.message)}</span>
-        <span class="notif-time">${esc(notifTime(item.createdAt))}</span>
-      </span>`;
-    return `
-      <li class="notif-item ${item.readAt ? '' : 'is-unread'}" data-notif-index="${index}">
-        ${item.groupId
-          ? `<button type="button" class="notif-content" data-notif-open>${text}${icon('chevron-right', 'sm')}</button>`
-          : `<div class="notif-content">${text}</div>`}
-        ${item.readAt ? '' : `<button type="button" class="btn btn-ghost btn-sm notif-read" data-notif-read aria-describedby="notif-message-${index}">Mark as read</button>`}
-      </li>`;
-  }).join('');
-  const items = [...NOTIF.items];
-
-  const { overlay, close } = openModal('Updates', `
-    <div class="notif-toolbar">
-      <span class="notif-unread-count meta" aria-live="polite"></span>
-      <button type="button" class="btn btn-ghost btn-sm" id="notif-read-all">Mark all as read</button>
-      ${items.length ? '<button type="button" class="btn btn-ghost btn-sm" id="notif-clear">Clear all</button>' : ''}
-      <button type="button" class="btn btn-ghost btn-sm" id="notif-permission">
-        ${icon('bell', 'sm')} Enable ${isNativeMobile() ? 'Android' : 'browser'} notifications
-      </button>
+function openSyncStatusDetails(trigger) {
+  const st = getSyncState();
+  const { overlay, close } = openModal('Sync status', `
+    <div class="sync-detail-card">
+      <div class="modal-detail-row"><span class="detail-label">Connection</span><span class="detail-value">${esc(st.label)}</span></div>
+      <div class="modal-detail-row"><span class="detail-label">Last synced</span><span class="detail-value">${esc(formatSyncTime(st.lastSyncAt))}</span></div>
+      <div class="modal-detail-row"><span class="detail-label">Pending changes</span><span class="detail-value">${esc(String(st.pendingCount || 0))}</span></div>
+      ${st.lastError ? `<div class="modal-detail-row"><span class="detail-label">Details</span><span class="detail-value">${esc(st.lastError)}</span></div>` : ''}
     </div>
-    ${rows ? `<ul class="notif-list">${rows}</ul>` : '<p class="meta">No updates yet.</p>'}`);
-  const readAll = overlay.querySelector('#notif-read-all');
-  const unreadCount = overlay.querySelector('.notif-unread-count');
-
-  const syncReadState = () => {
-    updateNotifBadges();
-    unreadCount.textContent = `${NOTIF.unread} unread`;
-    readAll.disabled = NOTIF.unread === 0;
-  };
-
-  async function markRead(row, item) {
-    if (item.readAt) return;
-    const mark = row.querySelector('[data-notif-read]');
-    const open = row.querySelector('[data-notif-open]');
-    if (!mark || mark.disabled) return;
-    mark.disabled = true;
-    if (open) open.disabled = true;
-    try {
-      const result = await api.post(`/command/notifications/${encodeURIComponent(item.id)}/read`, null);
-      if (result?.pendingSync && navigator.onLine === false) toast('Read status saved on this device.', 'info');
-      const current = NOTIF.items.find(n => n.id === item.id);
-      if ((!current || !current.readAt) && !item.readAt) NOTIF.unread = Math.max(0, NOTIF.unread - 1);
-      const timestamp = current?.readAt || new Date().toISOString();
-      item.readAt = timestamp;
-      if (current) current.readAt = timestamp;
-      row.classList.remove('is-unread');
-      mark.hidden = true;
-      syncReadState();
-    } catch (err) {
-      mark.disabled = false;
-      toast(err.message || 'Could not mark the notification as read', 'error');
-    } finally {
-      if (open) open.disabled = false;
-    }
-  }
-
-  overlay.querySelectorAll('[data-notif-index]').forEach(row => {
-    const item = items[Number(row.dataset.notifIndex)];
-    row.querySelector('[data-notif-read]')?.addEventListener('click', () => markRead(row, item));
-    row.querySelector('[data-notif-open]')?.addEventListener('click', async () => {
-      await markRead(row, item);
-      if (!overlay.isConnected) return;
-      close();
-      window._pfaOpenGroupId = String(item.groupId);
-      navigateTo('split');
-    });
-  });
-
-  readAll.onclick = async () => {
-    readAll.disabled = true;
-    try {
-      await api.post('/command/notifications/read-all', null);
-      const timestamp = new Date().toISOString();
-      for (const item of [...items, ...NOTIF.items]) item.readAt ||= timestamp;
-      NOTIF.unread = 0;
-      overlay.querySelectorAll('.notif-item.is-unread').forEach(row => {
-        row.classList.remove('is-unread');
-        row.querySelector('[data-notif-read]').hidden = true;
-      });
-    } catch (err) {
-      toast(err.message || 'Could not mark all notifications as read', 'error');
-    } finally {
-      syncReadState();
-    }
-  };
-
-  overlay.querySelector('#notif-clear')?.addEventListener('click', async () => {
-    if (!(await confirmModal('Clear updates',
-        'Every notification in your inbox will be removed. This cannot be undone.', 'Clear all'))) return;
-    try {
-      await api.delete('/command/notifications');
-    } catch (err) {
-      toast(err.message || 'Could not clear notifications', 'error');
-      return;
-    }
-    NOTIF.items = [];
-    NOTIF.unread = 0;
-    NOTIF.announced = true;
-    updateNotifBadges();
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" data-modal-cancel>Close</button>
+      <button type="button" class="btn btn-primary" id="sync-retry-btn">${icon('refresh', 'sm')} Retry sync</button>
+    </div>`, { trigger, variant: 'centered' });
+  overlay.querySelector('#sync-retry-btn')?.addEventListener('click', async () => {
     close();
-    openNotificationsPanel();
+    await retrySync();
   });
-
-  overlay.querySelector('#notif-permission').onclick = async () => {
-    const state = await requestNotificationPermission();
-    toast(state === 'granted' ? 'Notifications enabled' : 'Notifications are disabled in your settings',
-      state === 'granted' ? 'success' : 'info');
-  };
-  syncReadState();
 }
 
-// A foreground notification is already shown as a toast. Mark only that
-// delivered notification read; background arrivals and older unread items
-// remain in the inbox. Use the existing offline-aware read endpoint.
-const foregroundReads = new Map();
-window.addEventListener('app-notification', async ({ detail }) => {
-  if (!Auth.isLoggedIn() || !detail || isFriendRequestNotification(detail)) return;
-  NOTIF.announced = true;
-  const owner = Auth.getUserId();
-  const id = String(detail.notificationId ?? '');
-  if (document.visibilityState !== 'visible' || !/^\d+$/.test(id)) {
-    await refreshNotifications();
-    return;
-  }
-  const key = owner + ':' + id;
-  if (foregroundReads.has(key)) return;
-  foregroundReads.set(key, true);
-  try {
-    await api.post(`/command/notifications/${encodeURIComponent(id)}/read`, null);
-  } catch {
-    // A failed write must not falsely clear the unread badge.
-  } finally {
-    foregroundReads.delete(key);
-    if (Auth.isLoggedIn() && Auth.getUserId() === owner) await refreshNotifications();
-  }
-});
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && Auth.isLoggedIn()) refreshNotifications();
-});
+onSyncStateChange(updateShellSyncButtons);
 
 function viewFromPath() {
   const path = location.pathname.replace(/\/+$/, '') || '/';
@@ -306,9 +164,6 @@ function renderShell() {
     window.dispatchEvent(new Event('view-unmount'));
     closeOverlays();
     SseManager.disconnect();
-    NOTIF.items = [];
-    NOTIF.unread = 0;
-    NOTIF.announced = false;
     if (location.pathname !== '/' || location.search) history.replaceState({}, '', '/');
     root.innerHTML = '<div id="view-root"></div>';
     renderAuth(document.getElementById('view-root'));
@@ -368,6 +223,11 @@ function renderShell() {
             </div>`).join('')}
         </nav>
         <div class="sidebar-user-wrap">
+          <button type="button" class="sync-pill" id="shell-sync-status" data-sync-status="syncing" aria-label="Sync status">
+            <span class="sync-pill-dot" aria-hidden="true"></span>
+            <span class="sync-pill-label">Syncing</span>
+            <span class="sync-pill-pending" hidden></span>
+          </button>
           <button type="button" class="sidebar-user" id="sidebar-user" aria-haspopup="menu" aria-expanded="false">
             <span id="shell-avatar">${initial}</span>
             <span class="sidebar-user-info">
@@ -400,9 +260,16 @@ function renderShell() {
             <img class="logo-mark" src="/assets/varavu-mark.png" alt="" width="28" height="28">
             <span class="logo-text">Varavu</span>
           </a>
-          <button type="button" class="mobile-notif" id="mobile-notif" aria-label="Updates">
-            ${icon('bell')}<span class="notif-badge" data-notif-badge hidden></span>
-          </button>
+          <div class="mobile-header-tools">
+            <button type="button" class="sync-pill sync-pill--compact" id="mobile-sync-status" data-sync-status="syncing" aria-label="Sync status">
+              <span class="sync-pill-dot" aria-hidden="true"></span>
+              <span class="sync-pill-label">Syncing</span>
+              <span class="sync-pill-pending" hidden></span>
+            </button>
+            <button type="button" class="mobile-notif" id="mobile-notif" aria-label="Updates">
+              ${icon('bell')}<span class="notif-badge" data-notif-badge hidden></span>
+            </button>
+          </div>
         </header>
         ${(isNativeMobile() || webVaultConfigured) ? `<div class="offline-ledger-status" id="mobile-ledger-status" hidden>
           <span role="status" id="mobile-ledger-message"></span>
@@ -438,11 +305,13 @@ function renderShell() {
     </div>`;
 
   wireShell();
+  updateShellSyncButtons(getSyncState());
   updateMobileLedgerStatus();
   startMobileLedgerSync();
   updateNavActive(currentView);
   renderView();
   refreshNotifications();
+  consumeNativeNotificationTap();
 
   api.get('/auth/me').then(me => {
     Auth.setDefaultCurrency(me.defaultCurrency);
@@ -510,8 +379,10 @@ window.addEventListener('mobile-ledger-change', updateMobileLedgerStatus);
 window.addEventListener('offline-notification-change', refreshNotifications);
 
 function wireShell() {
-  document.getElementById('sidebar-bell')?.addEventListener('click', openNotificationsPanel);
-  document.getElementById('mobile-notif')?.addEventListener('click', openNotificationsPanel);
+  document.getElementById('sidebar-bell')?.addEventListener('click', (e) => openNotificationsPanel({ trigger: e.currentTarget }));
+  document.getElementById('mobile-notif')?.addEventListener('click', (e) => openNotificationsPanel({ trigger: e.currentTarget }));
+  document.getElementById('shell-sync-status')?.addEventListener('click', (e) => openSyncStatusDetails(e.currentTarget));
+  document.getElementById('mobile-sync-status')?.addEventListener('click', (e) => openSyncStatusDetails(e.currentTarget));
 
   document.querySelectorAll('#sidebar-nav a, .logo[data-view]').forEach(a => {
     a.onclick = (e) => { e.preventDefault(); navigateTo(a.dataset.view); };
@@ -870,6 +741,39 @@ window.addEventListener('web-offline-unlock-request', event => {
 window.addEventListener('web-offline-lock', () => renderShell());
 window.addEventListener('web-offline-storage-error', () => toast('Could not save this view for offline use.', 'error'));
 window.addEventListener('web-offline-snapshot', () => toast('Showing a saved offline view.', 'info'));
+
+async function consumeNativeNotificationTap() {
+  if (!isNativeMobile() || !Auth.isLoggedIn()) return;
+  const plugin = window.Capacitor?.Plugins?.VaravuNotifications;
+  if (!plugin) return;
+  try {
+    if (!window._varavuNativeTapWired && typeof plugin.addListener === 'function') {
+      window._varavuNativeTapWired = true;
+      plugin.addListener('notificationTap', (payload) => {
+        if (!Auth.isLoggedIn()) return;
+        openNotificationTarget({
+          id: payload?.id ? Number(payload.id) : null,
+          event: payload?.category,
+          groupId: payload?.groupId,
+          expenseId: payload?.expenseId,
+          targetRoute: payload?.targetRoute,
+        }, { closePanel: true });
+      });
+    }
+    if (typeof plugin.getPendingTap === 'function') {
+      const pending = await plugin.getPendingTap();
+      if (pending && pending.id && Auth.isLoggedIn()) {
+        openNotificationTarget({
+          id: Number(pending.id),
+          event: pending.category,
+          groupId: pending.groupId,
+          expenseId: pending.expenseId,
+          targetRoute: pending.targetRoute,
+        }, { closePanel: true });
+      }
+    }
+  } catch { /* native tap plugin optional */ }
+}
 
 document.addEventListener('DOMContentLoaded', async () => {
   applyTheme();

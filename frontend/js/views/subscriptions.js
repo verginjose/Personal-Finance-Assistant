@@ -18,14 +18,28 @@ export async function renderSubscriptions(container) {
     <div id="subs-grid"></div>
     <div id="subs-month"></div>`;
 
+  let liveTimer = null;
+  const onLive = ({ detail }) => {
+    if (detail?.owner !== userId || !document.getElementById('subs-grid')) return;
+    const entities = detail.entities;
+    if (!detail.resync && entities && !['subscription', 'transaction'].some(name => entities.has(name))) return;
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(() => loadSubscriptions(userId, { quiet: true }), 150);
+  };
+  window.addEventListener('varavu-live-update', onLive);
+  window.addEventListener('view-unmount', () => {
+    clearTimeout(liveTimer);
+    window.removeEventListener('varavu-live-update', onLive);
+  }, { once: true });
+
   await loadSubscriptions(userId);
 
-  async function loadSubscriptions(uid) {
+  async function loadSubscriptions(uid, { quiet = false } = {}) {
     const grid = document.getElementById('subs-grid');
     const summary = document.getElementById('subs-summary');
     const month = document.getElementById('subs-month');
     if (!grid) return;
-    grid.innerHTML = '<div class="spinner-center"><span class="spinner"></span></div>';
+    if (!quiet) grid.innerHTML = '<div class="spinner-center"><span class="spinner"></span></div>';
     try {
       const data = await api.get('/query/subscriptions', {
         userId: uid,

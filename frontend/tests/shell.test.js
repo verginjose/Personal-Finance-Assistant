@@ -54,7 +54,7 @@ describe('app shell navigation', () => {
     window.dispatchEvent(new Event('auth-change'));
     await vi.waitFor(() => expect(document.querySelector('[data-notif-badge]').textContent).toBe('2'));
     document.getElementById('sidebar-bell').click();
-    document.querySelector('[data-notif-read]').click();
+    document.querySelector('[data-notif-read="11"]').click();
     await vi.waitFor(() => expect(document.querySelector('[data-notif-badge]').textContent).toBe('1'));
     expect(document.querySelectorAll('.notif-item.is-unread')).toHaveLength(1);
     expect(document.querySelector('.notif-item.is-unread').textContent).toContain('Receipt is ready');

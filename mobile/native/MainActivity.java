@@ -1,9 +1,11 @@
 package cloud.verginjose.varavu;
 
+import android.content.Intent;
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.PluginHandle;
 
 public class MainActivity extends BridgeActivity {
     @Override
@@ -14,6 +16,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(VaravuNotificationsPlugin.class);
         registerPlugin(VaravuAppearancePlugin.class);
         super.onCreate(savedInstanceState);
+        forwardNotificationIntent(getIntent());
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             private boolean checkingWebView;
 
@@ -34,5 +37,20 @@ public class MainActivity extends BridgeActivity {
                     });
             }
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        forwardNotificationIntent(intent);
+    }
+
+    private void forwardNotificationIntent(Intent intent) {
+        if (intent == null || getBridge() == null) return;
+        PluginHandle handle = getBridge().getPlugin("VaravuNotifications");
+        if (handle != null && handle.getInstance() instanceof VaravuNotificationsPlugin plugin) {
+            plugin.handleIntent(intent);
+        }
     }
 }

@@ -6,6 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:live-sync": "node browser/live-sync.mjs",
     "test:browser": "node browser/ledger.mjs"
   },
   "devDependencies": {

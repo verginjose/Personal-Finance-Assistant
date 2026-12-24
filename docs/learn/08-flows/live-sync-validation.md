@@ -1,4 +1,4 @@
-[Understand Varavu](../README.md) / [Previous · Stream recovery](../05-async/sse-and-reconnect.md) / [Next · Observability](../07-observability/README.md)
+[Understand Varavu](../README.md) / [End-to-end flows](README.md) / [Previous · Deployment and restore](deployment-and-restore.md) / [Next · Observability](../07-observability/README.md)
 
 # How quickly does Dinner change on another screen?
 

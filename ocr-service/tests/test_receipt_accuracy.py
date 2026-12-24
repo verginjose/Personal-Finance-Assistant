@@ -48,13 +48,28 @@ class ReceiptAccuracyTests(unittest.TestCase):
             self.assertEqual(doc['currency'], 'EUR')
             self.assertEqual(doc['category'], 'ELECTRONICS')
 
+    def test_description_omits_receipt_metadata_and_unit_prices(self):
+        text = ("Moonstar Restaurant\nReprint #1\n28.00\nWEEKDAY DINNER $29.88\n29.88\n"
+                "Chang2@$3.50\n$7.00\nSmall Batch Coffee (2 @5.00) 10.00\n"
+                "15%SERVICE CHARGE\n4.48\nTax8.75%\n3.01\nService fees on tables $3.45\n"
+                "Total 57.82\nAcctxxxxxxx2276\n57.82")
+        self.assertEqual(parse_file_text(text)['description'],
+                         'Items: WEEKDAY DINNER, Chang, Small Batch Coffee')
+
+    def test_quantity_cells_only_within_item_table(self):
+        text = ("Cafe\nCounter\n1\n10.00\nItem Qty Rate Amount\n"
+                "Tea 2 10.00 20.00\nIdly\n1\n15.00\n15.00\n"
+                "Total 35.00\nTerminal\n2\n35.00")
+        self.assertEqual(parse_file_text(text)['description'], 'Items: Tea, Idly')
+
     def test_cropped_dine_in_receipt_roundoff_does_not_select_tax(self):
         fixture = json.loads((ROOT / 'ocr-service/bench/tests/fixtures/cropped_dine_in_receipt.json').read_text())
         doc = parse_file_text(fixture['text'])
         for field, expected in fixture['expected'].items():
             self.assertEqual(doc[field], expected, field)
         self.assertEqual(doc['evidence']['amount_source'], 'total_after_roundoff')
-        self.assertEqual(doc['evidence']['items'], ['IdlyPcs'])
+        self.assertEqual(doc['evidence']['items'], ['IdlyPcs', 'MedhVada', 'Cas'])
+        self.assertEqual(doc['description'], 'Items: IdlyPcs, MedhVada, Cas')
         self.assertIn('name', doc['reviewFields'])
         self.assertIn('date', doc['reviewFields'])
 

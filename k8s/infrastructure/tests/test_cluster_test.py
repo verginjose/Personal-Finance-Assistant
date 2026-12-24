@@ -527,6 +527,72 @@ class ClusterTestTests(unittest.TestCase):
             self.assertEqual(probe.FAILURES, ["slow /api/query/health"])
             self.assertEqual(probe.COVERED, set())
 
+    def test_client_logs_full_request_and_response_bodies(self):
+        class FakeResponse:
+            def __init__(self, body, status=200):
+                self._body = io.BytesIO(body)
+                self.status = status
+                self.will_close = True
+                self._closed = False
+
+            def getheader(self, name, default=""):
+                return ""
+
+            def read(self, amt=-1):
+                data = self._body.read(amt)
+                if len(data) < amt or amt == -1:
+                    self._closed = True
+                return data
+
+            def isclosed(self):
+                return self._closed
+
+            def close(self):
+                self._closed = True
+
+        class FakeConnection:
+            def __init__(self, resp):
+                self.resp = resp
+
+            def request(self, method, path, body, headers):
+                pass
+
+            def getresponse(self):
+                return self.resp
+
+            def close(self):
+                pass
+
+        png = b"\x89PNG\r\n\x1a\n1234"
+        responses = [
+            FakeResponse(b'{"id": 42, "amount": 10}', status=201),
+            FakeResponse(b'{"error": "boom"}', status=500),
+            FakeResponse(png, status=200),
+        ]
+        client = probe.Client("payload-log-test", target="https://verginjose.cloud")
+        try:
+            with patch.object(probe.http.client, "HTTPSConnection",
+                              side_effect=lambda *a, **kw: FakeConnection(responses.pop(0))), \
+                 patch.object(probe, "LAST_WRITE", 0), \
+                 patch.object(probe, "FAILURES", []), \
+                 patch.object(probe, "TIMINGS", []), \
+                 redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(client.call("/api/command/create", {"amount": 10}),
+                                 {"id": 42, "amount": 10})
+                with self.assertRaises(probe.CheckError):
+                    client.call("/api/query/groups/9/expenses")
+                self.assertEqual(client.call("/api/storage/pic.png", raw=True), png)
+        finally:
+            client.close()
+
+        lines = output.getvalue().splitlines()
+        self.assertIn("https://verginjose.cloud/api/command/create", lines[0])
+        self.assertIn('req={"amount": 10}', lines[0])
+        self.assertIn('res={"id": 42, "amount": 10}', lines[0])
+        self.assertIn("status=500", lines[1])
+        self.assertIn('res={"error": "boom"}', lines[1])
+        self.assertIn(f"res=<binary {len(png)}B>", lines[2])
+
     def test_stale_read_must_recover_twice(self):
         with patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):
             values = iter([True, False, True, True])

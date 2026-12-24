@@ -115,8 +115,9 @@ Never supply personal credentials. The pair and friendship persist.
 The script removes fixtures through the API where supported. Soft-deleted
 history, audit records, idempotency records and small uploaded objects may
 remain. A timeout or failed cleanup can leave synthetic fixtures. Do not run
-a database-wide reset. The script logs full request URLs, timing, status
-and check labels (never bodies, cookies or credentials). Test traffic contributes to application metrics.
+a database-wide reset. The script logs full request URLs, request/response
+bodies (binary uploads/downloads summarized by type/size), timing, status
+and check labels. Test traffic contributes to application metrics.
 
 Kustomize generates the test code ConfigMap from `check.py`. After editing
 routes or the fixture, run `k8s/cluster-test/render.sh`. Run

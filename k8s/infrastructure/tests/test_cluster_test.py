@@ -487,6 +487,13 @@ class ClusterTestTests(unittest.TestCase):
             for rule in egress
         ))
 
+        coredns_cm = yaml.safe_load((K8S / "infrastructure/coredns-custom.yaml").read_text())
+        self.assertEqual(coredns_cm["data"]["forward.override"].strip(), "forward . 1.1.1.1 8.8.8.8")
+        server_block = coredns_cm["data"]["tailscale-nxdomain.server"]
+        self.assertIn("tail2d69d0.ts.net:53", server_block)
+        self.assertIn("prometheus :9153", server_block)
+        self.assertIn("rcode NXDOMAIN", server_block)
+
     def test_stale_read_must_recover_twice(self):
         with patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):
             values = iter([True, False, True, True])

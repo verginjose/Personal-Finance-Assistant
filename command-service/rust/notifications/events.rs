@@ -122,8 +122,11 @@ impl Events {
                 true
             }
             Err(mpsc::error::TrySendError::Full(_)) => {
+                // Dropping the sender ends this stream after the queued frames.
+                // Reconnect replays the gap instead of leaving a stale client Live.
                 drop_count += 1;
-                true
+                closed = true;
+                false
             }
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 closed = true;
@@ -177,7 +180,7 @@ impl Events {
                 Ok(()) => true,
                 Err(mpsc::error::TrySendError::Full(_)) => {
                     metrics::counter!("sse.queue_drops_total").increment(1);
-                    true
+                    false
                 }
                 Err(mpsc::error::TrySendError::Closed(_)) => false,
             });

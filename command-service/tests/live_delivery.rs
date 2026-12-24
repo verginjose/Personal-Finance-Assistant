@@ -95,10 +95,12 @@ async fn slow_consumer_queue_is_bounded_and_pubsub_recovery_triggers_resync() {
     let user = Uuid::new_v4();
     let (_conn, mut rx) = pod.subscribe(user, None).await;
 
+    let (_, mut healthy) = pod.subscribe(user, None).await;
     // Exceed the 64-frame bounded subscriber queue without blocking the publisher.
     for i in 0..80 {
         pod.deliver_local(user, StreamFrame::Change(format!(r#"{{"seq":{i}}}"#)))
             .await;
+        assert!(matches!(healthy.try_recv(), Ok(StreamFrame::Change(_))));
     }
 
     let mut received = 0;
@@ -106,11 +108,28 @@ async fn slow_consumer_queue_is_bounded_and_pubsub_recovery_triggers_resync() {
         received += 1;
     }
     assert_eq!(received, 64);
+    assert!(
+        rx.is_closed(),
+        "a gap must force the slow client to reconnect"
+    );
 
     pod.broadcast_resync_all("pubsub-recovered").await;
-    let frame = rx.try_recv().unwrap();
+    let frame = healthy.try_recv().unwrap();
     match frame {
         StreamFrame::ResyncRequired(body) => assert!(body.contains("pubsub-recovered")),
         other => panic!("expected ResyncRequired, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn full_queue_cannot_silently_lose_a_resync_request() {
+    let pod = Events::new();
+    let user = Uuid::new_v4();
+    let (_, slow) = pod.subscribe(user, None).await;
+    for _ in 0..slow.max_capacity() {
+        pod.deliver_local(user, StreamFrame::Change("{}".into()))
+            .await;
+    }
+    pod.broadcast_resync_all("pubsub-recovered").await;
+    assert!(slow.is_closed());
 }

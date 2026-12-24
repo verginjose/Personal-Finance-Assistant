@@ -35,7 +35,13 @@ pub(super) async fn stream_notifications(
     // Subscribe BEFORE querying replay so live events cannot fall into the gap.
     let (conn_id, mut subscriber) = a.events.subscribe(user, sid).await;
     let replay = match cursor {
-        Some(cursor_id) => Some(changes::replay_since(&a.db, user, cursor_id, 200).await?),
+        Some(cursor_id) => match changes::replay_since(&a.db, user, cursor_id, 200).await {
+            Ok(page) => Some(page),
+            Err(error) => {
+                a.events.unsubscribe(user, conn_id).await;
+                return Err(error);
+            }
+        },
         None => None,
     };
     let latest = if cursor.is_none() {

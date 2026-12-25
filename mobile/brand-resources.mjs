@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { brand } from '../frontend/brand/mark.mjs';
+import { brand, markStrokes } from '../frontend/brand/mark.mjs';
 
 const ns = 'http://schemas.android.com/apk/res/android';
 const header = '<?xml version="1.0" encoding="utf-8"?>\n';
@@ -7,9 +7,9 @@ const roundedTile = 'M120 0 H392 Q512 0 512 120 V392 Q512 512 392 512 H120 Q0 51
 const roundTile = 'M256 0 A256 256 0 1 1 256 512 A256 256 0 1 1 256 0 Z';
 
 const path = (color, data) => `    <path android:fillColor="${color}" android:pathData="${data}" />`;
-const ribbons = (monochrome = false) => [
-  path(monochrome ? '#FFFFFF' : brand.lightBlue, brand.left), path(monochrome ? '#FFFFFF' : brand.deepBlue, brand.right),
-].join('\n');
+const symbol = (monochrome = false) => markStrokes().map(({ data, color, width }) =>
+  `    <path android:fillColor="#00000000" android:strokeColor="${monochrome ? '#FFFFFF' : color}" android:strokeWidth="${width}" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="${data}" />`
+).join('\n');
 const vector = (dp, content) => header + `<vector xmlns:android="${ns}"
     android:width="${dp}dp" android:height="${dp}dp"
     android:viewportWidth="${brand.viewport}" android:viewportHeight="${brand.viewport}">
@@ -18,7 +18,7 @@ ${content}
 `;
 const foreground = (monochrome = false) => vector(108, `    <group android:pivotX="256" android:pivotY="256"
         android:scaleX="${brand.adaptiveScale}" android:scaleY="${brand.adaptiveScale}">
-${ribbons(monochrome).split('\n').map(line => '    ' + line).join('\n')}
+${symbol(monochrome).split('\n').map(line => '    ' + line).join('\n')}
     </group>`);
 const adaptive = (themed = false) => header + `<adaptive-icon xmlns:android="${ns}">
     <background android:drawable="@color/varavu_launcher_background" />
@@ -41,8 +41,8 @@ export function brandResources() {
 </layer-list>
 `,
     // Legacy vector mipmaps for API 24–25, no density-specific stock image.
-    'mipmap-anydpi/varavu_launcher.xml': vector(48, path(brand.tile, roundedTile) + '\n' + ribbons()),
-    'mipmap-anydpi/varavu_launcher_round.xml': vector(48, path(brand.tile, roundTile) + '\n' + ribbons()),
+    'mipmap-anydpi/varavu_launcher.xml': vector(48, path(brand.tile, roundedTile) + '\n' + symbol()),
+    'mipmap-anydpi/varavu_launcher_round.xml': vector(48, path(brand.tile, roundTile) + '\n' + symbol()),
   };
   for (const [directory, themed] of [['mipmap-anydpi-v26', false], ['mipmap-anydpi-v33', true]]) {
     for (const name of ['varavu_launcher', 'varavu_launcher_round']) {

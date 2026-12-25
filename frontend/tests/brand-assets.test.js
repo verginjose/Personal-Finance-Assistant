@@ -3,6 +3,7 @@ import { mkdtempSync, cpSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { brand, markSvg, maskableSvg } from '../brand/mark.mjs';
 
 describe('Varavu brand assets', () => {
@@ -10,8 +11,13 @@ describe('Varavu brand assets', () => {
     expect(readFileSync(resolve('assets/varavu-mark.svg'), 'utf8')).toBe(markSvg());
     expect(readFileSync(resolve('assets/varavu-maskable.svg'), 'utf8')).toBe(maskableSvg());
     const lockup = readFileSync(resolve('assets/varavu-logo.svg'), 'utf8');
-    expect(lockup).toContain(brand.left);
-    expect(lockup).toContain(brand.right);
+    expect(lockup).toContain(brand.ring);
+    expect(lockup).toContain(brand.arrow);
+    // The approved image is the reference itself, not a re-generated mockup.
+    const original = readFileSync(resolve('assets/varavu-logo.png'));
+    expect(createHash('sha256').update(original).digest('hex'))
+      .toBe('650a341973cd937fa6b52217bbd15840f499e9147a4eae6c1e9571f8485a697d');
+    expect([original.readUInt32BE(16), original.readUInt32BE(20)]).toEqual([1760, 1120]);
     for (const icon of ['varavu-mark.png', 'varavu-maskable.png']) {
       const png = readFileSync(resolve('assets', icon));
       expect(png.subarray(1, 4).toString()).toBe('PNG');

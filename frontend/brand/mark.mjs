@@ -1,37 +1,43 @@
-// Canonical Varavu monogram. A weighted sapphire-blue serif V
-// balances two strokes at the base of a single ledger.
+// Vector rendition of the user-selected Varavu logo. The ring is open at
+// the top right and encloses a white rising trend arrow, as in the reference.
+// Colors were taken directly from the provided artwork.
 export const brand = Object.freeze({
   viewport: 512,
-  tile: '#102653',
-  lightBlue: '#BBDEFF',
-  deepBlue: '#6AA8F8',
-  ink: '#102653',
+  tile: '#0A1633',
+  blue: '#2F6BFF',
+  paper: '#FFFFFF',
+  caption: '#8FB4FF',
   radius: 112,
-  left: 'M91 121 H216 V134 H196 Q183 134 187 148 L259 333 L239 385 H224 L129 151 Q122 134 106 134 H91 Z',
-  right: 'M239 385 L337 145 Q341 134 329 134 H306 V121 H421 V134 H402 Q385 134 378 151 L273 385 Z',
-  // The foreground is optically sized to the Android adaptive icon safe
-  // circle (66 of 108 dp), rather than to its full bleed background.
-  adaptiveScale: 0.70,
+  ring: 'M292.3 98.5 A162 162 0 1 0 415.8 228.2',
+  arrow: 'M182.7 305.2 L235 252.3 L273.7 287.5 L358 200.2 M298.6 200.2 H358 V259.7',
+  ringWidth: 38.72,
+  arrowWidth: 31.68,
+  // The 181px radius stays within the adaptive icon 66/108 dp safe circle.
+  adaptiveScale: 0.83,
 });
 
-export function markSvg() {
-  const { viewport, tile, radius, left, right, lightBlue, deepBlue } = brand;
+export function markStrokes() {
+  const { ring, arrow, blue, paper, ringWidth, arrowWidth } = brand;
+  return [
+    { data: ring, color: blue, width: ringWidth },
+    { data: arrow, color: paper, width: arrowWidth },
+  ];
+}
+
+export function svgMarkStrokes(indent = '  ') {
+  return markStrokes().map(({ data, color, width }) =>
+    `${indent}<path d="${data}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`
+  ).join('\n');
+}
+
+function iconSvg(maskable) {
+  const { viewport, tile, radius } = brand;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${viewport}" height="${viewport}" viewBox="0 0 ${viewport} ${viewport}" role="img" aria-label="Varavu">
-  <rect width="${viewport}" height="${viewport}" rx="${radius}" fill="${tile}"/>
-  <path d="${left}" fill="${lightBlue}"/>
-  <path d="${right}" fill="${deepBlue}"/>
+  <rect width="${viewport}" height="${viewport}"${maskable ? '' : ` rx="${radius}"`} fill="${tile}"/>
+${svgMarkStrokes()}
 </svg>
 `;
 }
 
-export function maskableSvg() {
-  const { viewport, tile, left, right, lightBlue, deepBlue } = brand;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${viewport}" height="${viewport}" viewBox="0 0 ${viewport} ${viewport}" role="img" aria-label="Varavu">
-  <rect width="${viewport}" height="${viewport}" fill="${tile}"/>
-  <g transform="translate(256 256) scale(0.9) translate(-256 -256)">
-    <path d="${left}" fill="${lightBlue}"/>
-    <path d="${right}" fill="${deepBlue}"/>
-  </g>
-</svg>
-`;
-}
+export const markSvg = () => iconSvg(false);
+export const maskableSvg = () => iconSvg(true);

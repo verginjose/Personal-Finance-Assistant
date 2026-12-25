@@ -133,6 +133,48 @@ try {
     console.log(`${path}: preview ${r.timing.preview.toFixed(0)} ms, crop ${(r.timing.end-r.timing.apply).toFixed(0)} ms, max UI timer gap ${r.timing.maxGap.toFixed(0)} ms, JPEG ${r.dim.width}x${r.dim.height} (${r.size} bytes)`);
   }
   console.log('Real worker/fallback JPEGs identical; full bounds and cancellation passed.');
+
+  // Exercise the real scanner click path with an artificially slow upload.
+  // The cropped preview must appear before the upload acknowledgement, not
+  // after the 5-second hold. No production network calls.
+  await page.evaluate(async prefix => {
+    window.Worker = window.realWorker;
+    const { api, Auth } = await import(prefix + '/js/utils/api.js');
+    const { renderBillScanner } = await import(prefix + '/js/views/bill-scanner.js');
+    Auth.save({token:'fixture',userId:'receipt-fixture',email:'fixture@example.test'});
+    api.get = async () => [];
+    api.upload = () => new Promise(resolve => {
+      window.uploadPending = true;
+      setTimeout(() => { window.uploadPending = false; resolve({ receiptId:'fixture-receipt' }); }, 5000);
+    });
+    const container = document.createElement('main');
+    document.body.replaceChildren(container);
+    await renderBillScanner(container);
+    const dt = new DataTransfer();
+    dt.items.add(window.fixture);
+    const input = document.getElementById('bs-file');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change'));
+  }, prefix);
+  await page.locator('[data-apply]:enabled').waitFor();
+  await page.evaluate(() => {
+    const corner = document.querySelector('[data-corner="top-left"]');
+    corner.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', shiftKey:true, bubbles:true,cancelable:true}));
+    window.scanClick = performance.now();
+    document.querySelector('[data-apply]').click();
+  });
+  await page.locator('#bs-scan-phase').filter({hasText:'Uploading receipt'}).waitFor();
+  await page.locator('#bs-preview canvas:not([hidden])').waitFor();
+  const elapsed = await page.evaluate(() => performance.now() - window.scanClick);
+  assert.ok(elapsed < 5000, 'local preview must render before delayed upload acknowledgement');
+  assert.equal(await page.locator('#bs-save').count(), 0, 'cannot save before recognition');
+  assert.equal(await page.evaluate(() => window.uploadPending), true, 'upload still pending');
+  await page.locator('#bs-scan-phase').filter({hasText:'Reading receipt'}).waitFor();
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('ocr-completed', {detail:{
+    receiptId:'fixture-receipt',status:'SUCCESS',data:{name:'Fixture',amount:123.45,currency:'INR',date:'2026-12-25',type:'EXPENSE',category:'GROCERIES'}
+  }})));
+  await page.locator('#bs-save').waitFor();
+  console.log(`Crop & scan showed local receipt in ${elapsed.toFixed(0)} ms while upload was held pending; OCR still correlated.`);
 } finally {
   await browser?.close();
   server.close();

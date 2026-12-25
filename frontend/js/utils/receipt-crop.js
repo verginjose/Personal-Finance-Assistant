@@ -200,6 +200,7 @@ export function cropReceipt(file, { signal } = {}) {
       flushDrag();
       drag = null;
       if (Object.keys(FULL).every(edge => bounds[edge] === FULL[edge])) { chosen = file; layer.close(); return; }
+      const cropStarted = performance.now();
       busy = true; apply.disabled = original.disabled = true;
       status.textContent = 'Preparing cropped receipt…';
       try {
@@ -227,7 +228,10 @@ export function cropReceipt(file, { signal } = {}) {
           if (closed || !bitmap) return;
           cropped = await encodeCrop(bitmap, bounds, file);
         }
-        if (!closed) { chosen = cropped; layer.close(); }
+        if (!closed) {
+          try { performance.measure('varavu.receipt.crop', { start: cropStarted, end: performance.now() }); } catch { /* optional local measurement */ }
+          chosen = cropped; layer.close();
+        }
       } catch (error) {
         if (!closed) status.textContent = error.message || 'Could not crop this image.';
       } finally {

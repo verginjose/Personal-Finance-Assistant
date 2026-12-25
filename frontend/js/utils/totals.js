@@ -47,6 +47,28 @@ export function periodRange(period) {
   return { startDate: isoDate(startOfMonth(now, -2)), endDate: isoDate(endOfMonth(now, 0)) };
 }
 
+// Keep the Analytics screen and fallback download on the same date presets.
+export const ANALYTICS_PRESETS = ['ALL', 'LAST7', 'MONTH', 'LASTMONTH', 'QUARTER', 'HALF_YEAR', 'YEAR'];
+export function analyticsPreset(preset, now = new Date()) {
+  const granularity = { ALL: 'YEARLY', LAST7: 'DAILY', MONTH: 'DAILY', LASTMONTH: 'DAILY' };
+  const monthOffsets = { MONTH: 0, LASTMONTH: -1, QUARTER: -2, HALF_YEAR: -5 };
+  let range = {};
+  if (preset === 'LAST7') {
+    range = {
+      startDate: isoDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)),
+      endDate: isoDate(now),
+    };
+  } else if (preset === 'YEAR') {
+    range = { startDate: isoDate(new Date(now.getFullYear(), 0, 1)), endDate: isoDate(new Date(now.getFullYear(), 11, 31)) };
+  } else if (Object.hasOwn(monthOffsets, preset)) {
+    range = {
+      startDate: isoDate(startOfMonth(now, monthOffsets[preset])),
+      endDate: isoDate(endOfMonth(now, preset === 'LASTMONTH' ? -1 : 0)),
+    };
+  }
+  return { range, timelineType: granularity[preset] || 'MONTHLY' };
+}
+
 /**
  * The same range, formatted for endpoints that bind LocalDateTime (for
  * example /query/analytics/category-pie-chart). periodRange() returns bare dates,

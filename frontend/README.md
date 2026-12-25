@@ -59,3 +59,19 @@ frontend image push alone does not confirm that the backend is deployed.
 If a multi-service build fails before promotion, rebuild and promote both
 Auth and frontend after correcting the failure. No APK rebuild is needed
 for a backend-only build fix.
+
+
+## Offline spending breakdown
+
+Once the personal ledger download completes, both the Android app and the
+unlocked web vault calculate Money in, Money out, the income/spending/net
+timeline, and both category breakdowns from their existing local ledger. Date
+presets, custom ranges, currencies, and daily/weekly/monthly/yearly buckets
+work without a server connection, including previously unused filter
+combinations. The named device time zone is applied at each entry's instant
+(including DST); refunds reduce spending and transfers remain excluded.
+Queued personal edits are reflected in the charts. Before the first complete
+download, only exact saved server responses are available; missing figures are
+not reported as zero. Group membership and remote rules still require their
+own sync. Chart.js 4.4.7 is included in the versioned shell and Android assets
+using the same SRI-verified bytes as the prior CDN script (MIT license included).

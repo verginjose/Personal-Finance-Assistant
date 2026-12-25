@@ -22,7 +22,7 @@ const fixtureToken = 'fixture.' + Buffer.from(JSON.stringify({ userId })).toStri
 const today = new Date().toISOString().slice(0, 10);
 const entry = {
   id: 41, userId, name: 'Groceries and household supplies', amount: 420.25, currency: 'INR',
-  type: 'EXPENSE', expenseCategory: 'GROCERIES', createdAt: today,
+  type: 'EXPENSE', category: 'GROCERIES', expenseCategory: 'GROCERIES', createdAt: today,
   receiptUrl: '/api/storage/receipts/fixture.jpg', groupId: 5, groupName: 'Weekend trip',
 };
 const group = { id: 5, name: 'Weekend trip', currency: 'INR', currentUserStatus: 'ACCEPTED' };
@@ -34,7 +34,7 @@ let detailRequests = 0;
 const personal = { ...entry, id: 42, groupName: null, groupId: null, receiptUrl: null,
   name: 'International reimbursement', currency: 'USD', type: 'INCOME', amount: 12999.25,
   category: 'OTHERS', updatedAt: '2026-12-04T12:30:00Z' };
-const outageEntry = { ...personal, id: 44, name: 'Outage edit target', createdAt: today,
+const outageEntry = { ...personal, id: 44, name: 'Outage edit target', currency: 'INR', category: 'SALARY', createdAt: today,
   updatedAt: '2026-12-04T13:00:00Z' };
 const entries = new Map([[entry.id, entry], [personal.id, personal], [outageEntry.id, outageEntry]]);
 const inbox = { id: 5, message: 'Offline read fixture', createdAt: today, readAt: null };
@@ -464,12 +464,9 @@ try {
   await page.setViewportSize({ width: 1280, height: 844 });
   await page.locator('#sidebar-user').click();
   await page.locator('#user-menu-offline').click();
-  const offlineReads = [
-    '/query/groups/5/expenses',
-    '/query/analytics/timeline-chart?currency=INR',
-    '/query/analytics/category-pie-chart?currency=INR&transactionFilter=INCOME',
-    '/query/analytics/category-pie-chart?currency=INR&transactionFilter=EXPENSE',
-  ];
+  // Analytics comes from the complete ledger, not prefetching each exact
+  // server chart. Group data still requires its own saved response.
+  const offlineReads = ['/query/groups/5/expenses'];
   const downloads = offlineReads.map(read => {
     const expected = new URL('/api' + read, url);
     return page.waitForResponse(response => {
@@ -521,9 +518,16 @@ try {
   await page.locator('#sidebar-bell').click();
   await page.getByRole('button', { name: 'Mark as read', exact: true }).click();
   await page.getByText('Read status saved on this device.').waitFor();
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Close updates', exact: true }).click();
   const savedViews = await callOfflineApi(async api => {
-    const filters = { currency: 'INR', timelineType: 'YEARLY', tzOffsetMinutes: -new Date().getTimezoneOffset() };
+    // A date/granularity combination that was never downloaded as a server
+    // chart must work while disconnected, including the automatically added
+    // IANA timezone and exact UTC bounds.
+    const day = new Date().toISOString().slice(0, 10);
+    const filters = {
+      currency: 'INR', timelineType: 'DAILY', tzOffsetMinutes: -new Date().getTimezoneOffset(),
+      startDate: day + 'T00:00:00', endDate: day + 'T23:59:59.999',
+    };
     return Promise.all([
       api.get('/query/groups'),
       api.get('/query/groups/5'),
@@ -547,7 +551,28 @@ try {
   assert(shared.draft.id < 0 && shared.draft.pendingSync);
   assert(!shared.page.content.some(row => row.id === 11));
   assert(shared.page.content.some(row => row.description === 'Offline shared edit' && row.pendingSync));
-  for (const savedChart of savedViews.slice(3)) assert.deepEqual(savedChart, chart);
+  assert(savedViews[3].localProjection);
+  assert.deepEqual(savedViews[3].datasets.map(ds => ds.data), [[12999.25], [420.25]]);
+  assert.deepEqual(savedViews[4].labels, ['SALARY']);
+  assert.deepEqual(savedViews[4].datasets[0].data, [12999.25]);
+  assert.deepEqual(savedViews[5].labels, ['GROCERIES']);
+  assert.deepEqual(savedViews[5].datasets[0].data, [420.25]);
+
+  // Open the actual analytics view after an offline reload. Chart.js must
+  // be in the local shell, not dependent on the CDN/browser HTTP cache.
+  await page.evaluate(() => window.navigateTo('analytics'));
+  await page.locator('#a-income-wrap [data-category="SALARY"]').first().waitFor();
+  await page.locator('#a-expense-wrap [data-category="GROCERIES"]').first().waitFor();
+  await page.waitForFunction(() => !!window.Chart?.getChart(document.getElementById('a-timeline-chart')));
+  assert.equal(await page.evaluate(() => window.Chart.getChart(document.getElementById('a-timeline-chart')).data.datasets.length), 2);
+  await page.evaluate(() => {
+    const el = document.getElementById('a-timeline');
+    if (el.tomselect) el.tomselect.setValue('DAILY');
+    else { el.value = 'DAILY'; el.dispatchEvent(new Event('change')); }
+  });
+  await page.waitForFunction(() => document.getElementById('a-timeline-caption')?.textContent.startsWith('Daily'));
+  assert(await page.locator('#a-income-wrap .barlist-row').count());
+  assert(await page.locator('#a-expense-wrap .barlist-row').count());
   const created = await callOfflineApi(async api => {
     const { content } = await api.get('/query/entries', { size: 20 });
     const existing = content.find(row => row.id === 42);
@@ -581,7 +606,7 @@ try {
   await page.locator('#sidebar-bell').click();
   await page.getByText('Offline read fixture').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Mark as read', exact: true }).count(), 0);
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Close updates', exact: true }).click();
 
   await page.context().setOffline(false);
   await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);

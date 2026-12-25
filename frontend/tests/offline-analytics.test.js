@@ -49,6 +49,21 @@ describe('local offline analytics engine', () => {
     expect(chart.datasets[1]).toMatchObject({ label: 'Expense', data: [15000, 4000, 8500, 1800] });
   });
 
+  it('uses the actual IANA time zone for historical entries across DST', () => {
+    const entries = [
+      { ...sixMonthEntries[0], id: 100, amount: '20.00', createdAt: '2026-07-01T04:30:00Z' },
+      { ...sixMonthEntries[1], id: 101, amount: '10.00', createdAt: '2026-12-01T04:30:00Z' },
+    ];
+    const params = { currency: 'INR', timeZone: 'America/New_York', tzOffsetMinutes: -300 };
+    const daily = timelineChart(entries, { ...params, timelineType: 'DAILY' });
+    expect(daily.labels).toEqual(['2026-07-01', '2026-11-30']);
+    expect(daily.datasets.map(ds => ds.data)).toEqual([[20, 0], [0, 10]]);
+    const monthly = timelineChart(entries, { ...params, timelineType: 'MONTHLY' });
+    expect(monthly.labels).toEqual(['2026-07', '2026-11']);
+    const weekly = timelineChart(entries, { ...params, timelineType: 'WEEKLY' });
+    expect(weekly.labels).toEqual(['2026-W27', '2026-W49']);
+  });
+
   it('supports WEEKLY, DAILY, and YEARLY timelines and comprehensive analytics', () => {
     const weekly = timelineChart(sixMonthEntries, { currency: 'INR', timelineType: 'WEEKLY', tzOffsetMinutes: 0 }, 'INR');
     expect(weekly.labels.every((l) => /^\d{4}-W\d{2}$/.test(l))).toBe(true);
@@ -111,6 +126,20 @@ describe('local offline analytics engine', () => {
       }, 'INR');
       expect(timeline.labels).toEqual(['2026-07', '2026-08', '2026-10', '2026-12']);
       expect(timeline.datasets[1].data).toEqual([15000, 4000, 8500, 2000]);
+      const december = {
+        startDate: '2026-12-01T00:00:00', endDate: '2026-12-31T23:59:59.999',
+        startUtc: '2026-11-30T18:30:00Z', endUtc: '2026-12-31T18:30:00Z',
+        currency: 'INR', timelineType: 'DAILY', timeZone: 'Asia/Kolkata', tzOffsetMinutes: 330,
+      };
+      const [income, expense, daily] = await Promise.all([
+        ledger.read(owner, '/query/analytics/category-pie-chart', { ...december, transactionFilter: 'INCOME' }),
+        ledger.read(owner, '/query/analytics/category-pie-chart', { ...december, transactionFilter: 'EXPENSE' }),
+        ledger.read(owner, '/query/analytics/timeline-chart', december),
+      ]);
+      expect(income.datasets[0].data).toEqual([52000]);
+      expect(expense.datasets[0].data).toEqual([2000]);
+      expect(daily.labels).toEqual(['2026-12-01', '2026-12-05', '2026-12-12']);
+      expect(transport.mock.calls.length).toBe(callsBefore);
     } finally {
       Object.defineProperty(navigator, 'locks', { configurable: true, value: originalLocks });
     }

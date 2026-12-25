@@ -3,6 +3,7 @@ import { mkdtempSync, cpSync, readFileSync, writeFileSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 function build(change = false) {
   const dir = mkdtempSync(join(tmpdir(), 'pfa-assets-'));
@@ -25,6 +26,11 @@ describe('asset publication', () => {
       expect(html).toContain(`${prefix}/assets/varavu-mark.png`);
       const worker = readFileSync(join(dir, 'service-worker.js'), 'utf8');
       expect(worker).toContain(`'${prefix}/js/utils/offline/web-store.js'`);
+      const chartPath = prefix + '/assets/vendor/chart.umd.min.js';
+      expect(html).toContain(chartPath);
+      expect(worker).toContain(`'${chartPath}'`);
+      const hash = createHash('sha384').update(readFileSync(join(dir, chartPath))).digest('base64');
+      expect(html).toContain(`integrity="sha384-${hash}"`);
       expect(html).toContain(`<meta name="varavu-build" content="${prefix.split('/').at(-1)}">`);
       const app = readFileSync(join(dir, prefix, 'js/app.js'), 'utf8');
       expect(app).toContain(`${prefix}/assets/varavu-mark.png`);

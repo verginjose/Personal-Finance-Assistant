@@ -1165,7 +1165,10 @@ export const api = {
         : readWebSnapshot(notificationsOwner, path, params, cacheFallback, markFresh);
       return inbox.then(value => notificationReads.project(notificationsOwner, value, fresh));
     }
-    const isLocalAnalytics = LOCAL_ANALYTICS_PATHS.has(path) && !params?.timeZone;
+    // reportBounds adds the device IANA zone and exact UTC bounds on normal
+    // chart requests. The local projection supports both named zones and
+    // legacy fixed offsets, so do not silently bypass a downloaded ledger.
+    const isLocalAnalytics = LOCAL_ANALYTICS_PATHS.has(path) && !params?.refresh;
     const isPersonalRead = path === '/query/entries' || path === '/query/search' || path === '/query/summary'
       || /^\/query\/entries\/-?\d+$/.test(path);
     const isPlanningRead = path === '/query/goals' || path === '/query/budgets' || path === '/query/subscriptions'
@@ -1200,9 +1203,15 @@ export const api = {
     const owner = activeOfflineOwner();
     const isLedger = path === '/query/entries' || path === '/query/search' || /^\/query\/entries\/-?\d+$/.test(path);
     const sameAccount = owner && (!params?.userId || params.userId === owner);
-    if (sameAccount && path === '/query/summary') return offlineLedger.summary(owner, params || {}, Auth.getDefaultCurrency());
-    if (sameAccount && isLocalAnalytics && !params?.refresh) {
-      return offlineLedger.analytics(owner, path, params || {}, Auth.getDefaultCurrency()).then((value) => {
+    if (sameAccount && (path === '/query/summary' || isLocalAnalytics)) {
+      // Totals must not present an incomplete native ledger as a complete
+      // report. Until the first snapshot arrives, use the persisted API
+      // response for the exact range (or report that it is unavailable).
+      const projection = path === '/query/summary'
+        ? offlineLedger.hasSnapshot(owner).then(complete =>
+            complete ? offlineLedger.summary(owner, params || {}, Auth.getDefaultCurrency()) : undefined)
+        : offlineLedger.analytics(owner, path, params || {}, Auth.getDefaultCurrency());
+      return projection.then((value) => {
         if (value !== undefined) return value;
         return offlineLedger.readThrough(owner, snapshotKey(path, params), async () => {
           if (navigator.onLine === false) {

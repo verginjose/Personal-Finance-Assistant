@@ -180,6 +180,43 @@ it('keeps rejected changes for review, syncs unrelated deletes and protects the 
 });
 
 
+it('reopens persisted native charts with named time zone, exact range, and pending edits without network', async () => {
+  const { ledger, transport, restart, setOwner } = setup();
+  const network = { onLine: true };
+  vi.stubGlobal('navigator', network);
+  const income = { ...testEntry, id: 10, type: 'INCOME', category: 'SALARY', amount: '500.00',
+    createdAt: '2026-12-01T01:00:00Z', updatedAt: version };
+  const expense = { ...testEntry, id: 11, category: 'GROCERIES', amount: '40.00',
+    createdAt: '2026-12-02T01:00:00Z', updatedAt: version };
+  transport.mockResolvedValue(page(income, expense));
+  const params = { currency: 'INR', timeZone: 'Asia/Kolkata', tzOffsetMinutes: 330,
+    timelineType: 'DAILY', startUtc: '2026-11-30T18:30:00Z', endUtc: '2026-12-02T18:30:00Z' };
+  expect(await ledger.analytics(user, '/query/analytics/timeline-chart', params)).toBeUndefined();
+  ledger.kick();
+  await vi.waitFor(async () => expect(await ledger.hasSnapshot(user)).toBe(true));
+  network.onLine = false;
+  await ledger.enqueue(user, 'create', { ...testEntry, category: 'GROCERIES', amount: '5.50',
+    createdAt: '2026-12-02T02:00:00Z' });
+  const calls = transport.mock.calls.length;
+  setOwner(null);
+  const reopened = restart();
+  setOwner(user);
+  const [moneyIn, moneyOut, timeline] = await Promise.all([
+    reopened.analytics(user, '/query/analytics/category-pie-chart', { ...params, transactionFilter: 'INCOME' }),
+    reopened.analytics(user, '/query/analytics/category-pie-chart', { ...params, transactionFilter: 'EXPENSE' }),
+    reopened.analytics(user, '/query/analytics/timeline-chart', params),
+  ]);
+  expect(moneyIn.labels).toEqual(['SALARY']);
+  expect(moneyIn.datasets[0].data).toEqual([500]);
+  expect(moneyOut.labels).toEqual(['GROCERIES']);
+  expect(moneyOut.datasets[0].data).toEqual([45.5]);
+  expect(timeline.labels).toEqual(['2026-12-01', '2026-12-02']);
+  expect(timeline.datasets.map(ds => ds.data)).toEqual([[500, 0], [0, 45.5]]);
+  expect(transport.mock.calls.length).toBe(calls);
+  setOwner(null);
+  reopened.kick();
+});
+
 it('retains group reads across process restarts and uses them only for transient errors', async () => {
   const { ledger, restart, setOwner } = setup();
   const key = '/query/groups?';

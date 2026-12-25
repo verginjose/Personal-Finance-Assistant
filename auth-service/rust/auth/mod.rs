@@ -30,6 +30,7 @@ pub(crate) fn routes() -> Router<App> {
             get(|| async { Json(json!({"status":"UP","service":"auth-service"})) }),
         )
         .route("/api/auth/register", post(accounts::register))
+        .route("/api/auth/register/otp", post(recovery::registration_otp))
         .route("/api/auth/login", post(sessions::login))
         .route("/api/auth/recovery/status", get(recovery::status))
         .route("/api/auth/recovery/enroll", post(recovery::enroll_start))

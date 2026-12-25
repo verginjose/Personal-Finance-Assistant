@@ -74,7 +74,8 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | POST | `/auth/login` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
 | POST | `/auth/logout` | Account and profile menus | Online with local sign-out | Immediate local lock | Remote revocation requires an authenticated Auth request |
 | POST | `/auth/refresh` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
-| POST | `/auth/register` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
+| POST | `/auth/register` | New verified account | Online only | Online only | Registration OTP required; credentials excluded from vault and replay |
+| POST | `/auth/register/otp` | Send verification code for new account | Online only | Online only | Never cached or replayed |
 | POST | `/auth/stream-ticket` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
 | POST | `/auth/users/bulk` | Directory lookup | Online query | Online query | Read-only lookup, no replay |
 | POST | `/bill/batch-process/{id}` | Scanner and batch OCR | Online | Online | Remote admission and GPU work; durable file intent pending |

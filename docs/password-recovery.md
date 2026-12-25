@@ -1,14 +1,22 @@
 # Email OTP password recovery (Brevo)
 
-Varavu supports online password recovery in the shared web and Android UI.
+Varavu supports verified email registration and online password recovery in the shared web and Android UI.
 No provider account, DNS record, or credential is created by the application.
 
 ## Account flow
 
+New users select **Create account**, enter their email, request a six-digit
+code, enter it and complete registration. The server consumes the email-bound
+registration code atomically before inserting the account and sets the
+recovery email as verified. The code is required even when calling the API
+directly. If Brevo is not configured or the migration is missing, public
+registration fails closed; existing sign-in continues. New accounts need no
+separate enrollment. For an existing account:
+
 1. While signed in, open **Profile → Security → Verify recovery email**.
    Confirm the current password and enter the six-digit code sent to the
-   account's registered address. New and existing accounts start unverified;
-   sign-in alone is not evidence of inbox ownership.
+   account's registered address. Existing accounts remain unverified until
+   this step; sign-in alone is not evidence of inbox ownership.
 2. Later, choose **Forgot password?** on the sign-in screen, enter the same
    registered email, verify the code, then enter and confirm the new password.
 3. Sign in again. All existing refresh/access sessions are revoked and active
@@ -89,12 +97,11 @@ recovery credentials in the same change.
    If the Secret already exists, rotate it via the existing sealed-secret
    workflow rather than printing or replacing an unknown live secret.
    Restart the Auth Rollout using the usual Argo Rollouts process and wait for
-   healthy replicas. Auth remains available without the optional Secret;
-   recovery is disabled until both values and migration 029 are present.
+   healthy replicas. Existing sign-in remains available without the optional Secret;
+   public registration and recovery are disabled until both values and migration 029 are present.
    For Compose, set the two variables in the ignored local .env and use
    direct TLS to Brevo (no Kubernetes proxy necessary).
-5. Use a disposable account with an inbox you control. Verify recovery in
-   Profile, log out, request the OTP, reset the password, verify old sessions
+5. Use a disposable account with an inbox you control. Register with the emailed OTP and verify recovery is already enabled in Profile; for an existing account, enroll while signed in. Log out, request the reset OTP, reset the password, verify old sessions
    fail and new sign-in works, then check web and installed Android. Check
    the recovery status from the signed-in profile rather than relying on
    Auth health alone. Verify a real email arrives and no secret/code appears
@@ -106,6 +113,24 @@ recoveries are disabled. Keep the additive schema and user data intact.
 A previously enrolled user will regain recovery when configuration returns.
 
 ## Validation
+
+The same OTP, rate-limit and mail budget apply to registration. Registration
+codes are purpose-bound and cannot be used for recovery or a different email.
+The only unverified-account exception is the existing operator-only Traefik
+pod-loopback test listener, restricted to reserved `@example.invalid` fixture
+accounts. The marker is stripped on public ingress; there is no public
+registration bypass. Existing scheduled probes keep their accounts. For a
+fresh database or rotated synthetic seed, first run this local operator setup:
+
+```bash
+# Terminal 1, authenticated cluster operator:
+kubectl -n pfa port-forward deployment/edge-router 18085:8085 --address 127.0.0.1
+# Terminal 2:
+python3 k8s/cluster-test/provision-accounts.py
+```
+
+The script derives only the two synthetic accounts from the existing seed
+without printing credentials. Do not make this listener public.
 
 The auth Rust test suite includes pure crypto checks and a separate
 `recovery_http_round_trip` exercising PostgreSQL, Redis, HTTP routes and a

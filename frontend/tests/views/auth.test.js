@@ -76,10 +76,37 @@ describe('renderAuth', () => {
     container.querySelector('#auth-email').value = 'user@example.com';
     container.querySelector('#auth-username').value = 'user_one';
     container.querySelector('#auth-pass').value = 'password123';
+    container.querySelector('#auth-register-otp').value = '123456';
     container.querySelector('#auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 
     await vi.waitFor(() => expect(container.querySelector('#auth-error').hidden).toBe(false));
     expect(container.querySelector('#auth-error').textContent).toBe('Email already registered');
+  });
+  it('requires and submits an email OTP to register before signing in', async () => {
+    renderAuth(container);
+    container.querySelector('#tab-register').click();
+    container.querySelector('#auth-email').value = 'new@example.com';
+    container.querySelector('#auth-username').value = 'new_user';
+    container.querySelector('#auth-pass').value = 'password123';
+    const submit = () => container.querySelector('#auth-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    submit();
+    expect(container.querySelector('#auth-error').textContent).toContain('six-digit');
+    expect(global.fetch).not.toHaveBeenCalled();
+    mockFetchJson({ message: 'If this email is available, a verification code will be sent' });
+    container.querySelector('#auth-register-send').click();
+    await vi.waitFor(() => expect(container.querySelector('#auth-register-status').textContent).toContain('five minutes'));
+    expect(global.fetch.mock.calls[0][0]).toContain('/auth/register/otp');
+    expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toEqual({email:'new@example.com'});
+    container.querySelector('#auth-register-otp').value = '123456';
+    mockFetchJson({ userId: 'new-id' }, 201);
+    mockFetchJson({ token: 'token', userId: 'new-id' });
+    submit();
+    await vi.waitFor(() => expect(Auth.isLoggedIn()).toBe(true));
+    const registration = JSON.parse(global.fetch.mock.calls[1][1].body);
+    expect(registration.otp).toBe('123456');
+    expect(registration.email).toBe('new@example.com');
+    expect(global.fetch.mock.calls[2][0]).toContain('/auth/login');
+    expect(JSON.parse(global.fetch.mock.calls[2][1].body)).not.toHaveProperty('otp');
   });
   it('requests and verifies OTP, then resets without saving credentials or unlocking a vault', async () => {
     renderAuth(container);

@@ -134,9 +134,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LoginResponse'
+  /auth/register/otp:
+    post:
+      summary: Request an email verification code before registration
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: {type: string, format: email, maxLength: 255}
+      responses:
+        '200': {description: Uniform acknowledgement whether or not the address is available}
+        '400': {description: Invalid email}
+        '429': {description: Too many requests}
+        '503': {description: Registration email unavailable}
   /auth/register:
     post:
-      summary: User registration
+      summary: Create account after verifying email OTP
       requestBody:
         required: true
         content:
@@ -150,6 +168,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RegisterResponse'
+        '400': {description: Missing, invalid or expired OTP or registration fields}
+        '429': {description: Too many requests}
+        '503': {description: Registration email unavailable}
   /auth/health:
     get:
       summary: Auth service health check
@@ -1579,14 +1600,13 @@ components:
           format: uuid
     RegisterRequest:
       type: object
-      required: [email, password, role]
+      required: [email, username, password, otp]
       properties:
-        email:
-          type: string
-        password:
-          type: string
-        role:
-          type: string
+        email: {type: string, format: email, maxLength: 255}
+        username: {type: string, minLength: 3, maxLength: 30}
+        password: {type: string, format: password}
+        otp: {type: string, pattern: '^[0-9]{6}$'}
+        defaultCurrency: {type: string, default: INR}
     RegisterResponse:
       type: object
       properties:

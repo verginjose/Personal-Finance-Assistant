@@ -6,7 +6,8 @@ Paths are relative to `/api`. Reads use `/query` and analytics use
 | Service | Method | Path | Required Headers | Request Body (schema) | Response Body (schema) |
 |---|---|---|---|---|---|
 | **Auth** | POST | /auth/login | – | `LoginRequest` { email:string, password:string } | `LoginResponse` { token:string, refreshToken:string, userId:string, userId (UUID) } |
-| **Auth** | POST | /auth/register | – | `RegisterRequest` { email:string, password:string, role:string } | `RegisterResponse` { id:string, email:string, role:string } |
+| **Auth** | POST | /auth/register/otp | – | `{ email }` | Generic acknowledgement; send registration OTP if eligible |
+| **Auth** | POST | /auth/register | – | `RegisterRequest` { email:string, username:string, password:string, otp:string, defaultCurrency:string } | `RegisterResponse` { id:string, email:string, role:string } |
 | **Auth** | GET | /auth/health | – | – | `{ status:"UP", service:"auth-service" }` |
 | **Auth** | GET | /auth/me | `Authorization: Bearer <jwt>` | – | `{ email:string, role:string }` |
 | **Auth** | POST | /auth/refresh | – | `RefreshTokenRequest` { refreshToken:string } | `LoginResponse` (new tokens) |

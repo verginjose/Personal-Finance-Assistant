@@ -68,6 +68,7 @@ data:
     POST /api/auth/recovery/verify
     POST /api/auth/refresh
     POST /api/auth/register
+    POST /api/auth/register/otp
     POST /api/auth/stream-ticket
     POST /api/auth/users/bulk
     POST /api/bill/batch-process/:id

@@ -1,5 +1,6 @@
-//! Recovery credentials are separate from sessions. Only a signed-in user
-//! who proves their current password and inbox ownership can enroll.
+//! Registration/recovery credentials are separate from sessions. New users
+//! prove inbox ownership before registration; existing users must prove
+//! their current password and inbox ownership to enroll.
 //! Redis coordinates rate limits, OTP attempts and single-use reset grants
 //! across Auth replicas. Grants are bound to the current password hash.
 use super::{
@@ -187,11 +188,20 @@ async fn issue(
 ) -> Result<bool> {
     let code = generate_otp()?;
     let tag = challenge_digest(&app.key, account, purpose, &code);
-    let subject_key = digest(
-        &app.key,
-        &["send-limit", &account.email.to_ascii_lowercase()],
-    );
     let challenge = otp_key(account, purpose);
+    issue_email(app, &account.email, purpose, sender, code, tag, challenge).await
+}
+
+async fn issue_email(
+    app: &App,
+    address: &str,
+    purpose: &'static str,
+    sender: Mailer,
+    code: String,
+    tag: String,
+    challenge: String,
+) -> Result<bool> {
+    let subject_key = digest(&app.key, &["send-limit", &address.to_ascii_lowercase()]);
     let issued: bool = Script::new(ISSUE)
         .key(format!("recovery:cooldown:{subject_key}"))
         .key(format!("recovery:sends:{subject_key}"))
@@ -204,15 +214,15 @@ async fn issue(
         .map_err(Error::internal)?;
     if issued {
         let mut redis = app.redis.clone();
-        let to = account.email.clone();
+        let to = address.to_owned();
         // Return the same response without waiting for Brevo: its latency
         // must not disclose whether an address is registered and enrolled.
         // The shared cooldown and mail budget bound outstanding sends.
         tokio::spawn(async move {
-            let subject = if purpose == "enroll" {
-                "Verify Varavu recovery email"
-            } else {
-                "Reset your Varavu password"
+            let subject = match purpose {
+                "register" => "Verify your Varavu registration",
+                "enroll" => "Verify Varavu recovery email",
+                _ => "Reset your Varavu password",
             };
             let body = format!(
                 "Your Varavu code is {code}. It expires in five minutes. If you didn't request this, ignore this email. Never share the code."
@@ -229,6 +239,61 @@ async fn issue(
         });
     }
     Ok(issued)
+}
+
+fn registration_key(app: &App, email: &str) -> String {
+    format!(
+        "recovery:otp:register:{}",
+        digest(&app.key, &["registration-address", email])
+    )
+}
+
+// Registration proves inbox ownership before any account or session exists.
+pub(crate) async fn registration_otp(
+    State(app): State<App>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>> {
+    let sender = mailer(&app)?;
+    let start = tokio::time::Instant::now();
+    let address = email(&body)?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM auth.users WHERE email=$1)")
+        .bind(address)
+        .fetch_one(db(&app))
+        .await
+        .map_err(Error::internal)?;
+    if !exists {
+        let code = generate_otp()?;
+        let tag = digest(&app.key, &["register", address, &code]);
+        let challenge = registration_key(&app, address);
+        let _ = issue_email(&app, address, "register", sender, code, tag, challenge).await;
+    }
+    tokio::time::sleep_until(start + Duration::from_millis(250)).await;
+    Ok(Json(
+        json!({"message":"If this email is available, a verification code will be sent"}),
+    ))
+}
+
+pub(crate) async fn consume_registration_otp(app: &App, body: &Value) -> Result<()> {
+    // Validate shape before configuration, so missing or invalid OTP never
+    // discloses any existing account. A configured provider is mandatory for
+    // public registration; no automatic unverified-registration fallback.
+    let address = email(body)?;
+    let code = otp(body)?;
+    mailer(app)?;
+    let challenge = registration_key(app, address);
+    let consumed: bool = Script::new(VERIFY)
+        .key(&challenge)
+        .key("recovery:unused-registration-grant")
+        .arg(digest(&app.key, &["register", address, code]))
+        .arg("")
+        .arg(GRANT_TTL)
+        .invoke_async(&mut app.redis.clone())
+        .await
+        .map_err(Error::internal)?;
+    if !consumed {
+        return Err(invalid_code());
+    }
+    Ok(())
 }
 
 async fn verify_code(
@@ -580,15 +645,111 @@ mod tests {
         let name = &suffix[..16];
         let old_pw = "old-password-1";
         let new_pw = "new-password-2";
-        let (code, _, _) = call(
-            &router,
-            "POST",
-            "/api/auth/register",
-            json!({"email":email,"username":name,"password":old_pw}),
-            None,
+        // Existing pre-OTP account: seed directly, never mislabel it verified.
+        sqlx::query(
+            "INSERT INTO auth.users (email,username,password,role) VALUES ($1,$2,$3,'USER')",
         )
-        .await;
-        assert_eq!(code, StatusCode::CREATED);
+        .bind(&email)
+        .bind(name)
+        .bind(hash(&app, old_pw.into()).await.unwrap())
+        .execute(&app.db)
+        .await
+        .unwrap();
+        // A separate new account must actually prove the registration email.
+        let new_email = format!("new-{}@example.invalid", &suffix[..12]);
+        let new_name = format!("new_{}", &suffix[..12]);
+        let mut registration = json!({"email":new_email,"username":new_name,"password":old_pw});
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/api/auth/register",
+                registration.clone(),
+                None
+            )
+            .await
+            .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(account(&app, &new_email).await.unwrap().is_none());
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/api/auth/register/otp",
+                json!({"email":new_email}),
+                None
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        let registration_mail = tokio::time::timeout(Duration::from_secs(3), inbox.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(registration_mail["to"][0]["email"], new_email);
+        let registration_code = registration_mail["textContent"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .nth(4)
+            .unwrap()
+            .trim_end_matches('.');
+        let wrong = if registration_code == "000000" {
+            "000001"
+        } else {
+            "000000"
+        };
+        registration["otp"] = json!(wrong);
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/api/auth/register",
+                registration.clone(),
+                None
+            )
+            .await
+            .0,
+            StatusCode::BAD_REQUEST
+        );
+        registration["otp"] = json!(registration_code);
+        let mut other_address = registration.clone();
+        other_address["email"] = json!("other@example.invalid");
+        assert_eq!(
+            call(&router, "POST", "/api/auth/register", other_address, None)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        assert!(account(&app, &new_email).await.unwrap().is_none());
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/api/auth/register",
+                registration.clone(),
+                None
+            )
+            .await
+            .0,
+            StatusCode::CREATED
+        );
+        assert!(
+            account(&app, &new_email)
+                .await
+                .unwrap()
+                .unwrap()
+                .recovery_email_verified
+        );
+        assert_eq!(
+            call(&router, "POST", "/api/auth/register", registration, None)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        deliveries.store(0, Ordering::SeqCst);
         let (code, session, headers) = call(
             &router,
             "POST",

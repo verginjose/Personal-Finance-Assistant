@@ -82,7 +82,10 @@ pub(crate) async fn verify(
             .map(|v| v.to_string())
             .unwrap_or_else(|| "unknown".into());
         if method == "POST"
-            && (path.starts_with("/api/auth/password/") || path.starts_with("/api/auth/recovery/"))
+            && (path.starts_with("/api/auth/password/")
+                || path.starts_with("/api/auth/recovery/")
+                || path == "/api/auth/register/otp"
+                || (path == "/api/auth/register" && !skip_rate_limit))
         {
             // Strict global and trusted-edge IP limits apply even during a load test.
             enforced_rate(&app, "recovery:global", 5., 20.).await?;

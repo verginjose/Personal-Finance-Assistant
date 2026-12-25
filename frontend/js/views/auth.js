@@ -64,6 +64,14 @@ export function renderAuth(container) {
             </div>
             ${mode === 'register' ? `
             <div class="form-group">
+              <label for="auth-register-otp">Email verification code</label>
+              <div class="profile-inline-form">
+                <input class="form-input" id="auth-register-otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
+                <button type="button" class="btn btn-secondary" id="auth-register-send">Send code</button>
+              </div>
+              <p class="form-help" id="auth-register-status" role="status">Verify your email before creating an account.</p>
+            </div>
+            <div class="form-group">
               <label for="auth-username">Username</label>
               <input class="form-input" id="auth-username" type="text" placeholder="johndoe" required minlength="3" maxlength="30" pattern="[a-zA-Z0-9_]+" autocomplete="username">
               <p class="form-help">Letters, numbers and underscores only.</p>
@@ -100,6 +108,33 @@ export function renderAuth(container) {
     form.addEventListener('input', clearError);
     form.addEventListener('change', clearError);
     form.onsubmit = handleSubmit;
+    const send = container.querySelector('#auth-register-send');
+    if (send) {
+      const emailInput = form.querySelector('#auth-email');
+      const otpInput = form.querySelector('#auth-register-otp');
+      const status = form.querySelector('#auth-register-status');
+      emailInput.addEventListener('input', () => {
+        otpInput.value = '';
+        status.textContent = 'Verify your email before creating an account.';
+      });
+      send.onclick = async () => {
+        const email = emailInput.value.trim();
+        clearError();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          showAuthError('Enter a valid email address');
+          return;
+        }
+        send.disabled = true;
+        try {
+          await api.post('/auth/register/otp', { email });
+          if (form.isConnected && emailInput.value.trim() === email) {
+            status.textContent = 'If this email is available, check your inbox for a six-digit code. It expires in five minutes.';
+            otpInput.focus();
+          }
+        } catch (err) { if (form.isConnected) showAuthError(err.message); }
+        finally { send.disabled = false; }
+      };
+    }
     const forgot = container.querySelector('#auth-forgot');
     if (forgot) forgot.onclick = () => startRecovery(container.querySelector('#auth-email').value.trim());
   }
@@ -218,6 +253,10 @@ export function renderAuth(container) {
       }
     }
     if (password.length < 8) { showAuthError('Password must be at least 8 characters'); return; }
+    const registrationOtp = mode === 'register' ? container.querySelector('#auth-register-otp').value.trim() : '';
+    if (mode === 'register' && !/^\d{6}$/.test(registrationOtp)) {
+      showAuthError('Enter the six-digit email verification code'); return;
+    }
 
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner"></span>';
@@ -226,7 +265,7 @@ export function renderAuth(container) {
       if (mode === 'register') {
         const username = document.getElementById('auth-username').value.trim();
         const defaultCurrency = document.getElementById('auth-currency')?.value || 'INR';
-        await api.post('/auth/register', { email, username, password, role: 'USER', defaultCurrency });
+        await api.post('/auth/register', { email, username, password, role: 'USER', defaultCurrency, otp: registrationOtp });
         toast('Account created! Signing in…', 'success');
       }
       const data = await api.post('/auth/login', { email, password });

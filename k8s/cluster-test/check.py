@@ -39,6 +39,7 @@ OCR_WARM_MIN = int(os.environ.get("OCR_WARM_MIN", "10"))
 OCR_WARM_MAX = int(os.environ.get("OCR_WARM_MAX", "20"))
 JOURNEY_ATTEMPTS = 3
 RECOVERY_POST_PROBES = {
+    "POST /api/auth/register/otp",
     "POST /api/auth/password/forgot",
     "POST /api/auth/password/verify-otp",
     "POST /api/auth/password/reset",
@@ -813,6 +814,7 @@ def recovery_routes(c):
     # probe account. Full success/replay tests run with a mock provider in CI.
     denied = (400,) if status["enabled"] else (503,)
     for path, payload in (
+        ("/api/auth/register/otp", {"email": "invalid"}),
         ("/api/auth/password/forgot", {"email": "invalid"}),
         ("/api/auth/password/verify-otp", {"email": "invalid", "otp": "invalid"}),
         ("/api/auth/password/reset", {"email": "invalid"}),

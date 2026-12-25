@@ -194,6 +194,29 @@ let browser;
 
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  // Android registration has five required fields including the OTP. On a
+  // typical small phone the full form fits above the navigation inset.
+  const authContext = await browser.newContext({ viewport: { width: 360, height: 640 }, reducedMotion: 'reduce' });
+  const authPage = await authContext.newPage();
+  await authPage.addInitScript(() => {
+    window.Capacitor = {
+      isNativePlatform: () => true, getPlatform: () => 'android',
+      Plugins: { VaravuSession: {
+        exchange: async () => ({status:401, contentType:'application/json', body:'{}'}),
+        clear: async () => {},
+      } },
+    };
+    document.documentElement?.classList.add('native-android');
+  });
+  await authPage.goto(url, { waitUntil: 'domcontentloaded' });
+  await authPage.locator('#tab-register').click();
+  await authPage.locator('#auth-register-otp').waitFor();
+  assert.equal(await authPage.locator('#auth-submit').evaluate(el => el.getBoundingClientRect().bottom <= innerHeight), true, 'registration submit fits on 360x640');
+  assert.equal(await authPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, 'registration has no horizontal overflow');
+  assert.equal(await authPage.locator('.auth-card').evaluate(el => getComputedStyle(el).scrollbarWidth), 'none', 'native nested scrollbars hidden');
+  if (captureDirectory) await authPage.screenshot({path: join(captureDirectory, 'android-register.png')});
+  await authContext.close();
+
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light', reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
@@ -218,6 +241,21 @@ try {
 
   await open('/dashboard', '#d-recent [data-txn] .ledger-detail');
   const pageFit = async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  // The overflow menu used to anchor to the left side of the wrapped
+  // second toolbar row on narrow screens.
+  for (const width of [320, 360, 390, 430]) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.locator('#mobile-notif').click();
+    await page.locator('#notif-overflow-btn').click();
+    await page.locator('#notif-overflow-menu').waitFor({state:'visible'});
+    assert.equal(await page.locator('#notif-overflow-menu').evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.right <= innerWidth + 1;
+    }), true, `notification overflow menu contained at ${width}px`);
+    await page.locator('#notif-close').click();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+
   for (const scheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.waitForFunction(expected => document.documentElement.dataset.theme === expected, scheme);

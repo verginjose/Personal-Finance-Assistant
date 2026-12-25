@@ -26,6 +26,9 @@ assert.equal(config.android.webContentsDebuggingEnabled, false);
 assert.equal(config.android.allowMixedContent, false);
 assert.equal(config.server.url, undefined);
 assert.equal(config.server.cleartext, false);
+// Ensure the native session exchange was actually compiled into the APK.
+const dexEntries = execFileSync('unzip', ['-Z1', apk], { encoding: 'utf8' }).split('\n').filter(name => /^classes(?:\d+)?\.dex$/.test(name));
+assert.ok(dexEntries.some(name => read(name).includes(Buffer.from('Lcloud/verginjose/varavu/VaravuSessionPlugin;'))), 'Missing native session plugin');
 
 for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']) {
   const cipher = read(`lib/${abi}/libsqlcipher.so`);

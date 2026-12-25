@@ -67,7 +67,7 @@ export const Auth = {
     localStorage.setItem('pfa_email',   data.email);
     localStorage.setItem('pfa_name',    data.name || data.username || '');
     if (data.defaultCurrency) this.setDefaultCurrency(data.defaultCurrency);
-    if (!isNativeMobile()) localStorage.removeItem(WEB_LOGOUT_PENDING);
+    localStorage.removeItem(WEB_LOGOUT_PENDING);
     try { localStorage.setItem(SESSION_FLAG, '1'); } catch { /* storage unavailable */ }
     scheduleProactiveRefresh();
     offlineLedger?.kick();
@@ -79,6 +79,7 @@ export const Auth = {
     sessionRevision++;
     invalidateReadCache();
     accessToken = null;
+    clearTimeout(proactiveRefreshTimer);
     webReadStore?.lock();
   },
 
@@ -367,8 +368,23 @@ function showSystemNotification(data) {
  * Rotate the session using the HttpOnly refresh cookie. The cookie is sent
  * automatically (same-origin), and the new access token is kept in memory.
  */
+async function nativeSessionExchange(action, body = {}, token = null) {
+  const plugin = window.Capacitor?.Plugins?.VaravuSession;
+  if (!plugin?.exchange) throw new Error('Android session support is unavailable. Update Varavu.');
+  const result = await plugin.exchange({
+    action,
+    ...(action === 'login' ? { email: body.email, password: body.password } : {}),
+    ...(action === 'logout' && token ? { token } : {}),
+  });
+  // Match the fetch response interface without passing cookie headers to JS.
+  return new Response(result.body || null, {
+    status: result.status,
+    headers: { 'Content-Type': result.contentType || 'text/plain' },
+  });
+}
+
 async function refreshTokens() {
-  if (!isNativeMobile() && localStorage.getItem(WEB_LOGOUT_PENDING)) {
+  if (localStorage.getItem(WEB_LOGOUT_PENDING)) {
     throw Object.assign(new Error('Sign in to restore the session.'), { fatal: true });
   }
   if (!isRefreshing) {
@@ -376,12 +392,12 @@ async function refreshTokens() {
     const revision = sessionRevision;
     const owner = Auth.getUserId();
     const native = isNativeMobile();
-    refreshPromise = fetch(apiOrigin() + API_BASE + '/auth/refresh', timedOptions({
+    refreshPromise = (native ? nativeSessionExchange('refresh') : fetch(apiOrigin() + API_BASE + '/auth/refresh', timedOptions({
       method: 'POST',
       credentials: isNativeMobile() ? 'include' : 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
-    }, 10_000)).then(async (refreshRes) => {
+    }, 10_000))).then(async (refreshRes) => {
       if (revision !== sessionRevision) throw new Error('The active session changed.');
       if (!refreshRes.ok) {
         const err = new Error('Refresh failed');
@@ -393,24 +409,35 @@ async function refreshTokens() {
       const data = await refreshRes.json();
       if (!data || !data.token) throw new Error('Refresh returned no token');
       if (revision !== sessionRevision) throw new Error('The active session changed.');
-      if ((native || webReadStore && owner) && (!owner || tokenClaims(data.token)?.userId !== owner)) {
+      if ((native || webReadStore && owner) && (
+        !tokenClaims(data.token)?.userId ||
+        (owner ? tokenClaims(data.token).userId !== owner : String(data.userId) !== tokenClaims(data.token).userId)
+      )) {
         const err = new Error('The session belongs to a different account.');
         err.fatal = true;
         throw err;
       }
       // Only the access token changes. Keep the stored identity fields: a
       // refresh response does not repeat the display name.
-      accessToken = data.token;
-      try { localStorage.setItem(SESSION_FLAG, '1'); } catch { /* storage unavailable */ }
+      if (native && !owner) Auth.save(data);
+      else {
+        accessToken = data.token;
+        try { localStorage.setItem(SESSION_FLAG, '1'); } catch { /* storage unavailable */ }
+      }
       scheduleProactiveRefresh();
       // Re-establish SSE connection with a fresh ticket immediately.
       SseManager.disconnect();
       SseManager.connect();
       return data.token;
-    }).catch((err) => {
+    }).catch(async (err) => {
       // A network error or a 5xx must not end the session; the reactive path
       // can retry. Only an explicit 401/403 does.
       if (err.fatal && revision === sessionRevision) {
+        if (native) {
+          localStorage.setItem(WEB_LOGOUT_PENDING, '1');
+          await window.Capacitor?.Plugins?.VaravuSession?.clear?.().catch(() => {});
+          if (revision !== sessionRevision) throw err;
+        }
         Auth.clear();
         window.dispatchEvent(new Event('auth-expired'));
       }
@@ -429,7 +456,7 @@ async function refreshTokens() {
  * enough to re-establish the session.
  */
 export async function ensureSession({ force = false } = {}) {
-  if (!isNativeMobile() && localStorage.getItem(WEB_LOGOUT_PENDING)) return;
+  if (localStorage.getItem(WEB_LOGOUT_PENDING)) return;
   if (Auth.getToken() || (!force && !Auth.hasSession())) return;
   try { await refreshTokens(); } catch { /* auth-expired handles the UI */ }
 }
@@ -453,10 +480,25 @@ export function scheduleProactiveRefresh() {
 
 export async function signOut() {
   if (isNativeMobile()) {
-    try { await request('POST', '/auth/logout', { body: {} }); } catch { /* clear local session */ }
-    Auth.clear();
-    window.dispatchEvent(new Event('auth-change'));
-    return true;
+    // Finish any rotation, then revoke using the current token when possible.
+    // Even when the network is down, delete the native cookie and prevent
+    // cold-start restoration after an explicit local sign-out.
+    try {
+      if (refreshPromise) await refreshPromise;
+      const exp = tokenExpiryMs(Auth.getToken() || '');
+      if (!Auth.getToken() || (exp && exp <= Date.now())) await refreshTokens();
+    } catch { /* still sign out locally */ }
+    localStorage.setItem(WEB_LOGOUT_PENDING, '1');
+    let revoked = false;
+    try {
+      revoked = (await nativeSessionExchange('logout', {}, Auth.getToken())).ok;
+    } catch { /* clear local session */ }
+    finally {
+      await window.Capacitor?.Plugins?.VaravuSession?.clear?.().catch(() => {});
+      Auth.clear();
+      window.dispatchEvent(new Event('auth-change'));
+    }
+    return revoked;
   }
   const token = Auth.getToken();
   webLogout = token && navigator.onLine !== false && fetch('/api/auth/logout', timedOptions({
@@ -497,7 +539,11 @@ window.addEventListener('storage', (e) => {
 
 // A tab brought back to the foreground may have slept past its timer.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !Auth.getToken()) return;
+  if (document.visibilityState !== 'visible') return;
+  if (!Auth.getToken()) {
+    if (Auth.hasSession()) ensureSession();
+    return;
+  }
   const exp = tokenExpiryMs(Auth.getToken());
   if (exp && exp - Date.now() < 2 * 60_000) {
     refreshTokens().catch(() => {});
@@ -587,10 +633,14 @@ async function rawRequest(method, path, { body, params, headers = {}, raw = fals
     return timedOptions(opts, timeout ?? (cachedRead ? 5_000 : (syncOwner || (native && !(body instanceof FormData))) ? 15_000 : 0));
   };
 
+  const isAuthRequest = path === '/auth/login' || path === '/auth/refresh' || path === '/auth/register' || path === '/auth/register/otp' || path.startsWith('/auth/password/');
+  if (native && !isAuthRequest && !Auth.getToken() && Auth.hasSession()) await ensureSession();
   const revision = sessionRevision;
   const send = () => {
     const options = getOpts();
-    return fetch(url.toString(), options).catch((error) => {
+    const exchange = native && method === 'POST' && path === '/auth/login'
+      ? nativeSessionExchange('login', body) : fetch(url.toString(), options);
+    return exchange.catch((error) => {
       // A rejected fetch (offline, DNS, TLS) carries no status. Mark it
       // transient so reads fall back to the cache and writes can queue.
       error.transient = true;
@@ -601,8 +651,6 @@ async function rawRequest(method, path, { body, params, headers = {}, raw = fals
 
   // These endpoints report "wrong password" as a 401 too. Never treat that as an
   // expired session: pass the response through so the form shows the real error.
-  const isAuthRequest = path === '/auth/login' || path === '/auth/refresh' || path === '/auth/register' || path === '/auth/register/otp' || path.startsWith('/auth/password/');
-
   // Handle 401 Unauthorized for token refresh. The refresh credential is an
   // HttpOnly cookie, so attempt one silent refresh even when the localStorage
   // flag is missing: a tab that never saw the login, or one whose flag another
@@ -632,6 +680,11 @@ async function rawRequest(method, path, { body, params, headers = {}, raw = fals
       throw Object.assign(new Error('Could not reach the server. Please try again.'), { transient: true });
     }
     if (revision !== sessionRevision) throw new Error('The active session changed.');
+    if (native) {
+      localStorage.setItem(WEB_LOGOUT_PENDING, '1');
+      await window.Capacitor?.Plugins?.VaravuSession?.clear?.().catch(() => {});
+      if (revision !== sessionRevision) throw new Error('The active session changed.');
+    }
     Auth.clear();
     window.dispatchEvent(new Event('auth-expired'));
     throw new Error('Session expired');

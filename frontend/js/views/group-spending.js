@@ -1,4 +1,4 @@
-import { api } from '../utils/api.js';
+import { readLocalFirst, Auth, api } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { displayName, esc, formatMoney } from '../utils/ui.js';
 
@@ -217,7 +217,7 @@ function renderSpending(container, rows, group, groupCurrency, userId, selection
   chooseCurrency();
 }
 
-export function groupSpending(container, group, currency, userId, selection) {
+export function groupSpending(container, group, currency, userId, selection, { cacheOnly = false } = {}) {
   let requested = false;
   container.className = 'group-spending';
 
@@ -226,8 +226,12 @@ export function groupSpending(container, group, currency, userId, selection) {
     requested = true;
     container.innerHTML = '<p class="meta" role="status">Loading group spending…</p>';
     try {
-      const rows = await api.get(`/query/groups/${group.id}/spending`, { tzOffsetMinutes: -new Date().getTimezoneOffset() });
-      if (container.isConnected) renderSpending(container, rows, group, currency, userId, selection);
+      const path = `/query/groups/${group.id}/spending`;
+      const params = { tzOffsetMinutes: -new Date().getTimezoneOffset() };
+      const current = () => container.isConnected && Auth.getUserId() === userId;
+      const render = rows => { if (current()) renderSpending(container, rows, group, currency, userId, selection); };
+      if (cacheOnly) render(await api.get(path, params, { cacheOnly: true }));
+      else await readLocalFirst(path, params, render, { current });
     } catch {
       if (!container.isConnected) return;
       container.innerHTML = `

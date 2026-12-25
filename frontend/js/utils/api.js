@@ -1186,15 +1186,75 @@ if (offlineLedger || webReadStore) {
   });
 }
 
+const cacheMiss = () => Object.assign(new Error('This view has not been downloaded for offline use.'), {
+  transient: true, code: 'OFFLINE_CACHE_MISS',
+});
+export const localViewAvailable = () => !!(activeOfflineOwner() || browserWriteOwner());
+export async function hasLocalLedgerSnapshot() {
+  const native = activeOfflineOwner();
+  if (native) return offlineLedger.hasSnapshot(native);
+  const owner = browserWriteOwner();
+  if (!owner) return false;
+  return !!(await webLedger.status(owner)).complete;
+}
+
+let visibleRefreshes = 0;
+export function beginViewRefresh() {
+  visibleRefreshes++;
+  window.dispatchEvent(new CustomEvent('view-refresh-status', { detail: { pending: visibleRefreshes } }));
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    visibleRefreshes = Math.max(0, visibleRefreshes - 1);
+    window.dispatchEvent(new CustomEvent('view-refresh-status', { detail: { pending: visibleRefreshes } }));
+  };
+}
+
+/** Opt-in for view reads only. Always use existing encrypted projections;
+ * after painting cache, verify the same query and never replace a newer view.
+ * Callers render within their original route/filter request guard. */
+export async function readLocalFirst(path, params, render, { current = () => true, alwaysRenderFresh = false, ...options } = {}) {
+  const owner = Auth.getUserId();
+  const active = () => current() && Auth.getUserId() === owner;
+  let saved;
+  let showedSaved = false;
+  if (navigator.onLine !== false && localViewAvailable()) {
+    try {
+      saved = await api.get(path, params, { ...options, cacheOnly: true });
+      if (!active() || !localViewAvailable()) return;
+      // Render with a freshness flag so actions derived from balances can
+      // remain disabled until the authoritative read succeeds.
+      if (saved !== undefined) { render(saved, { cached: true }); showedSaved = true; }
+    } catch { /* miss: use the ordinary network-first path */ }
+  }
+  if (!active()) return;
+  const finish = showedSaved ? beginViewRefresh() : () => {};
+  try {
+    const fresh = await api.get(path, params, { ...options, ...(showedSaved ? { cacheFallback: false } : {}) });
+    if (!active()) return;
+    if (alwaysRenderFresh || !showedSaved || JSON.stringify(fresh) !== JSON.stringify(saved)) render(fresh, { cached: false });
+  } catch (error) {
+    if (!active()) return;
+    if (!showedSaved || !error.transient) throw error;
+    // A transient outage leaves the already painted saved data intact.
+  } finally { finish(); }
+}
+
 export const api = {
-  get: (path, params, { cacheFallback = true, timeout, signal } = {}) => {
+  get: (path, params, { cacheFallback = true, cacheOnly = false, timeout, signal } = {}) => {
     params = reportBounds(params);
     const browserOwner = webOwner();
     const notificationsOwner = activeOfflineOwner() || browserWriteOwner();
+    // Cache-only is opt-in for presentation reads, never mutation checks.
+    // It must not call the network, even with navigator.onLine === true.
+    if (cacheOnly && (!notificationsOwner || (params?.userId && params.userId !== notificationsOwner) || params?.refresh)) {
+      return Promise.reject(cacheMiss());
+    }
     if (notificationsOwner && (path === '/query/goals' || path === '/query/budgets')
         && (!params?.userId || params.userId === notificationsOwner)) {
       return planning.read(notificationsOwner, path.slice('/query/'.length), async () => {
-        if (navigator.onLine === false) throw Object.assign(new Error('Offline'), { transient: true });
+        if (cacheOnly || navigator.onLine === false) throw Object.assign(new Error('Offline'), { transient: true });
         await ensureSession();
         if (!Auth.getToken()) throw Object.assign(new Error('Cannot reach the server.'), { transient: true });
         return replayTransport(notificationsOwner, 'GET', path, {
@@ -1213,11 +1273,13 @@ export const api = {
       const markFresh = () => { fresh = true; };
       const inbox = offlineLedger
         ? offlineLedger.readThrough(notificationsOwner, snapshotKey(path, params), async () => {
+            if (cacheOnly) throw cacheMiss();
             const value = await replayTransport(notificationsOwner, 'GET', path, { params });
             markFresh();
             return value;
           }, { cacheFallback })
-        : readWebSnapshot(notificationsOwner, path, params, cacheFallback, markFresh);
+        : cacheOnly ? webReadStore.read(notificationsOwner, snapshotKey(path, params)).then(value => { if (value === undefined) throw cacheMiss(); return value; })
+          : readWebSnapshot(notificationsOwner, path, params, cacheFallback, markFresh);
       return inbox.then(value => notificationReads.project(notificationsOwner, value, fresh));
     }
     // reportBounds adds the device IANA zone and exact UTC bounds on normal
@@ -1231,13 +1293,15 @@ export const api = {
     if ((isPersonalRead || isPlanningRead) && !activeOfflineOwner()) params = { ...params, consistency: 'primary' };
     if ((isPersonalRead || isLocalAnalytics) && browserWriteOwner() && (!params?.userId || params.userId === browserOwner)) {
       return webLedger.read(browserOwner, path, params || {}, Auth.getDefaultCurrency()).then(value =>
-        value ?? readWebSnapshot(browserOwner, path, params, cacheFallback));
+        value ?? (cacheOnly ? webReadStore.read(browserOwner, snapshotKey(path, params)).then(value => {
+          if (value === undefined) throw cacheMiss(); return value;
+        }) : readWebSnapshot(browserOwner, path, params, cacheFallback)));
     }
     const groupPage = path.match(GROUP_EXPENSE_PAGE);
     if (groupPage && browserWriteOwner() && (!params?.userId || params.userId === browserOwner)) {
       const key = snapshotKey(path, params);
       return webGroups.read(browserOwner, Number(groupPage[1]), key, params, async () => {
-        if (navigator.onLine === false) throw Object.assign(new Error('Offline'), { transient: true });
+        if (cacheOnly || navigator.onLine === false) throw Object.assign(new Error('Offline'), { transient: true });
         try {
           return await replayTransport(browserOwner, 'GET', path, { params: { ...params, consistency: 'primary' } });
         } catch (error) {
@@ -1249,7 +1313,13 @@ export const api = {
     if (webReadStore?.unlocked(browserOwner) && (!params?.userId || params.userId === browserOwner)
         && !params?.refresh && (WEB_CACHED_READ.test(path) || WEB_GROUP_READ.test(path))) {
       let cached = false;
-      const read = readWebSnapshot(browserOwner, path, params, cacheFallback, undefined, () => { cached = true; });
+      const read = cacheOnly
+        ? webReadStore.read(browserOwner, snapshotKey(path, params)).then(value => {
+            if (value === undefined) throw cacheMiss();
+            cached = true;
+            return value;
+          })
+        : readWebSnapshot(browserOwner, path, params, cacheFallback, undefined, () => { cached = true; });
       if (browserWriteOwner() && /^\/query\/goals\/\d+\/transactions$/.test(path)) {
         return read.then(page => cached ? webLedger.projectContributionHistory(browserOwner, page) : page);
       }
@@ -1269,18 +1339,23 @@ export const api = {
       return projection.then((value) => {
         if (value !== undefined) return value;
         return offlineLedger.readThrough(owner, snapshotKey(path, params), async () => {
-          if (navigator.onLine === false) {
+          if (cacheOnly || navigator.onLine === false) {
             throw Object.assign(new Error('No internet connection.'), { transient: true });
           }
           return request('GET', path, { params: { ...params, consistency: 'primary' }, cachedRead: true });
         }, { cacheFallback });
       });
     }
-    if (sameAccount && isLedger) return offlineLedger.read(owner, path, params);
+    if (sameAccount && isLedger) return cacheOnly
+      ? offlineLedger.hasSnapshot(owner).then(complete => {
+          if (!complete) throw cacheMiss();
+          return offlineLedger.read(owner, path, params);
+        })
+      : offlineLedger.read(owner, path, params);
     const canCache = /^(?:\/query\/(?:groups|goals|budgets|subscriptions|summary)(?:\/|$)|\/command\/notifications(?:\/|$)|\/query\/analytics\/|\/auth\/me$)/.test(path);
     if (sameAccount && canCache && !params?.refresh) {
       const read = offlineLedger.readThrough(owner, snapshotKey(path, params), async () => {
-        if (navigator.onLine === false) {
+        if (cacheOnly || navigator.onLine === false) {
           throw Object.assign(new Error('No internet connection.'), { transient: true });
         }
         return request('GET', path, { params: { ...params, consistency: 'primary' }, cachedRead: true });
@@ -1290,6 +1365,7 @@ export const api = {
         ? read.then((value) => offlineLedger.projectGroup(owner, Number(groupPage[1]), value, params))
         : read;
     }
+    if (cacheOnly) return Promise.reject(cacheMiss());
     const groupExpenses = GROUP_EXPENSE_PAGE.test(path);
     if (groupExpenses) params = { ...params, consistency: 'primary' };
     return request('GET', path, {

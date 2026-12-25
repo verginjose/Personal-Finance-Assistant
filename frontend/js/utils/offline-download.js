@@ -104,13 +104,13 @@ async function createCycle(userId, native) {
   enqueue('/auth/me');
   enqueue('/query/summary', { ...periodRange('month'), tzOffsetMinutes });
   enqueue('/query/groups/shared-people');
+  enqueue('/command/notifications', { page: 0, size: 25, excludeEvents: 'friend-invite,friend-invite-accepted' });
   enqueue('/command/notifications', { page: 0, size: 25 });
   enqueue('/query/subscriptions', { tzOffsetMinutes });
   enqueue('/query/budgets');
   enqueue('/query/analytics/budgets/trends');
   enqueue('/query/goals', {}, goals => {
     for (const goal of goals) {
-      if (!goal.completed && goal.deadline) enqueue(`/query/analytics/goals/${goal.id}/forecast`);
       paged(`/query/goals/${goal.id}/transactions`);
     }
   });

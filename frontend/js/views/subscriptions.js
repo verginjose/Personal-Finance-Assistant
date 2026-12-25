@@ -1,4 +1,4 @@
-import { api, Auth, toast } from '../utils/api.js';
+import { api, Auth, toast, readLocalFirst } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
   esc, pageHeader, emptyState, formatMoney, formatUpcoming, formatDate,
@@ -32,6 +32,7 @@ export async function renderSubscriptions(container) {
     window.removeEventListener('varavu-live-update', onLive);
   }, { once: true });
 
+  let requestSequence = 0;
   await loadSubscriptions(userId);
 
   async function loadSubscriptions(uid, { quiet = false } = {}) {
@@ -39,78 +40,80 @@ export async function renderSubscriptions(container) {
     const summary = document.getElementById('subs-summary');
     const month = document.getElementById('subs-month');
     if (!grid) return;
+    const request = ++requestSequence;
+    const current = () => grid.isConnected && Auth.getUserId() === uid && request === requestSequence;
     if (!quiet) grid.innerHTML = '<div class="spinner-center"><span class="spinner"></span></div>';
     try {
-      const data = await api.get('/query/subscriptions', {
+      await readLocalFirst('/query/subscriptions', {
         userId: uid,
         tzOffsetMinutes: -new Date().getTimezoneOffset(),
-      });
-      if (!grid.isConnected) return;
-      if (!data?.length) {
-        if (summary) summary.innerHTML = '';
-        if (month) month.innerHTML = '';
-        grid.innerHTML = emptyState('repeat', 'No recurring bills detected',
-          'Mark a transaction as recurring to track its next charge here.',
-          '<button type="button" class="btn btn-primary" id="subs-empty-add">Add recurring bill</button>');
-        document.getElementById('subs-empty-add')?.addEventListener('click', () => {
-          addPersonalTransaction(uid, () => loadSubscriptions(uid), { recurring: true, recurringPeriod: 'MONTHLY' });
-        });
-        return;
-      }
+      }, data => {
+        if (!data?.length) {
+          if (summary) summary.innerHTML = '';
+          if (month) month.innerHTML = '';
+          grid.innerHTML = emptyState('repeat', 'No recurring bills detected',
+            'Mark a transaction as recurring to track its next charge here.',
+            '<button type="button" class="btn btn-primary" id="subs-empty-add">Add recurring bill</button>');
+          document.getElementById('subs-empty-add')?.addEventListener('click', () => {
+            addPersonalTransaction(uid, () => loadSubscriptions(uid), { recurring: true, recurringPeriod: 'MONTHLY' });
+          });
+          return;
+        }
 
-      const currency = Auth.getDefaultCurrency();
-      const monthlyTotal = data.reduce((sum, s) => sum + monthly(s), 0);
-      const yearlyTotal = monthlyTotal * 12;
+        const currency = Auth.getDefaultCurrency();
+        const monthlyTotal = data.reduce((sum, s) => sum + monthly(s), 0);
+        const yearlyTotal = monthlyTotal * 12;
 
-      if (summary) {
-        summary.innerHTML = `
-          <strong>${formatMoney(monthlyTotal, currency)}</strong>
-          <span class="subs-summary-unit">a month · ${formatMoney(yearlyTotal, currency)} a year · ${data.length} recurring charge${data.length === 1 ? '' : 's'}</span>`;
-      }
+        if (summary) {
+          summary.innerHTML = `
+            <strong>${formatMoney(monthlyTotal, currency)}</strong>
+            <span class="subs-summary-unit">a month · ${formatMoney(yearlyTotal, currency)} a year · ${data.length} recurring charge${data.length === 1 ? '' : 's'}</span>`;
+        }
 
-      if (month) month.innerHTML = monthStrip(data, currency);
+        if (month) month.innerHTML = monthStrip(data, currency);
 
-      // Count down from the date itself: the stored daysUntilCharge is only a
-      // snapshot from the nightly job, and it drifts between runs.
-      const upcoming = data
-        .map(s => ({ sub: s, days: daysUntilDate(s.nextChargeDate) }))
-        .filter(x => x.days != null && x.days >= 0 && x.days <= 7)
-        .sort((a, b) => a.days - b.days);
+        // Count down from the date itself: the stored daysUntilCharge is only a
+        // snapshot from the nightly job, and it drifts between runs.
+        const upcoming = data
+          .map(s => ({ sub: s, days: daysUntilDate(s.nextChargeDate) }))
+          .filter(x => x.days != null && x.days >= 0 && x.days <= 7)
+          .sort((a, b) => a.days - b.days);
 
-      grid.innerHTML = `
-        ${upcoming.length ? `
-          <section class="upcoming-charges" aria-labelledby="subs-upcoming-title">
-            <h2 id="subs-upcoming-title">Due this week</h2>
-            <ul>${upcoming.map(({ sub }) => `<li>
-              <time datetime="${esc(sub.nextChargeDate)}">${esc(formatDate(sub.nextChargeDate))}</time>
-              <span>${esc(sub.name)}</span>
-              <strong>${formatMoney(sub.amount, sub.currency || currency)}</strong>
-            </li>`).join('')}</ul>
-          </section>` : ''}
-        <div class="subs-columns">
-          <span class="card-subtitle" id="subs-sort-caption"></span>
-          <div class="subs-sort" role="group" aria-label="Show recurring bill costs">
-            <button type="button" class="sort-btn" data-sort="next">Next charge</button>
-            <button type="button" class="sort-btn" data-sort="daily">Daily cost</button>
-            <button type="button" class="sort-btn" data-sort="monthly">Monthly cost</button>
+        grid.innerHTML = `
+          ${upcoming.length ? `
+            <section class="upcoming-charges" aria-labelledby="subs-upcoming-title">
+              <h2 id="subs-upcoming-title">Due this week</h2>
+              <ul>${upcoming.map(({ sub }) => `<li>
+                <time datetime="${esc(sub.nextChargeDate)}">${esc(formatDate(sub.nextChargeDate))}</time>
+                <span>${esc(sub.name)}</span>
+                <strong>${formatMoney(sub.amount, sub.currency || currency)}</strong>
+              </li>`).join('')}</ul>
+            </section>` : ''}
+          <div class="subs-columns">
+            <span class="card-subtitle" id="subs-sort-caption"></span>
+            <div class="subs-sort" role="group" aria-label="Show recurring bill costs">
+              <button type="button" class="sort-btn" data-sort="next">Next charge</button>
+              <button type="button" class="sort-btn" data-sort="daily">Daily cost</button>
+              <button type="button" class="sort-btn" data-sort="monthly">Monthly cost</button>
+            </div>
           </div>
-        </div>
-        <div class="subs-list"></div>`;
+          <div class="subs-list"></div>`;
 
-      const buttons = [...grid.querySelectorAll('[data-sort]')];
-      const renderRows = () => {
-        const sorted = sortSubs(data);
-        grid.querySelector('#subs-sort-caption').textContent = COST_LABELS[sortKey];
-        grid.querySelector('.subs-list').innerHTML = sorted.map(sub => subRow(sub, sortKey)).join('');
-        buttons.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.sort === sortKey)));
-        sorted.forEach(sub => wireRow(sub, uid));
-      };
-      buttons.forEach(btn => {
-        btn.onclick = () => { sortKey = btn.dataset.sort; renderRows(); };
-      });
-      renderRows();
+        const buttons = [...grid.querySelectorAll('[data-sort]')];
+        const renderRows = () => {
+          const sorted = sortSubs(data);
+          grid.querySelector('#subs-sort-caption').textContent = COST_LABELS[sortKey];
+          grid.querySelector('.subs-list').innerHTML = sorted.map(sub => subRow(sub, sortKey)).join('');
+          buttons.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.sort === sortKey)));
+          sorted.forEach(sub => wireRow(sub, uid));
+        };
+        buttons.forEach(btn => {
+          btn.onclick = () => { sortKey = btn.dataset.sort; renderRows(); };
+        });
+        renderRows();
+      }, { current });
     } catch (err) {
-      if (!grid.isConnected) return;
+      if (!current()) return;
       grid.innerHTML = `<p class="form-error" role="alert">${esc(err.message || 'Could not load recurring bills.')}</p>
         <button type="button" class="btn btn-secondary">Retry</button>`;
       grid.querySelector('button').onclick = () => loadSubscriptions(uid);

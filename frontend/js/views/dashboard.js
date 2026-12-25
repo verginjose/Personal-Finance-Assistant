@@ -1,5 +1,5 @@
 import { localDate } from '../utils/ledger-time.js';
-import { api, Auth, toast } from '../utils/api.js';
+import { api, Auth, toast, hasLocalLedgerSnapshot, readLocalFirst, startMobileLedgerSync } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { getSyncState, onSyncStateChange } from '../utils/live-sync.js';
 import {
@@ -262,21 +262,27 @@ export async function renderDashboard(container) {
   };
   const unsubscribeSyncState = onSyncStateChange(updateSnapshotNote);
 
+  let summaryRequest = 0;
   const loadSummary = (refresh = false, force = true) => {
     const revision = periodRevision;
+    const request = ++summaryRequest;
+    const current = () => isCurrentPeriod(revision) && summaryRequest === request;
     const range = periodRange(currentPeriod);
     const prev = previousRange(currentPeriod);
 
     const totals = getTotals({ ...range, force });
+    const comparison = prev ? getTotals({ ...prev, force }).catch(() => null) : null;
+    // Paint today's numbers immediately; comparison is decoration, not a gate.
     totals
       .then(summary => {
-        if (!isCurrentPeriod(revision)) return;
-        if (!prev) { renderFigures(summary, null); return; }
-        getTotals({ ...prev, force })
-          .then(previous => { if (isCurrentPeriod(revision)) renderFigures(summary, previous); })
-          .catch(() => { if (isCurrentPeriod(revision)) renderFigures(summary, null); });
+        if (!current()) return;
+        renderFigures(summary, null);
+        if (!comparison) return;
+        comparison
+          .then(previous => { if (current()) renderFigures(summary, previous); })
+          .catch(() => { if (current()) renderFigures(summary, null); });
       })
-      .catch(() => { if (isCurrentPeriod(revision)) renderFigures(null, null); });
+      .catch(() => { if (current()) renderFigures(null, null); });
 
     loadRecentTransactions(userId);
     return loadInsights(totals, range, refresh);
@@ -368,6 +374,18 @@ export async function renderDashboard(container) {
     const revision = periodRevision;
     const range = periodRange(currentPeriod);
     const prev = previousRange(currentPeriod);
+    if (await hasLocalLedgerSnapshot().catch(() => false)) {
+      if (!isCurrentPeriod(revision) || Auth.getUserId() !== userId) return;
+      // The downloaded ledger already projects pending edits. Do not wait
+      // for (or overwrite it with) a server aggregate that lacks those edits.
+      loadSummary(false, true);
+      loadComposition();
+      startMobileLedgerSync();
+      readLocalFirst('/query/subscriptions', { userId, tzOffsetMinutes: -new Date().getTimezoneOffset() },
+        subs => renderComingUp(subs), { current: () => isCurrentPeriod(revision) }).catch(() => {});
+      return;
+    }
+    if (!isCurrentPeriod(revision)) return;
     const dash = await api.get('/query/dashboard', {
       userId,
       ...range,

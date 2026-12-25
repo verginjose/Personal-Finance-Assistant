@@ -1,5 +1,5 @@
 import { localDate, transactionTime } from '../utils/ledger-time.js';
-import { api, Auth, toast } from '../utils/api.js';
+import { api, Auth, toast, localViewAvailable, beginViewRefresh, readLocalFirst } from '../utils/api.js';
 import {
   esc, escAttr, safeImageUrl, emptyState, formatMoney, formatDate, formatServerDateTime, formatCategory, dateTooltip,
   openModal, confirmModal, modalActions, avatar, displayName, chip, displayAmountFor,
@@ -7,11 +7,16 @@ import {
   pictureLightbox,
 } from '../utils/ui.js';
 import { icon } from '../utils/icons.js';
+import { closeOverlays } from '../utils/overlays.js';
 import { renderScrollFooter } from '../utils/scroll.js';
 import { groupSpending } from './group-spending.js';
 import { openSplitwiseImport } from './splitwise-import.js';
 
 let currentGroupId = null;
+const deniedGroups = new Set();
+const deniedKey = (owner, groupId) => `${owner}:${groupId}`;
+window.addEventListener('auth-change', () => deniedGroups.clear());
+window.addEventListener('auth-expired', () => deniedGroups.clear());
 let ledgerRefreshTimer;
 function scheduleGroupRefresh(groupId, owner, { forceList = false } = {}) {
   clearTimeout(ledgerRefreshTimer);
@@ -101,7 +106,9 @@ window.addEventListener('group-removed', (e) => {
   const data = e.detail || {};
   if (!userId || !document.getElementById('sp-content')) return;
   if (currentGroupId && String(data.groupId) === String(currentGroupId)) {
+    deniedGroups.add(deniedKey(userId, currentGroupId));
     currentGroupId = null;
+    closeOverlays();
     toast('You no longer have access to this group', 'info');
     loadGroups(userId);
   } else if (!currentGroupId) {
@@ -131,7 +138,9 @@ window.addEventListener('varavu-live-update', (event) => {
     && ['access-revoked', 'remove', 'delete'].includes(item.operation)
     && (!currentGroupId || String(item.groupId || item.entityId) === String(currentGroupId)));
   if (revoked && currentGroupId) {
+    deniedGroups.add(deniedKey(userId, currentGroupId));
     currentGroupId = null;
+    closeOverlays();
     toast('You no longer have access to this group', 'info');
     loadGroups(userId);
     return;
@@ -251,84 +260,84 @@ async function loadGroups(userId) {
 
   try {
     if (splitMode === 'friends') {
-      const people = await api.get('/query/groups/shared-people', { userId });
-      if (!el.isConnected || requestId !== groupListRequest || currentGroupId) return;
-      el.innerHTML = people.length
-        ? `<div class="card-grid card-grid-3">${people.map(groupFriendCard).join('')}</div>`
-        : emptyState('users', 'No friends yet', 'People you share a group with appear here.');
+      await readLocalFirst('/query/groups/shared-people', { userId }, people => {
+        el.innerHTML = people.length
+          ? `<div class="card-grid card-grid-3">${people.map(groupFriendCard).join('')}</div>`
+          : emptyState('users', 'No friends yet', 'People you share a group with appear here.');
+      }, { current: () => el.isConnected && requestId === groupListRequest && !currentGroupId });
       return;
     }
 
-    const groups = await api.get('/query/groups', { userId });
-    if (!el.isConnected || requestId !== groupListRequest || currentGroupId) return;
-    if (!groups.length) {
-      el.innerHTML = emptyState('users', 'No groups yet',
-        'Create a group to split bills with the people you share costs with.',
-        '<button class="btn btn-primary" id="sp-empty-create">New group</button>');
-      document.getElementById('sp-empty-create').onclick = () => createGroupModal(userId);
-      return;
-    }
+    await readLocalFirst('/query/groups', { userId }, groups => {
+      if (!groups.length) {
+        el.innerHTML = emptyState('users', 'No groups yet',
+          'Create a group to split bills with the people you share costs with.',
+          '<button class="btn btn-primary" id="sp-empty-create">New group</button>');
+        document.getElementById('sp-empty-create').onclick = () => createGroupModal(userId);
+        return;
+      }
 
-    const activeGroups = groups.filter(g => !g.isArchived);
-    const archivedGroups = groups.filter(g => g.isArchived);
+      const activeGroups = groups.filter(g => !g.isArchived);
+      const archivedGroups = groups.filter(g => g.isArchived);
 
-    const byCurrency = new Map();
-    for (const group of groups) {
-      if (!group.currency || group.currencyConflict || group.currentUserNetBalance == null) continue;
-      const net = Number(group.currentUserNetBalance);
-      if (!net) continue;
+      const byCurrency = new Map();
+      for (const group of groups) {
+        if (!group.currency || group.currencyConflict || group.currentUserNetBalance == null) continue;
+        const net = Number(group.currentUserNetBalance);
+        if (!net) continue;
 
-      const totals = byCurrency.get(group.currency) || { owed: 0, owes: 0 };
-      if (net > 0) totals.owed += net;
-      else totals.owes -= net;
-      byCurrency.set(group.currency, totals);
-    }
-    let html = [...byCurrency].map(([currency, { owed, owes }]) => {
-      const incoming = owed ? `<strong class="is-pos">${formatMoney(owed, currency)}</strong> owed to you` : '';
-      const outgoing = owes ? `<strong class="is-neg">${formatMoney(owes, currency)}</strong> owed by you` : '';
-      return `<p class="split-summary-line">${esc(currency)} · ${[incoming, outgoing].filter(Boolean).join(' · ')}</p>`;
-    }).join('');
-    if (groups.some(group => group.currencyConflict)) {
-      html += '<p class="split-summary-line">Some group balances need a currency review.</p>';
-    } else if (!html && groups.some(group => group.currentUserNetBalance != null)) {
-      html = `<p class="split-summary-line">${icon('check-circle', 'sm')} All settled up</p>`;
-    }
+        const totals = byCurrency.get(group.currency) || { owed: 0, owes: 0 };
+        if (net > 0) totals.owed += net;
+        else totals.owes -= net;
+        byCurrency.set(group.currency, totals);
+      }
+      let html = [...byCurrency].map(([currency, { owed, owes }]) => {
+        const incoming = owed ? `<strong class="is-pos">${formatMoney(owed, currency)}</strong> owed to you` : '';
+        const outgoing = owes ? `<strong class="is-neg">${formatMoney(owes, currency)}</strong> owed by you` : '';
+        return `<p class="split-summary-line">${esc(currency)} · ${[incoming, outgoing].filter(Boolean).join(' · ')}</p>`;
+      }).join('');
+      if (groups.some(group => group.currencyConflict)) {
+        html += '<p class="split-summary-line">Some group balances need a currency review.</p>';
+      } else if (!html && groups.some(group => group.currentUserNetBalance != null)) {
+        html = `<p class="split-summary-line">${icon('check-circle', 'sm')} All settled up</p>`;
+      }
 
-    if (activeGroups.length) {
-      html += `<div class="card-grid card-grid-3">${activeGroups.map(g => groupCard(g, [])).join('')}</div>`;
-    } else {
-      html += `<p class="meta" style="padding:20px 0">No active groups.</p>`;
-    }
+      if (activeGroups.length) {
+        html += `<div class="card-grid card-grid-3">${activeGroups.map(g => groupCard(g, [])).join('')}</div>`;
+      } else {
+        html += `<p class="meta" style="padding:20px 0">No active groups.</p>`;
+      }
 
-    if (archivedGroups.length) {
-      html += `
-        <div style="margin-top:var(--s6);border-top:1px solid var(--line);padding-top:var(--s4)">
-          <button type="button" class="btn btn-ghost btn-sm" id="sp-archived-toggle" aria-expanded="false">
-            ${icon('archive', 'sm')} Archived groups (${archivedGroups.length})
-          </button>
-          <div id="archived-groups-container" hidden style="margin-top:var(--s4)">
-            <div class="card-grid card-grid-3">
-              ${archivedGroups.map(g => groupCard(g, [])).join('')}
+      if (archivedGroups.length) {
+        html += `
+          <div style="margin-top:var(--s6);border-top:1px solid var(--line);padding-top:var(--s4)">
+            <button type="button" class="btn btn-ghost btn-sm" id="sp-archived-toggle" aria-expanded="false">
+              ${icon('archive', 'sm')} Archived groups (${archivedGroups.length})
+            </button>
+            <div id="archived-groups-container" hidden style="margin-top:var(--s4)">
+              <div class="card-grid card-grid-3">
+                ${archivedGroups.map(g => groupCard(g, [])).join('')}
+              </div>
             </div>
-          </div>
-        </div>`;
-    }
+          </div>`;
+      }
 
-    el.innerHTML = html;
+      el.innerHTML = html;
 
-    document.getElementById('sp-archived-toggle')?.addEventListener('click', () => {
-      const container = document.getElementById('archived-groups-container');
-      const open = container.hidden;
-      container.hidden = !open;
-      document.getElementById('sp-archived-toggle').setAttribute('aria-expanded', String(open));
-    });
+      document.getElementById('sp-archived-toggle')?.addEventListener('click', () => {
+        const container = document.getElementById('archived-groups-container');
+        const open = container.hidden;
+        container.hidden = !open;
+        document.getElementById('sp-archived-toggle').setAttribute('aria-expanded', String(open));
+      });
 
-    wireGroupCardActions(el, userId);
-    // Names, balances and actions are useful immediately; avatars are optional.
-    const visibleCards = new Map([...el.querySelectorAll('.group-card')]
-      .map(card => [card.dataset.id, card]));
-    enrichGroupCards(activeGroups.filter(g => g.currentUserStatus !== 'PENDING'),
-      el, visibleCards, userId, requestId);
+      wireGroupCardActions(el, userId);
+      // Names, balances and actions are useful immediately; avatars are optional.
+      const visibleCards = new Map([...el.querySelectorAll('.group-card')]
+        .map(card => [card.dataset.id, card]));
+      enrichGroupCards(activeGroups.filter(g => g.currentUserStatus !== 'PENDING'),
+        el, visibleCards, userId, requestId);
+    }, { current: () => el.isConnected && requestId === groupListRequest && !currentGroupId });
   } catch (err) {
     if (el.isConnected && requestId === groupListRequest && !currentGroupId) {
       el.innerHTML = `<p role="alert" style="color:var(--neg)">${esc(err.message)}</p>
@@ -518,6 +527,35 @@ function wireGroupCardActions(el, userId) {
 
 /* ── Group detail ───────────────────────────────────────────────────────── */
 async function loadGroupDetail(groupId, userId, opts = {}) {
+  const el = document.getElementById('sp-content');
+  if (!el) return;
+  const online = navigator.onLine !== false;
+  const knownDenied = deniedGroups.has(deniedKey(userId, groupId));
+  if (knownDenied && !online) {
+    el.innerHTML = '<p role="alert">Access to this group is no longer confirmed. Reconnect to check again.</p>';
+    return;
+  }
+  if (online && localViewAvailable() && !knownDenied) {
+    // Reproject on writes as well as navigation: pending edits must be
+    // visible immediately even if the network says online but is failing.
+    const pending = loadGroupDetailPhase(groupId, userId, { ...opts, cacheOnly: true });
+    const sequence = groupDetailRequest;
+    await pending;
+    if (!el.isConnected || sequence !== groupDetailRequest || currentGroupId !== groupId || Auth.getUserId() !== userId) return;
+    const painted = !!el.querySelector('.group-header');
+    const finish = painted ? beginViewRefresh() : () => {};
+    try {
+      // Keep the cached screen mounted, including its selected tab, until
+      // confirmed data arrives. Access denial still clears it immediately.
+      await loadGroupDetailPhase(groupId, userId, { ...opts, preserveView: true, verify: painted, initialRoute: true });
+    } finally { finish(); }
+    return;
+  }
+  if (opts.preserveView) el.querySelectorAll('.settle-btn').forEach(button => { button.disabled = true; });
+  return loadGroupDetailPhase(groupId, userId, { ...opts, verify: knownDenied || (online && !!opts.preserveView && localViewAvailable()) });
+}
+
+async function loadGroupDetailPhase(groupId, userId, opts = {}) {
   expensesObserver?.disconnect();
   expensesObserver = null;
   if (!opts.preserveView) {
@@ -550,6 +588,8 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       </div>`;
   }
 
+  const read = (path, params) => api.get(path, params, opts.cacheOnly ? { cacheOnly: true }
+    : opts.verify ? { cacheFallback: false } : {});
   const retry = () => {
     if (isCurrent()) loadGroupDetail(groupId, userId, { preserveView: true });
   };
@@ -563,18 +603,20 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     let group;
     let groupDetailMissing = false;
     try {
-      group = await api.get(`/query/groups/${groupId}`);
+      group = await read(`/query/groups/${groupId}`);
     } catch (error) {
-      if (!recoverable(error)) throw error;
+      if (!recoverable(error) || opts.verify) throw error;
       // A cached list still identifies the group even if the details were
       // interrupted. Never fall back after an authorization failure.
-      const groups = await api.get('/query/groups', { userId });
+      const groups = await read('/query/groups', { userId });
       group = groups.find(item => String(item.id) === String(groupId));
       if (!group) throw error;
       groupDetailMissing = true;
     }
     if (!isCurrent()) return;
+    if (!opts.cacheOnly && opts.verify) deniedGroups.delete(deniedKey(userId, groupId));
     if (group.friend) {
+      if (opts.cacheOnly) return;
       currentGroupId = null;
       splitMode = 'friends';
       loadGroups(userId);
@@ -582,22 +624,27 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     }
     splitMode = 'groups';
     if (group.currentUserStatus === 'PENDING') {
+      if (opts.cacheOnly) return;
       if (groupDetailMissing) renderPartialGroup(el, { group, pages: [], currency: group.currency || Auth.getDefaultCurrency(), retry, back });
       else renderInvitation(el, group, groupId, userId);
       return;
     }
 
-    const activityPromise = api.get(`/query/groups/${groupId}/activity`, { page: activityPage, size: 8 }).catch(() => null);
+    const activityPromise = read(`/query/groups/${groupId}/activity`, { page: activityPage, size: 8 }).catch(() => null);
     const results = await Promise.allSettled([
-      api.get(`/query/groups/${groupId}/members`),
-      api.get(`/query/groups/${groupId}/balances`),
+      read(`/query/groups/${groupId}/members`),
+      read(`/query/groups/${groupId}/balances`),
       ...Array.from({ length: expensesPage + 1 }, (_, page) =>
-        api.get(`/query/groups/${groupId}/expenses`, { page, size: 8 })),
+        read(`/query/groups/${groupId}/expenses`, { page, size: 8 })),
     ]);
     if (!isCurrent()) return;
     // In particular, a 401/403/404 must never be treated as offline data.
     const denied = results.find(result => result.status === 'rejected' && !recoverable(result.reason));
     if (denied) throw denied.reason;
+    if (opts.verify) {
+      const failed = results.find(result => result.status === 'rejected');
+      if (failed) throw failed.reason;
+    }
     const [membersResult, balancesResult, ...pageResults] = results;
     const membersRaw = membersResult.value;
     const balances = balancesResult.value;
@@ -623,10 +670,10 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
 
     const title = group.name;
     let pendingScan = null;
-    if (window._pfaPendingScan && window._pfaPendingScan.owner !== userId) {
+    if (!opts.cacheOnly && window._pfaPendingScan && window._pfaPendingScan.owner !== userId) {
       delete window._pfaPendingScan;
     }
-    if (window._pfaPendingScan && String(window._pfaPendingScan.groupId) === String(groupId)) {
+    if (!opts.cacheOnly && window._pfaPendingScan && String(window._pfaPendingScan.groupId) === String(groupId)) {
       pendingScan = window._pfaPendingScan;
       delete window._pfaPendingScan;
       const eligible = members.filter(m => m.status === 'ACCEPTED');
@@ -908,7 +955,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       }
     });
 
-    const loadSpending = groupSpending(el.querySelector('#sp-spending'), group, currency, userId, spendingSelection);
+    const loadSpending = groupSpending(el.querySelector('#sp-spending'), group, currency, userId, spendingSelection, { cacheOnly: opts.cacheOnly });
     const tabs = [...el.querySelectorAll('[role=tab]')];
     const setPanel = panel => {
       activePanel = panel;
@@ -948,9 +995,9 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     if (['expenses', 'activity', 'spending'].includes(requestedPanel)) activePanel = requestedPanel;
     setPanel(activePanel);
 
-    const targetExpenseId = window._pfaOpenExpenseId
-      || (!opts.preserveView ? new URLSearchParams(location.search).get('expense') : null);
-    if (window._pfaOpenExpenseId) delete window._pfaOpenExpenseId;
+    const targetExpenseId = opts.cacheOnly ? null : window._pfaOpenExpenseId
+      || (!opts.preserveView || opts.initialRoute ? new URLSearchParams(location.search).get('expense') : null);
+    if (!opts.cacheOnly && window._pfaOpenExpenseId) delete window._pfaOpenExpenseId;
     if (targetExpenseId) {
       let target = expenses.find(item => String(item.id) === String(targetExpenseId));
       if (!target) {
@@ -990,7 +1037,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         loading,
         loadNext: () => {
           const sentinel = document.getElementById('expenses-sentinel');
-          if (!sentinel || sentinel.dataset.loading === '1' || expensesPage >= expensesTotal - 1) return;
+          if (opts.cacheOnly || !sentinel || sentinel.dataset.loading === '1' || expensesPage >= expensesTotal - 1) return;
           expensesPage++;
           loadGroupExpenses();
         },
@@ -1001,7 +1048,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       expensesObserver = null;
       updateExpensesFooter();
       const sentinel = document.getElementById('expenses-sentinel');
-      if (!sentinel || typeof IntersectionObserver !== 'function') return;
+      if (opts.cacheOnly || !sentinel || typeof IntersectionObserver !== 'function') return;
       expensesObserver = new IntersectionObserver((entries) => {
         if (!entries.some(entry => entry.isIntersecting)) return;
         if (expensesPage >= expensesTotal - 1) return;
@@ -1178,7 +1225,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         loading,
         loadNext: () => {
           const sentinel = document.getElementById('activity-sentinel');
-          if (!sentinel || sentinel.dataset.loading === '1' || activityPage >= activityTotal - 1) return;
+          if (opts.cacheOnly || !sentinel || sentinel.dataset.loading === '1' || activityPage >= activityTotal - 1) return;
           activityPage++;
           loadGroupActivity();
         },
@@ -1189,7 +1236,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       activityObserver = null;
       updateActivityFooter();
       const sentinel = document.getElementById('activity-sentinel');
-      if (!sentinel || typeof IntersectionObserver !== 'function') return;
+      if (opts.cacheOnly || !sentinel || typeof IntersectionObserver !== 'function') return;
       activityObserver = new IntersectionObserver((entries) => {
         if (!entries.some(entry => entry.isIntersecting)) return;
         if (activityPage >= activityTotal - 1) return;
@@ -1261,8 +1308,18 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
 
     wireGroupMenu(group, groupId, userId);
     wireSettlementButtons(groupId, userId, currency);
+    if (opts.cacheOnly || navigator.onLine === false || expensePages.some(page => page.pendingChanges || page.reconciliationPending)) {
+      el.querySelectorAll('.settle-btn').forEach(button => { button.disabled = true; });
+      if (opts.cacheOnly) el.querySelector('.group-summary')?.insertAdjacentHTML('beforeend',
+        '<p class="meta" role="status">Saved balances · updating…</p>');
+    }
   } catch (err) {
     if (!isCurrent() || Auth.getUserId() !== userId) return;
+    if (opts.cacheOnly) return;
+    if (!recoverable(err) && [401, 403, 404, 410].includes(err.status)) {
+      deniedGroups.add(deniedKey(userId, groupId));
+      if (opts.verify) closeOverlays();
+    }
     // A failed refresh after a successful write must not destroy the group
     // screen or imply that the save failed. Never retain it after access denial.
     const transient = recoverable(err);
@@ -1358,6 +1415,13 @@ async function recordSettlement(groupId, userId, btn, currency) {
   if (!(await confirmModal('Record payment',
     `Did ${fromName} pay ${amount} to ${toName}? Balances update immediately.`, 'Record payment'))) return;
   try {
+    if (navigator.onLine === false) throw new Error('Reconnect to confirm the latest balances before recording a payment.');
+    const latest = await api.get(`/query/groups/${groupId}/balances`, { consistency: 'primary' }, { cacheFallback: false });
+    if (Auth.getUserId() !== userId || String(currentGroupId) !== String(groupId)) return;
+    const debt = latest?.simplifiedDebts?.find(item => String(item.fromUserId) === from && String(item.toUserId) === to);
+    if (!debt || Number(debt.amount) !== Number(value)) {
+      throw new Error('The balance changed. Review the refreshed amount before recording payment.');
+    }
     const result = await api.post(`/command/groups/${groupId}/settle-plan`, {
       currency, all: false, payments: [{ fromUserId: from, toUserId: to, amount: value }],
     }, { headers: { 'X-Idempotency-Key': crypto.randomUUID() } });

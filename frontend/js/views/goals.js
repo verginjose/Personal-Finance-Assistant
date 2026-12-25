@@ -1,5 +1,5 @@
 import { localDate } from '../utils/ledger-time.js';
-import { api, Auth, toast, planningSyncFailures, discardPlanningChange } from '../utils/api.js';
+import { readLocalFirst, api, Auth, toast, planningSyncFailures, discardPlanningChange } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { renderScrollFooter } from '../utils/scroll.js';
 import {
@@ -92,44 +92,37 @@ async function loadPlanningSyncReview(owner) {
   });
 }
 
+let goalsRequest = 0;
 async function loadGoals(uid) {
   const el = document.getElementById('goals-list');
+  const request = ++goalsRequest;
+  const current = () => el?.isConnected && Auth.getUserId() === uid && request === goalsRequest;
   try {
-    const goals = await api.get('/query/goals', { userId: uid });
-    const active = goals.filter(g => !g.completed);
-    const forecasts = await Promise.allSettled(
-      active.map(g => g.deadline && g.id > 0 && !g.pendingSync
-        ? api.get(`/query/analytics/goals/${g.id}/forecast`, { userId: uid }).catch(() => null)
-        : Promise.resolve(null))
-    );
-    const forecastById = new Map();
-    active.forEach((g, i) => {
-      if (forecasts[i]?.status === 'fulfilled') forecastById.set(g.id, forecasts[i].value);
-    });
+    await readLocalFirst('/query/goals', { userId: uid }, goals => {
+      const active = goals.filter(g => !g.completed);
+      renderPlan(active);
+      document.getElementById('add-goal-btn').hidden = !goals.length;
+      if (!goals.length) {
+        el.className = 'goal-list';
+        el.innerHTML = emptyState('target', 'No savings goals',
+          'Set a goal to start saving toward something specific.',
+          '<button class="btn btn-primary" id="empty-new-goal">New goal</button>', { heading: 'h3' });
+        document.getElementById('empty-new-goal').onclick = () => document.getElementById('add-goal-btn').click();
+        return;
+      }
 
-    if (!el?.isConnected) return;
-    renderPlan(active);
-    document.getElementById('add-goal-btn').hidden = !goals.length;
-    if (!goals.length) {
-      el.className = 'goal-list';
-      el.innerHTML = emptyState('target', 'No savings goals',
-        'Set a goal to start saving toward something specific.',
-        '<button class="btn btn-primary" id="empty-new-goal">New goal</button>', { heading: 'h3' });
-      document.getElementById('empty-new-goal').onclick = () => document.getElementById('add-goal-btn').click();
-      return;
-    }
+      el.className = `goal-list ${goals.length <= 2 ? 'is-grid' : ''}`;
+      el.innerHTML = goals.map(g => goalCard(g)).join('');
 
-    el.className = `goal-list ${goals.length <= 2 ? 'is-grid' : ''}`;
-    el.innerHTML = goals.map(g => goalCard(g, forecastById.get(g.id))).join('');
-
-    goals.forEach(g => {
-      bindOverflow(`goal-menu-${g.id}`, `goal-actions-${g.id}`);
-      document.getElementById(`del-goal-${g.id}`)?.addEventListener('click', () => deleteGoal(g.id, uid, document.getElementById(`goal-card-${g.id}`)));
-      document.getElementById(`view-goal-${g.id}`)?.addEventListener('click', () => viewGoalDetails(g, uid));
-      document.getElementById(`add-money-${g.id}`)?.addEventListener('click', () => addContribution(g, uid));
-    });
+      goals.forEach(g => {
+        bindOverflow(`goal-menu-${g.id}`, `goal-actions-${g.id}`);
+        document.getElementById(`del-goal-${g.id}`)?.addEventListener('click', () => deleteGoal(g.id, uid, document.getElementById(`goal-card-${g.id}`)));
+        document.getElementById(`view-goal-${g.id}`)?.addEventListener('click', () => viewGoalDetails(g, uid));
+        document.getElementById(`add-money-${g.id}`)?.addEventListener('click', () => addContribution(g, uid));
+      });
+    }, { current });
   } catch (e) {
-    if (el?.isConnected) el.innerHTML = `<p class="form-error" role="alert">${esc(e.message || 'Could not load savings goals.')}</p>`;
+    if (current()) el.innerHTML = `<p class="form-error" role="alert">${esc(e.message || 'Could not load savings goals.')}</p>`;
   }
 }
 
@@ -144,28 +137,31 @@ function bindOverflow(menuId, actionsId) {
   };
 }
 
+let budgetsRequest = 0;
 async function loadBudgets(uid) {
   const el = document.getElementById('budgets-list');
+  const request = ++budgetsRequest;
+  const current = () => el?.isConnected && Auth.getUserId() === uid && request === budgetsRequest;
   try {
-    const budgets = await api.get('/query/budgets', { userId: uid });
-    if (!el?.isConnected) return;
-    document.getElementById('add-budget-btn').hidden = !budgets.length;
-    if (!budgets.length) {
-      el.className = 'goal-list';
-      el.innerHTML = emptyState('bar-chart', 'No budgets set',
-        'A category budget tells you before a month gets away from you.',
-        '<button class="btn btn-secondary" id="empty-new-budget">New budget</button>', { heading: 'h3' });
-      document.getElementById('empty-new-budget').onclick = () => document.getElementById('add-budget-btn').click();
-      return;
-    }
-    el.className = `goal-list ${budgets.length <= 2 ? 'is-grid' : ''}`;
-    el.innerHTML = budgets.map(budgetCard).join('');
-    budgets.forEach(b => {
-      bindOverflow(`budget-menu-${b.budgetId}`, `budget-actions-${b.budgetId}`);
-      document.getElementById(`del-budget-${b.budgetId}`)?.addEventListener('click', (e) => deleteBudget(b.budgetId, uid, document.getElementById(`budget-card-${b.budgetId}`)));
-    });
+    await readLocalFirst('/query/budgets', { userId: uid }, budgets => {
+      document.getElementById('add-budget-btn').hidden = !budgets.length;
+      if (!budgets.length) {
+        el.className = 'goal-list';
+        el.innerHTML = emptyState('bar-chart', 'No budgets set',
+          'A category budget tells you before a month gets away from you.',
+          '<button class="btn btn-secondary" id="empty-new-budget">New budget</button>', { heading: 'h3' });
+        document.getElementById('empty-new-budget').onclick = () => document.getElementById('add-budget-btn').click();
+        return;
+      }
+      el.className = `goal-list ${budgets.length <= 2 ? 'is-grid' : ''}`;
+      el.innerHTML = budgets.map(budgetCard).join('');
+      budgets.forEach(b => {
+        bindOverflow(`budget-menu-${b.budgetId}`, `budget-actions-${b.budgetId}`);
+        document.getElementById(`del-budget-${b.budgetId}`)?.addEventListener('click', (e) => deleteBudget(b.budgetId, uid, document.getElementById(`budget-card-${b.budgetId}`)));
+      });
+    }, { current });
   } catch (e) {
-    if (el?.isConnected) el.innerHTML = `<p class="form-error" role="alert">${esc(e.message || 'Could not load budgets.')}</p>`;
+    if (current()) el.innerHTML = `<p class="form-error" role="alert">${esc(e.message || 'Could not load budgets.')}</p>`;
   }
 }
 
@@ -186,7 +182,7 @@ function goalExpectedPct(g) {
   return Math.min(Math.max(((Date.now() - start) / (end - start)) * 100, 0), 100);
 }
 
-function goalCard(g, forecast) {
+function goalCard(g) {
   const pct = Math.min(Number(g.progressPercentage) || 0, 100);
   const expected = goalExpectedPct(g);
   const months = monthsUntil(g.deadline);

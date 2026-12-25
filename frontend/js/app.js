@@ -64,7 +64,16 @@ function formatSyncTime(ts) {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
+let refreshingSavedViews = 0;
+window.addEventListener('view-refresh-status', ({ detail }) => {
+  refreshingSavedViews = detail?.pending || 0;
+  updateShellSyncButtons(getSyncState());
+});
+
 function updateShellSyncButtons(syncState) {
+  if (refreshingSavedViews && syncState.status === 'live') {
+    syncState = { ...syncState, status: 'syncing', label: 'Syncing' };
+  }
   const buttons = [document.getElementById('shell-sync-status'), document.getElementById('mobile-sync-status')];
   for (const btn of buttons) {
     if (!btn) continue;

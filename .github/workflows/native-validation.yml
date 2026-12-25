@@ -66,8 +66,7 @@ jobs:
           # Reproduce the service-only source context used by the Auth Dockerfile.
           git archive HEAD auth-service | tar -x -C "$context"
           cargo +stable test --locked --all-targets \
-            --manifest-path "$context/auth-service/Cargo.toml" \
-            --target-dir "$GITHUB_WORKSPACE/auth-service/target"
+            --manifest-path "$context/auth-service/Cargo.toml"
       - run: cargo +stable clippy --locked --all-targets --manifest-path ${{ matrix.service }}/Cargo.toml -- -D warnings
 
       - name: Email recovery integration (mock Brevo)
@@ -83,6 +82,7 @@ jobs:
             if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d pfa_recovery_test && docker exec "$cache" redis-cli ping | grep -q PONG; then
               PFA_RECOVERY_DATABASE_URL="postgres://postgres@127.0.0.1:$dbport/pfa_recovery_test" \
               PFA_RECOVERY_REDIS_URL="redis://127.0.0.1:$cacheport/" \
+              PFA_RECOVERY_MIGRATIONS_DIR="$GITHUB_WORKSPACE/db-init" \
                 cargo +stable test --locked --manifest-path auth-service/Cargo.toml --lib recovery_http_round_trip -- --ignored
               exit 0
             fi

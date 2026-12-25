@@ -594,7 +594,10 @@ mod tests {
         // The production Docker build context contains only auth-service.
         // Load the real repo migrations when this ignored integration test runs,
         // not at compile time when the ordinary container tests are built.
-        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../db-init");
+        // Use a runtime path: the ignored test may reuse a compiled binary.
+        let migrations = std::env::var_os("PFA_RECOVERY_MIGRATIONS_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("../db-init"));
         for name in ["007_create_auth_users.sql", "029_recovery_email.sql"] {
             let sql = std::fs::read_to_string(migrations.join(name))
                 .unwrap_or_else(|error| panic!("read test migration {name}: {error}"));

@@ -48,3 +48,14 @@ With offline storage unlocked, you can also create goals, record contributions,
 and create budgets. A contribution to a goal that was created offline waits
 for the server to assign that goal an ID. Pending budgets show their limit
 while spending and utilization wait for confirmation.
+
+## Email OTP rollout
+
+The registration and password-recovery UI requires the updated Auth image,
+the recovery-email database migration, the Brevo Secret and egress proxy.
+See [the deployment runbook](../docs/password-recovery.md). Verify that both
+Auth and frontend images were promoted: a successful Android release or
+frontend image push alone does not confirm that the backend is deployed.
+If a multi-service build fails before promotion, rebuild and promote both
+Auth and frontend after correcting the failure. No APK rebuild is needed
+for a backend-only build fix.

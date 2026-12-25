@@ -14,6 +14,7 @@ sed -i -e "s|<head>|<head><meta name=\"varavu-build\" content=\"$version\">|" \
        -e "s|src=\"js/|src=\"$base/js/|g" \
        -e "s|href=\"css/|href=\"$base/css/|g" \
        -e "s|/assets/|$base/assets/|g" index.html
+sed -i "s|/assets/|$base/assets/|g" manifest.webmanifest
 
 # Derive the precache from the same versioned files referenced by index.html.
 # Keep the worker itself at the root for application-wide scope.

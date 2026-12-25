@@ -1,4 +1,5 @@
 import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { applyLauncherManifest, applyLaunchTheme, writeBrandResources } from './brand-resources.mjs';
 const manifest = new URL('./android/app/src/main/AndroidManifest.xml', import.meta.url);
 let xml = await readFile(manifest, 'utf8');
 if (!/<application\b/.test(xml)) throw new Error('Android application manifest missing');
@@ -9,7 +10,7 @@ xml = xml.replace(/<application\b[^>]*>/, tag => {
 if (!xml.includes('android.permission.POST_NOTIFICATIONS')) {
   xml = xml.replace('</manifest>', '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>');
 }
-await writeFile(manifest, xml);
+await writeFile(manifest, applyLauncherManifest(xml));
 
 const java = new URL('./android/app/src/main/java/cloud/verginjose/varavu/', import.meta.url);
 await mkdir(java, { recursive: true });
@@ -18,6 +19,7 @@ for (const name of ['MainActivity.java', 'VaravuLedgerPlugin.java', 'VaravuNotif
 }
 const tokens = JSON.parse(await readFile(new URL('../frontend/theme-tokens.json', import.meta.url), 'utf8'));
 const resources = new URL('./android/app/src/main/res/', import.meta.url);
+await writeBrandResources(resources);
 for (const [directory, mode] of [['values', 'light'], ['values-night', 'dark']]) {
   const location = new URL(directory + '/', resources);
   await mkdir(location, { recursive: true });
@@ -30,13 +32,15 @@ for (const [directory, mode] of [['values', 'light'], ['values-night', 'dark']])
 `);
 }
 const styles = new URL('values/styles.xml', resources);
-const originalStyles = await readFile(styles, 'utf8');
+let originalStyles = await readFile(styles, 'utf8');
 if (!originalStyles.includes('@color/varavu_window_background')) {
   const pattern = /(<style name="AppTheme.NoActionBar"[^>]*>)/;
   if (!pattern.test(originalStyles)) throw new Error('Missing Android application theme');
-  await writeFile(styles, originalStyles.replace(pattern,
-    '$1\n        <item name="android:windowBackground">@color/varavu_window_background</item>'));
+  originalStyles = originalStyles.replace(pattern,
+    '$1\n        <item name="android:windowBackground">@color/varavu_window_background</item>');
 }
+
+await writeFile(styles, applyLaunchTheme(originalStyles));
 
 const appGradle = new URL('./android/app/build.gradle', import.meta.url);
 const releaseConfig = 'apply from: "../../native/release.gradle"';

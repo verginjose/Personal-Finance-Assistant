@@ -8,6 +8,7 @@ DELETE /api/command/notifications
 DELETE /api/command/subscriptions/:id/deactivate
 GET /api/auth/health
 GET /api/auth/me
+GET /api/auth/recovery/status
 GET /api/auth/users/:id
 GET /api/auth/users/search
 GET /api/bill/health
@@ -55,8 +56,14 @@ PATCH /api/command/notifications
 POST /api/auth/change-password
 POST /api/auth/login
 POST /api/auth/logout
+POST /api/auth/password/forgot
+POST /api/auth/password/reset
+POST /api/auth/password/verify-otp
+POST /api/auth/recovery/enroll
+POST /api/auth/recovery/verify
 POST /api/auth/refresh
 POST /api/auth/register
+POST /api/auth/register/otp
 POST /api/auth/stream-ticket
 POST /api/auth/users/bulk
 POST /api/bill/batch-process/:id

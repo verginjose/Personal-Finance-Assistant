@@ -393,7 +393,7 @@ class Member:
         slug = full_name.lower().replace(" ", ".")
         tag = uuid.uuid4().hex[:5]
         self.username = f"{slug}.{tag}"
-        self.email = f"{slug}.{tag}@example.com"
+        self.email = f"{slug}.{tag}@example.invalid"
         self.password = password
         self.user_id = None
         self.token = None

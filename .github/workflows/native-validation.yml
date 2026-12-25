@@ -57,6 +57,26 @@ jobs:
       - run: cargo +stable test --locked --all-targets --manifest-path ${{ matrix.service }}/Cargo.toml
       - run: cargo +stable clippy --locked --all-targets --manifest-path ${{ matrix.service }}/Cargo.toml -- -D warnings
 
+      - name: Email recovery integration (mock Brevo)
+        if: matrix.service == 'auth-service'
+        run: |
+          set -euo pipefail
+          db=$(docker run --detach -p 127.0.0.1::5432 -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=pfa_recovery_test postgres:15.20-alpine3.24)
+          cache=$(docker run --detach -p 127.0.0.1::6379 redis:7-alpine)
+          trap 'docker rm -fv "$db" "$cache" >/dev/null' EXIT
+          dbport=$(docker port "$db" 5432/tcp | cut -d: -f2)
+          cacheport=$(docker port "$cache" 6379/tcp | cut -d: -f2)
+          for attempt in {1..60}; do
+            if docker exec "$db" pg_isready -h 127.0.0.1 -U postgres -d pfa_recovery_test && docker exec "$cache" redis-cli ping | grep -q PONG; then
+              PFA_RECOVERY_DATABASE_URL="postgres://postgres@127.0.0.1:$dbport/pfa_recovery_test" \
+              PFA_RECOVERY_REDIS_URL="redis://127.0.0.1:$cacheport/" \
+                cargo +stable test --locked --manifest-path auth-service/Cargo.toml --lib recovery_http_round_trip -- --ignored
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+
       - name: PostgreSQL audit regressions
         if: matrix.service == 'command-service'
         run: |

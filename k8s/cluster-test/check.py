@@ -38,12 +38,20 @@ IMAGE_MIMES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
 OCR_WARM_MIN = int(os.environ.get("OCR_WARM_MIN", "10"))
 OCR_WARM_MAX = int(os.environ.get("OCR_WARM_MAX", "20"))
 JOURNEY_ATTEMPTS = 3
+RECOVERY_POST_PROBES = {
+    "POST /api/auth/register/otp",
+    "POST /api/auth/password/forgot",
+    "POST /api/auth/password/verify-otp",
+    "POST /api/auth/password/reset",
+    "POST /api/auth/recovery/enroll",
+    "POST /api/auth/recovery/verify",
+}
 
 
 def budget(path):
     if path.startswith("/api/query/") and time.monotonic() - LAST_WRITE < 1:
         return 500  # Replica WAL wait on read-after-write requests.
-    if path.startswith(("/api/auth/login", "/api/auth/register", "/api/auth/change-password")):
+    if path.startswith(("/api/auth/login", "/api/auth/register", "/api/auth/change-password", "/api/auth/password/", "/api/auth/recovery/")):
         return 1500
     if path.startswith(("/api/storage/", "/api/bill/", "/api/receipt/", "/api/profile/",
                         "/api/command/notifications/stream")):
@@ -107,7 +115,8 @@ def record(path, method, status, elapsed, limit_override=None, track_coverage=Tr
         TIMINGS.append(elapsed)
         if track_coverage:
             signature = method + " " + route
-            if 200 <= status < 300 or (signature == "POST /api/auth/register" and status == 400):
+            if (200 <= status < 300 or (signature == "POST /api/auth/register" and status == 400)
+                    or (signature in RECOVERY_POST_PROBES and expected_non_2xx and not failed)):
                 COVERED.add(signature)
         if slow:
             FAILURES.append("slow " + route)
@@ -798,6 +807,23 @@ def health(c, api):
     require(c.call("/api/" + api + "/health")["status"] == "UP", "service not up")
 
 
+def recovery_routes(c):
+    status = c.call("/api/auth/recovery/status")
+    require(isinstance(status.get("enabled"), bool), "recovery availability")
+    # Invalid input must not deliver an email, use up a send or mutate a
+    # probe account. Full success/replay tests run with a mock provider in CI.
+    denied = (400,) if status["enabled"] else (503,)
+    for path, payload in (
+        ("/api/auth/register/otp", {"email": "invalid"}),
+        ("/api/auth/password/forgot", {"email": "invalid"}),
+        ("/api/auth/password/verify-otp", {"email": "invalid", "otp": "invalid"}),
+        ("/api/auth/password/reset", {"email": "invalid"}),
+        ("/api/auth/recovery/enroll", {}),
+        ("/api/auth/recovery/verify", {"otp": "invalid"}),
+    ):
+        c.call(path, secret_data=payload, expected=denied)
+
+
 def image_slot(now):
     # The scheduler starts jobs at :00 and :30, including delayed starts.
     return now.minute < 15
@@ -824,6 +850,7 @@ def main(image=False):
     c.login()
     try:
         check("session", session, c)
+        check("recovery-routes", recovery_routes, c)
         check("bill", health, c, "bill")
         check("duplicate registration", lambda: c.call(
             "/api/auth/register",

@@ -1,0 +1,194 @@
+# Opt in after configuring Brevo. Auth itself keeps its default-deny
+# internet egress; only the fixed-target proxy may reach public HTTPS.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: brevo-egress
+  namespace: pfa
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: brevo-egress
+  namespace: pfa
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr crit;
+    events { worker_connections 128; }
+    http {
+      access_log off;
+      client_body_temp_path /tmp/client_body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      resolver kube-dns.kube-system.svc.cluster.local valid=60s ipv6=off;
+      server {
+        listen 8080;
+        client_max_body_size 16k;
+        location = /health { return 200 "ok"; }
+        location = /v3/smtp/email {
+          if ($request_method != POST) { return 405; }
+          set $mail_host api.brevo.com;
+          proxy_pass https://$mail_host/v3/smtp/email;
+          proxy_ssl_server_name on;
+          proxy_ssl_name api.brevo.com;
+          proxy_ssl_verify on;
+          proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+          proxy_ssl_verify_depth 4;
+          proxy_connect_timeout 3s;
+          proxy_read_timeout 5s;
+          proxy_send_timeout 5s;
+          proxy_next_upstream off;
+          proxy_pass_request_headers off;
+          proxy_set_header Host api.brevo.com;
+          proxy_set_header Content-Type application/json;
+          proxy_set_header api-key $http_api_key;
+        }
+        location / { return 404; }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: brevo-egress
+  namespace: pfa
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: brevo-egress}
+  template:
+    metadata:
+      labels:
+        app: brevo-egress
+        sidecar.istio.io/inject: "true"
+    spec:
+      serviceAccountName: brevo-egress
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nginx
+          # Same mirrored, pinned base used by the registry and Cargo proxies.
+          image: 127.0.0.1:30500/base/nginx:alpine@sha256:697b0b156c70b91130853fd0675c6be36665939d5f93dce2686be04b4c3f98a8
+          command: [nginx, -c, /etc/brevo/nginx.conf, -g, "daemon off;"]
+          ports:
+            - {name: http, containerPort: 8080}
+          resources:
+            requests: {cpu: 10m, memory: 8Mi}
+            limits: {cpu: 100m, memory: 32Mi}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /health, port: 8080}
+          livenessProbe:
+            httpGet: {path: /health, port: 8080}
+          volumeMounts:
+            - {name: config, mountPath: /etc/brevo, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: brevo-egress}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: brevo-egress
+  namespace: pfa
+spec:
+  selector: {app: brevo-egress}
+  ports:
+    - {name: http, port: 8080, targetPort: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: auth-to-brevo-egress
+  namespace: pfa
+spec:
+  podSelector:
+    matchLabels: {app: auth-service}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: brevo-egress}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: brevo-egress
+  namespace: pfa
+spec:
+  podSelector:
+    matchLabels: {app: brevo-egress}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: auth-service}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4]
+      ports:
+        - {protocol: TCP, port: 443}
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: brevo-egress
+  namespace: pfa
+spec:
+  selector:
+    matchLabels: {app: brevo-egress}
+  mtls: {mode: STRICT}
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: brevo-egress
+  namespace: pfa
+spec:
+  selector:
+    matchLabels: {app: brevo-egress}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            serviceAccounts: [pfa/auth-service]
+      to:
+        - operation:
+            ports: ["8080"]
+            methods: [POST]
+            paths: [/v3/smtp/email]
+---
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata:
+  name: brevo-api
+  namespace: pfa
+spec:
+  hosts: [api.brevo.com]
+  exportTo: ["."]
+  location: MESH_EXTERNAL
+  ports:
+    - {number: 443, name: tls, protocol: TLS}
+  resolution: DNS

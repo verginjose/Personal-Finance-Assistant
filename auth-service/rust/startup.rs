@@ -80,7 +80,20 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             "ALERT_TEST_5XX_USERS enabled: configured test accounts will receive HTTP 503 via /internal/verify"
         );
     }
+    let mut mailer = auth::Mailer::from_env();
+    // Do not break login on an upgraded database before applying migration
+    // 029. Recovery remains off until a migration-aware restart.
+    if mailer.is_some()
+        && sqlx::query("SELECT recovery_email_verified FROM auth.users LIMIT 0")
+            .execute(&db)
+            .await
+            .is_err()
+    {
+        tracing::warn!("Recovery schema unavailable; email recovery disabled");
+        mailer = None;
+    }
     let app = App {
+        mailer,
         home_safe,
         home_public_rps,
         home_active_users,

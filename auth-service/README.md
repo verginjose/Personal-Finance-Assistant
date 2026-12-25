@@ -44,3 +44,5 @@ verifies the public route inventory through the internal frontend.
 Command and Query were also replaced by Rust services; the retired Spring code
 and deployment can be recovered from Git history; database schema and existing
 user/session formats require no rollback migration.
+
+See [Email OTP password recovery](../docs/password-recovery.md) for enrollment, deployment, security and validation.

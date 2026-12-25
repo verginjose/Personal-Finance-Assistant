@@ -23,7 +23,29 @@ pub(crate) async fn find_email(app: &App, email: &str) -> Result<User> {
         .map_err(Error::internal)?
         .ok_or_else(Error::unauthorized)
 }
-pub(crate) async fn register(State(app): State<App>, Json(body): Json<Value>) -> Result<Response> {
+fn synthetic_registration(headers: &HeaderMap, email: &str) -> bool {
+    super::rate_limit::is_local_test(headers) && email.ends_with("@example.invalid")
+}
+
+#[cfg(test)]
+#[test]
+fn only_reserved_local_fixture_addresses_skip_otp() {
+    let mut headers = HeaderMap::new();
+    assert!(!synthetic_registration(&headers, "probe@example.invalid"));
+    headers.insert("x-pfa-local-test", "1".parse().unwrap());
+    assert!(synthetic_registration(&headers, "probe@example.invalid"));
+    assert!(!synthetic_registration(&headers, "person@example.com"));
+    assert!(!synthetic_registration(
+        &headers,
+        "probe@example.invalid.other.com"
+    ));
+}
+
+pub(crate) async fn register(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Response> {
     let email = input_string(&body, "email")?;
     let name = input_string(&body, "username")?;
     let password = input_string(&body, "password")?;
@@ -46,18 +68,28 @@ pub(crate) async fn register(State(app): State<App>, Json(body): Json<Value>) ->
             .and_then(Value::as_str)
             .unwrap_or("INR"),
     )?;
+    // Synthetic local-only load tests have no real inbox. The edge strips
+    // the marker from every public request; no public user can opt out.
+    // These synthetic accounts cannot enroll for recovery and remain unverified.
+    let synthetic = synthetic_registration(&headers, email);
+    if !synthetic {
+        super::recovery::consume_registration_otp(&app, &body).await?;
+    }
     let password = hash(&app, password.into()).await?;
-    let user = sqlx::query_as::<_, User>(
-        "INSERT INTO auth.users (email,username,password,role,default_currency) VALUES ($1,$2,$3,'USER',$4) ON CONFLICT DO NOTHING RETURNING *",
-    )
-    .bind(email)
-    .bind(name)
-    .bind(password)
-    .bind(currency)
-    .fetch_optional(db(&app))
-    .await
-    .map_err(Error::internal)?
-    .ok_or_else(|| Error::bad("Email or username already registered"))?;
+    let statement = if synthetic {
+        "INSERT INTO auth.users (email,username,password,role,default_currency) VALUES ($1,$2,$3,'USER',$4) ON CONFLICT DO NOTHING RETURNING *"
+    } else {
+        "INSERT INTO auth.users (email,username,password,role,default_currency,recovery_email_verified) VALUES ($1,$2,$3,'USER',$4,TRUE) ON CONFLICT DO NOTHING RETURNING *"
+    };
+    let user = sqlx::query_as::<_, User>(statement)
+        .bind(email)
+        .bind(name)
+        .bind(password)
+        .bind(currency)
+        .fetch_optional(db(&app))
+        .await
+        .map_err(Error::internal)?
+        .ok_or_else(|| Error::bad("Email or username already registered"))?;
     Ok((StatusCode::CREATED, Json(json!({"userId":user.id,"email":user.email,"username":user.username,"role":user.role,"defaultCurrency":user.default_currency}))).into_response())
 }
 pub(crate) async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
@@ -151,25 +183,31 @@ pub(crate) async fn change_password(
         .execute(&mut *transaction)
         .await
         .map_err(Error::internal)?;
-    // Revocation must succeed before committing the password. On a Redis
-    // failure the database transaction rolls back and the request fails closed.
-    redis::Script::new(r#"local tokens=redis.call('SMEMBERS',KEYS[1]); for _,t in ipairs(tokens) do redis.call('DEL','refresh_token:'..t) end; redis.call('DEL',KEYS[1]); return redis.call('INCR',KEYS[2])"#).key(format!("user_tokens:{}",c.sub)).key(format!("session_version:{}",c.user_id)).invoke_async::<i64>(&mut app.redis.clone()).await.map_err(Error::internal)?;
+    revoke_all_sessions(&app, &user.email, user.id).await?;
     transaction.commit().await.map_err(Error::internal)?;
-    let control = json!({
-        "kind": "session-revoked",
-        "userId": c.user_id,
-        "sid": serde_json::Value::Null,
-        "allSessions": true,
-    });
+    publish_all_sessions_revoked(&app, user.id).await;
+    let mut response = Json(json!({"message":"Password changed successfully"})).into_response();
+    response
+        .headers_mut()
+        .insert("set-cookie", cookie("", true));
+    Ok(response)
+}
+
+// Used by both password-change and recovery. Call while holding the
+// exclusive user-row lock and before committing the password update.
+pub(crate) async fn revoke_all_sessions(app: &App, email: &str, user_id: uuid::Uuid) -> Result<()> {
+    redis::Script::new(r#"local tokens=redis.call('SMEMBERS',KEYS[1]); for _,t in ipairs(tokens) do redis.call('DEL','refresh_token:'..t) end; redis.call('DEL',KEYS[1]); return redis.call('INCR',KEYS[2])"#)
+        .key(format!("user_tokens:{email}"))
+        .key(format!("session_version:{user_id}"))
+        .invoke_async::<i64>(&mut app.redis.clone()).await.map_err(Error::internal)?;
+    Ok(())
+}
+pub(crate) async fn publish_all_sessions_revoked(app: &App, user_id: uuid::Uuid) {
+    let control = json!({"kind":"session-revoked","userId":user_id,"sid":null,"allSessions":true});
     let _ = redis::AsyncCommands::publish::<_, _, i64>(
         &mut app.redis.clone(),
         "pfa:live:control",
         control.to_string(),
     )
     .await;
-    let mut response = Json(json!({"message":"Password changed successfully"})).into_response();
-    response
-        .headers_mut()
-        .insert("set-cookie", cookie("", true));
-    Ok(response)
 }

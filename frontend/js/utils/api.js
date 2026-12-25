@@ -601,7 +601,7 @@ async function rawRequest(method, path, { body, params, headers = {}, raw = fals
 
   // These endpoints report "wrong password" as a 401 too. Never treat that as an
   // expired session: pass the response through so the form shows the real error.
-  const isAuthRequest = path === '/auth/login' || path === '/auth/refresh' || path === '/auth/register';
+  const isAuthRequest = path === '/auth/login' || path === '/auth/refresh' || path === '/auth/register' || path === '/auth/register/otp' || path.startsWith('/auth/password/');
 
   // Handle 401 Unauthorized for token refresh. The refresh credential is an
   // HttpOnly cookie, so attempt one silent refresh even when the localStorage

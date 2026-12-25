@@ -31,6 +31,7 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | GET | `/query/analytics/transaction-entries` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
 | GET | `/query/analytics/transactions/by-type` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
 | GET | `/query/analytics/transactions/income-by-category` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
+| GET | `/auth/recovery/status` | Recovery enrollment status | Online only | Online only | Authenticated server status, never cached |
 | GET | `/auth/me` | Profile and session identity | Cached profile | Online | Server identity for vault enable/unlock |
 | GET | `/auth/users/search` | Directory and identity lookup | Online only | Online only | No global directory download |
 | GET | `/auth/users/{id}` | Directory and identity lookup | Online only | Online only | No global directory download |
@@ -64,11 +65,17 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | PATCH | `/command/entries/{id}/amount` | Command API | Durable | Online | Strict entry version and immutable amount patch |
 | PATCH | `/command/goals/{id}/contribute` | Goal contribution | Durable | Durable | Transactional exact increment with goal alias and operation journal |
 | PATCH | `/command/notifications` | Observed notification action | Client pending | Client pending | Owner-scoped ID set and atomic journal, requires protocol 1 |
+| POST | `/auth/password/forgot` | Forgot password | Online only | Online only | OTPs, passwords and reset grants never cached or replayed |
+| POST | `/auth/password/verify-otp` | Verify email code | Online only | Online only | OTPs, passwords and reset grants never cached or replayed |
+| POST | `/auth/password/reset` | Reset password | Online only | Online only | OTPs, passwords and reset grants never cached or replayed |
+| POST | `/auth/recovery/enroll` | Signed-in recovery enrollment | Online only | Online only | OTPs, passwords and reset grants never cached or replayed |
+| POST | `/auth/recovery/verify` | Verify recovery email | Online only | Online only | OTPs, passwords and reset grants never cached or replayed |
 | POST | `/auth/change-password` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
 | POST | `/auth/login` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
 | POST | `/auth/logout` | Account and profile menus | Online with local sign-out | Immediate local lock | Remote revocation requires an authenticated Auth request |
 | POST | `/auth/refresh` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
-| POST | `/auth/register` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
+| POST | `/auth/register` | New verified account | Online only | Online only | Registration OTP required; credentials excluded from vault and replay |
+| POST | `/auth/register/otp` | Send verification code for new account | Online only | Online only | Never cached or replayed |
 | POST | `/auth/stream-ticket` | Session, password and notifications | Online only | Online only | Credentials and tickets excluded from vault and replay |
 | POST | `/auth/users/bulk` | Directory lookup | Online query | Online query | Read-only lookup, no replay |
 | POST | `/bill/batch-process/{id}` | Scanner and batch OCR | Online | Online | Remote admission and GPU work; durable file intent pending |

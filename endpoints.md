@@ -6,11 +6,18 @@ Paths are relative to `/api`. Reads use `/query` and analytics use
 | Service | Method | Path | Required Headers | Request Body (schema) | Response Body (schema) |
 |---|---|---|---|---|---|
 | **Auth** | POST | /auth/login | – | `LoginRequest` { email:string, password:string } | `LoginResponse` { token:string, refreshToken:string, userId:string, userId (UUID) } |
-| **Auth** | POST | /auth/register | – | `RegisterRequest` { email:string, password:string, role:string } | `RegisterResponse` { id:string, email:string, role:string } |
+| **Auth** | POST | /auth/register/otp | – | `{ email }` | Generic acknowledgement; send registration OTP if eligible |
+| **Auth** | POST | /auth/register | – | `RegisterRequest` { email:string, username:string, password:string, otp:string, defaultCurrency:string } | `RegisterResponse` { id:string, email:string, role:string } |
 | **Auth** | GET | /auth/health | – | – | `{ status:"UP", service:"auth-service" }` |
 | **Auth** | GET | /auth/me | `Authorization: Bearer <jwt>` | – | `{ email:string, role:string }` |
 | **Auth** | POST | /auth/refresh | – | `RefreshTokenRequest` { refreshToken:string } | `LoginResponse` (new tokens) |
 | **Auth** | POST | /auth/logout | `Authorization: Bearer <jwt>` | `LogoutRequest` { refreshToken:string } | `{ message:"Logged out successfully" }` |
+| **Auth** | GET | /auth/recovery/status | Bearer JWT | – | `{ enabled, verified }` |
+| **Auth** | POST | /auth/recovery/enroll | Bearer JWT | `{ currentPassword }` | Send enrollment code to registered email |
+| **Auth** | POST | /auth/recovery/verify | Bearer JWT | `{ otp }` | `{ verified: true }` |
+| **Auth** | POST | /auth/password/forgot | – | `{ email }` | Uniform acknowledgement (no account enumeration) |
+| **Auth** | POST | /auth/password/verify-otp | – | `{ email, otp }` | `{ resetToken }` (single-use, five minutes) |
+| **Auth** | POST | /auth/password/reset | – | `{ email, resetToken, newPassword }` | Reset password and revoke all sessions |
 | **Auth** | POST | /auth/change-password | `Authorization: Bearer <jwt>` | `ChangePasswordRequest` { currentPassword:string, newPassword:string } | `{ message:"Password changed successfully" }` |
 | **Command** | POST | /command/create | `X-User-Id: <uuid>` | `CreateEntryRequest` (see DTO) | `CreateEntryResponse` (full entry) |
 | **Command** | PUT | /command/update | `X-User-Id: <uuid>` | `UpdateEntryRequest` (full fields) | `CreateEntryResponse` |

@@ -53,6 +53,22 @@ function applyChange(page, op, firstPage, confirmed) {
   return { ...page, content, totalElements: count };
 }
 
+// Keep the first expense page of each group ahead of historical pages.
+// A larger first-page budget accommodates groups with many split members.
+const PAGE_LIMIT = 200;
+function cachePage(state, key, group, params, page) {
+  const firstPage = Number(params?.page || 0) === 0;
+  const limit = firstPage ? 48_000 : 24_000;
+  if (new TextEncoder().encode(JSON.stringify(page)).length > limit) return;
+  delete state.pages[key];
+  state.pages[key] = { group, firstPage, page };
+  const keys = Object.keys(state.pages);
+  if (keys.length > PAGE_LIMIT) {
+    const oldestHistory = keys.find(k => !state.pages[k].firstPage);
+    delete state.pages[oldestHistory || keys[0]];
+  }
+}
+
 export function createWebGroups({ store, transport, onChange }) {
   const access = (owner, apply) => store(owner, 'shared-expenses', apply && (state => apply(state || empty())));
   const load = async owner => (await access(owner)) || empty();
@@ -68,11 +84,7 @@ export function createWebGroups({ store, transport, onChange }) {
         if (previous.epoch === state.epoch) {
           // Bound the encrypted page cache independently of pending changes.
           delete state.pages[key];
-          if (JSON.stringify(page).length <= 24_000) {
-            state.pages[key] = { group, firstPage: Number(params?.page || 0) === 0, page };
-            const keys = Object.keys(state.pages);
-            if (keys.length > 200) delete state.pages[keys[0]];
-          }
+          cachePage(state, key, group, params, page);
         }
         return { state };
       });
@@ -91,9 +103,8 @@ export function createWebGroups({ store, transport, onChange }) {
         fallback = await readLegacy();
         if (fallback) {
           await access(owner, state => {
-            if (previous.epoch === state.epoch && !state.pages[key] && Object.keys(state.pages).length < 200
-                && JSON.stringify(fallback).length <= 24_000) {
-              state.pages[key] = { group, firstPage: Number(params?.page || 0) === 0, page: fallback };
+            if (previous.epoch === state.epoch && !state.pages[key]) {
+              cachePage(state, key, group, params, fallback);
             }
             return { state };
           });
@@ -102,7 +113,9 @@ export function createWebGroups({ store, transport, onChange }) {
     }
     const state = await load(owner);
     let page = state.pages[key]?.page ?? fallback;
-    if (!page) throw new Error('This expense page has not been downloaded for offline use.');
+    if (!page) throw Object.assign(new Error('This expense page has not been downloaded for offline use.'), {
+      transient: true, code: 'OFFLINE_CACHE_MISS',
+    });
     const pending = state.pending.filter(op => op.group === group);
     const blocked = pending.filter(op => op.error);
     for (const op of pending) {

@@ -143,6 +143,19 @@ describe('automatic conflict resolution without user prompts', () => {
     }
   });
 
+  it('retains the first group expense page when long history fills the cache', async () => {
+    const groups = createWebGroups({ store: memoryStore(), transport: vi.fn(), onChange: vi.fn() });
+    const read = (page, fallback = true) => groups.read(owner, 5, `page-${page}`, { page, size: 8 },
+      async () => ({ content: [{ id: page, description: page ? 'History' : 'First expense' }], totalElements: 2000 }),
+      async () => null, fallback);
+    for (let page = 0; page < 205; page++) await read(page);
+    const offline = () => { throw Object.assign(new Error('Offline'), { transient: true }); };
+    await expect(groups.read(owner, 5, 'page-0', { page: 0, size: 8 }, offline, async () => null, true))
+      .resolves.toMatchObject({ content: [{ description: 'First expense' }] });
+    await expect(groups.read(owner, 5, 'page-1', { page: 1, size: 8 }, offline, async () => null, true))
+      .rejects.toMatchObject({ code: 'OFFLINE_CACHE_MISS', transient: true });
+  });
+
   it('auto-merges group expense 409 revision conflicts in web groups', async () => {
     const store = memoryStore();
     const base = {

@@ -63,6 +63,8 @@ function fixture(path) {
   if (path.endsWith('/goals')) return goals;
   if (path.endsWith('/budgets')) return budgets;
   if (path.endsWith('/groups/5')) return group;
+  if (path.endsWith('/groups/6')) return { ...group, id: 6, name: 'Partial trip' };
+  if (path.endsWith('/groups/6/expenses')) return { content: [{ id: 60, description: 'Saved taxi', amount: 75, currency: 'INR' }], totalElements: 1, totalPages: 1 };
   if (path.endsWith('/members')) return [{ id: 1, userId, status: 'ACCEPTED', role: 'ADMIN', name: 'Fixture' }];
   if (path.endsWith('/balances')) return { memberBalances: [], simplifiedDebts: [] };
   if (path.endsWith('/expenses')) return { content: [...sharedExpenses.values()], totalElements: sharedExpenses.size, totalPages: 1 };
@@ -536,6 +538,12 @@ try {
   }, test.toString());
   await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
   await Promise.all(downloads);
+  // Simulate a group whose download stopped before balances were saved.
+  await callOfflineApi(async api => Promise.all([
+    api.get('/query/groups/6'),
+    api.get('/query/groups/6/members'),
+    api.get('/query/groups/6/expenses', { page: 0, size: 8 }),
+  ]));
   const atRest = await page.evaluate(async () => {
     const open = indexedDB.open('varavu-offline');
     const db = await new Promise((resolve, reject) => {
@@ -584,6 +592,11 @@ try {
   assert.equal(savedViews[0][0].name, group.name);
   assert.equal(savedViews[1].name, group.name);
   assert.equal(savedViews[2].content.length, 2);
+  await page.evaluate(() => window.navigateTo('split', { query: '?group=6' }));
+  await page.locator('[data-partial-group]').waitFor();
+  assert(await page.getByText('Saved taxi', { exact: true }).isVisible());
+  assert.equal(await page.locator('.settle-btn').count(), 0);
+  assert.equal(await page.locator('#sp-retry').count(), 1);
   const shared = await callOfflineApi(async api => {
     const path = '/command/groups/5/expenses';
     await api.put(path + '/10', { description: 'Offline shared edit', revision: 2 });

@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest';
 import { addExpenseModal, renderSplit } from '../../js/views/split.js';
-import { Auth } from '../../js/utils/api.js';
+import { api, Auth } from '../../js/utils/api.js';
 
 function mockFetchJson(data, status = 200) {
   global.fetch.mockResolvedValueOnce({
@@ -47,6 +47,57 @@ describe('renderSplit', () => {
     document.body.appendChild(container);
     global.fetch.mockReset();
     vi.stubGlobal('crypto', { randomUUID: () => '11111111-2222-3333-4444-555555555555' });
+  });
+
+  it('shows cached expense details during a partial download and recovers on reconnect', async () => {
+    const group = { id: 5, name: 'Trip', currency: 'INR', currentUserStatus: 'ACCEPTED' };
+    const cacheMiss = Object.assign(new Error('Not saved'), { transient: true, code: 'OFFLINE_CACHE_MISS' });
+    let partial = true;
+    const read = vi.spyOn(api, 'get').mockImplementation(async path => {
+      if (path === '/query/groups') return [group];
+      if (path === '/query/groups/5') { if (partial) throw cacheMiss; return group; }
+      if (path.endsWith('/balances')) { if (partial) throw cacheMiss; return { simplifiedDebts: [] }; }
+      if (path.endsWith('/members')) return [{ userId, status: 'ACCEPTED', name: 'Morgan' }];
+      if (path.endsWith('/expenses')) return { content: [{ id: 12, description: 'Taxi', amount: 100, currency: 'INR', paidBy: userId }], totalPages: 1 };
+      return { content: [], totalPages: 1 };
+    });
+    onTestFinished(() => read.mockRestore());
+
+    await renderSplit(container);
+    await vi.waitFor(() => expect(container.querySelector('.group-card')).toBeTruthy());
+    container.querySelector('.group-card').click();
+    await vi.waitFor(() => expect(container.querySelector('[data-partial-group]')).toBeTruthy());
+    expect(container.textContent).toContain('Taxi');
+    expect(container.textContent).not.toContain('All settled up');
+    expect(container.querySelector('.settle-btn')).toBeNull();
+    expect(container.querySelector('#sp-add-expense')).toBeNull();
+    expect(container.querySelector('#sp-retry')).toBeTruthy();
+
+    partial = false;
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(container.querySelector('#sp-add-expense')).toBeTruthy());
+    expect(container.querySelector('[data-partial-group]')).toBeNull();
+    expect(container.textContent).toContain('Taxi');
+  });
+
+  it('never displays partial expense data on a definitive group access denial', async () => {
+    const group = { id: 5, name: 'Trip', currency: 'INR', currentUserStatus: 'ACCEPTED' };
+    const read = vi.spyOn(api, 'get').mockImplementation(async path => {
+      if (path === '/query/groups') return [group];
+      if (path === '/query/groups/5') return group;
+      if (path.endsWith('/balances')) throw Object.assign(new Error('Forbidden'), { status: 403 });
+      if (path.endsWith('/members')) return [{ userId, status: 'ACCEPTED', name: 'Morgan' }];
+      if (path.endsWith('/expenses')) return { content: [{ id: 12, description: 'Private taxi', amount: 100 }], totalPages: 1 };
+      return { content: [], totalPages: 1 };
+    });
+    onTestFinished(() => read.mockRestore());
+    await renderSplit(container);
+    await vi.waitFor(() => expect(container.querySelector('.group-card')).toBeTruthy());
+    container.querySelector('.group-card').click();
+    await vi.waitFor(() => expect(container.getElementsByTagName('p')[0]?.textContent).toContain('Forbidden'));
+    expect(container.textContent).not.toContain('Private taxi');
+    expect(container.querySelector('[data-partial-group]')).toBeNull();
+    expect(container.querySelector('#sp-retry')).toBeNull();
   });
 
   it('sends createdBy when creating a group', async () => {

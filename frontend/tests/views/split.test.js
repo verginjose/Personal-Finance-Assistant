@@ -43,6 +43,7 @@ describe('renderSplit', () => {
 
   beforeEach(() => {
     Auth.save({ token: 't', refreshToken: 'r', userId, email: 'a@b.com' });
+    window.dispatchEvent(new Event('auth-change'));
     container = document.createElement('div');
     document.body.appendChild(container);
     global.fetch.mockReset();
@@ -187,6 +188,33 @@ describe('renderSplit', () => {
     currency.dispatchEvent(new Event('change'));
     expect(amounts()).toEqual(['$25.00', '$10.00', '$15.00']);
     expect(legend()).toEqual(['Your share · 40%', 'Taylor · 60%']);
+  });
+
+  it('refuses a cached settlement amount if the latest server balance changed', async () => {
+    const peer = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff';
+    const members = [{ userId, name: 'Morgan', status: 'ACCEPTED' }, { userId: peer, name: 'Pat', status: 'ACCEPTED' }];
+    mockGroupDetailApi(members);
+    const base = global.fetch.getMockImplementation();
+    let changed = false;
+    let posts = 0;
+    global.fetch.mockImplementation(async (url, opts = {}) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/balances')) return { status: 200, ok: true, text: async () => JSON.stringify({
+        simplifiedDebts: [{ fromUserId: userId, toUserId: peer, amount: changed ? 25 : 50 }],
+      }) };
+      if (path.endsWith('/settle-plan')) posts++;
+      return base(url, opts);
+    });
+    await renderSplit(container);
+    await vi.waitFor(() => expect(container.querySelector('.group-card')).toBeTruthy());
+    container.querySelector('.group-card').click();
+    await vi.waitFor(() => expect(container.querySelector('.settle-btn')).toBeTruthy());
+    container.querySelector('.settle-btn').click();
+    await vi.waitFor(() => expect(document.getElementById('confirm-ok-btn')).toBeTruthy());
+    changed = true;
+    document.getElementById('confirm-ok-btn').click();
+    await vi.waitFor(() => expect(container.querySelector('.settle-btn')?.dataset.value).toBe('25'));
+    expect(posts).toBe(0);
   });
 
   it('records a settlement when clicking Record Payment', async () => {

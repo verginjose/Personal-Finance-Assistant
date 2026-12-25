@@ -1,9 +1,9 @@
 import { CURRENCY_OPTIONS, currencyLabel, currencyOptionHtml, createSearchableSelect, syncFlatpickrA11y } from '../utils/ui.js';
 import { destroyOverlayPickers } from '../utils/overlays.js';
-import { api, Auth, toast, startMobileLedgerSync } from '../utils/api.js';
+import { api, Auth, toast, startMobileLedgerSync, localViewAvailable, hasLocalLedgerSnapshot, beginViewRefresh } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { createBarChart, destroyChart } from '../utils/charts.js';
-import { analyticsPreset, getTotals } from '../utils/totals.js';
+import { analyticsPreset, getTotals, normalizeTotals } from '../utils/totals.js';
 import {
   pageHeader, skeletonChart, formatMoney, formatCompact, formatCategory, formatMonth,
   formatDate, esc,
@@ -416,55 +416,79 @@ async function loadAnalytics(userId) {
     endDate: params.endDate ? params.endDate.slice(0, 10) : null,
   };
 
-  const [expResult, incResult, totalsResult, timelineResult] = await Promise.allSettled([
-    api.get('/query/analytics/category-pie-chart', { ...params, transactionFilter: 'EXPENSE' }),
-    api.get('/query/analytics/category-pie-chart', { ...params, transactionFilter: 'INCOME' }),
-    getTotals(rangeForTotals),
-    api.get('/query/analytics/timeline-chart', params),
+  const owner = Auth.getUserId();
+  const current = () => token === loadToken && !!document.getElementById('a-kpis') && Auth.getUserId() === owner;
+  const requestResults = (options = {}) => Promise.allSettled([
+    api.get('/query/analytics/category-pie-chart', { ...params, transactionFilter: 'EXPENSE' }, options),
+    api.get('/query/analytics/category-pie-chart', { ...params, transactionFilter: 'INCOME' }, options),
+    options.cacheOnly
+      ? api.get('/query/summary', { ...rangeForTotals, userId, tzOffsetMinutes: -new Date().getTimezoneOffset() }, options).then(normalizeTotals)
+      : getTotals(rangeForTotals),
+    api.get('/query/analytics/timeline-chart', params, options),
   ]);
-
-  if (token !== loadToken || !document.getElementById('a-kpis')) return;
-
-  const expPie = expResult.status === 'fulfilled' ? expResult.value : null;
-  const incPie = incResult.status === 'fulfilled' ? incResult.value : null;
-
-  if (expPie) mountCategoryList('a-expense-wrap', expPie, 'Smaller categories', 'EXPENSE', rangeForTotals);
-  else showError('a-expense-wrap', expResult.reason?.message);
-
-  if (incPie) mountCategoryList('a-income-wrap', incPie, null, 'INCOME', rangeForTotals);
-  else showError('a-income-wrap', incResult.reason?.message);
-
-  // The shared totals selector is the single source of truth, so the KPI strip
-  // and the Dashboard agree. Pie sums are only a fallback when it is unavailable.
-  const totals = totalsResult.status === 'fulfilled' ? totalsResult.value : null;
-  const available = !!totals?.available;
-  const selector = document.getElementById('a-currency');
-  for (const row of totals?.byCurrency || []) {
-    if (/^[A-Z]{3}$/.test(row.currency) && !Object.hasOwn(selector.tomselect?.options || {}, row.currency)
-      && ![...selector.options].some(option => option.value === row.currency)) {
-      const label = currencyLabel(row.currency);
-      if (selector.tomselect) selector.tomselect.addOption({ value: row.currency, text: label });
-      else selector.add(new Option(label, row.currency));
-    }
+  // A complete personal ledger is already local-first. Only probe saved
+  // chart snapshots while the initial ledger download is incomplete.
+  let saved;
+  if (navigator.onLine !== false && localViewAvailable() && !await hasLocalLedgerSnapshot().catch(() => false)) {
+    saved = await requestResults({ cacheOnly: true });
+    if (!current()) return;
+    if (saved.some(result => result.status === 'fulfilled')) renderResults(saved);
+    else saved = null;
   }
-  if (available || (expPie && incPie)) {
-    const incomeTotal = available ? totals.income : sum(incPie.datasets?.[0]?.data);
-    const expenseTotal = available ? totals.expense : sum(expPie.datasets?.[0]?.data);
-    const netTotal = available ? totals.net : incomeTotal - expenseTotal;
-    renderKpis(incomeTotal, expenseTotal, available ? totals.count : null, netTotal);
-  } else {
-    lastKpis = null;
-    for (const id of ['a-net', 'a-income', 'a-expense', 'a-count']) {
-      const el = document.getElementById(id);
-      if (el) { el.textContent = '—'; el.title = ''; el.removeAttribute('aria-label'); }
-    }
-  }
+  if (!current()) return;
+  const finish = saved ? beginViewRefresh() : () => {};
+  try {
+    let results = await requestResults(saved ? { cacheFallback: false } : {});
+    if (!current()) return;
+    if (saved) results = results.map((result, index) =>
+      result.status === 'rejected' && result.reason?.transient && saved[index].status === 'fulfilled' ? saved[index] : result);
+    renderResults(results);
+  } finally { finish(); }
 
-  if (timelineResult.status === 'fulfilled') {
-    lastTimeline = { timeline: timelineResult.value, timelineType: params.timelineType };
-    redrawTimeline();
-  } else {
-    showError('a-timeline-wrap', timelineResult.reason?.message);
+  function renderResults([expResult, incResult, totalsResult, timelineResult]) {
+    if (!current()) return;
+
+    const expPie = expResult.status === 'fulfilled' ? expResult.value : null;
+    const incPie = incResult.status === 'fulfilled' ? incResult.value : null;
+
+    if (expPie) mountCategoryList('a-expense-wrap', expPie, 'Smaller categories', 'EXPENSE', rangeForTotals);
+    else showError('a-expense-wrap', expResult.reason?.message);
+
+    if (incPie) mountCategoryList('a-income-wrap', incPie, null, 'INCOME', rangeForTotals);
+    else showError('a-income-wrap', incResult.reason?.message);
+
+    // The shared totals selector is the single source of truth, so the KPI strip
+    // and the Dashboard agree. Pie sums are only a fallback when it is unavailable.
+    const totals = totalsResult.status === 'fulfilled' ? totalsResult.value : null;
+    const available = !!totals?.available;
+    const selector = document.getElementById('a-currency');
+    for (const row of totals?.byCurrency || []) {
+      if (/^[A-Z]{3}$/.test(row.currency) && !Object.hasOwn(selector.tomselect?.options || {}, row.currency)
+        && ![...selector.options].some(option => option.value === row.currency)) {
+        const label = currencyLabel(row.currency);
+        if (selector.tomselect) selector.tomselect.addOption({ value: row.currency, text: label });
+        else selector.add(new Option(label, row.currency));
+      }
+    }
+    if (available || (expPie && incPie)) {
+      const incomeTotal = available ? totals.income : sum(incPie.datasets?.[0]?.data);
+      const expenseTotal = available ? totals.expense : sum(expPie.datasets?.[0]?.data);
+      const netTotal = available ? totals.net : incomeTotal - expenseTotal;
+      renderKpis(incomeTotal, expenseTotal, available ? totals.count : null, netTotal);
+    } else {
+      lastKpis = null;
+      for (const id of ['a-net', 'a-income', 'a-expense', 'a-count']) {
+        const el = document.getElementById(id);
+        if (el) { el.textContent = '—'; el.title = ''; el.removeAttribute('aria-label'); }
+      }
+    }
+
+    if (timelineResult.status === 'fulfilled') {
+      lastTimeline = { timeline: timelineResult.value, timelineType: params.timelineType };
+      redrawTimeline();
+    } else {
+      showError('a-timeline-wrap', timelineResult.reason?.message);
+    }
   }
 }
 

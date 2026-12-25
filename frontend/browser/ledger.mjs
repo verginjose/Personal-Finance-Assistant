@@ -46,6 +46,8 @@ let snapshotVersion = 1;
 let nextId = 43;
 const sharedExpenses = new Map();
 let apiUnavailable = false;
+let holdGroupRefresh = null;
+let heldGroupRequests = 0;
 
 function fixture(path) {
   if (path === '/api/auth/refresh') return { token: fixtureToken };
@@ -90,6 +92,10 @@ const server = createServer(async (request, response) => {
     response.writeHead(200, { 'Content-Type': 'image/png' });
     response.end(await readFile(join(root, 'assets/varavu-mark.png')));
     return;
+  }
+  if (holdGroupRefresh && request.method === 'GET' && pathname.startsWith('/api/query/groups/5')) {
+    heldGroupRequests++;
+    await holdGroupRefresh;
   }
   if (pathname.startsWith('/api/') && apiUnavailable) {
     response.writeHead(503, { 'Content-Type': 'text/html' });
@@ -538,6 +544,30 @@ try {
   }, test.toString());
   await page.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
   await Promise.all(downloads);
+  // Warm-cache online navigation must paint before ANY of the new group
+  // requests finish. Release the server gate only after verifying the UI.
+  await callOfflineApi(async api => Promise.all([
+    api.get('/query/groups/5'), api.get('/query/groups/5/members'),
+    api.get('/query/groups/5/balances'), api.get('/query/groups/5/expenses', { page: 0, size: 8 }),
+  ]));
+  const originalShared = sharedExpenses.get(10);
+  sharedExpenses.set(10, { ...originalShared, description: 'Fresh shared expense' });
+  let releaseGroupRefresh;
+  holdGroupRefresh = new Promise(resolve => { releaseGroupRefresh = resolve; });
+  try {
+    await page.evaluate(() => window.navigateTo('split', { query: '?group=5' }));
+    await page.getByText('Confirmed shared expense', { exact: true }).first().waitFor({ timeout: 3000 });
+    await page.getByText('Saved balances · updating…', { exact: true }).waitFor({ timeout: 3000 });
+    assert.equal(await page.getByText('Fresh shared expense', { exact: true }).count(), 0);
+    assert(heldGroupRequests > 0, 'background group verification started');
+  } finally {
+    releaseGroupRefresh();
+    holdGroupRefresh = null;
+  }
+  await page.getByText('Fresh shared expense', { exact: true }).waitFor();
+  sharedExpenses.set(10, originalShared);
+  await callOfflineApi(async api => api.get('/query/groups/5/expenses', { page: 0, size: 8 }));
+  await page.evaluate(() => window.navigateTo('dashboard'));
   // Simulate a group whose download stopped before balances were saved.
   await callOfflineApi(async api => Promise.all([
     api.get('/query/groups/6'),

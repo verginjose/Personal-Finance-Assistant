@@ -1,4 +1,4 @@
-import { signOut, api, Auth, toast } from '../utils/api.js';
+import { signOut, api, Auth, toast, localViewAvailable, beginViewRefresh } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
   esc, escAttr, safeImageUrl, pageHeader, openModal, currencyOptionHtml, formatMoney, createSearchableSelect,
@@ -7,19 +7,35 @@ import {
 
 export async function renderProfile(container) {
   const email = Auth.getEmail() || '';
+  const owner = Auth.getUserId();
+  let mounted = true;
+  let editRevision = 0;
+  window.addEventListener('view-unmount', () => { mounted = false; }, { once: true });
+  const current = () => mounted && container.isConnected && Auth.getUserId() === owner;
 
   let profilePicture = '';
-  let currentUsername = '';
+  let currentUsername = Auth.getName() || '';
+  let cachedProfile = false;
   let defaultCurrency = Auth.getDefaultCurrency();
   try {
-    const me = await api.get('/auth/me');
+    let me;
+    if (navigator.onLine !== false && localViewAvailable()) {
+      try { me = await api.get('/auth/me', {}, { cacheOnly: true }); cachedProfile = !!me; }
+      catch { /* cold cache */ }
+    }
+    me ||= await api.get('/auth/me');
+    if (!current()) return;
     profilePicture = me.profilePicture || '';
-    currentUsername = me.username || me.name || '';
-    defaultCurrency = me.defaultCurrency || defaultCurrency;
-    Auth.setDefaultCurrency(defaultCurrency);
+    currentUsername = cachedProfile ? Auth.getName() || me.username || me.name || '' : me.username || me.name || '';
+    // A local preference save may be newer than the encrypted profile read.
+    if (!cachedProfile) {
+      defaultCurrency = me.defaultCurrency || defaultCurrency;
+      Auth.setDefaultCurrency(defaultCurrency);
+    }
   } catch { /* render what we have */ }
 
-  const displayName = currentUsername || email.split('@')[0] || 'User';
+  if (!current()) return;
+  let displayName = currentUsername || email.split('@')[0] || 'User';
 
   container.innerHTML = `
     ${pageHeader('Profile', '')}
@@ -103,11 +119,13 @@ export async function renderProfile(container) {
   const nameInput = document.getElementById('p-username');
   const nameSave = document.getElementById('p-name-save');
   nameInput.oninput = () => {
+    editRevision++;
     nameSave.disabled = nameInput.value.trim() === (currentUsername || '').trim();
   };
 
   document.getElementById('p-name-form').onsubmit = async (e) => {
     e.preventDefault();
+    editRevision++;
     const value = nameInput.value.trim();
     try {
       await api.put('/auth/profile', { username: value });
@@ -130,6 +148,7 @@ export async function renderProfile(container) {
     });
   }
   currencySelect.addEventListener('change', async () => {
+    editRevision++;
     const currency = currencySelect.value;
     try {
       await api.put('/auth/profile', { defaultCurrency: currency });
@@ -296,6 +315,7 @@ export async function renderProfile(container) {
   uploadInput.onchange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    editRevision++;
 
     const reader = new FileReader();
     reader.onload = (event) => {
@@ -359,4 +379,28 @@ export async function renderProfile(container) {
     reader.readAsDataURL(file);
     e.target.value = '';
   };
+  if (cachedProfile) {
+    const capturedRevision = editRevision;
+    const finish = beginViewRefresh();
+    api.get('/auth/me', {}, { cacheFallback: false }).then(me => {
+      if (!current() || capturedRevision !== editRevision) return;
+      currentUsername = me.username || me.name || '';
+      displayName = currentUsername || email.split('@')[0] || 'User';
+      profilePicture = me.profilePicture || '';
+      nameInput.value = currentUsername;
+      nameSave.disabled = true;
+      container.querySelector('.profile-name').textContent = displayName;
+      const picture = safeImageUrl(profilePicture);
+      avatarBtn.style.backgroundImage = picture ? `url('${picture}')` : '';
+      avatarBtn.innerHTML = picture ? '' : avatar(displayName, 64);
+      if (me.defaultCurrency) {
+        Auth.setDefaultCurrency(me.defaultCurrency);
+        if (currencySelect.tomselect) currencySelect.tomselect.setValue(me.defaultCurrency, true);
+        else currencySelect.value = me.defaultCurrency;
+        const preview = container.querySelector('.profile-format-preview');
+        if (preview) preview.textContent = formatMoney(123456, me.defaultCurrency);
+      }
+    }).catch(() => {}).finally(finish);
+  }
+
 }

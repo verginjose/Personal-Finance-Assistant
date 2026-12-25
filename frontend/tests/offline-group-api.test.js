@@ -9,6 +9,7 @@ let api;
 let Auth;
 let mobileLedgerStatus;
 let startMobileLedgerSync;
+let readLocalFirst;
 const network = { onLine: true };
 
 const storage = new Map();
@@ -69,12 +70,50 @@ beforeAll(async () => {
   Auth = mod.Auth;
   mobileLedgerStatus = mod.mobileLedgerStatus;
   startMobileLedgerSync = mod.startMobileLedgerSync;
+  readLocalFirst = mod.readLocalFirst;
 });
 
 function signIn(id = owner) {
   storage.clear();
   Auth.save({ token: `x.${Buffer.from(JSON.stringify({ userId: id })).toString('base64url')}.x`, userId: id, email: 'a@b.test', name: 'Test' });
 }
+
+it('paints native SQLite group data before the online refresh finishes and never paints another account', async () => {
+  signIn('warm-native');
+  network.onLine = true;
+  const path = '/query/groups/5';
+  const response = value => ({ status: 200, ok: true, text: async () => JSON.stringify(value) });
+  const groupRequest = url => new URL(String(url)).pathname === '/api/query/groups/5';
+  global.fetch = vi.fn(async url => groupRequest(url)
+    ? response({ id: 5, name: 'Saved group' })
+    : response({ outboxProtocol: 1, snapshot: 'native-warm-test', content: [], next: null }));
+  await api.get(path);
+  global.fetch.mockClear();
+  await expect(api.get(path, {}, { cacheOnly: true })).resolves.toMatchObject({ name: 'Saved group' });
+  expect(global.fetch.mock.calls.filter(([url]) => groupRequest(url))).toHaveLength(0);
+
+  let release;
+  global.fetch.mockImplementation(url => groupRequest(url)
+    ? new Promise(resolve => { release = resolve; })
+    : Promise.resolve(response({ outboxProtocol: 1, snapshot: 'native-warm-test', content: [], next: null })));
+  const painted = [];
+  const loading = readLocalFirst(path, {}, (data, state) => painted.push([data.name, state.cached]));
+  await vi.waitFor(() => expect(painted).toEqual([['Saved group', true]]));
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  release(response({ id: 5, name: 'Fresh group' }));
+  await loading;
+  expect(painted).toEqual([['Saved group', true], ['Fresh group', false]]);
+
+  release = undefined;
+  const afterSwitch = [];
+  const stale = readLocalFirst(path, {}, data => afterSwitch.push(data.name));
+  await vi.waitFor(() => expect(afterSwitch).toEqual(['Fresh group']));
+  await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+  signIn('other-account');
+  release(response({ id: 5, name: 'Do not paint' }));
+  await stale;
+  expect(afterSwitch).toEqual(['Fresh group']);
+});
 
 it('queues group create, edit and delete instead of throwing Failed to fetch', async () => {
   signIn();

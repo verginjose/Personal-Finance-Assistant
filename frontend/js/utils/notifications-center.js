@@ -1,5 +1,5 @@
 import {
-  api, Auth, isFriendRequestNotification, isNativeMobile, requestNotificationPermission, toast,
+  api, Auth, readLocalFirst, isFriendRequestNotification, isNativeMobile, requestNotificationPermission, toast,
 } from './api.js';
 import { icon } from './icons.js';
 import { showOverlay } from './overlays.js';
@@ -302,37 +302,41 @@ export async function refreshNotifications({ page = 0, append = false, filter = 
       excludeEvents: EXCLUDE_FRIEND_EVENTS,
       ...(filter === 'unread' ? { filter: 'unread' } : {}),
     };
-    const res = await api.get('/command/notifications', params);
-    if (!Auth.isLoggedIn() || Auth.getUserId() !== owner || generation !== fetchGeneration) return;
+    await readLocalFirst('/command/notifications', params, (res, { cached }) => {
+      const rawItems = Array.isArray(res?.items) ? res.items : [];
+      const filtered = rawItems.filter((item) => !isFriendRequestNotification(item));
+      const hiddenUnread = rawItems.filter((item) => !item.readAt && isFriendRequestNotification(item)).length;
+      const serverFriendUnread = typeof res?.friendRequestUnread === 'number'
+        ? res.friendRequestUnread
+        : hiddenUnread;
 
-    const rawItems = Array.isArray(res?.items) ? res.items : [];
-    const filtered = rawItems.filter((item) => !isFriendRequestNotification(item));
-    const hiddenUnread = rawItems.filter((item) => !item.readAt && isFriendRequestNotification(item)).length;
-    const serverFriendUnread = typeof res?.friendRequestUnread === 'number'
-      ? res.friendRequestUnread
-      : hiddenUnread;
+      NOTIF.items = mergeItems(NOTIF.items, filtered, { reset: !append });
+      NOTIF.unread = typeof res?.friendRequestUnread === 'number'
+        ? Math.max(0, res.unread ?? 0)
+        : Math.max(0, (res?.unread ?? 0) - hiddenUnread);
+      NOTIF.friendRequestUnread = Math.max(0, serverFriendUnread);
+      NOTIF.page = Number(res?.page ?? page);
+      NOTIF.totalPages = Math.max(1, Number(res?.totalPages ?? 1));
+      NOTIF.total = Number(res?.total ?? NOTIF.items.length);
+      NOTIF.cached = cached || navigator.onLine === false;
+      NOTIF.loading = false;
+      NOTIF.error = null;
 
-    NOTIF.items = mergeItems(NOTIF.items, filtered, { reset: !append });
-    NOTIF.unread = typeof res?.friendRequestUnread === 'number'
-      ? Math.max(0, res.unread ?? 0)
-      : Math.max(0, (res?.unread ?? 0) - hiddenUnread);
-    NOTIF.friendRequestUnread = Math.max(0, serverFriendUnread);
-    NOTIF.page = Number(res?.page ?? page);
-    NOTIF.totalPages = Math.max(1, Number(res?.totalPages ?? 1));
-    NOTIF.total = Number(res?.total ?? NOTIF.items.length);
-    NOTIF.cached = navigator.onLine === false;
-    NOTIF.loading = false;
-    NOTIF.error = null;
+      updateNotifBadges();
+      renderActivePanel();
 
-    updateNotifBadges();
-    renderActivePanel();
-
-    if (!NOTIF.announced && NOTIF.unread > 0) {
-      NOTIF.announced = true;
-      toast(`${NOTIF.unread} unread update${NOTIF.unread === 1 ? '' : 's'}`, 'info', { duration: 3500 });
-    }
+      if (!NOTIF.announced && NOTIF.unread > 0) {
+        NOTIF.announced = true;
+        toast(`${NOTIF.unread} unread update${NOTIF.unread === 1 ? '' : 's'}`, 'info', { duration: 3500 });
+      }
+    }, { alwaysRenderFresh: true, current: () => Auth.isLoggedIn() && Auth.getUserId() === owner && generation === fetchGeneration });
   } catch (err) {
     if (!Auth.isLoggedIn() || Auth.getUserId() !== owner || generation !== fetchGeneration) return;
+    if ([401, 403, 404, 410].includes(err?.status) && !err.transient) {
+      NOTIF.items = [];
+      NOTIF.unread = NOTIF.total = NOTIF.friendRequestUnread = 0;
+      updateNotifBadges();
+    }
     NOTIF.loading = false;
     NOTIF.error = err?.message || 'Could not load updates.';
     NOTIF.cached = navigator.onLine === false;

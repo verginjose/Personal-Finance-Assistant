@@ -13,6 +13,14 @@ assert.doesNotMatch(badging, /^application-debuggable/m);
 assert.match(manifest, /android:allowBackup.*\(type 0x12\)0x0/);
 assert.match(manifest, /android:usesCleartextTraffic.*\(type 0x12\)0x0/);
 
+// Check the built APK, not only the source resources: both launcher variants
+// must resolve to the Varavu mipmap family rather than Capacitor's default.
+const resources = execFileSync(aapt, ['dump', 'resources', apk], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+for (const name of ['varavu_launcher', 'varavu_launcher_round']) {
+  assert.match(resources, new RegExp(`mipmap/${name}(?:[\\s:]|$)`), `Missing branded icon resource: ${name}`);
+}
+
+
 const config = JSON.parse(read('assets/capacitor.config.json'));
 assert.equal(config.android.webContentsDebuggingEnabled, false);
 assert.equal(config.android.allowMixedContent, false);

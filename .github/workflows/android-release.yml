@@ -48,7 +48,7 @@ jobs:
         if: steps.version.outputs.publish == 'true'
         run: |
           python3 scripts/check-offline-capabilities.py
-          node --test mobile/release-version.test.mjs
+          node --test mobile/*.test.mjs
           cd frontend
           npm ci
           npm test

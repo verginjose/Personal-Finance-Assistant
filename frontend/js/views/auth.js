@@ -27,12 +27,8 @@ export function renderAuth(container) {
       <div class="auth-brand">
         <h1>
           <span class="auth-brand-lockup">
-            <svg class="auth-brand-mark" viewBox="0 0 44 44" width="44" height="44" fill="none" aria-hidden="true">
-              <rect width="44" height="44" rx="11" fill="var(--brand-soft)" />
-              <path d="M12.5 14L22 31L31.5 14" stroke="var(--brand)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M17.5 14L22 22.5L26.5 14" stroke="var(--text)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.5" />
-            </svg>
-            <span>Varavu<span class="auth-brand-dot">.</span></span>
+            <img class="auth-brand-mark" src="/assets/varavu-mark.png" width="44" height="44" alt="" aria-hidden="true">
+            <span class="auth-brand-wordmark"><span>Varavu</span><span class="auth-brand-tagline">Personal finance</span></span>
           </span>
         </h1>
         <p>Every account, receipt and shared bill in one calm ledger.</p>

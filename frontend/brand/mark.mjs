@@ -1,29 +1,37 @@
-// Canonical Varavu mark. The two ribbons meet at the base of the V: money
-// flowing in and out of the same ledger. Keep the mark readable at 16px.
+// Canonical Varavu monogram. A weighted sapphire-blue serif V
+// balances two strokes at the base of a single ledger.
 export const brand = Object.freeze({
   viewport: 512,
-  tile: '#2B4CC9',
-  paper: '#FFFFFF',
-  mint: '#C0F0D8',
-  ink: '#1D2B32',
-  radius: 120,
-  left: 'M112 138 Q108 128 122 128 H174 Q184 128 189 140 L256 306 V384 H230 Q218 384 213 372 Z',
-  right: 'M256 306 L323 140 Q328 128 338 128 H390 Q404 128 400 138 L299 372 Q294 384 282 384 H256 Z',
+  tile: '#102653',
+  lightBlue: '#BBDEFF',
+  deepBlue: '#6AA8F8',
+  ink: '#102653',
+  radius: 112,
+  left: 'M91 121 H216 V134 H196 Q183 134 187 148 L259 333 L239 385 H224 L129 151 Q122 134 106 134 H91 Z',
+  right: 'M239 385 L337 145 Q341 134 329 134 H306 V121 H421 V134 H402 Q385 134 378 151 L273 385 Z',
   // The foreground is optically sized to the Android adaptive icon safe
   // circle (66 of 108 dp), rather than to its full bleed background.
-  adaptiveScale: 0.76,
+  adaptiveScale: 0.70,
 });
 
 export function markSvg() {
-  const { viewport, tile, radius, left, right, paper, mint } = brand;
+  const { viewport, tile, radius, left, right, lightBlue, deepBlue } = brand;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${viewport}" height="${viewport}" viewBox="0 0 ${viewport} ${viewport}" role="img" aria-label="Varavu">
   <rect width="${viewport}" height="${viewport}" rx="${radius}" fill="${tile}"/>
-  <path d="${left}" fill="${paper}"/>
-  <path d="${right}" fill="${mint}"/>
+  <path d="${left}" fill="${lightBlue}"/>
+  <path d="${right}" fill="${deepBlue}"/>
 </svg>
 `;
 }
 
 export function maskableSvg() {
-  return markSvg().replace(` rx="${brand.radius}"`, '');
+  const { viewport, tile, left, right, lightBlue, deepBlue } = brand;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${viewport}" height="${viewport}" viewBox="0 0 ${viewport} ${viewport}" role="img" aria-label="Varavu">
+  <rect width="${viewport}" height="${viewport}" fill="${tile}"/>
+  <g transform="translate(256 256) scale(0.9) translate(-256 -256)">
+    <path d="${left}" fill="${lightBlue}"/>
+    <path d="${right}" fill="${deepBlue}"/>
+  </g>
+</svg>
+`;
 }

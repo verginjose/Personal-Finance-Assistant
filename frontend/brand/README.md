@@ -1,7 +1,8 @@
 # Varavu identity
 
-The two-tone V is the shared mark: two ribbons meet in one ledger. The blue
-field uses Varavu's existing cobalt, with white and a mint accent.
+The custom serif V is the shared mark: two weighted strokes meet in one ledger.
+The deep royal-blue field, ice-blue and sapphire strokes create a refined,
+restrained all-blue identity without metallic gradients.
 The existing Fraunces wordmark stays readable in both themes through the
 theme-aware text used by the app. The independent light-background wordmark
 is supplied in `assets/varavu-logo.svg` and `.png`; its letters are outlined

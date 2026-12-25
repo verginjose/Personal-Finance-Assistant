@@ -13,9 +13,9 @@ test('every launcher API level has the same custom V, with a themed icon on Andr
     assert(files[`mipmap-anydpi-v33/${name}.xml`].includes('@drawable/varavu_launcher_monochrome'));
   }
   assert(files['values/varavu_brand.xml'].includes(brand.tile));
-  assert(files['drawable/varavu_launcher_foreground.xml'].includes(brand.mint));
+  assert(files['drawable/varavu_launcher_foreground.xml'].includes(brand.deepBlue));
   assert(files['drawable/varavu_launcher_foreground.xml'].includes(brand.left));
-  assert(!files['drawable/varavu_launcher_monochrome.xml'].includes(brand.mint));
+  assert(!files['drawable/varavu_launcher_monochrome.xml'].includes(brand.deepBlue));
   assert(files['drawable/varavu_launcher_monochrome.xml'].includes(brand.right));
   assert(files['drawable/varavu_splash.xml'].includes('@drawable/varavu_launcher_foreground'));
 });

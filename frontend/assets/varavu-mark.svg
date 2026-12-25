@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Varavu">
-  <rect width="512" height="512" rx="120" fill="#2B4CC9"/>
-  <path d="M112 138 Q108 128 122 128 H174 Q184 128 189 140 L256 306 V384 H230 Q218 384 213 372 Z" fill="#FFFFFF"/>
-  <path d="M256 306 L323 140 Q328 128 338 128 H390 Q404 128 400 138 L299 372 Q294 384 282 384 H256 Z" fill="#C0F0D8"/>
+  <rect width="512" height="512" rx="112" fill="#102653"/>
+  <path d="M91 121 H216 V134 H196 Q183 134 187 148 L259 333 L239 385 H224 L129 151 Q122 134 106 134 H91 Z" fill="#BBDEFF"/>
+  <path d="M239 385 L337 145 Q341 134 329 134 H306 V121 H421 V134 H402 Q385 134 378 151 L273 385 Z" fill="#6AA8F8"/>
 </svg>

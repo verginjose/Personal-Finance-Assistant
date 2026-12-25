@@ -8,7 +8,7 @@ const roundTile = 'M256 0 A256 256 0 1 1 256 512 A256 256 0 1 1 256 0 Z';
 
 const path = (color, data) => `    <path android:fillColor="${color}" android:pathData="${data}" />`;
 const ribbons = (monochrome = false) => [
-  path(brand.paper, brand.left), path(monochrome ? brand.paper : brand.mint, brand.right),
+  path(monochrome ? '#FFFFFF' : brand.lightBlue, brand.left), path(monochrome ? '#FFFFFF' : brand.deepBlue, brand.right),
 ].join('\n');
 const vector = (dp, content) => header + `<vector xmlns:android="${ns}"
     android:width="${dp}dp" android:height="${dp}dp"

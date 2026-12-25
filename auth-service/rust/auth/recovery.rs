@@ -591,14 +591,15 @@ mod tests {
         let db = sqlx::PgPool::connect(&std::env::var("PFA_RECOVERY_DATABASE_URL").unwrap())
             .await
             .unwrap();
-        sqlx::raw_sql(include_str!("../../../db-init/007_create_auth_users.sql"))
-            .execute(&db)
-            .await
-            .unwrap();
-        sqlx::raw_sql(include_str!("../../../db-init/029_recovery_email.sql"))
-            .execute(&db)
-            .await
-            .unwrap();
+        // The production Docker build context contains only auth-service.
+        // Load the real repo migrations when this ignored integration test runs,
+        // not at compile time when the ordinary container tests are built.
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../db-init");
+        for name in ["007_create_auth_users.sql", "029_recovery_email.sql"] {
+            let sql = std::fs::read_to_string(migrations.join(name))
+                .unwrap_or_else(|error| panic!("cannot read integration migration {name}: {error}"));
+            sqlx::raw_sql(&sql).execute(&db).await.unwrap();
+        }
         let redis = redis::aio::ConnectionManager::new(
             redis::Client::open(std::env::var("PFA_RECOVERY_REDIS_URL").unwrap()).unwrap(),
         )

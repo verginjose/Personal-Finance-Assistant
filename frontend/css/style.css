@@ -3738,3 +3738,17 @@ html.native-android::-webkit-scrollbar, .native-android *::-webkit-scrollbar { d
   .notif-drawer-header .notif-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); }
   .notif-drawer-header .notif-toolbar-actions { justify-content: flex-end; width: 100%; }
 }
+
+/* The user-selected Tamil money-flow mark and outlined serif wordmark.
+   Follow Varavu's selected theme (not the OS theme); both assets are cached. */
+.logo-text { display: flex; align-items: center; min-width: 0; line-height: 1; }
+.logo-text img { height: 28px; width: 98px; object-fit: contain; }
+.sidebar-head .logo-text img { height: 25px; width: 87.5px; }
+.auth-brand-wordmark { gap: 1px; }
+.auth-wordmark { height: 40px; width: 140px; object-fit: contain; }
+.brand-light { display: none; }
+[data-theme="light"] .brand-dark { display: none; }
+[data-theme="light"] .brand-light { display: block; }
+@media (max-width: 900px) {
+  .auth-wordmark { height: 32px; width: 112px; }
+}

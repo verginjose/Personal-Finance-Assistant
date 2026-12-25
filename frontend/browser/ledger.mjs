@@ -76,7 +76,7 @@ function fixture(path) {
   return [];
 }
 
-const mime = { '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.html': 'text/html', '.webmanifest': 'application/manifest+json' };
+const mime = { '.css': 'text/css', '.js': 'text/javascript', '.png': 'image/png', '.svg': 'image/svg+xml', '.html': 'text/html', '.webmanifest': 'application/manifest+json' };
 const server = createServer(async (request, response) => {
   const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1');
   if (pathname.endsWith('/notifications/stream')) {
@@ -266,6 +266,12 @@ try {
     assert.equal(chrome[0], chrome[1], `${scheme} chrome theme`);
     for (const width of [320, 360, 390, 430, 768, 1024, 1280, 1440]) {
       await page.setViewportSize({ width, height: 844 });
+      const logo = page.locator(width <= 880 ? '.mobile-header .logo' : '.sidebar .logo');
+      assert.equal(await logo.locator('.brand-' + scheme + '.logo-mark').isVisible(), true, `selected logo at ${scheme}/${width}`);
+      assert.equal(await logo.locator('.brand-' + (scheme === 'light' ? 'dark' : 'light') + '.logo-mark').isVisible(), false);
+      assert.equal(await logo.locator('.logo-text .brand-' + scheme).isVisible(), true);
+      await logo.locator('.logo-text .brand-' + scheme).evaluate(img => img.decode());
+      assert.ok(await logo.locator('.logo-text .brand-' + scheme).evaluate(img => img.naturalWidth > 0));
       if (!(await pageFit())) {
         const offenders = await page.evaluate(() => [...document.querySelectorAll('#view-root *')]
           .map(el => [el.id || String(el.className), el.getBoundingClientRect().right, el.scrollWidth, el.clientWidth])

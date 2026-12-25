@@ -4,26 +4,37 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { brand, markSvg, maskableSvg } from '../brand/mark.mjs';
+import { brand, palette, markSvg, maskableSvg, lockupSvg, wordmarkSvg } from '../brand/mark.mjs';
 
 describe('Varavu brand assets', () => {
   it('keeps the source marque, PNG app icon, and maskable PWA icon consistent', () => {
     expect(readFileSync(resolve('assets/varavu-mark.svg'), 'utf8')).toBe(markSvg());
     expect(readFileSync(resolve('assets/varavu-maskable.svg'), 'utf8')).toBe(maskableSvg());
-    const lockup = readFileSync(resolve('assets/varavu-logo.svg'), 'utf8');
-    expect(lockup).toContain(brand.ring);
-    expect(lockup).toContain(brand.arrow);
+    expect(readFileSync(resolve('assets/varavu-mark-light.svg'), 'utf8')).toBe(markSvg('light'));
+    for (const theme of ['dark', 'light']) {
+      const lockup = readFileSync(resolve(theme === 'dark' ? 'assets/varavu-logo.svg' : 'assets/varavu-logo-light.svg'), 'utf8');
+      expect(lockup).toBe(lockupSvg(theme));
+      for (const path of [brand.incoming, brand.outgoing, brand.letter]) expect(lockup).toContain(path);
+      expect(lockup).toContain(palette[theme].incoming);
+      expect(lockup).toContain(palette[theme].outgoing);
+      expect(readFileSync(resolve('assets/varavu-wordmark-' + theme + '.svg'), 'utf8')).toBe(wordmarkSvg(theme));
+    }
     // The approved image is the reference itself, not a re-generated mockup.
     const original = readFileSync(resolve('assets/varavu-logo.png'));
     expect(createHash('sha256').update(original).digest('hex'))
-      .toBe('650a341973cd937fa6b52217bbd15840f499e9147a4eae6c1e9571f8485a697d');
-    expect([original.readUInt32BE(16), original.readUInt32BE(20)]).toEqual([1760, 1120]);
-    for (const icon of ['varavu-mark.png', 'varavu-maskable.png']) {
+      .toBe('23994b5cf08c6121233844700aecf277d384e9cfb34f713f1be5e78f22f0956b');
+    expect([original.readUInt32BE(16), original.readUInt32BE(20)]).toEqual([1520, 1080]);
+    for (const icon of ['varavu-mark.png', 'varavu-mark-light.png', 'varavu-maskable.png']) {
       const png = readFileSync(resolve('assets', icon));
       expect(png.subarray(1, 4).toString()).toBe('PNG');
       expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([512, 512]);
     }
-    expect(readFileSync(resolve('js/views/auth.js'), 'utf8')).toContain('src="/assets/varavu-mark.png"');
+    for (const file of ['js/views/auth.js', 'js/app.js']) {
+      const source = readFileSync(resolve(file), 'utf8');
+      for (const asset of ['varavu-mark.png', 'varavu-mark-light.png', 'varavu-wordmark-dark.svg', 'varavu-wordmark-light.svg']) {
+        expect(source).toContain('src="/assets/' + asset + '"');
+      }
+    }
   });
 
   it('versions both PWA launcher icons together with the favicon and shell', () => {
@@ -43,6 +54,7 @@ describe('Varavu brand assets', () => {
       ]);
       const worker = readFileSync(join(dir, 'service-worker.js'), 'utf8');
       for (const icon of manifest.icons) expect(worker).toContain(icon.src);
+      for (const asset of ['varavu-mark-light.png','varavu-wordmark-dark.svg','varavu-wordmark-light.svg']) expect(worker).toContain(prefix + '/assets/' + asset);
     } finally { rmSync(dir, { recursive: true }); }
   });
 });

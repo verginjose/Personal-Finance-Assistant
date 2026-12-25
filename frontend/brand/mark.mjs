@@ -1,43 +1,66 @@
-// Vector rendition of the user-selected Varavu logo. The ring is open at
-// the top right and encloses a white rising trend arrow, as in the reference.
-// Colors were taken directly from the provided artwork.
+// Geometry traced from the user-selected Tamil Varavu mark (1520×1080 reference).
+// Paths are filled silhouettes, preserving the letter's counters and round
+// arrow tips in both web SVGs and the native Android vector drawable.
+export const palette = Object.freeze({
+  dark: Object.freeze({ tile: '#14213D', incoming: '#3FB68B', outgoing: '#D9826B', ink: '#F6F1E7', field: '#10151E' }),
+  light: Object.freeze({ tile: '#F6F1E7', incoming: '#16775A', outgoing: '#B4533C', ink: '#14213D', field: '#FFFFFF' }),
+});
 export const brand = Object.freeze({
   viewport: 512,
-  tile: '#0A1633',
-  blue: '#2F6BFF',
-  paper: '#FFFFFF',
-  caption: '#8FB4FF',
-  radius: 112,
-  ring: 'M292.3 98.5 A162 162 0 1 0 415.8 228.2',
-  arrow: 'M182.7 305.2 L235 252.3 L273.7 287.5 L358 200.2 M298.6 200.2 H358 V259.7',
-  ringWidth: 38.72,
-  arrowWidth: 31.68,
-  // The 181px radius stays within the adaptive icon 66/108 dp safe circle.
-  adaptiveScale: 0.83,
+  tile: palette.dark.tile,
+  radius: 120,
+  // Measured outer radius 206.2px; at .75 it fits the 156.44px
+  // (66/108 dp) Android adaptive safe circle.
+  adaptiveScale: 0.75,
+  incoming: 'M237.09 73.46 L250.43 72.72 L271.58 73.10 L289.39 75.69 L308.31 80.15 L318.33 83.49 L333.91 90.16 L342.82 94.62 L360.62 105.74 L375.09 116.87 L392.90 134.69 L404.40 149.15 L417.39 169.93 L429.63 164.36 L434.09 163.25 L438.53 164.73 L441.13 166.96 L442.98 171.41 L442.43 175.86 L431.86 209.25 L427.41 213.33 L424.07 214.26 L420.73 213.70 L391.79 201.45 L387.35 199.23 L385.11 197.00 L383.44 193.67 L383.44 190.33 L384.56 186.99 L389.57 182.91 L400.15 178.09 L398.84 173.63 L389.57 159.17 L371.39 138.02 L356.17 124.65 L341.70 114.64 L325.01 105.73 L301.63 96.83 L287.17 93.49 L272.70 91.26 L252.66 90.52 L240.42 90.90 L224.83 93.12 L210.37 96.46 L197.01 100.91 L173.63 112.04 L154.71 124.65 L143.58 133.93 L127.99 150.26 L112.41 172.52 L101.28 195.90 L96.83 210.37 L94.23 215.93 L91.27 218.52 L86.82 219.26 L81.25 217.04 L78.66 212.59 L79.03 205.91 L87.94 181.43 L95.73 165.84 L111.30 142.48 L131.34 120.96 L143.58 110.57 L159.17 99.81 L182.54 87.56 L203.69 79.77 L222.61 75.32 Z',
+  outgoing: 'M419.25 292.73 L424.07 291.62 L429.63 293.84 L432.42 299.41 L431.85 304.97 L422.95 329.46 L415.16 345.04 L402.92 363.96 L394.02 375.09 L379.55 389.93 L367.30 400.32 L351.72 411.08 L328.35 423.32 L307.20 431.11 L288.28 435.57 L272.70 437.79 L239.30 437.79 L221.50 435.19 L202.57 430.74 L192.56 427.40 L176.97 420.72 L168.07 416.27 L150.27 405.15 L142.48 399.58 L130.23 388.82 L117.98 376.20 L106.49 361.74 L93.50 340.96 L81.25 346.52 L76.80 347.64 L71.23 345.41 L69.02 342.82 L67.90 339.48 L69.02 332.80 L79.03 301.64 L83.48 297.56 L86.82 296.63 L90.16 297.19 L119.10 309.43 L123.54 311.65 L125.77 313.88 L127.44 317.22 L127.44 320.56 L126.33 323.90 L121.32 327.97 L110.74 332.80 L110.93 335.03 L121.32 351.72 L130.22 362.85 L145.81 378.81 L162.50 391.80 L176.97 400.70 L185.88 405.15 L209.25 414.06 L223.72 417.40 L241.53 419.99 L270.47 419.99 L286.05 417.76 L300.52 414.43 L321.67 406.63 L341.70 396.25 L356.17 386.23 L367.30 376.96 L382.89 360.63 L398.48 338.37 L409.61 314.99 L414.06 300.52 L416.65 294.96 Z',
+  letter: 'M217.54 222.61 L237.08 222.38 L244.87 223.62 L254.89 226.82 L267.13 233.47 L274.92 240.58 L280.76 248.21 L284.05 254.89 L286.40 262.68 L287.28 272.70 L286.87 278.26 L286.10 283.83 L282.96 292.73 L277.41 301.63 L273.49 306.09 L273.81 307.43 L319.89 307.20 L320.40 223.72 L321.67 222.84 L336.14 222.87 L336.68 316.10 L335.03 316.66 L260.45 316.60 L257.39 309.43 L261.88 303.86 L266.47 296.07 L268.67 290.50 L270.60 279.37 L270.32 267.13 L267.49 256.00 L260.87 245.98 L254.89 240.30 L249.32 236.74 L237.08 232.46 L227.06 231.33 L215.93 232.07 L207.03 234.24 L199.23 237.81 L191.44 243.38 L185.45 250.43 L180.93 259.34 L178.80 267.13 L177.93 278.26 L179.20 288.07 L184.50 278.26 L191.44 271.31 L197.01 267.90 L203.69 265.64 L210.37 265.17 L217.04 265.79 L222.61 267.88 L227.71 271.58 L230.70 274.92 L232.97 278.26 L234.81 283.83 L235.23 296.07 L231.77 304.97 L227.06 310.09 L221.30 313.88 L213.70 316.53 L207.03 317.26 L197.01 316.49 L192.56 315.25 L182.54 309.78 L176.97 304.36 L173.34 299.41 L169.04 288.28 L167.90 278.26 L168.11 271.58 L168.93 264.90 L172.31 253.77 L176.68 245.98 L181.03 240.42 L190.33 232.32 L203.69 225.73 Z M201.46 277.03 L194.78 279.00 L189.04 283.83 L185.28 291.62 L184.06 298.30 L188.10 303.06 L197.01 307.70 L207.03 307.79 L212.59 305.72 L217.58 300.52 L219.76 294.96 L219.83 289.39 L217.70 283.83 L213.67 279.37 L208.14 277.07 Z',
+  wordmark: 'M10.82 16.00 L12.00 15.50 L36.00 15.50 L37.46 16.00 L37.46 19.00 L31.00 20.56 L29.92 22.00 L29.50 25.00 L41.18 60.00 L45.00 73.67 L47.74 64.00 L60.60 26.00 L60.39 22.00 L59.61 21.00 L57.00 19.76 L53.00 19.50 L52.37 19.00 L52.37 16.00 L53.00 15.50 L75.00 15.50 L75.84 16.00 L75.84 19.00 L72.00 19.73 L70.00 20.82 L67.47 25.00 L47.00 84.16 L41.00 84.50 L39.53 84.00 L18.45 23.00 L16.00 20.35 L11.00 19.18 Z M88.93 32.00 L101.00 31.74 L107.00 33.70 L109.00 34.98 L111.00 37.23 L112.43 40.00 L113.54 45.00 L113.97 76.00 L114.44 78.00 L116.00 79.64 L120.07 81.00 L120.00 84.07 L119.00 84.50 L107.00 84.32 L105.53 77.00 L105.00 76.40 L98.69 83.00 L93.00 85.31 L87.00 85.40 L83.00 84.36 L79.25 82.00 L76.85 79.00 L74.85 73.00 L74.72 68.00 L75.59 64.00 L78.16 60.00 L81.00 57.69 L86.00 55.68 L91.00 54.67 L104.00 54.50 L104.56 54.00 L104.46 45.00 L103.58 41.00 L102.00 38.49 L99.00 36.77 L93.00 36.61 L89.00 38.99 L87.76 41.00 L87.18 46.00 L86.00 46.97 L82.00 46.08 L79.60 44.00 L78.70 41.00 L79.74 37.00 L82.00 34.72 L84.00 33.60 Z M152.80 32.00 L159.00 31.57 L164.00 32.63 L167.00 35.30 L167.77 39.00 L167.44 41.00 L166.00 43.33 L163.00 45.13 L160.00 45.50 L158.65 45.00 L158.47 42.00 L157.00 39.35 L156.00 38.55 L152.00 38.43 L148.72 41.00 L145.63 48.00 L144.51 55.00 L144.55 76.00 L145.40 78.00 L147.00 79.36 L150.00 80.37 L155.00 80.98 L155.02 84.00 L154.00 84.50 L128.00 84.50 L127.11 84.00 L127.11 81.00 L133.00 79.10 L134.57 77.00 L135.16 75.00 L135.32 44.00 L134.23 39.00 L132.00 37.30 L127.11 36.00 L127.11 33.00 L128.00 32.50 L142.00 32.77 L144.00 41.57 L148.00 35.07 L151.00 32.66 Z M186.51 32.00 L197.00 31.59 L202.00 32.64 L206.50 35.00 L209.02 38.00 L210.35 41.00 L211.21 45.00 L211.56 77.00 L213.00 79.35 L217.47 81.00 L217.47 84.00 L217.00 84.47 L205.00 84.50 L204.33 84.00 L203.00 77.18 L202.00 76.61 L197.00 82.34 L194.00 84.29 L190.00 85.37 L184.00 85.36 L178.00 83.10 L175.75 81.00 L173.86 78.00 L172.58 74.00 L172.56 66.00 L174.70 61.00 L177.00 58.71 L183.00 55.84 L188.00 54.75 L201.00 54.50 L202.03 54.00 L201.48 42.00 L199.91 39.00 L196.00 36.58 L191.00 36.50 L187.00 38.54 L185.70 40.00 L184.00 47.08 L180.00 46.30 L177.81 45.00 L176.60 43.00 L176.36 41.00 L176.72 38.00 L177.39 37.00 L181.00 33.80 Z M221.70 33.00 L223.00 32.50 L245.00 32.50 L245.99 33.00 L245.99 36.00 L242.00 36.94 L240.31 38.00 L239.51 39.00 L239.11 42.00 L249.82 75.00 L251.00 76.40 L262.52 45.00 L263.17 42.00 L262.57 39.00 L261.70 38.00 L256.18 36.00 L256.18 33.00 L257.00 32.50 L276.00 32.50 L276.89 33.00 L276.89 36.00 L272.00 37.61 L269.64 41.00 L253.00 84.46 L245.00 84.50 L244.20 84.00 L228.24 40.00 L226.00 37.39 L221.70 36.00 Z M279.14 33.00 L280.00 32.50 L295.00 32.50 L296.46 33.00 L296.86 71.00 L297.57 74.00 L299.72 77.00 L302.00 78.55 L305.00 79.21 L311.00 78.52 L314.00 76.61 L317.14 72.00 L318.43 66.00 L318.21 41.00 L316.00 37.65 L310.40 36.00 L310.40 33.00 L311.00 32.50 L327.00 32.50 L327.60 33.00 L327.80 76.00 L328.56 78.00 L330.00 79.44 L335.77 81.00 L335.77 84.00 L335.00 84.50 L321.00 84.50 L320.40 84.00 L319.00 77.14 L314.00 82.60 L308.00 85.32 L299.00 85.28 L296.00 84.42 L293.57 83.00 L290.00 78.96 L287.61 72.00 L287.00 41.10 L286.24 39.00 L285.00 37.80 L279.14 36.00 Z M94.00 58.99 L91.00 59.55 L87.00 61.90 L85.50 64.00 L84.47 67.00 L84.52 74.00 L86.00 76.98 L88.00 78.59 L92.00 79.50 L97.00 78.52 L101.00 76.03 L103.55 72.00 L104.40 69.00 L104.56 59.00 L104.00 58.50 Z M192.00 58.85 L186.00 60.72 L183.58 63.00 L182.52 65.00 L181.65 70.00 L182.43 75.00 L184.00 77.50 L187.00 79.06 L192.00 79.21 L197.00 77.30 L199.43 75.00 L201.43 71.00 L202.03 59.00 L201.00 58.50 Z',
 });
 
-export function markStrokes() {
-  const { ring, arrow, blue, paper, ringWidth, arrowWidth } = brand;
+export function markPaths(theme = 'dark') {
+  const p = palette[theme];
   return [
-    { data: ring, color: blue, width: ringWidth },
-    { data: arrow, color: paper, width: arrowWidth },
+    { data: brand.incoming, color: p.incoming },
+    { data: brand.outgoing, color: p.outgoing },
+    { data: brand.letter, color: p.ink },
   ];
 }
 
-export function svgMarkStrokes(indent = '  ') {
-  return markStrokes().map(({ data, color, width }) =>
-    `${indent}<path d="${data}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`
+export function svgMarkPaths(theme = 'dark', indent = '  ') {
+  return markPaths(theme).map(({ data, color }) =>
+    `${indent}<path d="${data}" fill="${color}" fill-rule="evenodd"/>`
   ).join('\n');
 }
 
-function iconSvg(maskable) {
-  const { viewport, tile, radius } = brand;
+function iconSvg(theme, maskable) {
+  const { viewport, radius } = brand;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${viewport}" height="${viewport}" viewBox="0 0 ${viewport} ${viewport}" role="img" aria-label="Varavu">
-  <rect width="${viewport}" height="${viewport}"${maskable ? '' : ` rx="${radius}"`} fill="${tile}"/>
-${svgMarkStrokes()}
+  <rect width="${viewport}" height="${viewport}"${maskable ? '' : ` rx="${radius}"`} fill="${palette[theme].tile}"/>
+${maskable ? `  <g transform="translate(256 256) scale(0.97) translate(-256 -256)">\n${svgMarkPaths(theme, '    ')}\n  </g>` : svgMarkPaths(theme)}
 </svg>
 `;
 }
 
-export const markSvg = () => iconSvg(false);
-export const maskableSvg = () => iconSvg(true);
+export const markSvg = (theme = 'dark') => iconSvg(theme, false);
+export const maskableSvg = () => iconSvg('dark', true);
+
+export function wordmarkSvg(theme = 'dark') {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="350" height="100" viewBox="0 0 350 100" role="img" aria-label="Varavu">
+  <path fill="${palette[theme].ink}" fill-rule="evenodd" d="${brand.wordmark}"/>
+</svg>
+`;
+}
+
+export function lockupSvg(theme = 'dark') {
+  const p = palette[theme];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="580" height="800" viewBox="0 0 580 800" role="img" aria-label="Varavu">
+  <rect width="580" height="800" rx="48" fill="${p.field}"/>
+  <g transform="translate(60 60) scale(0.8984375)">
+    <rect width="512" height="512" rx="${brand.radius}" fill="${p.tile}"/>
+${svgMarkPaths(theme, '    ')}
+  </g>
+  <g transform="translate(115 595)"><path fill="${p.ink}" fill-rule="evenodd" d="${brand.wordmark}"/></g>
+</svg>
+`;
+}

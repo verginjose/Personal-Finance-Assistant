@@ -200,8 +200,9 @@ function renderShell() {
       <aside class="sidebar" id="sidebar">
         <div class="sidebar-head">
           <a class="logo" href="/dashboard" data-view="dashboard" aria-label="Varavu — home">
-            <img class="logo-mark" src="/assets/varavu-mark.png" alt="" width="28" height="28">
-            <span class="logo-text">Varavu</span>
+            <img class="logo-mark brand-dark" src="/assets/varavu-mark.png" alt="" width="28" height="28">
+            <img class="logo-mark brand-light" src="/assets/varavu-mark-light.png" alt="" width="28" height="28">
+            <span class="logo-text"><img class="brand-dark" src="/assets/varavu-wordmark-dark.svg" alt="Varavu"><img class="brand-light" src="/assets/varavu-wordmark-light.svg" alt="Varavu"></span>
           </a>
           <div class="sidebar-head-tools">
             <button type="button" class="sidebar-bell" id="sidebar-bell" aria-label="Updates">
@@ -257,8 +258,9 @@ function renderShell() {
         <button type="button" class="sidebar-expand" id="sidebar-expand" aria-label="Expand navigation">${icon('menu')}</button>
         <header class="mobile-header">
           <a class="logo" href="/dashboard" data-view="dashboard" aria-label="Varavu home">
-            <img class="logo-mark" src="/assets/varavu-mark.png" alt="" width="28" height="28">
-            <span class="logo-text">Varavu</span>
+            <img class="logo-mark brand-dark" src="/assets/varavu-mark.png" alt="" width="28" height="28">
+            <img class="logo-mark brand-light" src="/assets/varavu-mark-light.png" alt="" width="28" height="28">
+            <span class="logo-text"><img class="brand-dark" src="/assets/varavu-wordmark-dark.svg" alt="Varavu"><img class="brand-light" src="/assets/varavu-wordmark-light.svg" alt="Varavu"></span>
           </a>
           <div class="mobile-header-tools">
             <button type="button" class="sync-pill sync-pill--compact" id="mobile-sync-status" data-sync-status="syncing" aria-label="Sync status">

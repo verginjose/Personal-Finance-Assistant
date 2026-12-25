@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises';
-import { brand, markStrokes } from '../frontend/brand/mark.mjs';
+import { brand, markPaths } from '../frontend/brand/mark.mjs';
 
 const ns = 'http://schemas.android.com/apk/res/android';
 const header = '<?xml version="1.0" encoding="utf-8"?>\n';
@@ -7,8 +7,8 @@ const roundedTile = 'M120 0 H392 Q512 0 512 120 V392 Q512 512 392 512 H120 Q0 51
 const roundTile = 'M256 0 A256 256 0 1 1 256 512 A256 256 0 1 1 256 0 Z';
 
 const path = (color, data) => `    <path android:fillColor="${color}" android:pathData="${data}" />`;
-const symbol = (monochrome = false) => markStrokes().map(({ data, color, width }) =>
-  `    <path android:fillColor="#00000000" android:strokeColor="${monochrome ? '#FFFFFF' : color}" android:strokeWidth="${width}" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="${data}" />`
+const symbol = (monochrome = false) => markPaths().map(({ data, color }) =>
+  `    <path android:fillColor="${monochrome ? '#FFFFFF' : color}" android:fillType="evenOdd" android:pathData="${data}" />`
 ).join('\n');
 const vector = (dp, content) => header + `<vector xmlns:android="${ns}"
     android:width="${dp}dp" android:height="${dp}dp"

@@ -140,6 +140,7 @@ export async function renderBillScanner(container) {
   let uploadInFlight = false;
   let pendingCompletions = [];
   let completedReceiptId = null;
+  let recognitionStarted = null;
   window._bsReceiptId = null;
   window._bsReceiptUrl = null;
 
@@ -283,42 +284,55 @@ export async function renderBillScanner(container) {
     const reason = document.getElementById('bs-reason');
     if (reason) reason.textContent = 'Reading the bill…';
 
+    // A cropped file is already available locally. Open the review layout
+    // before asking the network to accept it: on a slow mobile uplink the
+    // old flow left the user staring at the file picker for seconds.
+    const uploadStage = document.getElementById('bs-upload-stage');
+    const resultStage = document.getElementById('bs-result');
+    if (uploadStage && resultStage) {
+      uploadStage.hidden = true;
+      resultStage.hidden = false;
+      resultStage.className = 'scanner-grid';
+      if (!document.getElementById('bs-preview')) resultStage.innerHTML = reviewLayout();
+    }
+    const form = document.getElementById('bs-preview-form');
+    if (form) {
+      form.innerHTML = `
+        <div class="ocr-summary"><div class="ocr-summary-main">
+          <span class="ocr-summary-label" id="bs-scan-phase" role="status">Uploading receipt…</span>
+          <div class="ocr-amount" style="color:var(--text-2)">…</div>
+          <div class="ocr-summary-name">${esc(file.name)}</div>
+        </div></div>
+        <div class="advisor-skeleton">
+          <div class="skeleton advisor-skeleton-line advisor-skeleton-line--short"></div>
+          <div class="skeleton advisor-skeleton-line"></div>
+          <div class="skeleton advisor-skeleton-line"></div>
+        </div>
+        <p class="ocr-save-hint" id="bs-scan-hint">${icon('sparkles', 'xs')} The image is ready. Sending it for recognition.</p>
+        <button type="button" class="btn btn-secondary btn-block" id="bs-cancel-upload">Scan another</button>`;
+      form.querySelector('#bs-cancel-upload').onclick = () => { resetScanner(); fileInput.click(); };
+    }
+    const uploadStarted = performance.now();
     try {
       const fd = new FormData();
       fd.append('file', file);
       const target = encodeURIComponent(Auth.getDefaultCurrency());
-      const res = await api.upload(`/bill/process/${userId}?targetCurrency=${target}`, fd);
+      const upload = api.upload(`/bill/process/${userId}?targetCurrency=${target}`, fd);
+      // Let the upload and local receipt preview overlap, not run in series.
+      renderPreview(file);
+      const res = await upload;
+      try { performance.measure('varavu.receipt.upload', { start: uploadStarted, end: performance.now() }); } catch { /* optional local measurement */ }
       if (sequence !== uploadSequence || lifetime.signal.aborted || !fileInput.isConnected) return;
       uploadInFlight = false;
       if (res && res.url) window._bsReceiptUrl = res.url;
       // The gateway returns the id of this upload; the OCR callback echoes it
       // back, so a stale notification cannot overwrite a newer scan.
       window._bsReceiptId = (res && res.receiptId) || null;
-      // Move to the review layout immediately so the receipt is visible while
-      // the extractor works; the fields fill in when the event arrives.
-      const uploadStage = document.getElementById('bs-upload-stage');
-      const resultStage = document.getElementById('bs-result');
-      if (uploadStage && resultStage) {
-        uploadStage.hidden = true;
-        resultStage.hidden = false;
-        resultStage.className = 'scanner-grid';
-      }
-      renderPreview(file);
-      const form = document.getElementById('bs-preview-form');
-      if (form) {
-        form.innerHTML = `
-          <div class="ocr-summary"><div class="ocr-summary-main">
-            <span class="ocr-summary-label">Reading</span>
-            <div class="ocr-amount" style="color:var(--text-2)">…</div>
-            <div class="ocr-summary-name">${esc(file.name)}</div>
-          </div></div>
-          <div class="advisor-skeleton">
-            <div class="skeleton advisor-skeleton-line advisor-skeleton-line--short"></div>
-            <div class="skeleton advisor-skeleton-line"></div>
-            <div class="skeleton advisor-skeleton-line"></div>
-          </div>
-          <p class="ocr-save-hint">${icon('sparkles', 'xs')} Reading the merchant, amount, date and category.</p>`;
-      }
+      recognitionStarted = performance.now();
+      const phase = document.getElementById('bs-scan-phase');
+      if (phase) phase.textContent = 'Reading receipt…';
+      const hint = document.getElementById('bs-scan-hint');
+      if (hint) hint.textContent = 'Reading the merchant, amount, date and category.';
       if (reason) reason.textContent = 'Finding the merchant, amount and date…';
       toast('Receipt uploaded. Reading it now…', 'info');
       // Cached OCR can finish before the upload response reaches this tab.
@@ -331,9 +345,11 @@ export async function renderBillScanner(container) {
       if (sequence !== uploadSequence || lifetime.signal.aborted || !fileInput.isConnected) return;
       uploadInFlight = false;
       pendingCompletions = [];
-      if (drop) drop.classList.remove('drag-over');
-      if (reason) reason.textContent = 'That file could not be read. Try a clearer photo or a PDF.';
-      toast('Could not read that receipt: ' + err.message, 'error');
+      // The request failed before the server accepted this upload. Restore
+      // the picker (not an editable result with a missing receipt ID).
+      resetScanner();
+      if (reason) reason.textContent = 'Could not upload the receipt. Check your connection and try again.';
+      toast('Could not upload that receipt: ' + err.message, 'error');
     }
   }
 
@@ -623,6 +639,7 @@ export async function renderBillScanner(container) {
     uploadInFlight = false;
     pendingCompletions = [];
     completedReceiptId = null;
+    recognitionStarted = null;
     selectedFile = null;
     previewGeneration++;
     const upload = document.getElementById('bs-upload-stage');
@@ -660,6 +677,10 @@ export async function renderBillScanner(container) {
     if (detail.receiptId) {
       if (detail.receiptId !== window._bsReceiptId || detail.receiptId === completedReceiptId) return;
       completedReceiptId = detail.receiptId;
+      if (recognitionStarted !== null) {
+        try { performance.measure('varavu.receipt.recognitionWait', { start: recognitionStarted, end: performance.now() }); } catch { /* optional local measurement */ }
+        recognitionStarted = null;
+      }
       clearTimeout(completionTimer);
     }
     if (detail.status === 'SUCCESS' && detail.data) {

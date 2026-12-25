@@ -146,6 +146,19 @@ describe('scanner upload and completion ordering', () => {
     window.dispatchEvent(new CustomEvent('ocr-completed', { detail }));
   }
 
+  it('opens a local preview immediately while the upload is still pending', async () => {
+    const { container, resolveUpload } = await pendingScan();
+    expect(container.querySelector('#bs-upload-stage').hidden).toBe(true);
+    expect(container.querySelector('#bs-result').hidden).toBe(false);
+    expect(container.querySelector('#bs-scan-phase').textContent).toBe('Uploading receipt…');
+    expect(container.querySelector('#bs-preview')).not.toBeNull();
+    expect(container.querySelector('#bs-save')).toBeNull();
+    resolveUpload({ receiptId: 'current-receipt' });
+    await vi.waitFor(() => expect(container.querySelector('#bs-scan-phase').textContent).toBe('Reading receipt…'));
+    complete(completed);
+    expect(container.querySelector('#bs-save')).not.toBeNull();
+  });
+
   it('keeps a fast OCR result that arrives before the upload response', async () => {
     const { container, resolveUpload } = await pendingScan();
     complete(completed);
@@ -205,7 +218,7 @@ describe('scanner upload and completion ordering', () => {
   it('still fills the form when OCR finishes after upload acknowledgement', async () => {
     const { container, resolveUpload } = await pendingScan();
     resolveUpload({ receiptId: 'current-receipt' });
-    await vi.waitFor(() => expect(container.querySelector('.advisor-skeleton')).not.toBeNull());
+    await vi.waitFor(() => expect(container.querySelector('#bs-scan-phase')?.textContent).toBe('Reading receipt…'));
     complete(completed);
     expect(container.querySelector('#bs-name').value).toBe('Chilis Hamburgers');
   });

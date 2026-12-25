@@ -7,7 +7,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:live-sync": "node browser/live-sync.mjs",
-    "test:browser": "node browser/ledger.mjs"
+    "test:browser": "node browser/ledger.mjs",
+    "test:receipt-crop": "node browser/receipt-crop.mjs"
   },
   "devDependencies": {
     "axe-core": "^4.14.1",

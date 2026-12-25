@@ -26,6 +26,7 @@ describe('asset publication', () => {
       expect(html).toContain(`${prefix}/assets/varavu-mark.png`);
       const worker = readFileSync(join(dir, 'service-worker.js'), 'utf8');
       expect(worker).toContain(`'${prefix}/js/utils/offline/web-store.js'`);
+      expect(worker).toContain(`'${prefix}/js/utils/receipt-crop-worker.js'`);
       const chartPath = prefix + '/assets/vendor/chart.umd.min.js';
       expect(html).toContain(chartPath);
       expect(worker).toContain(`'${chartPath}'`);

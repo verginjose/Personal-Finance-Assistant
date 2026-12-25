@@ -11,6 +11,12 @@ Paths are relative to `/api`. Reads use `/query` and analytics use
 | **Auth** | GET | /auth/me | `Authorization: Bearer <jwt>` | – | `{ email:string, role:string }` |
 | **Auth** | POST | /auth/refresh | – | `RefreshTokenRequest` { refreshToken:string } | `LoginResponse` (new tokens) |
 | **Auth** | POST | /auth/logout | `Authorization: Bearer <jwt>` | `LogoutRequest` { refreshToken:string } | `{ message:"Logged out successfully" }` |
+| **Auth** | GET | /auth/recovery/status | Bearer JWT | – | `{ enabled, verified }` |
+| **Auth** | POST | /auth/recovery/enroll | Bearer JWT | `{ currentPassword }` | Send enrollment code to registered email |
+| **Auth** | POST | /auth/recovery/verify | Bearer JWT | `{ otp }` | `{ verified: true }` |
+| **Auth** | POST | /auth/password/forgot | – | `{ email }` | Uniform acknowledgement (no account enumeration) |
+| **Auth** | POST | /auth/password/verify-otp | – | `{ email, otp }` | `{ resetToken }` (single-use, five minutes) |
+| **Auth** | POST | /auth/password/reset | – | `{ email, resetToken, newPassword }` | Reset password and revoke all sessions |
 | **Auth** | POST | /auth/change-password | `Authorization: Bearer <jwt>` | `ChangePasswordRequest` { currentPassword:string, newPassword:string } | `{ message:"Password changed successfully" }` |
 | **Command** | POST | /command/create | `X-User-Id: <uuid>` | `CreateEntryRequest` (see DTO) | `CreateEntryResponse` (full entry) |
 | **Command** | PUT | /command/update | `X-User-Id: <uuid>` | `UpdateEntryRequest` (full fields) | `CreateEntryResponse` |

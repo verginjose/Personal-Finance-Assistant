@@ -84,6 +84,11 @@ export async function renderProfile(container) {
           <p>Keep your account protected.</p>
         </div>
         <button class="btn btn-secondary" id="p-change-password">Change password</button>
+        <div class="profile-field">
+          <span class="profile-field-label">Email recovery</span>
+          <p class="profile-help" id="p-recovery-status" role="status">Checking recovery availability…</p>
+          <button type="button" class="btn btn-secondary" id="p-recovery-enroll" hidden>Verify recovery email</button>
+        </div>
       </section>
 
       <section class="profile-section" aria-labelledby="p-session-heading">
@@ -196,6 +201,72 @@ export async function renderProfile(container) {
       else if (v.length >= 8) { level = 'ok'; text = 'Add a capital letter and a number to strengthen it.'; }
       hint.dataset.level = level;
       hint.textContent = text;
+    };
+  };
+
+  const recoveryStatus = container.querySelector('#p-recovery-status');
+  const recoveryButton = container.querySelector('#p-recovery-enroll');
+  const showRecoveryStatus = status => {
+    recoveryStatus.textContent = status.verified ? 'Verified. You can reset your password using your registered email.'
+      : status.enabled ? 'Verify your registered email while signed in to enable password recovery.'
+      : 'Email recovery is currently unavailable.';
+    recoveryButton.hidden = !status.enabled || status.verified;
+  };
+  api.get('/auth/recovery/status', null, { cacheFallback: false }).then(showRecoveryStatus)
+    .catch(() => { recoveryStatus.textContent = 'Connect to Varavu to check email recovery.'; });
+
+  recoveryButton.onclick = () => {
+    const { overlay } = openModal('Verify recovery email', `
+      <form id="enroll-recovery-form">
+        <p class="form-help">A code will be sent to your registered email. Confirm your current password first.</p>
+        <div class="form-group" id="enroll-password-group">
+          <label for="enroll-password">Current password</label>
+          <input class="form-input" id="enroll-password" type="password" autocomplete="current-password">
+          <button class="btn btn-secondary" id="enroll-send" type="button">Send code</button>
+        </div>
+        <div class="form-group" id="enroll-code-group" hidden>
+          <label for="enroll-code">Email code</label>
+          <input class="form-input" id="enroll-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
+          <p class="form-help">The code expires in five minutes. Close and reopen this form to request another.</p>
+        </div>
+        <p id="enroll-error" class="form-error" role="alert" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-modal-cancel>Cancel</button>
+          <button type="submit" class="btn btn-primary" id="enroll-verify" disabled>Verify email</button>
+        </div>
+      </form>`, { onSubmit: async form => {
+        const otp = form.querySelector('#enroll-code').value.trim();
+        if (!/^\d{6}$/.test(otp)) throw new Error('Enter the six-digit code');
+        await api.post('/auth/recovery/verify', { otp });
+        showRecoveryStatus({ enabled: true, verified: true });
+        toast('Recovery email verified', 'success');
+      } });
+    const send = overlay.querySelector('#enroll-send');
+    send.onclick = async () => {
+      const password = overlay.querySelector('#enroll-password');
+      const error = overlay.querySelector('#enroll-error');
+      error.hidden = true;
+      send.disabled = true;
+      try {
+        if (!password.value) throw new Error('Enter your current password');
+        const result = await api.post('/auth/recovery/enroll', { currentPassword: password.value });
+        password.value = '';
+        if (!overlay.isConnected) return;
+        if (result?.verified) {
+          showRecoveryStatus({ enabled: true, verified: true });
+          overlay.querySelector('#enroll-password-group').hidden = true;
+          toast('Recovery email already verified', 'success');
+          return;
+        }
+        overlay.querySelector('#enroll-password-group').hidden = true;
+        overlay.querySelector('#enroll-code-group').hidden = false;
+        overlay.querySelector('#enroll-verify').disabled = false;
+        overlay.querySelector('#enroll-code').focus();
+      } catch (err) {
+        error.textContent = err.message || 'Could not send code';
+        error.hidden = false;
+        send.disabled = false;
+      }
     };
   };
 

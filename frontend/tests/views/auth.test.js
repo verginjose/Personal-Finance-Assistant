@@ -81,4 +81,38 @@ describe('renderAuth', () => {
     await vi.waitFor(() => expect(container.querySelector('#auth-error').hidden).toBe(false));
     expect(container.querySelector('#auth-error').textContent).toBe('Email already registered');
   });
+  it('requests and verifies OTP, then resets without saving credentials or unlocking a vault', async () => {
+    renderAuth(container);
+    container.querySelector('#auth-email').value = 'user@example.com';
+    container.querySelector('#auth-forgot').click();
+    expect(container.querySelector('#recovery-email').value).toBe('user@example.com');
+    const submit = () => container.querySelector('#recovery-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    mockFetchJson({ message: 'If eligible, a code will be sent' });
+    submit();
+    await vi.waitFor(() => expect(container.querySelector('#recovery-otp')).toBeTruthy());
+    expect(JSON.parse(global.fetch.mock.calls[0][1].body)).toEqual({ email: 'user@example.com' });
+    mockFetchJson({ message: 'Invalid or expired code' }, 400);
+    container.querySelector('#recovery-otp').value = '111111';
+    submit();
+    await vi.waitFor(() => expect(container.querySelector('#recovery-error').textContent).toBe('Invalid or expired code'));
+    mockFetchJson({ resetToken: 'test-reset-token' });
+    container.querySelector('#recovery-otp').value = '123456';
+    submit();
+    await vi.waitFor(() => expect(container.querySelector('#recovery-password')).toBeTruthy());
+    container.querySelector('#recovery-password').value = 'new-password';
+    container.querySelector('#recovery-confirm').value = 'different-password';
+    submit();
+    expect(container.querySelector('#recovery-error').textContent).toBe('The new passwords do not match');
+    expect(global.fetch).toHaveBeenCalledTimes(3);
+    mockFetchJson({ message: 'Password reset' });
+    container.querySelector('#recovery-confirm').value = 'new-password';
+    submit();
+    await vi.waitFor(() => expect(container.querySelector('#auth-form')).toBeTruthy());
+    expect(global.fetch.mock.calls.at(-1)[0]).toContain('/auth/password/reset');
+    expect(JSON.parse(global.fetch.mock.calls.at(-1)[1].body)).toEqual({email:'user@example.com',resetToken:'test-reset-token',newPassword:'new-password'});
+    expect(Auth.isLoggedIn()).toBe(false);
+    expect(Object.values(localStorage).join(' ')).not.toContain('test-reset-token');
+    expect(Object.values(sessionStorage).join(' ')).not.toContain('test-reset-token');
+  });
+
 });

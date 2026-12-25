@@ -219,6 +219,127 @@ paths:
                 properties:
                   message:
                     type: string
+  /auth/recovery/status:
+    get:
+      summary: Current signed-in account's recovery enrollment status
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Recovery availability and verification state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: {type: boolean}
+                  verified: {type: boolean}
+        '401': {description: Authentication required}
+  /auth/recovery/enroll:
+    post:
+      summary: Send enrollment OTP to the registered email
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword]
+              properties:
+                currentPassword: {type: string, format: password, maxLength: 72}
+      responses:
+        '200':
+          description: Code requested or already verified
+        '400': {description: Invalid input or expired or invalid credential}
+        '429': {description: Too many requests}
+        '503': {description: Recovery or dependencies unavailable}
+        '401': {description: Authentication required}
+  /auth/recovery/verify:
+    post:
+      summary: Verify ownership of registered recovery email
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [otp]
+              properties:
+                otp: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: Recovery email verified
+        '400': {description: Invalid input or expired or invalid credential}
+        '429': {description: Too many requests}
+        '503': {description: Recovery or dependencies unavailable}
+        '401': {description: Authentication required}
+  /auth/password/forgot:
+    post:
+      summary: Request password reset OTP
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: {type: string, format: email, maxLength: 255}
+      responses:
+        '200':
+          description: Uniform acknowledgement whether or not the account is eligible
+        '400': {description: Invalid input or expired or invalid credential}
+        '429': {description: Too many requests}
+        '503': {description: Recovery or dependencies unavailable}
+  /auth/password/verify-otp:
+    post:
+      summary: Exchange a valid OTP for a single-use reset token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, otp]
+              properties:
+                email: {type: string, format: email, maxLength: 255}
+                otp: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: Reset token expires in five minutes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resetToken: {type: string}
+        '400': {description: Invalid input or expired or invalid credential}
+        '429': {description: Too many requests}
+        '503': {description: Recovery or dependencies unavailable}
+  /auth/password/reset:
+    post:
+      summary: Set a new password and revoke all sessions
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, resetToken, newPassword]
+              properties:
+                email: {type: string, format: email, maxLength: 255}
+                resetToken: {type: string, minLength: 43, maxLength: 43}
+                newPassword: {type: string, format: password, maxLength: 72}
+      responses:
+        '200':
+          description: Password reset; sign in again
+        '400': {description: Invalid input or expired or invalid credential}
+        '429': {description: Too many requests}
+        '503': {description: Recovery or dependencies unavailable}
   /auth/change-password:
     post:
       summary: Change password

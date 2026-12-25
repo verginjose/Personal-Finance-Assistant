@@ -11,13 +11,16 @@ pub(crate) fn db(app: &App) -> &sqlx::PgPool {
 
 mod accounts;
 mod directory;
+mod mailer;
 mod models;
 mod password;
 pub mod rate_limit;
+mod recovery;
 mod sessions;
 mod tokens;
 mod verify;
 
+pub(crate) use mailer::Mailer;
 pub(crate) use verify::parse_alert_test_5xx_users;
 
 pub(crate) fn routes() -> Router<App> {
@@ -28,6 +31,15 @@ pub(crate) fn routes() -> Router<App> {
         )
         .route("/api/auth/register", post(accounts::register))
         .route("/api/auth/login", post(sessions::login))
+        .route("/api/auth/recovery/status", get(recovery::status))
+        .route("/api/auth/recovery/enroll", post(recovery::enroll_start))
+        .route("/api/auth/recovery/verify", post(recovery::enroll_verify))
+        .route("/api/auth/password/forgot", post(recovery::forgot))
+        .route(
+            "/api/auth/password/verify-otp",
+            post(recovery::verify_reset),
+        )
+        .route("/api/auth/password/reset", post(recovery::reset))
         .route("/api/auth/refresh", post(sessions::refresh))
         .route("/api/auth/logout", post(sessions::logout))
         .route("/api/auth/me", get(accounts::me))

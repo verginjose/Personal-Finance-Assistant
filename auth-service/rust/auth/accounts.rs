@@ -151,25 +151,31 @@ pub(crate) async fn change_password(
         .execute(&mut *transaction)
         .await
         .map_err(Error::internal)?;
-    // Revocation must succeed before committing the password. On a Redis
-    // failure the database transaction rolls back and the request fails closed.
-    redis::Script::new(r#"local tokens=redis.call('SMEMBERS',KEYS[1]); for _,t in ipairs(tokens) do redis.call('DEL','refresh_token:'..t) end; redis.call('DEL',KEYS[1]); return redis.call('INCR',KEYS[2])"#).key(format!("user_tokens:{}",c.sub)).key(format!("session_version:{}",c.user_id)).invoke_async::<i64>(&mut app.redis.clone()).await.map_err(Error::internal)?;
+    revoke_all_sessions(&app, &user.email, user.id).await?;
     transaction.commit().await.map_err(Error::internal)?;
-    let control = json!({
-        "kind": "session-revoked",
-        "userId": c.user_id,
-        "sid": serde_json::Value::Null,
-        "allSessions": true,
-    });
+    publish_all_sessions_revoked(&app, user.id).await;
+    let mut response = Json(json!({"message":"Password changed successfully"})).into_response();
+    response
+        .headers_mut()
+        .insert("set-cookie", cookie("", true));
+    Ok(response)
+}
+
+// Used by both password-change and recovery. Call while holding the
+// exclusive user-row lock and before committing the password update.
+pub(crate) async fn revoke_all_sessions(app: &App, email: &str, user_id: uuid::Uuid) -> Result<()> {
+    redis::Script::new(r#"local tokens=redis.call('SMEMBERS',KEYS[1]); for _,t in ipairs(tokens) do redis.call('DEL','refresh_token:'..t) end; redis.call('DEL',KEYS[1]); return redis.call('INCR',KEYS[2])"#)
+        .key(format!("user_tokens:{email}"))
+        .key(format!("session_version:{user_id}"))
+        .invoke_async::<i64>(&mut app.redis.clone()).await.map_err(Error::internal)?;
+    Ok(())
+}
+pub(crate) async fn publish_all_sessions_revoked(app: &App, user_id: uuid::Uuid) {
+    let control = json!({"kind":"session-revoked","userId":user_id,"sid":null,"allSessions":true});
     let _ = redis::AsyncCommands::publish::<_, _, i64>(
         &mut app.redis.clone(),
         "pfa:live:control",
         control.to_string(),
     )
     .await;
-    let mut response = Json(json!({"message":"Password changed successfully"})).into_response();
-    response
-        .headers_mut()
-        .insert("set-cookie", cookie("", true));
-    Ok(response)
 }

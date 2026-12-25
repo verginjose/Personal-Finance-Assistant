@@ -84,6 +84,7 @@ export function renderAuth(container) {
               ${mode === 'login' ? 'Sign in' : 'Create account'}
             </button>
           </form>
+          ${mode === 'login' ? '<button type="button" class="btn btn-ghost btn-block" id="auth-forgot">Forgot password?</button>' : ''}
           <p class="auth-footer">
             ${mode === 'login' ? 'No account yet? Choose Create account above.' : 'Already registered? Choose Sign in above.'}
           </p>
@@ -99,6 +100,91 @@ export function renderAuth(container) {
     form.addEventListener('input', clearError);
     form.addEventListener('change', clearError);
     form.onsubmit = handleSubmit;
+    const forgot = container.querySelector('#auth-forgot');
+    if (forgot) forgot.onclick = () => startRecovery(container.querySelector('#auth-email').value.trim());
+  }
+
+  // The reset token is deliberately kept only in this short-lived closure.
+  // Password recovery never writes to, unlocks or deletes any offline vault.
+  function startRecovery(initialEmail) {
+    const card = container.querySelector('.auth-card');
+    let email = initialEmail;
+    let resetToken = '';
+    let stage = 'email';
+    const render = () => {
+      card.innerHTML = `
+        <h2>Reset password</h2>
+        <p class="form-help">${stage === 'email' ? 'Enter the email you verified in Profile → Security.'
+          : stage === 'otp' ? 'If your account has a verified recovery email, check your inbox for a six-digit code. It expires in five minutes.'
+          : 'Choose a new password. All existing sessions will be signed out.'}</p>
+        <form id="recovery-form" novalidate>
+          ${stage === 'email' ? `<div class="form-group"><label for="recovery-email">Registered email</label>
+            <input class="form-input" id="recovery-email" type="email" autocomplete="email" required></div>`
+          : stage === 'otp' ? `<div class="form-group"><label for="recovery-otp">Email code</label>
+            <input class="form-input" id="recovery-otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div>`
+          : `<div class="form-group"><label for="recovery-password">New password</label>
+            <input class="form-input" id="recovery-password" type="password" autocomplete="new-password" required minlength="8"></div>
+            <div class="form-group"><label for="recovery-confirm">Confirm new password</label>
+            <input class="form-input" id="recovery-confirm" type="password" autocomplete="new-password" required minlength="8"></div>`}
+          <p id="recovery-error" class="form-error" role="alert" hidden></p>
+          <button id="recovery-submit" class="btn btn-primary btn-block" type="submit">${stage === 'email' ? 'Send code' : stage === 'otp' ? 'Verify code' : 'Reset password'}</button>
+        </form>
+        ${stage === 'otp' ? '<button class="btn btn-ghost btn-block" id="recovery-resend" type="button">Request another code</button>' : ''}
+        <button class="btn btn-ghost btn-block" id="recovery-back" type="button">Back to sign in</button>`;
+      const form = card.querySelector('#recovery-form');
+      if (stage === 'email') card.querySelector('#recovery-email').value = email;
+      const back = card.querySelector('#recovery-back');
+      back.onclick = () => { resetToken = ''; mode = 'login'; draw(); };
+      const resend = card.querySelector('#recovery-resend');
+      if (resend) resend.onclick = () => { stage = 'email'; render(); };
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const btn = form.querySelector('#recovery-submit');
+        if (btn.disabled) return;
+        const error = form.querySelector('#recovery-error');
+        error.hidden = true;
+        btn.disabled = true;
+        if (resend) resend.disabled = true;
+        try {
+          if (stage === 'email') {
+            email = form.querySelector('#recovery-email').value.trim();
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email address');
+            await api.post('/auth/password/forgot', { email });
+            stage = 'otp';
+          } else if (stage === 'otp') {
+            const otp = form.querySelector('#recovery-otp').value.trim();
+            if (!/^\d{6}$/.test(otp)) throw new Error('Enter the six-digit code');
+            const result = await api.post('/auth/password/verify-otp', { email, otp });
+            if (!result?.resetToken) throw new Error('Could not verify the code');
+            resetToken = result.resetToken;
+            stage = 'password';
+          } else {
+            const newPassword = form.querySelector('#recovery-password').value;
+            if (Array.from(newPassword).length < 8 || new TextEncoder().encode(newPassword).length > 72)
+              throw new Error('Use at least 8 characters and at most 72 bytes');
+            if (newPassword !== form.querySelector('#recovery-confirm').value) throw new Error('The new passwords do not match');
+            await api.post('/auth/password/reset', { email, resetToken, newPassword });
+            resetToken = '';
+            if (!form.isConnected) return;
+            mode = 'login';
+            draw();
+            container.querySelector('#auth-email').value = email;
+            toast('Password reset. Sign in with your new password.', 'success');
+            return;
+          }
+          if (form.isConnected) render();
+          else resetToken = '';
+        } catch (err) {
+          if (!form.isConnected) { resetToken = ''; return; }
+          error.textContent = err.message || 'Something went wrong';
+          error.hidden = false;
+          btn.disabled = false;
+          if (resend) resend.disabled = false;
+        }
+      };
+      form.querySelector('input')?.focus();
+    };
+    render();
   }
 
   function showAuthError(message) {

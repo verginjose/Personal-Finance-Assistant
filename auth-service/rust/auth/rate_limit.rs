@@ -9,6 +9,10 @@ use axum::{
 pub(crate) struct AdmissionError(Error, Option<u64>);
 
 impl AdmissionError {
+    pub(crate) fn into_error(self) -> Error {
+        self.0
+    }
+
     pub(crate) fn unavailable(message: &str, delay: u64) -> Self {
         Self(
             Error(StatusCode::SERVICE_UNAVAILABLE, message.into()),
@@ -53,6 +57,16 @@ pub(crate) async fn rate(
     if app.rate_limit_disabled && !app.home_safe {
         return Ok(());
     }
+    enforced_rate(app, key, replenish, burst).await
+}
+
+// Recovery limits must not be bypassed by a capacity test or local listener.
+pub(crate) async fn enforced_rate(
+    app: &App,
+    key: &str,
+    replenish: f64,
+    burst: f64,
+) -> Result<(), AdmissionError> {
     let wait: u64 = redis::Script::new(r#"
         local t=redis.call('TIME'); local now=tonumber(t[1])+tonumber(t[2])/1000000
         local data=redis.call('HMGET',KEYS[1],'tokens','at'); local tokens=tonumber(data[1]) or tonumber(ARGV[2]); local at=tonumber(data[2]) or now

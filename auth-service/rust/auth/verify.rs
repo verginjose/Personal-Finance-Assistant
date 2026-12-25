@@ -1,5 +1,5 @@
 use super::{
-    rate_limit::{AdmissionError, active_user, is_local_test, rate},
+    rate_limit::{AdmissionError, active_user, enforced_rate, is_local_test, rate},
     tokens::{bearer, validate_with_optional_key},
 };
 use crate::app::App;
@@ -81,6 +81,14 @@ pub(crate) async fn verify(
             .and_then(|v| v.parse::<std::net::IpAddr>().ok())
             .map(|v| v.to_string())
             .unwrap_or_else(|| "unknown".into());
+        if method == "POST"
+            && (path.starts_with("/api/auth/password/") || path.starts_with("/api/auth/recovery/"))
+        {
+            // Strict global and trusted-edge IP limits apply even during a load test.
+            enforced_rate(&app, "recovery:global", 5., 20.).await?;
+            enforced_rate(&app, &format!("recovery:ip:{ip}"), 20. / 600., 20.).await?;
+            return Ok(StatusCode::OK.into_response());
+        }
         let credentials = path == "/api/auth/login" || path == "/api/auth/register";
         if app.home_safe {
             let (group, replenish, burst) = match path.trim_end_matches('/') {

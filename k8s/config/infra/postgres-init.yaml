@@ -1237,6 +1237,9 @@ data:
     $$;
 
     COMMIT;
+  029_recovery_email.sql: |
+    -- Existing and new accounts are never implicitly enrolled in email recovery.
+    ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS recovery_email_verified BOOLEAN NOT NULL DEFAULT FALSE;
 kind: ConfigMap
 metadata:
   name: postgres-init

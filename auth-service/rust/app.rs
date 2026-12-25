@@ -10,6 +10,7 @@ pub(crate) struct App {
     pub(crate) redis: ConnectionManager,
     pub(crate) db: sqlx::PgPool,
     pub(crate) key: Vec<u8>,
+    pub(crate) mailer: Option<crate::auth::Mailer>,
     pub(crate) hash_slots: Arc<Semaphore>,
     pub(crate) metrics: metrics_exporter_prometheus::PrometheusHandle,
     // Load-test switch: when set, the per-IP/per-user token buckets in

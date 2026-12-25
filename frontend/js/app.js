@@ -780,8 +780,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   // The access token is memory-only; restore it from the HttpOnly refresh
   // cookie before rendering so /auth/me and the notification stream work.
   if (isNativeMobile()) {
-    renderShell();
-    ensureSession();
+    document.documentElement.classList.add('native-android');
+    if (Auth.hasSession() && Auth.getUserId()) {
+      renderShell();
+      ensureSession();
+    } else {
+      // A cold start may have lost the shell metadata but retained the
+      // native HttpOnly cookie. Restore the server-verified identity first.
+      await ensureSession({ force: true });
+      renderShell();
+    }
   } else {
     await Promise.all([ensureSession(), refreshWebVaultStatus()]);
     renderShell();

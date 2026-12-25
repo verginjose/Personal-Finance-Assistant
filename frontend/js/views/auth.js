@@ -23,7 +23,7 @@ export function renderAuth(container) {
 
   function draw() {
     container.innerHTML = `
-    <div class="auth-page">
+    <div class="auth-page auth-page--${mode}">
       <div class="auth-brand">
         <h1>
           <span class="auth-brand-lockup">
@@ -62,14 +62,14 @@ export function renderAuth(container) {
             <div class="form-group">
               <label for="auth-register-otp">Email verification code</label>
               <div class="profile-inline-form">
-                <input class="form-input" id="auth-register-otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
+                <input class="form-input" id="auth-register-otp" placeholder="6-digit code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required>
                 <button type="button" class="btn btn-secondary" id="auth-register-send">Send code</button>
               </div>
-              <p class="form-help" id="auth-register-status" role="status">Verify your email before creating an account.</p>
+              <p class="form-help" id="auth-register-status" role="status"></p>
             </div>
             <div class="form-group">
               <label for="auth-username">Username</label>
-              <input class="form-input" id="auth-username" type="text" placeholder="johndoe" required minlength="3" maxlength="30" pattern="[a-zA-Z0-9_]+" autocomplete="username">
+              <input class="form-input" id="auth-username" type="text" placeholder="3–30 letters, numbers, _" required minlength="3" maxlength="30" pattern="[a-zA-Z0-9_]+" autocomplete="username">
               <p class="form-help">Letters, numbers and underscores only.</p>
             </div>
             <div class="form-group">
@@ -111,7 +111,7 @@ export function renderAuth(container) {
       const status = form.querySelector('#auth-register-status');
       emailInput.addEventListener('input', () => {
         otpInput.value = '';
-        status.textContent = 'Verify your email before creating an account.';
+        status.textContent = '';
       });
       send.onclick = async () => {
         const email = emailInput.value.trim();
@@ -124,7 +124,7 @@ export function renderAuth(container) {
         try {
           await api.post('/auth/register/otp', { email });
           if (form.isConnected && emailInput.value.trim() === email) {
-            status.textContent = 'If this email is available, check your inbox for a six-digit code. It expires in five minutes.';
+            status.textContent = 'Check your inbox if eligible. Code expires in five minutes.';
             otpInput.focus();
           }
         } catch (err) { if (form.isConnected) showAuthError(err.message); }

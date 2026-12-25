@@ -14,7 +14,7 @@ await writeFile(manifest, applyLauncherManifest(xml));
 
 const java = new URL('./android/app/src/main/java/cloud/verginjose/varavu/', import.meta.url);
 await mkdir(java, { recursive: true });
-for (const name of ['MainActivity.java', 'VaravuLedgerPlugin.java', 'VaravuNotificationsPlugin.java', 'VaravuAppearancePlugin.java']) {
+for (const name of ['MainActivity.java', 'VaravuLedgerPlugin.java', 'VaravuNotificationsPlugin.java', 'VaravuAppearancePlugin.java', 'VaravuSessionPlugin.java']) {
   await copyFile(new URL('./native/' + name, import.meta.url), new URL(name, java));
 }
 const tokens = JSON.parse(await readFile(new URL('../frontend/theme-tokens.json', import.meta.url), 'utf8'));

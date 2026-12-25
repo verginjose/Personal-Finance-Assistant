@@ -3696,3 +3696,45 @@ tr:hover .row-actions, tr:focus-within .row-actions, .ledger-row:hover .row-acti
   font-size: var(--fs-xs);
   white-space: pre-wrap;
 }
+
+/* Android's root scrollbar is also disabled on the native WebView. Hide
+   nested scroll indicators without disabling any touch/keyboard scrolling. */
+html.native-android, .native-android * { scrollbar-width: none; }
+html.native-android::-webkit-scrollbar, .native-android *::-webkit-scrollbar { display: none; }
+
+/* Compact phone registration with the same accessible, full-size controls.
+   Keep the document scrollable for small screens and the software keyboard. */
+@media (max-width: 900px) {
+  .auth-page {
+    gap: 12px;
+    padding: calc(12px + var(--app-safe-top)) calc(14px + var(--app-safe-right))
+      calc(12px + var(--app-safe-bottom)) calc(14px + var(--app-safe-left));
+    align-content: center;
+  }
+  .auth-brand { display: block; }
+  .auth-brand h1 { justify-content: center; margin: 0; }
+  .auth-brand-lockup { font-size: 1.75rem; gap: 10px; }
+  .auth-brand-mark { width: 36px; height: 36px; }
+  .auth-brand > p, .auth-features { display: none; }
+  .auth-card { padding: 16px; }
+  .auth-tabs { margin-bottom: 12px; }
+  .auth-tabs button { min-height: 44px; }
+  .auth-page .form-group { margin-bottom: 10px; }
+  .auth-page .form-group > label { margin-bottom: 4px; }
+  .auth-page .form-input, .auth-page .form-select, .auth-page .btn { min-height: 44px; font-size: 1rem; }
+  .auth-page .form-help { margin-top: 4px; line-height: 1.25; }
+  .auth-page .auth-footer { display: none; }
+  .auth-page--register #auth-register-send { flex-shrink: 0; }
+  .auth-page--register .form-help:not([role="status"]) { display: none; }
+  .auth-page--register #auth-register-status:empty { display: none; }
+}
+
+/* When the filter occupies the first row on a phone, anchor the second
+   row and its right-aligned popover to the actual right inset. */
+.notif-toolbar-actions { margin-inline-start: auto; }
+.notif-overflow-menu { min-width: 0; width: min(230px, calc(100vw - 32px - var(--app-safe-left) - var(--app-safe-right))); }
+.notif-overflow-menu .user-menu-item { white-space: normal; min-height: 44px; text-align: start; }
+@media (max-width: 480px) {
+  .notif-drawer-header .notif-toolbar { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .notif-drawer-header .notif-toolbar-actions { justify-content: flex-end; width: 100%; }
+}

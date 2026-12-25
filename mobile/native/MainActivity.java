@@ -13,9 +13,13 @@ public class MainActivity extends BridgeActivity {
         setTheme(R.style.AppTheme_NoActionBar);
         EdgeToEdge.enable(this);
         registerPlugin(VaravuLedgerPlugin.class);
+        registerPlugin(VaravuSessionPlugin.class);
         registerPlugin(VaravuNotificationsPlugin.class);
         registerPlugin(VaravuAppearancePlugin.class);
         super.onCreate(savedInstanceState);
+        getBridge().getWebView().setVerticalScrollBarEnabled(false);
+        getBridge().getWebView().setHorizontalScrollBarEnabled(false);
+        android.webkit.CookieManager.getInstance().setAcceptCookie(true);
         forwardNotificationIntent(getIntent());
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             private boolean checkingWebView;

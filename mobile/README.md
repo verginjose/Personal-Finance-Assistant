@@ -173,8 +173,12 @@ must allow credentialed requests from the bundled WebView origin
 - Verify the APK signature against the expected release signing certificate.
 - Verify Android is running the release package with debugging and backups
   disabled and SQLite 3.54.1 or a reviewed newer version.
-- Test sign-in and session refresh after an app restart, including the
-  HttpOnly refresh cookie in Android WebView.
+- Test signing in, immediately force-stopping the app, reopening online, then
+  force-stopping and reopening offline. Android login and refresh use a fixed
+  native HTTPS exchange; every rotated HttpOnly cookie is flushed to the
+  WebView cookie store before success reaches JS. The access token stays in
+  memory. Also verify explicit sign-out while offline cannot restore that
+  session, and a server-revoked cookie requires sign-in.
 - Simulate an outage. Save and edit a transaction, force-close and reopen the
   app, then restore connectivity. Verify the queued change reaches the server
   once. Repeat for deletion and a second-device edit conflict.

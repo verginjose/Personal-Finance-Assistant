@@ -935,7 +935,10 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       const prefix = `/query/groups/${op.group_id}/expenses?`;
       for (const row of cached) {
         if (!row.request.startsWith(prefix)) {
-          if (row.request.startsWith(`/query/groups/${op.group_id}/`) || row.request.startsWith('/query/groups?')
+          // Expense acknowledgements do not change the membership roster.
+          // Keep it available even if connectivity drops before the refresh.
+          if ((row.request.startsWith(`/query/groups/${op.group_id}/`)
+              && !row.request.startsWith(`/query/groups/${op.group_id}/members?`)) || row.request.startsWith('/query/groups?')
               || row.request.startsWith('/query/groups/friends?') || row.request.startsWith('/query/groups/shared-people?')
               || row.request.startsWith('/query/analytics/')) {
             writes.push(sql('DELETE FROM cached_reads WHERE owner=? AND request=?', owner, row.request));

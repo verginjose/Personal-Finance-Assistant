@@ -6,60 +6,103 @@ const RETRY_INTERVAL = 60_000;
 const PAGE_SIZE = 8;
 const MAX_REQUESTS = 300;
 let activeDownload;
+let cycle;
 let lastAttempt;
+let retryTimer;
+
+const canDownload = (owner, native) => !!owner && Auth.getUserId() === owner
+  && (native || webOfflineUnlocked()) && navigator.onLine !== false
+  && document.visibilityState !== 'hidden';
 
 export function downloadOfflineData({ force = false } = {}) {
   const owner = Auth.getUserId();
   const native = isNativeMobile();
-  if ((!native && !webOfflineUnlocked()) || !owner || navigator.onLine === false || document.visibilityState === 'hidden') return;
-  if (activeDownload?.owner === owner) return;
-  if (!force && lastAttempt?.owner === owner && Date.now() < lastAttempt.retryAt) return;
+  clearTimeout(retryTimer);
+  if (!canDownload(owner, native)) {
+    if (cycle?.owner !== owner) cycle = null;
+    return;
+  }
+  if (activeDownload) return activeDownload.promise;
+  if (!force && lastAttempt?.owner === owner && Date.now() < lastAttempt.retryAt) {
+    if (cycle?.owner === owner) {
+      retryTimer = setTimeout(downloadOfflineData, lastAttempt.retryAt - Date.now());
+    }
+    return;
+  }
 
   const download = { owner };
   activeDownload = download;
-  sync(owner, native).then(completed => {
-    if (activeDownload !== download) return;
-    lastAttempt = { owner, retryAt: Date.now() + (completed ? REFRESH_INTERVAL : RETRY_INTERVAL) };
-    activeDownload = null;
-  });
+  download.promise = (async () => {
+    let completed = false;
+    let delay = RETRY_INTERVAL;
+    try {
+      if (cycle?.owner !== owner) cycle = await createCycle(owner, native);
+      const current = cycle;
+      if (canDownload(owner, native)) {
+        const result = await sync(current, native);
+        completed = result.completed;
+        if (result.progress && Auth.getUserId() === owner) {
+          window.dispatchEvent(new CustomEvent('offline-download-progress', { detail: { owner } }));
+        }
+        delay = Math.max(delay, result.retryAfterMs);
+      }
+    } finally {
+      if (activeDownload === download) activeDownload = null;
+      if (Auth.getUserId() !== owner) {
+        cycle = null;
+        downloadOfflineData({ force: true });
+        return;
+      }
+      if (completed) cycle = null;
+      lastAttempt = { owner, retryAt: Date.now() + (completed ? REFRESH_INTERVAL : delay) };
+      if (!completed && canDownload(owner, native)) {
+        retryTimer = setTimeout(downloadOfflineData, delay);
+      }
+    }
+  })().catch(() => {});
+  return download.promise;
 }
 
-async function sync(userId, native) {
+async function createCycle(userId, native) {
   const jobs = [];
-  let remaining = MAX_REQUESTS;
-  let interrupted = false;
   const tzOffsetMinutes = -new Date().getTimezoneOffset();
   const currency = Auth.getDefaultCurrency();
-  const shouldContinue = () => Auth.getUserId() === userId
-    && (native || webOfflineUnlocked()) && navigator.onLine !== false && document.visibilityState !== 'hidden' && !interrupted && remaining > 0;
 
-  const enqueue = (path, params = {}, onSuccess) => {
-    jobs.push(async () => {
+  const enqueue = (path, params = {}, onSuccess, priority = 1) => {
+    const job = { priority, run: async () => {
       const result = await api.get(path, { userId, ...params }, { cacheFallback: false });
       if (onSuccess) onSuccess(result);
-    });
+    } };
+    const index = jobs.findIndex(item => item.priority > priority);
+    if (index < 0) jobs.push(job);
+    else jobs.splice(index, 0, job);
   };
-  const paged = (path, page = 0) => enqueue(path, { page, size: PAGE_SIZE }, result => {
+  const paged = (path, page = 0, priority = 2) => enqueue(path, { page, size: PAGE_SIZE }, result => {
     if (page + 1 < result?.totalPages) paged(path, page + 1);
-  });
+  }, priority);
 
-  enqueue('/auth/me');
-  enqueue('/query/summary', { ...periodRange('month'), tzOffsetMinutes });
+  // Download each group's first usable screen ahead of analytics and
+  // older pages. A short connection should still leave useful group data.
   enqueue('/query/groups', {}, groups => {
     const active = groups.filter(group => group.currentUserStatus === 'ACCEPTED');
     const visible = active.filter(group => !group.isArchived);
+    for (const group of [...visible, ...active.filter(group => group.isArchived)]) {
+      const path = `/query/groups/${group.id}`;
+      for (const child of ['', '/members', '/balances']) enqueue(path + child, {}, undefined, 0);
+      paged(path + '/expenses', 0, 0);
+      enqueue(path + '/spending', { tzOffsetMinutes });
+      paged(path + '/activity');
+    }
+    for (const group of groups.filter(group => group.currentUserStatus === 'PENDING')) {
+      enqueue(`/query/groups/${group.id}`, {}, undefined, 0);
+    }
     for (let index = 0; index < visible.length; index += 20) {
       const groupIds = visible.slice(index, index + 20).map(group => group.id).join(',');
       enqueue('/query/groups/members', { groupIds });
     }
-    for (const group of active) {
-      const path = `/query/groups/${group.id}`;
-      for (const child of ['', '/members', '/balances']) enqueue(path + child);
-      enqueue(path + '/spending', { tzOffsetMinutes });
-      paged(path + '/expenses');
-      paged(path + '/activity');
-    }
-  });
+  }, 0);
+  enqueue('/auth/me');
+  enqueue('/query/summary', { ...periodRange('month'), tzOffsetMinutes });
   enqueue('/query/groups/shared-people');
   enqueue('/command/notifications', { page: 0, size: 25 });
   enqueue('/query/subscriptions', { tzOffsetMinutes });
@@ -117,19 +160,34 @@ async function sync(userId, native) {
     }
   }
 
+  return { owner: userId, jobs };
+}
+
+async function sync({ owner, jobs }, native) {
+  let remaining = MAX_REQUESTS;
+  let interrupted = false;
+  let retryAfterMs = 0;
+  const failed = [];
+  let progress = false;
   async function work() {
-    while (jobs.length && shouldContinue()) {
+    while (jobs.length && canDownload(owner, native) && !interrupted && remaining > 0) {
       const job = jobs.shift();
       remaining--;
       try {
-        await job();
+        await job.run();
+        progress = true;
       } catch (error) {
-        // Keep the normal views responsive through an outage.
-        if (error.transient || error.status === 401) interrupted = true;
+        // Keep unfinished work, rather than starting from page zero on every
+        // reconnect or request budget. Permanent denials are not retried.
+        if (error.transient || error.status === 401 || !canDownload(owner, native)) {
+          failed.push(job);
+          interrupted = true;
+          retryAfterMs = Math.max(retryAfterMs, Number(error.retryAfterMs) || 0);
+        }
       }
     }
   }
-
   await Promise.all([work(), work()]);
-  return !interrupted && jobs.length === 0;
+  jobs.unshift(...failed);
+  return { completed: jobs.length === 0, retryAfterMs, progress };
 }

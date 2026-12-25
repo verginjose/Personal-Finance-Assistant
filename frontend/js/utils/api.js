@@ -879,7 +879,9 @@ async function readWebSnapshot(owner, path, params, cacheFallback, markFresh, ma
     if (!error.transient && [403, 404].includes(error.status)) await webReadStore.remove(owner, key);
     if (!cacheFallback || !error.transient) throw error;
     const value = await webReadStore.read(owner, key);
-    if (value === undefined) throw new Error('This view has not been downloaded for offline use.');
+    if (value === undefined) throw Object.assign(new Error('This view has not been downloaded for offline use.'), {
+      transient: true, cause: error, code: 'OFFLINE_CACHE_MISS',
+    });
     markCached?.();
     window.dispatchEvent(new Event('web-offline-snapshot'));
     return value;

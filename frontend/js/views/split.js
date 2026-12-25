@@ -27,7 +27,7 @@ function scheduleGroupRefresh(groupId, owner, { forceList = false } = {}) {
 }
 
 window.addEventListener('mobile-ledger-change', ({ detail }) => {
-  if (!detail?.entriesChanged || !currentGroupId || !document.querySelector('#sp-group-menu-btn')) return;
+  if (!detail?.entriesChanged || !currentGroupId || !document.querySelector('#sp-content')) return;
   scheduleGroupRefresh(currentGroupId, Auth.getUserId());
 });
 let splitMode = 'groups';
@@ -145,6 +145,56 @@ window.addEventListener('varavu-live-update', (event) => {
     scheduleGroupRefresh(null, userId, { forceList: true });
   }
 });
+
+// The offline miss is recoverable, not a permanent missing group. Re-open
+// the current view when connectivity returns even before SSE catches up.
+window.addEventListener('online', () => {
+  if (!document.querySelector('#sp-content')) return;
+  const owner = Auth.getUserId();
+  if (owner) scheduleGroupRefresh(currentGroupId, owner);
+});
+window.addEventListener('offline-download-progress', ({ detail }) => {
+  if (detail?.owner !== Auth.getUserId() || !document.querySelector('#sp-content #sp-retry')) return;
+  scheduleGroupRefresh(currentGroupId, detail.owner);
+});
+
+const recoverable = error => error?.transient || error?.code === 'OFFLINE_CACHE_MISS';
+
+// Show only values actually downloaded; don't infer zero balances, empty
+// expenses, or membership from missing responses. No edit/settle actions
+// are available until the full group data can be read again.
+function renderPartialGroup(el, { group, members, pages, balances, currency, retry, back }) {
+  const rows = [...new Map(pages.flatMap(page => (page?.content || [])
+    .map(expense => [expense.id, expense]))).values()];
+  const names = new Map((members || []).map(member => [String(member.userId),
+    displayName(member.name || member.username, displayNameFromId(member.userId))]));
+  const debts = balances?.simplifiedDebts;
+  el.innerHTML = `
+    <div class="group-header" data-partial-group>
+      <header class="group-header-top"><button type="button" class="btn btn-secondary btn-sm" id="sp-back">All groups</button>
+        <h1 class="split-title">${esc(group?.name || 'Shared bills')}</h1></header>
+      <p class="meta" role="status">Only some group data is saved on this device. Reconnect to download the rest. Balances may be out of date.</p>
+      <button type="button" class="btn btn-primary btn-sm" id="sp-retry">Retry</button>
+    </div>
+    <section class="balances-block" aria-label="Saved expenses">
+      <h2>Saved expenses</h2>
+      ${rows.length ? rows.map(expense => `
+        <div class="expense-row"><div class="expense-row-main">
+          <div class="expense-row-title">${esc(expense.description || (expense.splitType === 'SETTLEMENT' ? 'Settlement' : 'Expense'))}</div>
+          <div class="expense-row-meta">${expense.pendingSync ? 'Pending sync' : 'Saved on this device'}</div>
+        </div><span class="expense-row-total">${formatMoney(expense.amount, expense.currency || currency)}</span></div>`).join('')
+        : '<p class="meta">No expense entries available in this partial download.</p>'}
+    </section>
+    <section class="balances-block" aria-label="Saved balances">
+      <h2>Last saved balances</h2>
+      ${Array.isArray(debts) && debts.length ? debts.map(debt => `
+        <div class="balance-person-row"><span class="balance-person-name">${esc(debt.fromUserName || names.get(String(debt.fromUserId)) || 'Member')} owes ${esc(debt.toUserName || names.get(String(debt.toUserId)) || 'Member')}</span>
+          <span class="balance-person-amount">${formatMoney(debt.amount, currency)}</span></div>`).join('')
+        : '<p class="meta">Balances are not confirmed in this partial view.</p>'}
+    </section>`;
+  el.querySelector('#sp-retry').onclick = retry;
+  el.querySelector('#sp-back').onclick = back;
+}
 
 export async function renderSplit(container) {
   currentGroupId = null;
@@ -281,7 +331,9 @@ async function loadGroups(userId) {
       el, visibleCards, userId, requestId);
   } catch (err) {
     if (el.isConnected && requestId === groupListRequest && !currentGroupId) {
-      el.innerHTML = `<p style="color:var(--neg)">${esc(err.message)}</p>`;
+      el.innerHTML = `<p role="alert" style="color:var(--neg)">${esc(err.message)}</p>
+        ${recoverable(err) ? '<button type="button" class="btn btn-primary" id="sp-retry">Retry</button>' : ''}`;
+      el.querySelector('#sp-retry')?.addEventListener('click', () => loadGroups(userId));
     }
   }
 }
@@ -498,8 +550,29 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       </div>`;
   }
 
+  const retry = () => {
+    if (isCurrent()) loadGroupDetail(groupId, userId, { preserveView: true });
+  };
+  const back = () => {
+    currentGroupId = null;
+    if (new URLSearchParams(location.search).has('group') && typeof window.navigateTo === 'function') {
+      window.navigateTo('split', { replace: true, query: '' });
+    } else loadGroups(userId);
+  };
   try {
-    const group = await api.get(`/query/groups/${groupId}`);
+    let group;
+    let groupDetailMissing = false;
+    try {
+      group = await api.get(`/query/groups/${groupId}`);
+    } catch (error) {
+      if (!recoverable(error)) throw error;
+      // A cached list still identifies the group even if the details were
+      // interrupted. Never fall back after an authorization failure.
+      const groups = await api.get('/query/groups', { userId });
+      group = groups.find(item => String(item.id) === String(groupId));
+      if (!group) throw error;
+      groupDetailMissing = true;
+    }
     if (!isCurrent()) return;
     if (group.friend) {
       currentGroupId = null;
@@ -509,19 +582,34 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     }
     splitMode = 'groups';
     if (group.currentUserStatus === 'PENDING') {
-      renderInvitation(el, group, groupId, userId);
+      if (groupDetailMissing) renderPartialGroup(el, { group, pages: [], currency: group.currency || Auth.getDefaultCurrency(), retry, back });
+      else renderInvitation(el, group, groupId, userId);
       return;
     }
 
     const activityPromise = api.get(`/query/groups/${groupId}/activity`, { page: activityPage, size: 8 }).catch(() => null);
-    const [membersRaw, expensePages, balances] = await Promise.all([
+    const results = await Promise.allSettled([
       api.get(`/query/groups/${groupId}/members`),
-      Promise.all(Array.from({ length: expensesPage + 1 }, (_, page) =>
-        api.get(`/query/groups/${groupId}/expenses`, { page, size: 8 }))),
       api.get(`/query/groups/${groupId}/balances`),
+      ...Array.from({ length: expensesPage + 1 }, (_, page) =>
+        api.get(`/query/groups/${groupId}/expenses`, { page, size: 8 })),
     ]);
-
     if (!isCurrent()) return;
+    // In particular, a 401/403/404 must never be treated as offline data.
+    const denied = results.find(result => result.status === 'rejected' && !recoverable(result.reason));
+    if (denied) throw denied.reason;
+    const [membersResult, balancesResult, ...pageResults] = results;
+    const membersRaw = membersResult.value;
+    const balances = balancesResult.value;
+    const expensePages = pageResults.filter(result => result.status === 'fulfilled').map(result => result.value);
+    if (groupDetailMissing || !Array.isArray(membersRaw) || !balances || pageResults[0].status !== 'fulfilled'
+        || pageResults.some(result => result.status === 'rejected')) {
+      renderPartialGroup(el, {
+        group, members: membersRaw, balances, pages: expensePages, currency: group.currency || Auth.getDefaultCurrency(), retry, back,
+      });
+      return;
+    }
+
     expensesTotal = expensePages[0].totalPages || 1;
     expensesPage = Math.min(expensesPage, expensesTotal - 1);
     const expenses = [...new Map(expensePages.flatMap(page => (page.content || [])
@@ -1071,7 +1159,13 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         const incoming = res.content || [];
         renderExpenses(expensesPage === 0 ? incoming : mergeExpenses(lastExpenses, incoming));
       } catch (err) {
-        if (isCurrent()) { toast(err.message, 'error'); updateExpensesFooter(); }
+        if (isCurrent()) {
+          expensesPage = Math.max(0, expensesPage - 1);
+          expensesObserver?.disconnect();
+          expensesObserver = null;
+          toast(err.message, 'error');
+          updateExpensesFooter();
+        }
       }
     };
 
@@ -1143,7 +1237,14 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
         activityTotal = res.totalPages || 1;
         const incoming = res.content || [];
         renderActivity(activityPage === 0 ? incoming : mergeExpenses(lastActivity, incoming));
-      } catch (err) { toast(err.message, 'error'); updateActivityFooter(); }
+      } catch (err) {
+        if (!isCurrent()) return;
+        activityPage = Math.max(0, activityPage - 1);
+        activityObserver?.disconnect();
+        activityObserver = null;
+        toast(err.message, 'error');
+        updateActivityFooter();
+      }
     };
 
     renderExpenses(expenses);
@@ -1162,14 +1263,9 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
     wireSettlementButtons(groupId, userId, currency);
   } catch (err) {
     if (!isCurrent() || Auth.getUserId() !== userId) return;
-    const retry = () => {
-      if (isCurrent() && Auth.getUserId() === userId) {
-        loadGroupDetail(groupId, userId, { preserveView: true });
-      }
-    };
     // A failed refresh after a successful write must not destroy the group
     // screen or imply that the save failed. Never retain it after access denial.
-    const transient = err.transient || err.code === 'OFFLINE_CACHE_MISS';
+    const transient = recoverable(err);
     if (transient && opts.preserveView && el.querySelector('.group-header')) {
       el.querySelector('.group-refresh-warning')?.remove();
       const warning = document.createElement('div');
@@ -1193,10 +1289,7 @@ async function loadGroupDetail(groupId, userId, opts = {}) {
       ${transient ? '<button type="button" class="btn btn-primary" id="sp-retry">Retry</button> ' : ''}
       <button type="button" class="btn btn-secondary" id="sp-back">${splitMode === 'friends' ? 'All friends' : 'All groups'}</button>`;
     el.querySelector('#sp-retry')?.addEventListener('click', retry);
-    el.querySelector('#sp-back').onclick = () => {
-      currentGroupId = null;
-      loadGroups(userId);
-    };
+    el.querySelector('#sp-back').onclick = back;
   }
 }
 

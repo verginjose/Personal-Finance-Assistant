@@ -1,5 +1,5 @@
-import { api, Auth, isNativeMobile, webOfflineUnlocked } from './api.js';
-import { PERIODS, periodRange, periodRangeDateTime, previousRange } from './totals.js';
+import { api, Auth, isNativeMobile, webOfflineUnlocked, mobileLedgerStatus } from './api.js';
+import { ANALYTICS_PRESETS, analyticsPreset, PERIODS, periodRange, periodRangeDateTime, previousRange } from './totals.js';
 
 const REFRESH_INTERVAL = 15 * 60_000;
 const RETRY_INTERVAL = 60_000;
@@ -72,26 +72,37 @@ async function sync(userId, native) {
     }
   });
 
-  // Prefetch server-derived insights and 3–6 month analytics snapshots for
-  // instant offline availability on both Android and unlocked web storage.
-  const defaultAnalytics = { timelineType: 'YEARLY', currency, tzOffsetMinutes };
-  enqueue('/query/analytics/timeline-chart', defaultAnalytics);
-  for (const transactionFilter of ['EXPENSE', 'INCOME']) {
-    enqueue('/query/analytics/category-pie-chart', { ...defaultAnalytics, transactionFilter });
+  // Once the complete personal ledger is stored, every date, currency and
+  // bucket is projected locally. No chart snapshots/network calls are needed.
+  // Before that first download finishes, cache default-currency charts for
+  // every standard preset using the exact same parameters as Analytics.
+  const ledger = await mobileLedgerStatus().catch(() => null);
+  const hasLedger = native ? !!ledger?.lastSync : !!ledger?.complete;
+  if (!hasLedger) {
+    for (const preset of ANALYTICS_PRESETS) {
+      const { range, timelineType } = analyticsPreset(preset);
+      const params = { timelineType, currency, tzOffsetMinutes,
+        ...(range.startDate ? { startDate: range.startDate + 'T00:00:00' } : {}),
+        ...(range.endDate ? { endDate: range.endDate + 'T23:59:59.999' } : {}),
+      };
+      enqueue('/query/summary', { ...range, currency, tzOffsetMinutes });
+      enqueue('/query/analytics/timeline-chart', params);
+      for (const transactionFilter of ['EXPENSE', 'INCOME']) {
+        enqueue('/query/analytics/category-pie-chart', { ...params, transactionFilter });
+      }
+    }
+    enqueue('/query/analytics/timeline-chart', {
+      ...periodRangeDateTime('quarter'), timelineType: 'WEEKLY', currency, tzOffsetMinutes,
+    });
+    for (const id of ['quarter', 'halfyear']) {
+      enqueue('/query/analytics/comprehensive', {
+        ...periodRangeDateTime(id), timelineType: 'MONTHLY', currency, tzOffsetMinutes,
+      });
+    }
   }
   for (const windowId of ['quarter', 'halfyear']) {
-    const dtRange = periodRangeDateTime(windowId);
-    const monthly = { ...dtRange, timelineType: 'MONTHLY', currency, tzOffsetMinutes };
-    enqueue('/query/analytics/timeline-chart', monthly);
-    enqueue('/query/analytics/comprehensive', monthly);
-    for (const transactionFilter of ['EXPENSE', 'INCOME']) {
-      enqueue('/query/analytics/category-pie-chart', { ...monthly, transactionFilter });
-    }
     enqueue('/query/analytics/ai-insights', { ...periodRange(windowId), currency, tzOffsetMinutes });
   }
-  enqueue('/query/analytics/timeline-chart', {
-    ...periodRangeDateTime('quarter'), timelineType: 'WEEKLY', currency, tzOffsetMinutes,
-  });
   enqueue('/query/analytics/ai-insights', { ...periodRange('month'), currency, tzOffsetMinutes });
   enqueue('/query/analytics/ai-insights', { currency, tzOffsetMinutes });
 
@@ -99,7 +110,7 @@ async function sync(userId, native) {
     if (id !== 'month') enqueue('/query/summary', { ...periodRange(id), tzOffsetMinutes });
     const comparison = previousRange(id);
     if (comparison) enqueue('/query/summary', { ...comparison, tzOffsetMinutes });
-    if (id !== 'quarter' && id !== 'halfyear') {
+    if (!hasLedger) {
       enqueue('/query/analytics/category-pie-chart', {
         ...periodRangeDateTime(id), timelineType: 'MONTHLY', tzOffsetMinutes, transactionFilter: 'EXPENSE',
       });

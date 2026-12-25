@@ -24,10 +24,10 @@ authority or credentials even after rollout. The browser personal ledger and sin
 | DELETE | `/command/subscriptions/{id}/deactivate` | Subscription deactivation | Online | Online | Lifecycle and scheduler authority |
 | GET | `/query/analytics/ai-insights` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
 | GET | `/query/analytics/budgets/trends` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
-| GET | `/query/analytics/category-pie-chart` | Dashboard, goals and analytics | Cached | Encrypted snapshot | Exact query cache; recomputation pending |
-| GET | `/query/analytics/comprehensive` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
+| GET | `/query/analytics/category-pie-chart` | Dashboard, goals and analytics | Local ledger | Encrypted local ledger | Full snapshot + pending personal changes; timezone/range/currency projection; exact cached fallback before sync |
+| GET | `/query/analytics/comprehensive` | Analytics and insights | Local ledger | Encrypted local ledger | Full snapshot + pending personal changes; timezone/range/currency projection; exact cached fallback before sync |
 | GET | `/query/analytics/goals/{id}/forecast` | Dashboard, goals and analytics | Cached | Encrypted snapshot | Exact query cache; recomputation pending |
-| GET | `/query/analytics/timeline-chart` | Dashboard, goals and analytics | Cached | Encrypted snapshot | Exact query cache; recomputation pending |
+| GET | `/query/analytics/timeline-chart` | Dashboard, goals and analytics | Local ledger | Encrypted local ledger | Full snapshot + pending personal changes; timezone/range/currency projection; exact cached fallback before sync |
 | GET | `/query/analytics/transaction-entries` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
 | GET | `/query/analytics/transactions/by-type` | Analytics and insights | Cached when visited | Online | No complete local reporting model |
 | GET | `/query/analytics/transactions/income-by-category` | Analytics and insights | Cached when visited | Online | No complete local reporting model |

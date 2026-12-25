@@ -32,9 +32,17 @@ function isoWeekLabel(shiftedUtc) {
   return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }
 
-function bucketLabel(createdAt, timelineType, tzOffsetMinutes) {
+function bucketLabel(createdAt, timelineType, tzOffsetMinutes, formatter) {
+  const instantDate = instant(createdAt);
   const offset = Math.max(-1080, Math.min(1080, Number(tzOffsetMinutes || 0)));
-  const shifted = new Date(instant(createdAt).getTime() + offset * 60_000);
+  let shifted = new Date(instantDate.getTime() + offset * 60_000);
+  if (formatter) {
+    // Use the actual offset at the instant of each entry (including DST),
+    // matching Query's timezone(zone, created_at AT TIME ZONE 'UTC').
+    const parts = Object.fromEntries(formatter.formatToParts(instantDate)
+      .filter(part => part.type !== 'literal').map(part => [part.type, Number(part.value)]));
+    shifted = new Date(Date.UTC(parts.year, parts.month - 1, parts.day));
+  }
   const year = shifted.getUTCFullYear();
   const month = String(shifted.getUTCMonth() + 1).padStart(2, '0');
   const day = String(shifted.getUTCDate()).padStart(2, '0');
@@ -79,13 +87,17 @@ export function timelineChart(entries, params = {}, defaultCurrency = 'INR') {
   const names = { DAILY: 'Daily', WEEKLY: 'Weekly', YEARLY: 'Yearly', MONTHLY: 'Monthly' };
   const name = names[kind] || 'Monthly';
   const tzOffsetMinutes = params.tzOffsetMinutes ?? 0;
+  const formatter = params.timeZone ? new Intl.DateTimeFormat('en-US', {
+    timeZone: params.timeZone, calendar: 'gregory', numberingSystem: 'latn',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  }) : null;
   const buckets = new Map();
 
   for (const entry of entries) {
     if (String(entry.currency || '').toUpperCase() !== currency) continue;
     const type = reportType(entry);
     if (!type || !entry.createdAt) continue;
-    const label = bucketLabel(entry.createdAt, kind, tzOffsetMinutes);
+    const label = bucketLabel(entry.createdAt, kind, tzOffsetMinutes, formatter);
     const cents = parseCents(entry);
     const bucket = buckets.get(label) || { income: 0n, expense: 0n };
     if (isRecovery(entry)) bucket.expense -= cents;

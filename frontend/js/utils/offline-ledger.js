@@ -268,13 +268,16 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     return ledgerSummary(result.content, params.currency || currency);
   }
 
-  async function analytics(owner, path, params = {}, currency) {
-    const synced = await local(async (db) => {
+  async function hasSnapshot(owner) {
+    return local(async (db) => {
       assertOwner(owner);
       const [row] = await db.query('SELECT synced_at FROM ledger_state WHERE owner = ?', [owner]);
       return !!row?.synced_at;
     });
-    if (!synced) return undefined;
+  }
+
+  async function analytics(owner, path, params = {}, currency) {
+    if (!await hasSnapshot(owner)) return undefined;
     const result = await read(owner, '/query/entries', {
       startDate: params.startDate,
       endDate: params.endDate,
@@ -1080,7 +1083,8 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
       for (const entry of entries.values()) {
         if (old.get(entry.id) !== JSON.stringify(entry)) writes.push(saveEntry(owner, entry));
       }
-      const changed = writes.length > 0;
+      const [previousState] = await db.query('SELECT synced_at FROM ledger_state WHERE owner = ?', [owner]);
+      const changed = !previousState || writes.length > 0;
       writes.push(sql('INSERT OR REPLACE INTO ledger_snapshots (owner,token) VALUES (?,?)', owner, snapshot));
       writes.push(sql('INSERT OR REPLACE INTO ledger_state (owner, synced_at) VALUES (?, ?)', owner, Date.now()));
       await db.write(writes);
@@ -1172,7 +1176,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     });
   }
 
-  return { read, summary, analytics, readThrough, write, enqueue, writeGroup, enqueueGroup, projectGroup, status, discard, kick, state };
+  return { read, summary, hasSnapshot, analytics, readThrough, write, enqueue, writeGroup, enqueueGroup, projectGroup, status, discard, kick, state };
 }
 
 /** Queue a delete from the encrypted cache when its caller has only the ID. */

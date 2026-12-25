@@ -1,9 +1,9 @@
 import { CURRENCY_OPTIONS, currencyLabel, currencyOptionHtml, createSearchableSelect, syncFlatpickrA11y } from '../utils/ui.js';
 import { destroyOverlayPickers } from '../utils/overlays.js';
-import { api, Auth, toast } from '../utils/api.js';
+import { api, Auth, toast, startMobileLedgerSync } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { createBarChart, destroyChart } from '../utils/charts.js';
-import { getTotals } from '../utils/totals.js';
+import { analyticsPreset, getTotals } from '../utils/totals.js';
 import {
   pageHeader, skeletonChart, formatMoney, formatCompact, formatCategory, formatMonth,
   formatDate, esc,
@@ -187,8 +187,7 @@ export async function renderAnalytics(container) {
       updateResetVisibility();
       return;
     }
-    const granularity = { ALL: 'YEARLY', LAST7: 'DAILY', MONTH: 'DAILY', LASTMONTH: 'DAILY' };
-    setSelect('a-timeline', granularity[presetEl.value] || 'MONTHLY');
+    setSelect('a-timeline', analyticsPreset(presetEl.value).timelineType);
     onFilterChange();
   });
   timelineEl?.addEventListener('change', onFilterChange);
@@ -233,14 +232,24 @@ export async function renderAnalytics(container) {
     if (detail?.owner !== userId) return;
     const entities = detail.entities;
     if (!detail.resync && entities && !['transaction', 'group-expense', 'group-settlement', 'goal', 'budget'].some(name => entities.has(name))) return;
+    startMobileLedgerSync();
     scheduleLoad();
   };
+  const onLedgerChange = ({ detail }) => {
+    if (Auth.getUserId() === userId && detail?.entriesChanged) scheduleLoad();
+  };
   window.addEventListener('varavu-live-update', onLive);
+  window.addEventListener('mobile-ledger-change', onLedgerChange);
+  window.addEventListener('online', scheduleLoad);
+  window.addEventListener('offline', scheduleLoad);
   window.addEventListener('view-unmount', () => {
     clearTimeout(debounceTimer);
     loadToken++;
     destroyOverlayPickers(container);
     window.removeEventListener('varavu-live-update', onLive);
+    window.removeEventListener('mobile-ledger-change', onLedgerChange);
+    window.removeEventListener('online', scheduleLoad);
+    window.removeEventListener('offline', scheduleLoad);
   }, { once: true });
   updateResetVisibility();
   // Rotation or a window resize changes the KPI column width; re-check whether
@@ -283,28 +292,7 @@ function setSelect(id, value) {
 function applyPreset(value) {
   const range = document.getElementById('a-range');
   if (!range || value === 'CUSTOM') return;
-  const now = new Date();
-  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  let start = '', end = '';
-  if (value === 'LAST7') {
-    start = iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6));
-    end = iso(now);
-  } else if (value === 'MONTH') {
-    start = iso(new Date(now.getFullYear(), now.getMonth(), 1));
-    end = iso(new Date(now.getFullYear(), now.getMonth() + 1, 0));
-  } else if (value === 'LASTMONTH') {
-    start = iso(new Date(now.getFullYear(), now.getMonth() - 1, 1));
-    end = iso(new Date(now.getFullYear(), now.getMonth(), 0));
-  } else if (value === 'QUARTER') {
-    start = iso(new Date(now.getFullYear(), now.getMonth() - 2, 1));
-    end = iso(new Date(now.getFullYear(), now.getMonth() + 1, 0));
-  } else if (value === 'HALF_YEAR') {
-    start = iso(new Date(now.getFullYear(), now.getMonth() - 5, 1));
-    end = iso(new Date(now.getFullYear(), now.getMonth() + 1, 0));
-  } else if (value === 'YEAR') {
-    start = iso(new Date(now.getFullYear(), 0, 1));
-    end = iso(new Date(now.getFullYear(), 11, 31));
-  }
+  const { startDate: start = '', endDate: end = '' } = analyticsPreset(value).range;
 
   if (range._flatpickr) {
     if (start && end) range._flatpickr.setDate([start, end], false);
@@ -406,7 +394,7 @@ function renderKpis(income, expense, count, netValue = null) {
   const expEl = document.getElementById('a-expense');
   setFigureValue(expEl, expense, currency);
   const countEl = document.getElementById('a-count');
-  if (countEl) countEl.textContent = String(count ?? 0);
+  if (countEl) countEl.textContent = count == null ? '—' : String(count);
   const scopeEl = document.getElementById('a-count-scope');
   if (scopeEl) scopeEl.textContent = describeRange();
 }
@@ -459,11 +447,18 @@ async function loadAnalytics(userId) {
       else selector.add(new Option(label, row.currency));
     }
   }
-  const incomeTotal = available ? totals.income : sum(incPie?.datasets?.[0]?.data);
-  const expenseTotal = available ? totals.expense : sum(expPie?.datasets?.[0]?.data);
-  const netTotal = available ? totals.net : incomeTotal - expenseTotal;
-  const totalCount = available ? totals.count : 0;
-  renderKpis(incomeTotal, expenseTotal, totalCount, netTotal);
+  if (available || (expPie && incPie)) {
+    const incomeTotal = available ? totals.income : sum(incPie.datasets?.[0]?.data);
+    const expenseTotal = available ? totals.expense : sum(expPie.datasets?.[0]?.data);
+    const netTotal = available ? totals.net : incomeTotal - expenseTotal;
+    renderKpis(incomeTotal, expenseTotal, available ? totals.count : null, netTotal);
+  } else {
+    lastKpis = null;
+    for (const id of ['a-net', 'a-income', 'a-expense', 'a-count']) {
+      const el = document.getElementById(id);
+      if (el) { el.textContent = '—'; el.title = ''; el.removeAttribute('aria-label'); }
+    }
+  }
 
   if (timelineResult.status === 'fulfilled') {
     lastTimeline = { timeline: timelineResult.value, timelineType: params.timelineType };

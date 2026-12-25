@@ -597,7 +597,7 @@ mod tests {
         let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../db-init");
         for name in ["007_create_auth_users.sql", "029_recovery_email.sql"] {
             let sql = std::fs::read_to_string(migrations.join(name))
-                .unwrap_or_else(|error| panic!("cannot read integration migration {name}: {error}"));
+                .unwrap_or_else(|error| panic!("read test migration {name}: {error}"));
             sqlx::raw_sql(&sql).execute(&db).await.unwrap();
         }
         let redis = redis::aio::ConnectionManager::new(

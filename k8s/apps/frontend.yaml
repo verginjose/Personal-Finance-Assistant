@@ -57,6 +57,32 @@ spec:
         web:
           url: http://frontend-preview.pfa.svc.cluster.local/service-worker.js
           timeoutSeconds: 5
+    - name: index-html
+      count: 2
+      initialDelay: 10s
+      interval: 5s
+      failureLimit: 0
+      consecutiveErrorLimit: 1
+      successCondition: result contains "<title>Varavu"
+      provider:
+        web:
+          url: http://frontend-preview.pfa.svc.cluster.local/
+          timeoutSeconds: 5
+    - name: api-proxy-health
+      count: 2
+      initialDelay: 10s
+      interval: 5s
+      failureLimit: 0
+      consecutiveErrorLimit: 1
+      successCondition: result == "UP"
+      provider:
+        web:
+          url: http://frontend-preview.pfa.svc.cluster.local/api/auth/health
+          timeoutSeconds: 5
+          jsonPath: "{$.status}"
+          headers:
+            - key: Host
+              value: finance.local
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Rollout

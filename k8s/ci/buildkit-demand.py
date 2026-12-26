@@ -9,7 +9,7 @@ import time
 import urllib.request
 
 ROOT = Path(os.environ.get('BUILDKIT_CONTROL_DIR', '/var/run/pfa-buildkit'))
-API = 'https://kubernetes.default.svc'
+API = 'https://kubernetes.default.svc.cluster.local'
 DEPLOYMENT = '/apis/apps/v1/namespaces/pfa-system/deployments/buildkitd'
 
 

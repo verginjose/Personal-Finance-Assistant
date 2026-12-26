@@ -497,6 +497,25 @@ class ClusterTestTests(unittest.TestCase):
         self.assertIn("prometheus :9153", server_block)
         self.assertIn("rcode NXDOMAIN", server_block)
 
+    def test_external_egress_workloads_avoid_ndots5_and_brevo_dns_polling(self):
+        brevo_docs = list(yaml.safe_load_all((K8S / "optional/brevo-egress/proxy.yaml").read_text()))
+        service_entry = next(d for d in brevo_docs if d["kind"] == "ServiceEntry")
+        self.assertEqual(service_entry["metadata"]["name"], "brevo-api")
+        self.assertEqual(service_entry["spec"]["resolution"], "NONE")
+
+        expected_dns = {"options": [{"name": "ndots", "value": "1"}]}
+        for rel, kind in [
+            ("optional/brevo-egress/proxy.yaml", "Deployment"),
+            ("optional/cloudflared.yaml", "Deployment"),
+            ("system/vector.yaml", "DaemonSet"),
+            ("ci/runner.yaml", "Deployment"),
+            ("optional/grafana-cloud/alloy.yaml", "Deployment"),
+        ]:
+            docs = list(yaml.safe_load_all((K8S / rel).read_text()))
+            workload = next(d for d in docs if d["kind"] == kind)
+            template = workload["spec"]["template"]
+            self.assertEqual(template["spec"]["dnsConfig"], expected_dns, rel)
+
     def test_public_edge_uses_public_target_and_1500ms_budget(self):
         with patch.object(probe, "Client") as client_type, \
              patch.object(probe, "FAILURES", []), \

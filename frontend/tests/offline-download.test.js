@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ owner: 'one', native: false, unlocked: true, get: vi.fn() }));
+const state = vi.hoisted(() => ({ owner: 'one', native: false, unlocked: true, get: vi.fn(), prepare: vi.fn() }));
 vi.mock('../js/utils/api.js', () => ({
   api: { get: state.get },
   Auth: { getUserId: () => state.owner, getDefaultCurrency: () => 'INR' },
   isNativeMobile: () => state.native,
   webOfflineUnlocked: () => state.unlocked,
   mobileLedgerStatus: async () => ({ complete: true, lastSync: 1 }),
+  prepareLockedWebDownload: state.prepare,
 }));
 let download;
 let online;
@@ -29,6 +30,7 @@ beforeEach(async () => {
   visible = true;
   vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => online);
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visible ? 'visible' : 'hidden');
+  state.prepare.mockReset().mockResolvedValue(null);
   state.get.mockReset().mockImplementation(async (path, params) => ok(path, params));
   ({ downloadOfflineData: download } = await import('../js/utils/offline-download.js'));
 });
@@ -105,4 +107,26 @@ it('continues after the bounded request budget instead of restarting a big group
   await vi.advanceTimersByTimeAsync(60_000);
   expect(state.get.mock.calls.filter(([path]) => path === '/query/groups')).toHaveLength(1);
   expect(state.get.mock.calls.some(([path, params]) => path === '/query/groups/5/expenses' && params.page === 309)).toBe(true);
+});
+
+it('downloads and seals confirmed data without opening the locked vault, then refreshes periodically', async () => {
+  state.unlocked = false;
+  const read = vi.fn(async (path, params) => ok(path, params));
+  const ledger = vi.fn(async () => {});
+  const stage = vi.fn(async () => {});
+  state.prepare.mockResolvedValue({
+    read, ledger, stage,
+    record: (path, params, capturedAt, value) => ({ path, params, capturedAt, value, key: path + JSON.stringify(params) }),
+  });
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: { request: async (_key, _options, run) => run({}) } });
+  try {
+    await download();
+    expect(state.unlocked).toBe(false);
+    expect(state.get).not.toHaveBeenCalled();
+    expect(ledger).toHaveBeenCalledOnce();
+    expect(stage.mock.calls.some(([slot, records]) => slot === 'views' &&
+      records.some(record => record.path === '/query/groups/5/expenses'))).toBe(true);
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    expect(ledger).toHaveBeenCalledTimes(2);
+  } finally { delete navigator.locks; }
 });

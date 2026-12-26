@@ -127,6 +127,34 @@ export function createWebGroups({ store, transport, onChange }) {
       pendingChanges: pending.length > 0 };
   }
 
+  async function acceptDownload(owner, records, capturedAt) {
+    await store(owner, 'shared-expenses', raw => {
+      const state = raw || empty();
+      const pendingGroups = new Set(state.pending.filter(op => op.request).map(op => op.group));
+      const directory = records.find(record => record.path === '/query/groups' && Array.isArray(record.value));
+      if (directory) {
+        const allowed = new Set(directory.value.filter(group => group.currentUserStatus === 'ACCEPTED').map(group => Number(group.id)));
+        for (const [key, saved] of Object.entries(state.pages)) {
+          if (!allowed.has(saved.group)) delete state.pages[key];
+        }
+      }
+      for (const record of records) {
+        const match = record.path.match(/^\/query\/groups\/(\d+)(?:\/expenses)?$/);
+        if (match && record.denied) {
+          for (const [key, saved] of Object.entries(state.pages)) {
+            if (saved.group === Number(match[1])) delete state.pages[key];
+          }
+        }
+        if (!match || !record.path.endsWith('/expenses') || !Array.isArray(record.value?.content)) continue;
+        const group = Number(match[1]);
+        if (pendingGroups.has(group)) continue;
+        cachePage(state, record.key, group, record.params, record.value);
+      }
+      state.epoch++;
+      return { state };
+    }, capturedAt);
+  }
+
   async function enqueue(owner, kind, group, input, key, request) {
     const result = await access(owner, state => {
       const body = { ...input };
@@ -321,5 +349,5 @@ export function createWebGroups({ store, transport, onChange }) {
     onChange(owner);
   }
 
-  return { read, enqueue, sync, status, discard };
+  return { read, enqueue, sync, status, discard, acceptDownload };
 }

@@ -145,6 +145,34 @@ passphrase-wrapped with PBKDF2-SHA-256. IndexedDB exposes owner partition and
 cache insertion metadata. Device compromise, script execution in an unlocked
 session, hostile clock changes and browser eviction are outside this protection.
 
+Opted-in browsers can download while the vault is locked once an existing
+vault has been unlocked online to upgrade (new vaults upgrade at setup).
+A separate RSA-OAEP-3072 public key seals random AES-256-GCM batch keys; its
+private key and the server Ed25519 verification-key pin are encrypted under
+the existing vault key. The authenticated `GET /auth/me?offlineVault=...`
+returns a signed seven-day lease, and an optional `offlineSeal` ciphertext
+digest receives a domain-separated signature. The seal attests that an
+authenticated account submitted a particular encrypted batch, not that an
+arbitrary client assertion is authoritative. Changing the ciphertext, vault,
+account, or slot invalidates the seal; local rollback and malicious scripts
+with a live authenticated session remain outside the threat model. The
+signing key is derived with a domain-separated HMAC from the existing
+JWT_SECRET; rotation needs one online passphrase unlock to pin the new key.
+
+Only allowlisted GETs run while locked; no existing private state or outbox is
+decrypted. At most three encrypted slots per owner (16 MiB each) retain a
+complete consistent personal snapshot, completed views, and partial views;
+the existing per-record/page limits still apply during import. Import uses
+the same account keys and Web Locks, preserves pending operation IDs, skips
+possibly acknowledged mutations, and avoids overwriting fresher private
+state. Pending edits still replay only after unlock. Background downloads run
+on a visible connected page, pause when hidden/offline, resume on open or
+reconnect, and use at most two view workers with fifteen-minute refresh
+intervals; no closed-browser sync guarantee. If the old auth service is
+deployed or Web Crypto lacks the required algorithms the existing vault still
+works with its original unlock-based downloads. A lease is not a JWT or
+permission to settle balances offline.
+
 Full shared outbox, client-time field merge, authorized delta reconciliation,
 complete reports, signed Android upgrade and guarded reconnect measurements
 remain rollout gates. Preserve the Android database and pending operations

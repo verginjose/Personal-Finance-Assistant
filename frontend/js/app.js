@@ -127,8 +127,8 @@ function offlineForm(root, configured, { modal = false, onUnlocked } = {}) {
     <form class="web-offline-form">
       ${modal ? '' : '<h1>Unlock offline storage</h1>'}
       <p>${configured
-        ? 'Enter your offline passphrase to open previously downloaded views.'
-        : 'On a private device, choose a separate passphrase. Personal entries, groups, and default analytics download in the background while offline storage is unlocked. The browser may clear stored data.'}</p>
+        ? 'Enter your offline passphrase to open previously downloaded views. If you have an older vault, unlock once while online to enable downloads while locked.'
+        : 'On a private device, choose a separate passphrase. Personal entries, groups, and analytics download in the background while you are signed in online, even if the vault is locked. Unlock to read saved data or replay pending offline edits. The browser may clear stored data.'}</p>
       <label for="offline-passphrase">Offline passphrase</label>
       <input id="offline-passphrase" type="password" required
         autocomplete="${configured ? 'current-password' : 'new-password'}"
@@ -726,6 +726,7 @@ window.addEventListener('auth-change', async () => {
   await refreshWebVaultStatus();
   currentView = viewFromPath();
   renderShell();
+  if (!isNativeMobile()) downloadOfflineData({ force: true });
 });
 window.addEventListener('auth-expired', () => renderShell());
 window.addEventListener('web-offline-unlock-request', event => {

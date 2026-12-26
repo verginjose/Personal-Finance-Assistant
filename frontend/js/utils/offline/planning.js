@@ -83,6 +83,24 @@ export function createOfflinePlanning({ store, transport, onChange }) {
     });
   }
 
+  async function acceptDownload(owner, records, capturedAt) {
+    await store(owner, DOMAIN, raw => {
+      const state = raw || empty();
+      let changed = false;
+      for (const domain of ['goals', 'budgets']) {
+        const record = records.find(item => item.path === '/query/' + domain);
+        if (!Array.isArray(record?.value)) continue;
+        // Never erase a pending/ambiguous server acknowledgement.
+        if (state.pending.some(op => field[op.type] === domain && op.envelope)) continue;
+        state[domain] = record.value;
+        state.receipts[domain] = {};
+        state.epochs[domain]++;
+        changed = true;
+      }
+      return changed ? { state } : { skip: true };
+    }, capturedAt);
+  }
+
   async function enqueue(owner, type, input, goalId, { key } = {}) {
     const capturedAt = new Date().toISOString();
     const result = await use(owner, state => {
@@ -223,5 +241,5 @@ export function createOfflinePlanning({ store, transport, onChange }) {
     onChange(owner);
   }
 
-  return { read, enqueue, sync, failures, discard };
+  return { read, enqueue, sync, failures, discard, acceptDownload };
 }

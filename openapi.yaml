@@ -191,6 +191,21 @@ paths:
       summary: Get current user profile
       security:
         - bearerAuth: []
+      parameters:
+        - name: offlineVault
+          in: query
+          required: false
+          description: SHA-256 of the opted-in browser vault public key; requests a signed seven-day offline lease.
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{64}$'
+        - name: offlineSeal
+          in: query
+          required: false
+          description: Optional SHA-256 digest of an encrypted background download, bound to the authenticated account and vault. Not an API credential or financial ledger assertion.
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{64}$'
       responses:
         '200':
           description: Profile data
@@ -203,6 +218,32 @@ paths:
                     type: string
                   role:
                     type: string
+                  offlineLease:
+                    type: object
+                    description: Present only for an authenticated request supplying offlineVault.
+                    properties:
+                      owner:
+                        type: string
+                      vaultId:
+                        type: string
+                      issuedAt:
+                        type: integer
+                        format: int64
+                      expiresAt:
+                        type: integer
+                        format: int64
+                      publicKey:
+                        type: string
+                        description: Base64 Ed25519 verification key.
+                      signature:
+                        type: string
+                      seal:
+                        type: object
+                        properties:
+                          digest:
+                            type: string
+                          signature:
+                            type: string
   /auth/refresh:
     post:
       summary: Refresh JWT pair

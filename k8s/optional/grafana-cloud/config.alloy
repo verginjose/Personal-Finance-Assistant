@@ -149,7 +149,7 @@ prometheus.scrape "auth_service" {
   job_name = "auth-service"
   scheme = "https"
   metrics_path = "/actuator/prometheus"
-  scrape_interval = "30s"
+  scrape_interval = "60s"
   scrape_fallback_protocol = "PrometheusText0.0.4"
   tls_config {
     cert_file = "/etc/prom-certs/cert-chain.pem"
@@ -212,7 +212,7 @@ prometheus.scrape "command_service" {
   job_name = "command-service"
   scheme = "https"
   metrics_path = "/actuator/prometheus"
-  scrape_interval = "30s"
+  scrape_interval = "60s"
   scrape_fallback_protocol = "PrometheusText0.0.4"
   tls_config {
     cert_file = "/etc/prom-certs/cert-chain.pem"
@@ -275,7 +275,7 @@ prometheus.scrape "query_service" {
   job_name = "query-service"
   scheme = "https"
   metrics_path = "/actuator/prometheus"
-  scrape_interval = "30s"
+  scrape_interval = "60s"
   scrape_fallback_protocol = "PrometheusText0.0.4"
   tls_config {
     cert_file = "/etc/prom-certs/cert-chain.pem"

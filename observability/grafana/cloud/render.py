@@ -256,6 +256,7 @@ def render_vector_cutover_daemonset():
     docs = list(yaml.safe_load_all(VECTOR_SOURCE.read_text()))
     ds = next(d for d in docs if d["kind"] == "DaemonSet" and d["metadata"]["name"] == "vector")
     ds["spec"]["template"]["metadata"]["annotations"].pop("checksum/vector-config", None)
+    ds["spec"]["template"]["spec"]["$patch"] = "replace"
     container = ds["spec"]["template"]["spec"]["containers"][0]
     container["env"] += [
         {"name": "GRAFANA_CLOUD_LOKI_URL", "valueFrom": {"secretKeyRef": {"name": "grafana-cloud-logs", "key": "url"}}},
@@ -342,6 +343,7 @@ def render():
     grafana["spec"]["replicas"] = 0
     victorialogs["spec"]["replicas"] = 0
     pod = prometheus["spec"]["template"]["spec"]
+    pod["$patch"] = "replace"
     pod["containers"] = [c for c in pod["containers"] if c["name"] == "prometheus"]
     pod["containers"][0]["args"] += ["--storage.tsdb.retention.time=2h", "--storage.tsdb.retention.size=128MB"]
     pod["containers"][0]["resources"] = {"requests": {"cpu": "50m", "memory": "128Mi"},

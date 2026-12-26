@@ -97,6 +97,7 @@ spec:
         emptyDir:
           medium: Memory
           sizeLimit: 256Mi
+      $patch: replace
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -39,10 +39,18 @@ REMOTE = """prometheus.remote_write "cloud" {
 }
 """
 
-# Proven tolerant noncritical jobs scraped at 60s in Cloud to stay within the
-# conservative 8,000 DPM Free-tier engineering budget (1 DPM/series baseline).
-# Critical jobs stay at 30s; laptop stays at 15s (8 samples in 2m for NVMe).
+# Jobs scraped at 60s in Cloud to keep steady-state DPM around ~5,400–5,800
+# (~55% of the 10,000 Free DPM cap) with rollout headroom:
+# - query-service, command-service, auth-service: HTTP alerts use 5m rate()
+#   windows (5 samples at 60s), outbox checks evaluate every 1m, and
+#   pfa-target-down uses for=2m (2 samples). Local 5s canary scraping stays
+#   untouched in canary-prometheus.yml.
+# - kubelet-cadvisor, coredns: warning/dashboard-only with >=5m windows.
+# Laptop stays at 15s (8 samples in 2m for NVMe); other critical jobs stay 30s.
 CLOUD_SCRAPE_INTERVALS = {
+    "auth-service": "60s",
+    "command-service": "60s",
+    "query-service": "60s",
     "kubelet-cadvisor": "60s",
     "coredns": "60s",
 }

@@ -76,8 +76,8 @@ class GrafanaCloudTests(unittest.TestCase):
         # Laptop keeps 15s cadence, idle CPU mode, and all thermal/NVMe metrics; drops non-idle CPU modes.
         config = (render.CLOUD / "config.alloy").read_text()
         self.assertIn('job_name = "laptop"\n  scrape_interval = "15s"', config)
-        self.assertRegex(config, r'job_name = "kubelet-cadvisor"[^}]+scrape_interval = "60s"')
-        self.assertRegex(config, r'job_name = "coredns"[^}]+scrape_interval = "60s"')
+        for job_60s in ("auth-service", "command-service", "query-service", "kubelet-cadvisor", "coredns"):
+            self.assertRegex(config, rf'job_name = "{job_60s}"[^}}]+scrape_interval = "60s"')
         self.assertTrue(inventory.simulate_relabel(
             {"__name__": "node_cpu_seconds_total", "mode": "idle"}, relabel_by_job["laptop"]
         ))

@@ -240,10 +240,11 @@ def alerts(uid, org_id=1, active=False, loki_uid=None):
             "Verify Grafana Cloud Billing & Usage DPM and trim optional uploads before exceeding Free limits.",
         ),
         cloud_rule(
-            "pfa-cloud-remote-write-failing", "Prometheus remote write failures or drops",
-            export_failures('job="prometheus"', "prometheus_remote_storage_samples_failed_total",
-                            "prometheus_remote_storage_samples_dropped_total"),
-            0, "1m", "warning", "availability", "Prometheus failed or dropped samples to Grafana Cloud",
+            "pfa-cloud-remote-write-failing", "Prometheus remote write failures",
+            # Exclude prometheus_remote_storage_samples_dropped_total: Prometheus increments
+            # it for samples intentionally filtered out by write_relabel_configs.
+            export_failures('job="prometheus"', "prometheus_remote_storage_samples_failed_total"),
+            0, "1m", "warning", "availability", "Prometheus failed to deliver samples to Grafana Cloud",
             "Check Prometheus logs for HTTP 401/429/5xx rejections, quota limits or WAN instability.",
         ),
         cloud_rule(

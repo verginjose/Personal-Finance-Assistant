@@ -243,8 +243,8 @@ def render_vector_cloud(include_error_metrics=False):
                 "container": "{{ container }}",
             },
             "out_of_order_action": "accept",
-            "batch": {"max_bytes": 1048576, "timeout_secs": 30},
-            "buffer": {"type": "memory", "max_events": 2000, "when_full": "drop_newest"},
+            "batch": {"max_bytes": 1048576, "timeout_secs": 10},
+            "buffer": {"type": "memory", "max_events": 10000, "when_full": "drop_newest"},
             "healthcheck": {"enabled": False},
         }
     }

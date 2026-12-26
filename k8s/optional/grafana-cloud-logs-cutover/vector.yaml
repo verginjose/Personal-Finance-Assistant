@@ -244,10 +244,10 @@ sinks:
     out_of_order_action: accept
     batch:
       max_bytes: 1048576
-      timeout_secs: 30
+      timeout_secs: 10
     buffer:
       type: memory
-      max_events: 2000
+      max_events: 10000
       when_full: drop_newest
     healthcheck:
       enabled: false

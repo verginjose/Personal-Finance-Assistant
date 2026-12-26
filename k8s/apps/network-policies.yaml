@@ -425,6 +425,9 @@ spec:
     - podSelector:
         matchLabels:
           app: command-service
+    - podSelector:
+        matchLabels:
+          app: test-data-cleanup
     ports:
     - protocol: TCP
       port: 9000
@@ -486,6 +489,9 @@ spec:
     - podSelector:
         matchLabels:
           app: prometheus
+    - podSelector:
+        matchLabels:
+          app: test-data-cleanup
     - podSelector:
         matchLabels:
           app: postgres-replica

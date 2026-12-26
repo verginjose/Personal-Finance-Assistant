@@ -81,9 +81,18 @@ mod tests {
             normalize_route("/query/goals/550e8400-e29b-41d4-a716-446655440000"),
             "/query/goals/{id}"
         );
-        assert_eq!(normalize_route("/query/groups/42/expenses"), "/query/groups/{id}");
-        assert_eq!(normalize_route("/query/groups/members"), "/query/groups/members");
-        assert_eq!(normalize_route("/query/entries/export"), "/query/entries/export");
+        assert_eq!(
+            normalize_route("/query/groups/42/expenses"),
+            "/query/groups/{id}"
+        );
+        assert_eq!(
+            normalize_route("/query/groups/members"),
+            "/query/groups/members"
+        );
+        assert_eq!(
+            normalize_route("/query/entries/export"),
+            "/query/entries/export"
+        );
         assert_eq!(normalize_route("/query/entries/99"), "/query/entries/{id}");
         assert_eq!(
             normalize_route("/query/analytics/goals/7/forecast"),

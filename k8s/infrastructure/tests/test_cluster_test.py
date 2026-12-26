@@ -52,7 +52,7 @@ class ClusterTestTests(unittest.TestCase):
         calls = []
         output = io.StringIO()
 
-        def journey(image):
+        def journey(image, job):
             calls.append((probe.RUN, image))
             if len(calls) != 1:
                 probe.COVERED.add("route")
@@ -72,7 +72,7 @@ class ClusterTestTests(unittest.TestCase):
     def test_three_failed_attempts_fail_job_and_second_journey_still_runs(self):
         calls = []
 
-        def journey(image):
+        def journey(image, job):
             calls.append(image)
             probe.COVERED.add("route")
             if image:
@@ -87,6 +87,91 @@ class ClusterTestTests(unittest.TestCase):
             self.assertEqual(probe.FAILURES, ["journey"])
             self.assertEqual(output.getvalue().count("FAIL journey statement processing failed"), 3)
             self.assertEqual([call.args for call in sleep.call_args_list], [(10,), (20,)])
+
+    def test_exclusive_run_rejects_overlap_and_releases_after_error(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe, "RECEIPTS_DIR", Path(tmp)):
+            with self.assertRaises(probe.CheckError):
+                with probe.exclusive_run():
+                    with self.assertRaisesRegex(SystemExit, "already running"):
+                        with probe.exclusive_run():
+                            self.fail("overlapping run admitted")
+                    raise probe.CheckError("aborted")
+            with probe.exclusive_run():
+                pass
+
+    def test_auth_probes_run_once_across_retries_and_keep_failures(self):
+        for rate_limited in (False, True):
+            calls = []
+            attempts = []
+
+            class Client:
+                email = name = password = "dummy"
+
+                def call(self, path, **kwargs):
+                    calls.append(path)
+                    if path.endswith("/status"):
+                        probe.COVERED.add("GET " + path)
+                        return {"enabled": True}
+                    if rate_limited and path == "/api/auth/register":
+                        raise probe.CheckError("unexpected HTTP 429")
+                    probe.COVERED.add("POST " + path)
+
+            def journey(image, job):
+                job.auth_once(Client())
+                attempts.append(set(probe.COVERED))
+                if len(attempts) == 1:
+                    probe.FAILURES.append("transient")
+
+            with patch.object(probe, "main", journey), patch.object(probe, "RUN", ""), \
+                 patch.object(probe, "EXPECTED", probe.AUTH_ROUTES), patch.object(probe, "COVERED", set()), \
+                 patch.object(probe, "FAILURES", []), patch.object(probe.time, "sleep"), \
+                 redirect_stdout(io.StringIO()):
+                probe.run_journeys()
+                self.assertEqual(len(calls), 8)
+                self.assertEqual(len(set(calls)), 8)
+                self.assertEqual(attempts, [attempts[0]] * 3)
+                if rate_limited:
+                    self.assertNotIn("POST /api/auth/register", attempts[-1])
+                    self.assertIn("duplicate registration", probe.FAILURES)
+                else:
+                    self.assertEqual(attempts[-1], probe.AUTH_ROUTES)
+                    self.assertEqual(probe.FAILURES, [])
+
+    def test_benchmark_failures_do_not_mask_fixture_errors_or_count_as_coverage(self):
+        client = probe.Client("test")
+        job = probe.JobChecks()
+        with patch.object(probe, "FAILURES", []), patch.object(probe, "COVERED", set()), \
+             patch.object(probe, "TIMINGS", []), patch.object(probe, "OCR_WARM_MIN", 1), \
+             patch.object(probe, "OCR_WARM_MAX", 1), redirect_stdout(io.StringIO()) as output, \
+             patch.object(probe, "list_receipt_images", return_value=[SOURCE.with_name("receipt.png")]), \
+             patch.object(probe, "submit_and_wait", side_effect=[
+                 (1, {"amount": 10}), probe.CheckError("statement processing failed"),
+                 (1, {"amount": 10}), (1, {"amount": 99}),
+             ]) as submit:
+            probe.statement(client, False, True, job)
+            self.assertIn("WARN ocr sample", output.getvalue())
+            self.assertIn("warm_count=0", output.getvalue())
+            self.assertFalse(client.benchmark)
+            probe.record("/api/command/notifications", "GET", 200, 999, benchmark=True)
+            self.assertEqual(probe.COVERED, set())
+            self.assertEqual(probe.FAILURES, [])
+            probe.statement(client, False, True, job)
+            with self.assertRaisesRegex(probe.CheckError, "parsed amount mismatch"):
+                probe.statement(client, False, True, job)
+            self.assertEqual(submit.call_count, 4)
+
+    def test_large_log_bodies_are_summarized_and_auth_tokens_hidden(self):
+        with patch.object(probe, "TIMINGS", []), patch.object(probe, "COVERED", set()), \
+             redirect_stdout(io.StringIO()) as output:
+            probe.record("/api/query/entries/export", "GET", 200, 30,
+                         req_body="é" * 9000, res_body="a" * 487799)
+            probe.record("/api/auth/login", "POST", 200, 30, res_body="private-token")
+            probe.record("/api/command/notifications/stream?ticket=private-ticket", "GET", 200, 30)
+        text = output.getvalue()
+        self.assertIn("status=200", text)
+        self.assertIn("req=<omitted 18000B> res=<omitted 487799B>", text)
+        self.assertNotIn("private-", text)
+        self.assertLess(len(text), 1024)
 
     def test_schedule_is_bounded(self):
         cron, = [d["spec"] for d in yaml.safe_load_all((K8S / "apps/cluster-test.yaml").read_text())
@@ -182,7 +267,7 @@ class ClusterTestTests(unittest.TestCase):
                 if path == "/api/command/notifications":
                     return {"items": [{
                         "status": "SUCCESS",
-                        "payload": json.dumps({"receiptId": self.last_id, "data": {"amount": "12.34"}}),
+                        "payload": json.dumps({"receiptId": self.last_id, "data": {"amount": "10" if self.last_id == "r-1" else "12.34"}}),
                     }]}
                 raise AssertionError(f"unexpected path {path}")
 
@@ -195,8 +280,9 @@ class ClusterTestTests(unittest.TestCase):
                  patch.object(probe.time, "sleep"), \
                  patch.object(probe, "FAILURES", []), \
                  redirect_stdout(io.StringIO()) as output:
-                probe.statement(client, False, image=True)
+                probe.statement(client, False, image=True, job=probe.JobChecks())
                 self.assertEqual(probe.FAILURES, [])
+        self.assertEqual(client.uploads[0], "receipt.png")
         self.assertGreaterEqual(len(client.uploads), 11)
         self.assertLessEqual(len(client.uploads), 21)
         text = output.getvalue()
@@ -229,7 +315,7 @@ class ClusterTestTests(unittest.TestCase):
              patch.object(probe.time, "sleep"), \
              patch.object(probe, "FAILURES", []), \
              redirect_stdout(io.StringIO()) as output:
-            probe.statement(client, False, image=True)
+            probe.statement(client, False, image=True, job=probe.JobChecks())
             self.assertEqual(probe.FAILURES, [])
         self.assertEqual(client.uploads, ["receipt.png"])
         self.assertIn("WARN", output.getvalue())

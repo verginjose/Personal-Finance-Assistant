@@ -1,6 +1,7 @@
-"""Bounded Cluster Test checks. Logs full request/response payloads for synthetic test traffic."""
+"""Bounded Cluster Test checks. Summarizes large synthetic payloads before logging."""
 import base64
 import datetime as dt
+import fcntl
 import hashlib
 import hmac
 import http.client
@@ -16,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 import sys
 import time
 import uuid
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from http.cookies import SimpleCookie
 from urllib.parse import urlsplit
 
@@ -92,8 +93,14 @@ def _format_payload(payload):
     return text.replace("\r", "").replace("\n", "\\n")
 
 
+def log_body(text):
+    # A single oversized JSON entry can cause Loki to reject the Vector push.
+    size = len(text.encode("utf-8"))
+    return text if size <= 16 * 1024 else f"<omitted {size}B>"
+
+
 def record(path, method, status, elapsed, limit_override=None, track_coverage=True, target=None,
-           req_body=None, res_body=None, expected_non_2xx=False, failed=False):
+           req_body=None, res_body=None, expected_non_2xx=False, failed=False, benchmark=False):
     route = path.split("?")[0]
     if route.startswith("/api/storage/"):
         route = "/api/storage/:object"
@@ -106,21 +113,26 @@ def record(path, method, status, elapsed, limit_override=None, track_coverage=Tr
         limit = budget(path)
     slow = limit is not None and elapsed > limit
     url = _target_origin(target or TARGET) + path
+    url = re.sub(r"([?&]ticket=)[^&]*", r"\1[REDACTED]", url)
+    if route in {"/api/auth/login", "/api/auth/refresh", "/api/auth/stream-ticket"} and res_body:
+        res_body = "<auth-body>"
     extra = ""
     if req_body is not None:
-        extra += f" req={req_body}"
+        extra += f" req={log_body(req_body)}"
     if res_body is not None:
-        extra += f" res={res_body}"
+        extra += f" res={log_body(res_body)}"
     with LOCK:
         TIMINGS.append(elapsed)
-        if track_coverage:
+        if track_coverage and not benchmark:
             signature = method + " " + route
             if (200 <= status < 300 or (signature == "POST /api/auth/register" and status == 400)
                     or (signature in RECOVERY_POST_PROBES and expected_non_2xx and not failed)):
                 COVERED.add(signature)
-        if slow:
+        if slow and not benchmark:
             FAILURES.append("slow " + route)
         level = "ERROR" if failed else "SLOW" if slow else "WARN" if limit is not None and elapsed > 200 else "HTTP"
+        if benchmark and (slow or failed):
+            level = "WARN"
         expected_tag = " expected=true" if expected_non_2xx else ""
         suffix = "" if limit is None else f" limit_ms={limit}"
         print(level, method, url, f"status={status}{expected_tag} ms={elapsed:.1f}{suffix}{extra}")
@@ -154,6 +166,7 @@ class Client:
         self.password = hmac.digest(SEED, self.email.encode(), "sha256").hex()
         self.alternate = hmac.digest(SEED, (self.email + "-rotate").encode(), "sha256").hex()
         self.token = self.refresh = ""
+        self.benchmark = False
         self._target = target
         self._pool = []
         self._pool_lock = threading.Lock()
@@ -300,7 +313,7 @@ class Client:
             record(path, method, status, (time.monotonic() - start) * 1000,
                    limit_override=limit_ms, track_coverage=track_coverage,
                    target=self._target or TARGET, req_body=req_log, res_body=res_log,
-                   expected_non_2xx=expected_non_2xx, failed=failed)
+                   expected_non_2xx=expected_non_2xx, failed=failed, benchmark=self.benchmark)
 
     def login(self):
         credentials = dict(email=self.email, password=self.password)
@@ -745,49 +758,48 @@ def submit_and_wait(c, route, fixture, *, polls, max_seconds):
     raise CheckError("missing completion notification")
 
 
-def ocr_latency_batch(c, images):
+def ocr_latency_batch(c, cold_elapsed):
+    images = list_receipt_images()
+    if not images:
+        print("WARN ocr-receipts folder empty; skipping warm benchmark")
+        return
     require(1 <= OCR_WARM_MIN <= OCR_WARM_MAX, "invalid ocr batch bounds")
-    cold_path = random.choice(images)
-    cold_elapsed, cold_data = submit_and_wait(
-        c, "process",
-        (cold_path.name, IMAGE_MIMES[cold_path.suffix.lower()], cold_path.read_bytes()),
-        polls=(0.5, 1, 1, 2, 2, 4, 4, 6, 8), max_seconds=30,
-    )
-    require(isinstance(cold_data, dict), "invalid ocr payload")
-    warm_count = random.randint(OCR_WARM_MIN, OCR_WARM_MAX)
-    pool = [p for p in images if p != cold_path] or list(images)
-    chosen = random.sample(pool, warm_count) if len(pool) >= warm_count else random.choices(pool, k=warm_count)
-    warm_timings = []
+    count = random.randint(OCR_WARM_MIN, OCR_WARM_MAX)
+    chosen = random.sample(images, count) if len(images) >= count else random.choices(images, k=count)
+    timings = []
+    deadline = time.monotonic() + 60
     for path in chosen:
-        elapsed, warm_data = submit_and_wait(
-            c, "process",
-            (path.name, IMAGE_MIMES[path.suffix.lower()], path.read_bytes()),
-            polls=(0.2, 0.3, 0.5, 1, 1, 2, 2, 4, 4), max_seconds=15,
-        )
-        require(isinstance(warm_data, dict), "invalid ocr payload")
-        warm_timings.append(elapsed)
-    print(
-        f"processing_seconds={cold_elapsed:.2f} ocr_batch "
-        f"cold_seconds={cold_elapsed:.2f} warm_count={len(warm_timings)} "
-        f"warm_p50_seconds={percentile(warm_timings, 50):.2f} "
-        f"warm_p95_seconds={percentile(warm_timings, 95):.2f} "
-        f"warm_max_seconds={max(warm_timings):.2f}"
-    )
+        if time.monotonic() >= deadline:
+            print("WARN ocr benchmark time budget exhausted")
+            break
+        try:
+            elapsed, data = submit_and_wait(
+                c, "process",
+                (path.name, IMAGE_MIMES[path.suffix.lower()], path.read_bytes()),
+                polls=(0.2, 0.3, 0.5, 1, 1, 2, 2, 4, 4), max_seconds=15,
+            )
+            require(isinstance(data, dict), "invalid ocr payload")
+            timings.append(elapsed)
+        except CheckError as exc:
+            print("WARN ocr sample", exc)
+    stats = ""
+    if timings:
+        stats = (f" warm_p50_seconds={percentile(timings, 50):.2f}"
+                 f" warm_p95_seconds={percentile(timings, 95):.2f} warm_max_seconds={max(timings):.2f}")
+    print(f"processing_seconds={cold_elapsed:.2f} ocr_batch cold_seconds={cold_elapsed:.2f} "
+          f"warm_count={len(timings)} warm_requested={count}{stats}")
 
 
-def statement(c, batch, image=False):
+def statement(c, batch, image=False, job=None):
     if image and not batch:
-        images = list_receipt_images()
-        if images:
-            ocr_latency_batch(c, images)
-            return
-        print("WARN ocr-receipts folder empty; falling back to receipt.png")
         fixture = ("receipt.png", "image/png", Path(__file__).with_name("receipt.png").read_bytes())
         elapsed, details = submit_and_wait(
             c, "process", fixture, polls=(0.5, 1, 2, 4, 6, 8, 8), max_seconds=30,
         )
         print(f"processing_seconds={elapsed:.2f}")
-        require([float(item["amount"]) for item in [details]] == [10], "parsed amount mismatch")
+        require(float(details["amount"]) == 10, "parsed amount mismatch")
+        if job is not None:
+            job.benchmark_once(c, elapsed)
         return
     data = f"Date,Name,Amount,Currency\n{DAY},Probe{RUN},10,INR\n"
     if batch:
@@ -824,6 +836,50 @@ def recovery_routes(c):
         c.call(path, secret_data=payload, expected=denied)
 
 
+# Recovery and duplicate registration share a 20-request IP bucket.
+# Keep their actual coverage and failures across both journeys and retries.
+AUTH_ROUTES = RECOVERY_POST_PROBES | {"GET /api/auth/recovery/status", "POST /api/auth/register"}
+
+
+class JobChecks:
+    def __init__(self):
+        self.auth_checked = False
+        self.auth_coverage = set()
+        self.auth_failures = []
+        self.benchmark_started = False
+
+    def auth_once(self, c):
+        if self.auth_checked:
+            return
+        self.auth_checked = True
+        start = len(FAILURES)
+        check("recovery-routes", recovery_routes, c)
+        check("duplicate registration", lambda: c.call(
+            "/api/auth/register",
+            secret_data=dict(email=c.email, username=c.name, password=c.password),
+            expected=(400,)))
+        self.auth_coverage.update(COVERED & AUTH_ROUTES)
+        # These failures are permanent for this Job. Journey retries may
+        # clear their own errors but cannot retry or erase these checks.
+        self.auth_failures.extend(FAILURES[start:])
+        del FAILURES[start:]
+        for missing in sorted((EXPECTED & AUTH_ROUTES) - self.auth_coverage):
+            self.auth_failures.append(missing)
+            print("MISSING", missing)
+
+    def benchmark_once(self, c, elapsed):
+        if self.benchmark_started:
+            return
+        self.benchmark_started = True
+        c.benchmark = True
+        try:
+            ocr_latency_batch(c, elapsed)
+        except Exception as exc:
+            print("WARN ocr benchmark stopped", type(exc).__name__)
+        finally:
+            c.benchmark = False
+
+
 def image_slot(now):
     # The scheduler starts jobs at :00 and :30, including delayed starts.
     return now.minute < 15
@@ -841,7 +897,7 @@ def public_edge():
         pub.close()
 
 
-def main(image=False):
+def main(image, job):
     c = Client("primary")
     check("frontend", homepage, c)
     check("public-edge", public_edge)
@@ -850,12 +906,8 @@ def main(image=False):
     c.login()
     try:
         check("session", session, c)
-        check("recovery-routes", recovery_routes, c)
+        job.auth_once(c)
         check("bill", health, c, "bill")
-        check("duplicate registration", lambda: c.call(
-            "/api/auth/register",
-            secret_data=dict(email=c.email, username=c.name, password=c.password),
-            expected=(400,)))
         reports(c)
         for fn in (ledger, planning, recurring, bulk, directory):
             check(fn.__name__, fn, c)
@@ -877,7 +929,7 @@ def main(image=False):
         check("files", files, c)
         # Both processing routes run every time. Rotate the single-document
         # fixture to limit the image model load to the hourly check.
-        check("image-ocr" if image else "single-statement", statement, c, False, image)
+        check("image-ocr" if image else "single-statement", statement, c, False, image, job)
         check("batch-statement", statement, c, True)
         check("inbox", inbox, c)
     finally:
@@ -887,19 +939,22 @@ def main(image=False):
 
 def run_journeys(full=False):
     global RUN
+    job = JobChecks()
     include_image = full or image_slot(NOW)
     for journey in (1, 2):
         failure_start = len(FAILURES)
         for attempt in range(1, JOURNEY_ATTEMPTS + 1):
             RUN = uuid.uuid4().hex[:10]
             COVERED.clear()
+            COVERED.update(job.auth_coverage)
             print(f"journey={journey} attempt={attempt}/{JOURNEY_ATTEMPTS}")
             try:
-                main(journey == 1 and include_image)
+                main(journey == 1 and include_image, job)
             except Exception as exc:
                 FAILURES.append("journey")
                 print("FAIL journey", str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
-            for missing in sorted(EXPECTED - COVERED):
+            required = EXPECTED - AUTH_ROUTES if job.auth_checked else EXPECTED
+            for missing in sorted(required - COVERED):
                 FAILURES.append(missing)
                 print("MISSING", missing)
             print(f"public_api_coverage={len(EXPECTED & COVERED)}/{len(EXPECTED)}")
@@ -908,10 +963,27 @@ def run_journeys(full=False):
             print(f"RETRY journey={journey} failed_checks={len(FAILURES) - failure_start}")
             del FAILURES[failure_start:]
             time.sleep(10 * attempt)
+    FAILURES.extend(job.auth_failures)
+
+
+@contextmanager
+def exclusive_run():
+    # All CronJob clones mount the same local PVC, including manual Jobs.
+    # Lock its directory inode without writing to the read-only mount.
+    fd = os.open(RECEIPTS_DIR, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("FAIL cluster-test already running on this receipts volume")
+        yield
+    finally:
+        os.close(fd)
 
 
 if __name__ == "__main__":
-    run_journeys("--full" in sys.argv)
+    with exclusive_run():
+        run_journeys("--full" in sys.argv)
     print(f"requests={len(TIMINGS)} max_ms={max(TIMINGS, default=0):.1f} seconds={time.monotonic()-START:.2f} "
           f"peak_rss_kib={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss} failures={len(FAILURES)}")
     sys.exit(bool(FAILURES))

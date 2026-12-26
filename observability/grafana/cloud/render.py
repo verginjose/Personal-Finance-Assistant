@@ -239,7 +239,29 @@ def render_vector_cloud(include_error_metrics=False):
         }
     }
     if include_error_metrics:
+        # Exercise the same batch, buffer, credentials and Loki endpoint as application logs.
+        base["sources"]["loki_heartbeat"] = {
+            "type": "demo_logs", "format": "shuffle", "interval": 60,
+            "lines": ["pfa-loki-heartbeat"],
+        }
+        transforms["heartbeat_labels"] = {
+            "type": "remap", "inputs": ["loki_heartbeat"],
+            "source": '''. = {"timestamp": now(), "message": "pfa-loki-heartbeat",
+     "service": "vector-heartbeat", "level": "INFO",
+     "compose_project": "pfa-system", "container": "vector"}''',
+        }
+        sinks["grafana_cloud_loki"]["inputs"].append("heartbeat_labels")
+        base["sources"]["vector_metrics"] = {
+            "type": "internal_metrics", "namespace": "vector", "scrape_interval_secs": 15,
+        }
+        transforms["loki_metrics"] = {
+            "type": "filter", "inputs": ["vector_metrics"],
+            "condition": '''.tags.component_id == "grafana_cloud_loki" &&
+  includes(["component_received_events_total", "component_errors_total",
+            "component_discarded_events_total", "buffer_discarded_events_total"], .name)''',
+        }
         sinks["prometheus_exporter"] = dict(base["sinks"]["prometheus_exporter"])
+        sinks["prometheus_exporter"]["inputs"] = ["error_metrics", "loki_metrics"]
     cloud_cfg = {
         "api": {"enabled": False},
         "sources": base["sources"],

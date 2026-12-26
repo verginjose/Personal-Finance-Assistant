@@ -21,6 +21,33 @@ PG_MAPPING = {
     "SELECT max(CASE WHEN replay_lsn >= pg_current_wal_lsn() THEN 0 ELSE extract(epoch FROM replay_lag) END)::float8 AS value FROM pg_stat_replication WHERE state='streaming'": "replay_lag_seconds",
 }
 
+# Explicit, tested LogsQL -> LogQL conversions for Grafana Cloud Loki.
+# Refuses to silently pass through unmapped VictoriaLogs queries.
+LOKI_QUERY_MAP = {
+    'service:="cluster-test" (_msg:~"public_api_coverage=|requests=|FAIL|FAILED STEP|SLOW |MISSING |WARN |RETRY |processing_seconds=") | limit 100': {
+        "expr": '{service="cluster-test"} |~ "public_api_coverage=|requests=|FAIL|FAILED STEP|SLOW |MISSING |WARN |RETRY |processing_seconds="',
+        "queryType": "range",
+        "maxLines": 100,
+    },
+    'service:~"^(${service:raw})$" level:~"^(${level:raw})$" (_msg:~"(?i)${search:raw}" OR logger:~"(?i)${search:raw}") | stats count() value': {
+        "expr": 'sum(count_over_time({service=~"${service:regex}", level=~"${level:regex}"} |~ "(?i)${search:raw}" [$__range]))',
+        "queryType": "instant",
+    },
+    'service:~"^(${service:raw})$" level:="ERROR" (_msg:~"(?i)${search:raw}" OR logger:~"(?i)${search:raw}") | stats count() value': {
+        "expr": 'sum(count_over_time({service=~"${service:regex}", level="ERROR"} |~ "(?i)${search:raw}" [$__range]))',
+        "queryType": "instant",
+    },
+    'service:~"^(${service:raw})$" level:="WARN" (_msg:~"(?i)${search:raw}" OR logger:~"(?i)${search:raw}") | stats count() value': {
+        "expr": 'sum(count_over_time({service=~"${service:regex}", level="WARN"} |~ "(?i)${search:raw}" [$__range]))',
+        "queryType": "instant",
+    },
+    'service:~"^(${service:raw})$" level:~"^(${level:raw})$" (_msg:~"(?i)${search:raw}" OR logger:~"(?i)${search:raw}") | limit 1000': {
+        "expr": '{service=~"${service:regex}", level=~"${level:regex}"} |~ "(?i)${search:raw}"',
+        "queryType": "range",
+        "maxLines": 1000,
+    },
+}
+
 
 def pg_expr(sql):
     # Do not silently migrate unfamiliar SQL or leak SQL results to the cloud.
@@ -65,20 +92,43 @@ def postgres_target(target, uid):
             "expr": pg_expr(target["rawSql"]), "instant": True, "range": False}
 
 
-def adapt_panels(panels, uid, logs_uid):
+def loki_target(target, loki_uid):
+    mapped = LOKI_QUERY_MAP[target["expr"]]
+    result = {"refId": target["refId"], "datasource": {"type": "loki", "uid": loki_uid}, **mapped}
+    return result
+
+
+def adapt_panels(panels, uid, logs_uid, loki_uid=None):
     for panel in panels:
         if "panels" in panel:
-            panel["panels"] = list(adapt_panels(panel["panels"], uid, logs_uid))
+            panel["panels"] = list(adapt_panels(panel["panels"], uid, logs_uid, loki_uid))
         source = panel.get("datasource", {})
         source_uid = source.get("uid") if isinstance(source, dict) else source
         if source_uid == "postgres-ds":
             panel["datasource"] = {"type": "prometheus", "uid": uid}
             panel["targets"] = [postgres_target(t, uid) for t in panel["targets"]]
+        elif source_uid == "victorialogs-ds" and loki_uid:
+            panel["datasource"] = {"type": "loki", "uid": loki_uid}
+            panel["targets"] = [loki_target(t, loki_uid) for t in panel["targets"]]
         elif source_uid == "victorialogs-ds" and not logs_uid:
             panel = text_panel(panel, "Raw application logs remain on the home server. This panel is not available in the metrics-only cloud setup.")
         elif any("grafana_alerting_alerts" in t.get("expr", "") for t in panel.get("targets", [])):
             panel = text_panel(panel, "[Open Grafana Cloud alert rules](/alerting/list). Active critical and warning alert instances are shown below.")
         yield panel
+
+
+def adapt_templating_for_loki(dashboard, loki_uid):
+    for var in dashboard.get("templating", {}).get("list", []):
+        ds = var.get("datasource")
+        if ds == "victorialogs-ds" or (isinstance(ds, dict) and ds.get("uid") == "victorialogs-ds"):
+            field = var.get("query", {}).get("field", "service")
+            var["datasource"] = {"type": "loki", "uid": loki_uid}
+            var["query"] = {
+                "type": 1,
+                "label": field,
+                "stream": "",
+                "refId": "LokiVariableQueryEditor-VariableQuery",
+            }
 
 
 def remove_debug_links(obj):
@@ -94,13 +144,17 @@ def remove_debug_links(obj):
             remove_debug_links(value)
 
 
-def dashboards(uid, logs_uid=None):
+def dashboards(uid, logs_uid=None, loki_uid=None):
+    if logs_uid and loki_uid:
+        raise ValueError("Specify at most one of --victorialogs-uid or --loki-uid")
     for path in sorted((ROOT / "dashboards").glob("*.json")):
         dashboard = json.loads(path.read_text())
         dashboard["id"] = None
         dashboard["version"] = 0
-        dashboard["panels"] = list(adapt_panels(dashboard["panels"], uid, logs_uid))
-        if dashboard["uid"] == "logs-explorer" and not logs_uid:
+        dashboard["panels"] = list(adapt_panels(dashboard["panels"], uid, logs_uid, loki_uid))
+        if loki_uid:
+            adapt_templating_for_loki(dashboard, loki_uid)
+        elif dashboard["uid"] == "logs-explorer" and not logs_uid:
             dashboard["templating"] = {"list": []}
         remove_debug_links(dashboard)
         yield retarget(dashboard, uid, logs_uid)
@@ -217,8 +271,12 @@ class Grafana:
             # Avoid echoing credentials or backend response bodies.
             raise RuntimeError(f"Grafana {method} {path}: HTTP {exc.code}") from None
 
-    def apply(self, ds, groups, metrics_uid, logs_uid, allow_pause=False):
-        for uid, kind in [(metrics_uid, "prometheus"), (logs_uid, "victoriametrics-logs-datasource")]:
+    def apply(self, ds, groups, metrics_uid, logs_uid, loki_uid=None, allow_pause=False):
+        for uid, kind in [
+            (metrics_uid, "prometheus"),
+            (logs_uid, "victoriametrics-logs-datasource"),
+            (loki_uid, "loki"),
+        ]:
             if uid:
                 actual = self.request("GET", "/api/datasources/uid/" + urllib.parse.quote(uid, safe=""))
                 if actual["type"] != kind:
@@ -259,6 +317,7 @@ class Grafana:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metrics-uid", required=True, help="Cloud Prometheus datasource UID")
+    parser.add_argument("--loki-uid", help="Optional Grafana Cloud Loki datasource UID (converts log panels to LogQL)")
     parser.add_argument("--victorialogs-uid", help="Optional existing, privately reachable VictoriaLogs datasource UID")
     parser.add_argument("--url", default=os.getenv("GRAFANA_CLOUD_URL"))
     parser.add_argument("--output", type=Path, help="Write proposed import JSON (no credentials)")
@@ -266,11 +325,13 @@ def main():
     parser.add_argument("--activate-alerts", action="store_true", help="Enable imported alerts after notification policies are verified")
     parser.add_argument("--pause-alerts", action="store_true", help="Explicitly allow pausing currently active cloud alerts")
     options = parser.parse_args()
+    if options.loki_uid and options.victorialogs_uid:
+        parser.error("--loki-uid and --victorialogs-uid are mutually exclusive")
     if options.activate_alerts and not options.apply:
         parser.error("--activate-alerts requires --apply")
     if options.activate_alerts and options.pause_alerts:
         parser.error("--activate-alerts and --pause-alerts are mutually exclusive")
-    ds = list(dashboards(options.metrics_uid, options.victorialogs_uid))
+    ds = list(dashboards(options.metrics_uid, options.victorialogs_uid, options.loki_uid))
     client = None
     org_id = 1
     if options.apply:
@@ -285,7 +346,8 @@ def main():
     print(f"{len(ds)} dashboards, {sum(len(g['rules']) for g in groups)} alert rules; "
           + ("alerts active" if options.activate_alerts else "alerts paused"))
     if client:
-        client.apply(ds, groups, options.metrics_uid, options.victorialogs_uid, allow_pause=options.pause_alerts)
+        client.apply(ds, groups, options.metrics_uid, options.victorialogs_uid,
+                     loki_uid=options.loki_uid, allow_pause=options.pause_alerts)
     else:
         print("Dry run: no cloud changes made.")
 

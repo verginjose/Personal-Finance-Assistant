@@ -1,0 +1,24 @@
+# Opt-in: apply after creating the dedicated pfa-system/grafana-cloud-logs Secret
+# (logs:write token) and verifying the 50 GB/month Free log budget.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pfa-grafana-cloud-logs
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: pfa-system
+  source:
+    repoURL: https://github.com/verginjose/Personal-Finance-Assistant.git
+    targetRevision: master
+    path: k8s/optional/grafana-cloud-logs
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: pfa-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false

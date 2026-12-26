@@ -157,6 +157,34 @@ class GrafanaCloudTests(unittest.TestCase):
         with_logs = json.dumps(list(import_cloud.dashboards("cloud-metrics", "private-logs")))
         self.assertIn("private-logs", with_logs)
         self.assertNotIn("victorialogs-ds", with_logs)
+        with_loki = list(import_cloud.dashboards("cloud-metrics", loki_uid="cloud-loki"))
+        loki_json = json.dumps(with_loki)
+        self.assertIn("cloud-loki", loki_json)
+        self.assertNotIn("victorialogs-ds", loki_json)
+        self.assertNotIn("not available", loki_json)
+        self.assertIn("count_over_time", loki_json)
+        self.assertIn("LokiVariableQueryEditor-VariableQuery", loki_json)
+        with self.assertRaises(ValueError):
+            list(import_cloud.dashboards("cloud-metrics", "private-logs", "cloud-loki"))
+
+    def test_optional_cloud_logs_redaction_bounded_labels_and_ram_only(self):
+        cfg = yaml.safe_load((render.CLOUD_LOGS / "vector.yaml").read_text())
+        sink = cfg["sinks"]["grafana_cloud_loki"]
+        self.assertEqual(sink["type"], "loki")
+        self.assertEqual(sink["inputs"], ["mask_pii"])
+        self.assertEqual(set(sink["labels"]), {"service", "level", "namespace", "container"})
+        self.assertNotIn("pod", sink["labels"])
+        self.assertNotIn("trace_id", sink["labels"])
+        self.assertIn("${GRAFANA_CLOUD_LOKI_TOKEN}", sink["auth"]["password"])
+        self.assertIn("vector-cloud-logs", cfg["transforms"]["exclude_self"]["condition"])
+        ds = yaml.safe_load((render.CLOUD_LOGS / "vector-cloud-logs.yaml").read_text())
+        vols = {v["name"]: v for v in ds["spec"]["template"]["spec"]["volumes"]}
+        self.assertEqual(vols["data"]["emptyDir"]["medium"], "Memory")
+        self.assertEqual(vols["tmp"]["emptyDir"]["medium"], "Memory")
+        np = yaml.safe_load((render.CLOUD_LOGS / "network-policy.yaml").read_text())["spec"]
+        self.assertEqual(np["ingress"], [])
+        external = [r for r in np["egress"] if any(p.get("ipBlock", {}).get("cidr") == "0.0.0.0/0" for p in r["to"])]
+        self.assertEqual(external[0]["ports"], [{"port": 443, "protocol": "TCP"}])
 
     def test_alerts_preserve_rule_uids_and_thresholds(self):
         original = yaml.safe_load((import_cloud.ROOT / "provisioning/alerting/rules.yml").read_text())

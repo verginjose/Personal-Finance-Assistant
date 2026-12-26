@@ -1,0 +1,51 @@
+# vector-cloud-logs has no ingress; egress is DNS, K8s API metadata and public HTTPS only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vector-cloud-logs-egress
+  namespace: pfa-system
+spec:
+  podSelector:
+    matchLabels:
+      app: vector-cloud-logs
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Pod/namespace/node metadata for kubernetes_logs source.
+    - to:
+        - ipBlock:
+            cidr: 10.43.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - ipBlock:
+            cidr: 10.99.99.1/32
+      ports:
+        - protocol: TCP
+          port: 6443
+    # Grafana Cloud Loki HTTPS push endpoint (public IPs only).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+              - 100.64.0.0/10
+      ports:
+        - protocol: TCP
+          port: 443

@@ -221,6 +221,40 @@ If Cloud quota warnings (`pfa-cloud-active-series-high`, `pfa-cloud-dpm-high`,
    Cloud billing headroom, notification delivery, and fallback behavior are
    verified.
 
+## Optional: Export logs to Grafana Cloud Loki
+
+Raw logs stay local in VictoriaLogs by default. To also export redacted logs
+to Grafana Cloud Loki (Free allowance: **50 GB/month**, 14-day retention;
+measured local rate ~5.76 GB/30 days):
+
+1. Create a **separate** stack-scoped access policy token with `logs:write`
+   only (do not reuse the metrics token).
+2. Create the dedicated `pfa-system/grafana-cloud-logs` Secret and deploy the
+   opt-in Argo CD app (VictoriaLogs stays untouched for rollback):
+
+```sh
+python3 observability/grafana/cloud/credentials.py --logs
+kubectl kustomize k8s/optional/grafana-cloud-logs >/dev/null
+kubectl apply --dry-run=server -k k8s/optional/grafana-cloud-logs
+kubectl apply -f argocd/optional/grafana-cloud-logs.yaml
+kubectl -n pfa-system rollout status ds/vector-cloud-logs --timeout=180s
+```
+
+`k8s/optional/grafana-cloud-logs/vector.yaml` is generated from
+`k8s/system/vector.yaml` so the exact `parse_logs`, `filter_noise`, and
+`mask_pii` redaction pipeline runs before upload, using RAM-only checkpoints
+and bounded Loki stream labels (`service`, `level`, `namespace`, `container`).
+Re-import dashboards with your Cloud Loki datasource UID to enable LogQL
+panels and the Logs Explorer:
+
+```sh
+python3 observability/grafana/cloud/import_cloud.py --metrics-uid YOUR_METRICS_UID --loki-uid YOUR_LOKI_UID --apply
+```
+
+To disable Cloud log forwarding without affecting local VictoriaLogs, delete
+the opt-in app (`kubectl delete -f argocd/optional/grafana-cloud-logs.yaml`)
+and the `pfa-system/grafana-cloud-logs` Secret.
+
 ## Maintaining the configs
 
 After modifying the base Prometheus scrape config, or the Prometheus/Grafana

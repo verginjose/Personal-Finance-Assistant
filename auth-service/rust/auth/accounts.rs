@@ -7,11 +7,12 @@ use super::tokens::{cookie, identity, input_string};
 use crate::app::App;
 use crate::error::{Error, Result};
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::response::Response;
+use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 
@@ -92,12 +93,136 @@ pub(crate) async fn register(
         .ok_or_else(|| Error::bad("Email or username already registered"))?;
     Ok((StatusCode::CREATED, Json(json!({"userId":user.id,"email":user.email,"username":user.username,"role":user.role,"defaultCurrency":user.default_currency}))).into_response())
 }
-pub(crate) async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MeParams {
+    offline_vault: Option<String>,
+    offline_seal: Option<String>,
+}
+
+// Domain-separated from both access tokens and recovery OTP HMACs. The
+// derived Ed25519 seed is stable across replicas sharing JWT_SECRET, while
+// the verification key cannot mint access tokens or reveal that secret.
+fn offline_lease(
+    key: &[u8],
+    owner: &str,
+    vault: &str,
+    issued_at: u64,
+    seal: Option<&str>,
+) -> Result<Value> {
+    use aws_lc_rs::{
+        hmac,
+        signature::{Ed25519KeyPair, KeyPair},
+    };
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    if vault.len() != 64
+        || !vault
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    {
+        return Err(Error::bad("Invalid offline vault identifier"));
+    }
+    let seed = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, key),
+        b"varavu-offline-lease-signing-v1",
+    );
+    let signer = Ed25519KeyPair::from_seed_unchecked(seed.as_ref())
+        .map_err(|_| Error::internal("offline lease signer"))?;
+    let expires_at = issued_at + 7 * 24 * 60 * 60 * 1000;
+    let message = json!([
+        "varavu-offline-lease-v1",
+        owner,
+        vault,
+        issued_at,
+        expires_at
+    ])
+    .to_string();
+    let mut lease = json!({
+        "owner": owner, "vaultId": vault, "issuedAt": issued_at, "expiresAt": expires_at,
+        "publicKey": STANDARD.encode(signer.public_key().as_ref()),
+        "signature": STANDARD.encode(signer.sign(message.as_bytes()).as_ref())
+    });
+    // Sign only a fixed-format opaque ciphertext digest, not plaintext or an
+    // arbitrary message. This attests an authenticated account submitted the
+    // encrypted batch; it is NOT an access token or a server ledger assertion.
+    if let Some(digest) = seal {
+        if digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        {
+            return Err(Error::bad("Invalid offline download digest"));
+        }
+        let message = json!(["varavu-offline-seal-v1", owner, vault, digest]).to_string();
+        lease["seal"] = json!({"digest": digest, "signature": STANDARD.encode(signer.sign(message.as_bytes()).as_ref())});
+    }
+    Ok(lease)
+}
+
+pub(crate) async fn me(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<MeParams>,
+) -> Result<Response> {
     let c = identity(&app, &headers).await?;
     let u = find_email(&app, &c.sub).await?;
-    Ok(Json(
-        json!({"email":u.email,"role":format!("ROLE_{}",u.role),"profilePicture":u.profile_picture.unwrap_or_default(),"username":u.username,"defaultCurrency":u.default_currency}),
-    ))
+    let mut profile = json!({"email":u.email,"role":format!("ROLE_{}",u.role),"profilePicture":u.profile_picture.unwrap_or_default(),"username":u.username,"defaultCurrency":u.default_currency});
+    if let Some(vault) = query.offline_vault {
+        // Issued only after the normal session/revocation and account check.
+        if c.user_id != u.id.to_string() {
+            return Err(Error::unauthorized());
+        }
+        profile["offlineLease"] = offline_lease(
+            &app.key,
+            &u.id.to_string(),
+            &vault,
+            crate::config::now() * 1000,
+            query.offline_seal.as_deref(),
+        )?;
+    }
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+        Json(profile),
+    )
+        .into_response())
+}
+
+#[cfg(test)]
+#[test]
+fn offline_lease_is_bound_to_account_vault_and_expiry() {
+    use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let vault = "ab".repeat(32);
+    let digest = "cd".repeat(32);
+    let lease = offline_lease(&[7; 32], "owner", &vault, 1234, Some(&digest)).unwrap();
+    let public = STANDARD
+        .decode(lease["publicKey"].as_str().unwrap())
+        .unwrap();
+    let signature = STANDARD
+        .decode(lease["signature"].as_str().unwrap())
+        .unwrap();
+    let message = json!([
+        "varavu-offline-lease-v1",
+        "owner",
+        vault,
+        1234,
+        604801234u64
+    ])
+    .to_string();
+    let verifier = UnparsedPublicKey::new(&ED25519, public);
+    assert!(verifier.verify(message.as_bytes(), &signature).is_ok());
+    assert!(
+        verifier
+            .verify(message.replace("owner", "other").as_bytes(), &signature)
+            .is_err()
+    );
+    let seal = STANDARD
+        .decode(lease["seal"]["signature"].as_str().unwrap())
+        .unwrap();
+    let seal_message = json!(["varavu-offline-seal-v1", "owner", vault, digest]).to_string();
+    assert!(verifier.verify(seal_message.as_bytes(), &seal).is_ok());
+    assert!(verifier.verify(message.as_bytes(), &seal).is_err());
+    assert!(offline_lease(&[7; 32], "owner", "bad", 1234, None).is_err());
 }
 pub(crate) async fn profile(
     State(app): State<App>,

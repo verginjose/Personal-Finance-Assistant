@@ -162,3 +162,28 @@ it('hides a queued contribution deletion from cached history and refreshes goals
   expect(onChange).toHaveBeenCalledWith(owner, true, true);
   expect(await ledger.status(owner)).toMatchObject({ pending: 0 });
 });
+
+it('imports a sealed server snapshot without dropping an offline draft or double-counting an uncertain write', async () => {
+  const owner = 'account';
+  const draft = { key: 'offline-draft', kind: 'create', target: -1, body: { amount: 25 } };
+  let state = { entries: [{ id: 1, userId: owner, amount: 10 }], pending: [draft], aliases: {}, nextId: -2, complete: true, snapshot: '1' };
+  const transport = vi.fn();
+  const ledger = createWebLedger({
+    store: async (_owner, _domain, apply) => {
+      if (!apply) return structuredClone(state);
+      const result = apply(structuredClone(state));
+      if (!result.skip) state = structuredClone(result.state);
+      return result.value;
+    }, transport, onChange() {},
+  });
+  await ledger.acceptDownload(owner, { snapshot: '2', entries: [{ id: 1, userId: owner, amount: 30 }] }, 100);
+  expect(state.entries[0].amount).toBe(30);
+  expect(state.pending).toEqual([draft]);
+  state.pending[0].request = ['POST', '/command/create', {}];
+  await ledger.acceptDownload(owner, { snapshot: '3', entries: [{ id: 1, userId: owner, amount: 35 }] }, 200);
+  expect(state.snapshot).toBe('2');
+  expect(state.pending[0].key).toBe(draft.key);
+  expect(transport).not.toHaveBeenCalled();
+  await ledger.acceptDownload(owner, { snapshot: 'bad', entries: [{ id: 1, userId: 'other', amount: 999 }] }, 300);
+  expect(state.snapshot).toBe('2');
+});

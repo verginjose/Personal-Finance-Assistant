@@ -99,7 +99,8 @@ export function createWebGroups({ store, transport, onChange }) {
         });
       }
       if (!error.transient || !cacheFallback) throw error;
-      if (!previous.pages[key]) {
+      if (!previous.pages[key] && !previous.restricted?.[group] &&
+          (!previous.directory || previous.directory.includes(group))) {
         fallback = await readLegacy();
         if (fallback) {
           await access(owner, state => {
@@ -125,6 +126,45 @@ export function createWebGroups({ store, transport, onChange }) {
     }
     return { ...page, totalPages: Math.ceil((page.totalElements ?? page.content.length) / Number(params?.size || page.size || 20)),
       pendingChanges: pending.length > 0 };
+  }
+
+  async function acceptDownload(owner, records, capturedAt) {
+    await store(owner, 'shared-expenses', raw => {
+      const state = raw || empty();
+      const pendingGroups = new Set(state.pending.filter(op => op.request).map(op => op.group));
+      const directory = records.find(record => record.path === '/query/groups' && Array.isArray(record.value));
+      const allowed = directory && new Set(directory.value
+        .filter(group => group.currentUserStatus === 'ACCEPTED').map(group => Number(group.id)));
+      const denied = new Set();
+      const limits = new Map();
+      state.restricted ??= {};
+      for (const record of records) {
+        const match = record.path.match(/^\/query\/groups\/(\d+)(?:\/expenses)?$/);
+        if (!match) continue;
+        const group = Number(match[1]);
+        if (record.denied) denied.add(group);
+        if (record.path.endsWith('/expenses') && Number(record.params?.page || 0) === 0 &&
+            Number.isInteger(record.value?.totalPages)) limits.set(group, record.value.totalPages);
+      }
+      // A legacy exact-query fallback must never restore a removed page.
+      for (const group of [...denied, ...limits.keys()]) state.restricted[group] = true;
+      if (allowed) state.directory = [...allowed];
+      const excluded = group => denied.has(group) || (allowed && !allowed.has(group));
+      const stale = (group, page) => !pendingGroups.has(group) && page > 0 && page >= limits.get(group);
+      for (const [key, saved] of Object.entries(state.pages)) {
+        const page = Number(new URLSearchParams(key.split('?')[1]).get('page') || saved.page?.number || 0);
+        if (excluded(saved.group) || stale(saved.group, page)) delete state.pages[key];
+      }
+      for (const record of records) {
+        const match = record.path.match(/^\/query\/groups\/(\d+)\/expenses$/);
+        if (!match || !Array.isArray(record.value?.content)) continue;
+        const group = Number(match[1]);
+        if (excluded(group) || pendingGroups.has(group) || stale(group, Number(record.params?.page))) continue;
+        cachePage(state, record.key, group, record.params, record.value);
+      }
+      state.epoch++;
+      return { state };
+    }, capturedAt);
   }
 
   async function enqueue(owner, kind, group, input, key, request) {
@@ -321,5 +361,5 @@ export function createWebGroups({ store, transport, onChange }) {
     onChange(owner);
   }
 
-  return { read, enqueue, sync, status, discard };
+  return { read, enqueue, sync, status, discard, acceptDownload };
 }

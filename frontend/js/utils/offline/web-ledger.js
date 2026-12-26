@@ -33,6 +33,31 @@ function safeEntry(entry) {
     ? { ...entry, receiptUrl: null } : entry;
 }
 
+export async function downloadLedgerSnapshot(owner, transport, probe) {
+  if (probe?.outboxProtocol !== 1 || typeof probe.snapshot !== 'string') throw new Error('Safe ledger snapshot is unavailable.');
+  const entries = [];
+  let after = 0;
+  while (true) {
+    const page = await transport(owner, 'GET', '/query/ledger/snapshot', {
+      params: { userId: owner, after, snapshot: probe.snapshot },
+    });
+    if (page?.snapshot !== probe.snapshot || page.outboxProtocol !== 1 || !Array.isArray(page.content)) {
+      throw new Error('A consistent server ledger is unavailable.');
+    }
+    for (const row of page.content) {
+      if (!Number.isSafeInteger(row?.id) || row.id <= after || row.userId !== owner) {
+        throw new Error('Unexpected ledger record.');
+      }
+      after = row.id;
+      entries.push(safeEntry(row));
+      if (entries.length > 25_000) throw new Error('The browser offline ledger limit was reached.');
+    }
+    if (page.next == null) break;
+    if (!page.content.length || page.next !== after) throw new Error('Invalid ledger page.');
+  }
+  return { entries, snapshot: probe.snapshot };
+}
+
 export function createWebLedger({ store, transport, onChange }) {
   const access = (owner, apply) => store(owner, DOMAIN, apply && (state => apply(state || empty())));
   const load = async owner => (await access(owner)) || empty();
@@ -136,28 +161,24 @@ export function createWebLedger({ store, transport, onChange }) {
   async function pull(owner, probe) {
     const saved = await load(owner);
     if (saved.snapshot === probe.snapshot) return;
-    const entries = [];
-    let after = 0;
-    while (true) {
-      const page = await transport(owner, 'GET', '/query/ledger/snapshot', {
-        params: { userId: owner, after, snapshot: probe.snapshot },
-      });
-      if (page?.snapshot !== probe.snapshot || page.outboxProtocol !== 1 || !Array.isArray(page.content)) {
-        throw new Error('A consistent server ledger is unavailable.');
-      }
-      for (const row of page.content) {
-        if (!Number.isSafeInteger(row?.id) || row.id <= after || row.userId !== owner) {
-          throw new Error('Unexpected ledger record.');
-        }
-        after = row.id;
-        entries.push(safeEntry(row));
-        if (entries.length > 25_000) throw new Error('The browser offline ledger limit was reached.');
-      }
-      if (page.next == null) break;
-      if (!page.content.length || page.next !== after) throw new Error('Invalid ledger page.');
-    }
-    await access(owner, state => ({ state: { ...state, entries, snapshot: probe.snapshot, complete: true } }));
+    const { entries, snapshot } = await downloadLedgerSnapshot(owner, transport, probe);
+    await access(owner, state => ({ state: { ...state, entries, snapshot, complete: true } }));
     onChange(owner, true);
+  }
+
+  async function acceptDownload(owner, snapshot, capturedAt) {
+    if (typeof snapshot?.snapshot !== 'string' || !Array.isArray(snapshot.entries) ||
+        snapshot.entries.length > 25_000 || snapshot.entries.some((entry, i) =>
+          entry?.userId !== owner || !Number.isSafeInteger(entry.id) || entry.id <= (snapshot.entries[i-1]?.id ?? 0))) return;
+    // An attempted write may already be reflected in the new server snapshot,
+    // but we don't have its ACK. Keep the original projection and replay it
+    // normally rather than double-counting an ambiguous operation.
+    await store(owner, DOMAIN, raw => {
+      const state = raw || empty();
+      if (state.pending.some(op => op.request)) return { skip: true };
+      return { state: { ...state, entries: snapshot.entries.map(safeEntry),
+        snapshot: snapshot.snapshot, complete: true } };
+    }, capturedAt);
   }
 
   async function sync(owner) {
@@ -313,5 +334,5 @@ export function createWebLedger({ store, transport, onChange }) {
     onChange(owner, true);
   }
 
-  return { read, projectContributionHistory, enqueue, sync, status, discard };
+  return { read, projectContributionHistory, enqueue, sync, status, discard, acceptDownload };
 }

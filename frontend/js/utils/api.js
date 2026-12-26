@@ -5,7 +5,7 @@ import { reportBounds } from './ledger-time.js';
 
 import { createOfflineLedger } from './offline-ledger.js';
 import { createWebGroups, groupExpenseRequest } from './offline/web-groups.js';
-import { createWebLedger } from './offline/web-ledger.js';
+import { createWebLedger, downloadLedgerSnapshot } from './offline/web-ledger.js';
 import { createOfflinePlanning } from './offline/planning.js';
 import { createNotificationReads } from './offline/notification-reads.js';
 import { createWebReadStore } from './offline/web-store.js';
@@ -787,13 +787,62 @@ export const webOfflineUnlocked = () => webReadStore?.unlocked(webOwner()) ?? fa
 export const webOfflineConfigured = async () => !!webOwner() && !!(await webReadStore?.hasVault(webOwner()));
 export const lockWebOffline = () => webReadStore?.lock();
 
-async function verifyWebOwner(owner) {
+window.addEventListener('storage', event => {
+  if (event.key !== 'varavu-vault-invalidated' || !event.newValue) return;
+  try {
+    const [owner] = JSON.parse(event.newValue);
+    if (owner === webOwner()) lockWebOffline();
+  } catch { /* Ignore malformed storage events. */ }
+});
+
+export async function resetRecoveredVault(owner) {
+  if (!webOfflineAvailable() || !owner) return;
+  if (String(owner) === webOwner()) Auth.clear();
+  await webReadStore.reset(String(owner));
+}
+
+export async function changeVaultPassword(owner, current, next) {
+  if (webOfflineAvailable() && owner) await webReadStore.rewrap(owner, current, next);
+}
+
+export async function signInWithVault(email, password, { offline = false, reset = false } = {}) {
+  if (offline) {
+    if (!webOfflineAvailable() || !webOwner() || email.toLowerCase() !== Auth.getEmail()?.toLowerCase())
+      throw new Error('Sign in online first on this device.');
+    // Never issue a token or create a session from the local password.
+    return openWebOffline(password, true, true);
+  }
+  const owner = webOwner();
+  const data = await api.post('/auth/login', { email, password });
+  if (!data?.token || !data.userId) throw new Error('Sign-in could not be verified.');
+  if (reset && (!owner || owner !== webOwner() || String(data.userId) !== owner))
+    throw new Error('The active account changed.');
+  Auth.save({ ...data, email: data.email || email });
+  if (!webOfflineAvailable()) return;
+  const account = String(data.userId);
+  try {
+    const configured = await webOfflineConfigured();
+    if (webOwner() !== account) return;
+    await openWebOffline(password, configured && !reset, false, reset);
+  } catch (error) {
+    if (reset) throw error;
+    if (error.vaultMismatch && webOwner() === account &&
+        window.confirm('Your saved vault uses an older password. Rebuild it with this password? Unsynced edits on this device will be lost.')) {
+      await openWebOffline(password, false, false, true);
+      return;
+    }
+    toast('Signed in online. Offline storage is unavailable. Retry from the account menu.', 'info');
+  }
+}
+
+async function verifyWebOwner(owner, vaultId, digest) {
   if (navigator.onLine === false) return null;
   await ensureSession();
   if (!Auth.getToken()) return null;
   try {
-    await request('GET', '/auth/me', { syncOwner: owner, cachedRead: true });
-    return Date.now();
+    const profile = await request('GET', '/auth/me', { params: vaultId ? { offlineVault: vaultId, offlineSeal: digest } : undefined, syncOwner: owner, cachedRead: true });
+    if (owner !== webOwner()) return null;
+    return { verifiedAt: Date.now(), lease: profile.offlineLease };
   } catch (error) {
     if (error.transient) return null;
     throw error;
@@ -819,29 +868,30 @@ async function prepareWebOfflineShell() {
   return true;
 }
 
-export async function openWebOffline(passphrase, configured) {
+export async function openWebOffline(passphrase, configured, offlineOnly = false, replace = false) {
   if (!webOfflineAvailable()) throw new Error(webOfflineUnavailableReason());
   const owner = webOwner();
   if (!owner) throw new Error('Sign in online first.');
   if (configured) {
-    await webReadStore.unlock(owner, passphrase, async () => {
-      const verifiedAt = await verifyWebOwner(owner);
-      if (verifiedAt && webOfflineShellAvailable() && !navigator.serviceWorker.controller) {
+    await webReadStore.unlock(owner, passphrase, async vaultId => {
+      const verified = offlineOnly ? null : await verifyWebOwner(owner, vaultId);
+      if (verified && webOfflineShellAvailable() && !navigator.serviceWorker.controller) {
         await prepareWebOfflineShell();
       }
-      return verifiedAt;
+      return verified;
     });
+    await importWebDownloads(owner).catch(() => window.dispatchEvent(new Event('web-offline-storage-error')));
   } else {
     const estimate = await navigator.storage?.estimate?.();
     if (estimate?.quota && estimate.usage >= estimate.quota) throw new Error('Offline storage is full.');
     // Firefox can leave the persistence request pending while its permission prompt is open.
     navigator.storage?.persist?.().catch(() => false);
     await prepareWebOfflineShell();
-    await webReadStore.enable(owner, passphrase, async () => {
-      const verifiedAt = await verifyWebOwner(owner);
-      if (!verifiedAt) throw new Error('Sign in online to enable offline storage.');
-      return verifiedAt;
-    });
+    await webReadStore.enable(owner, passphrase, async vaultId => {
+      const verified = await verifyWebOwner(owner, vaultId);
+      if (!verified) throw new Error('Sign in online to enable offline storage.');
+      return verified;
+    }, replace);
   }
 }
 
@@ -858,6 +908,78 @@ function snapshotKey(path, params) {
   }
   query.sort();
   return path + '?' + query;
+}
+
+// Locked downloads are server READS ONLY. They cannot read the private
+// IndexedDB vault, inspect pending operations, or send any of them.
+export async function prepareLockedWebDownload(owner) {
+  if (!webReadStore || !navigator.locks || owner !== webOwner()) return null;
+  const handle = await webReadStore.prepareDownload(owner, id => verifyWebOwner(owner, id));
+  if (!handle) return null;
+  const revision = sessionRevision;
+  const current = () => owner === webOwner() && sessionRevision === revision && !!Auth.getToken();
+  const read = async (path, params = {}) => {
+    if (!current()) throw Object.assign(new Error('Sign in to sync this account.'), { transient: true });
+    const value = await request('GET', path, {
+      params: { ...reportBounds(params), userId: owner, consistency: 'primary' },
+      syncOwner: owner, cachedRead: true,
+    });
+    if (!current()) throw Object.assign(new Error('The active account changed.'), { transient: true });
+    return value;
+  };
+  const stage = async (slot, data, capturedAt) => {
+    if (!current()) throw Object.assign(new Error('The active account changed.'), { transient: true });
+    return webReadStore.stage(handle, slot, data, capturedAt, async (id, digest) => {
+      if (!current()) throw new Error('The active account changed.');
+      const verified = await verifyWebOwner(owner, id, digest);
+      if (!current()) throw new Error('The active account changed.');
+      return verified?.lease;
+    });
+  };
+  return {
+    read: async (path, params) => {
+      if (!WEB_CACHED_READ.test(path) && !WEB_GROUP_READ.test(path) && path !== '/command/notifications') {
+        throw new Error('This endpoint is not eligible for offline downloads.');
+      }
+      return read(path, params);
+    },
+    record: (path, params, capturedAt, value, denied = false) => {
+      const normalized = reportBounds(params);
+      const key = snapshotKey(path, normalized);
+      return { path, params: normalized, key, capturedAt, ...(denied ? { denied } : { value }) };
+    },
+    stage,
+    async ledger() {
+      const capturedAt = Date.now();
+      const probe = await read('/query/ledger/snapshot', { probe: true });
+      const snapshot = await downloadLedgerSnapshot(owner, (_owner, method, path, opts) => {
+        if (method !== 'GET') throw new Error('Invalid offline download.');
+        return read(path, opts.params);
+      }, probe);
+      await stage('ledger', snapshot, capturedAt);
+    },
+  };
+}
+
+async function importWebDownloads(owner) {
+  await webReadStore.importDownloads(owner, async (slot, value, capturedAt) => {
+    if (slot === 'ledger') return webLedger.acceptDownload(owner, value, capturedAt);
+    if (!Array.isArray(value)) return;
+    const records = value.filter(record => record && typeof record.key === 'string'
+      && (!record.params?.userId || record.params.userId === owner)
+      && (WEB_CACHED_READ.test(record.path) || WEB_GROUP_READ.test(record.path) || record.path === '/command/notifications')
+      && Number.isSafeInteger(record.capturedAt) && record.capturedAt >= capturedAt
+      && record.key === snapshotKey(record.path, record.params));
+    // Import domain projections under their existing Web Locks, preserving
+    // pending operations. An already refreshed tab wins over older batches.
+    await webGroups.acceptDownload(owner, records, capturedAt);
+    await planning.acceptDownload(owner, records, capturedAt);
+    for (const record of records) {
+      if (GROUP_EXPENSE_PAGE.test(record.path) || ['/query/goals', '/query/budgets'].includes(record.path)) continue;
+      if (record.denied) await webReadStore.remove(owner, record.key, record.capturedAt);
+      else if (record.value !== undefined) await webReadStore.save(owner, record.key, record.value, record.capturedAt);
+    }
+  });
 }
 
 async function readWebSnapshot(owner, path, params, cacheFallback, markFresh, markCached) {
@@ -946,7 +1068,7 @@ const webGroups = webReadStore && createWebGroups({
     broadcastChange(owner, 'ledger');
   },
 });
-const offlineState = (owner, domain, apply) => (offlineLedger || webReadStore).state(owner, domain, apply);
+const offlineState = (owner, domain, apply, capturedAt) => (offlineLedger || webReadStore).state(owner, domain, apply, capturedAt);
 const planning = createOfflinePlanning({
   store: offlineState,
   transport: replayTransport,

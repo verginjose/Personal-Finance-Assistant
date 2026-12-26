@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { cp, mkdtemp, readFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -19,6 +20,18 @@ if (captureDirectory) await mkdir(captureDirectory, { recursive: true });
 
 const userId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 const fixtureToken = 'fixture.' + Buffer.from(JSON.stringify({ userId })).toString('base64url') + '.token';
+const leaseKeys = generateKeyPairSync('ed25519');
+const leasePublicKey = leaseKeys.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
+let leaseClockOffset = 0;
+function fixtureLease(vaultId, digest) {
+  const issuedAt = Date.now() + leaseClockOffset;
+  const expiresAt = issuedAt + 7 * 24 * 60 * 60_000;
+  const signature = payload => sign(null, Buffer.from(JSON.stringify(payload)), leaseKeys.privateKey).toString('base64');
+  return { owner: userId, vaultId, issuedAt, expiresAt, publicKey: leasePublicKey,
+    signature: signature(['varavu-offline-lease-v1', userId, vaultId, issuedAt, expiresAt]),
+    ...(digest && { seal: { digest, signature: signature(['varavu-offline-seal-v1', userId, vaultId, digest]) } }),
+  };
+}
 const today = new Date().toISOString().slice(0, 10);
 const entry = {
   id: 41, userId, name: 'Groceries and household supplies', amount: 420.25, currency: 'INR',
@@ -50,6 +63,7 @@ let holdGroupRefresh = null;
 let heldGroupRequests = 0;
 
 function fixture(path) {
+  if (path === '/api/auth/login') return { token: fixtureToken, userId, email: 'fixture@example.test' };
   if (path === '/api/auth/refresh') return { token: fixtureToken };
   if (path === '/api/auth/me') return { userId, username: 'Fixture', email: 'fixture@example.test', defaultCurrency: 'INR' };
   if (path.endsWith('/stream-ticket')) return { ticket: 'fixture-ticket' };
@@ -105,9 +119,11 @@ const server = createServer(async (request, response) => {
   if (pathname.startsWith('/api/')) {
     response.setHeader('Content-Type', 'application/json');
     let value;
-    if (pathname.endsWith('/ledger/snapshot')) {
+    if (pathname === '/api/auth/me' && searchParams.has('offlineVault')) {
+      value = { ...fixture(pathname), offlineLease: fixtureLease(searchParams.get('offlineVault'), searchParams.get('offlineSeal')) };
+    } else if (pathname.endsWith('/ledger/snapshot')) {
       value = { outboxProtocol: 1, snapshot: String(snapshotVersion) };
-      if (!searchParams.has('probe')) Object.assign(value, { content: [...entries.values()], next: null });
+      if (!searchParams.has('probe')) Object.assign(value, { content: [...entries.values()].sort((a, b) => a.id - b.id), next: null });
     } else if (pathname.endsWith('/notifications/5/read')) {
       inbox.readAt ||= new Date().toISOString();
       mutations.push({ kind: 'read' });
@@ -225,6 +241,157 @@ try {
   if (captureDirectory) await authPage.screenshot({path: join(captureDirectory, 'android-register.png')});
   await authContext.close();
 
+  // Independent authenticated browser: migrate a legacy vault, leave it
+  // locked for more than seven days, download fresh data without passphrase,
+  // then open it with absolutely no network. Keep fixtures isolated.
+  const lockedContext = await browser.newContext({ viewport: { width: 1280, height: 844 } });
+  const lockedPage = await lockedContext.newPage();
+  lockedPage.setDefaultTimeout(15000);
+  await lockedPage.addInitScript(id => {
+    if (sessionStorage.getItem('fixture-session')) return;
+    sessionStorage.setItem('fixture-session', '1');
+    localStorage.setItem('pfa_userId', id);
+    localStorage.setItem('pfa_email', 'fixture@example.test');
+    localStorage.setItem('pfa_session', '1');
+    localStorage.setItem('pfa_defaultCurrency', 'INR');
+  }, userId);
+  await lockedPage.goto(url + '/dashboard');
+  await lockedPage.locator('#d-recent .ledger-detail').first().waitFor();
+  const lockedPassphrase = 'locked fixture passphrase';
+  // Create the exact legacy wrapped-secret format using the old-server
+  // compatibility path, then migrate through the normal UI.
+  await lockedPage.evaluate(async ({ owner, passphrase }) => {
+    const module = document.querySelector('script[type=module]').src;
+    const { createWebReadStore } = await import(module.replace(/app\.js.*$/, 'utils/offline/web-store.js'));
+    const legacy = createWebReadStore({ currentOwner: () => owner });
+    await legacy.enable(owner, passphrase, async () => ({ verifiedAt: Date.now() }));
+    await legacy.save(owner, 'legacy-fixture?', { preserved: true });
+    legacy.lock();
+  }, { owner: userId, passphrase: lockedPassphrase });
+  await lockedPage.reload();
+  await lockedPage.locator('#sidebar-user').click();
+  await lockedPage.locator('#user-menu-offline').click();
+  await lockedPage.locator('#offline-passphrase').fill(lockedPassphrase);
+  await lockedPage.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await lockedPage.locator('#offline-passphrase').waitFor({ state: 'detached' });
+  await lockedPage.waitForFunction(() => document.querySelector('#mobile-ledger-status')?.hidden);
+  const vaultRecord = async () => lockedPage.evaluate(async owner => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('varavu-offline'); req.onsuccess = () => resolve(req.result); req.onerror = reject;
+    });
+    const record = await new Promise(resolve => {
+      const req = db.transaction('vaults').objectStore('vaults').get(owner); req.onsuccess = () => resolve(req.result);
+    });
+    db.close();
+    return { verifiedAt: record.verifiedAt, lease: record.download?.lease, privateEnvelope: !!record.download?.privateEnvelope, rawPrivate: !!record.download?.privateKey };
+  }, userId);
+  const oldVault = await vaultRecord();
+  assert(oldVault.privateEnvelope && !oldVault.rawPrivate, 'migration keeps private key wrapped');
+  // Force the offline authorization past the legacy seven-day expiry.
+  leaseClockOffset = 8 * 24 * 60 * 60_000;
+  await lockedPage.clock.setFixedTime(new Date(Date.now() + leaseClockOffset));
+  const unchanged = entries.get(44);
+  entries.set(44, { ...unchanged, name: 'Locked background ledger fixture' });
+  sharedExpenses.set(90, { id: 90, description:'Locked background group fixture', revision: 1, paidBy: userId, currency: 'INR', amount: 18, expenseDate: today, splits: [] });
+  snapshotVersion++;
+  await lockedPage.reload();
+  let downloaded = false;
+  for (let attempt = 0; attempt < 100 && !downloaded; attempt++) {
+    downloaded = await lockedPage.evaluate(async ({ owner, expiresAt }) => {
+    const m = document.querySelector('script[type=module]').src;
+    const api = await import(m.replace(/app\.js.*$/, 'utils/api.js'));
+    if (api.webOfflineUnlocked()) throw new Error('Vault unexpectedly unlocked');
+    const db = await new Promise(resolve => {
+      const req = indexedDB.open('varavu-offline'); req.onsuccess = () => resolve(req.result);
+    });
+    const records = await Promise.all(['ledger', 'views'].map(slot => new Promise(resolve => {
+      const req = db.transaction('downloads').objectStore('downloads').get([owner, slot]); req.onsuccess = () => resolve(req.result);
+    })));
+    const vault = await new Promise(resolve => { const req = db.transaction('vaults').objectStore('vaults').get(owner); req.onsuccess = () => resolve(req.result); });
+    db.close();
+    return vault.download?.lease.issuedAt > expiresAt && records.filter(r => r?.capturedAt > expiresAt && r.seal?.signature && r.wrappedKey && r.data).length >= 2;
+    }, { owner: userId, expiresAt: oldVault.lease.expiresAt });
+    if (!downloaded) await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert(downloaded, 'locked sync renewed authorization and downloaded both data batches');
+  const renewedVault = await vaultRecord();
+  assert(renewedVault.lease.issuedAt > oldVault.lease.expiresAt);
+  assert.equal(renewedVault.verifiedAt, oldVault.verifiedAt, 'renewal cannot rewrap the private vault');
+  const encrypted = await lockedPage.evaluate(async () => {
+    const db = await new Promise(resolve => { const r = indexedDB.open('varavu-offline'); r.onsuccess = () => resolve(r.result); });
+    const rows = await new Promise(resolve => { const r = db.transaction('downloads').objectStore('downloads').getAll(); r.onsuccess = () => resolve(r.result); });
+    db.close();
+    return rows.map(r => Array.from(new Uint8Array(r.data)));
+  });
+  assert(!encrypted.some(row => Buffer.from(row).includes('Locked background ledger fixture') || Buffer.from(row).includes('Locked background group fixture')));
+  // An attacker knows the RSA public key, so could encrypt an arbitrary
+  // plausible financial response. Without the account-bound server seal it
+  // must not be accepted even though RSA/AES decryption would succeed.
+  await lockedPage.evaluate(async owner => {
+    const db = await new Promise(resolve => { const r = indexedDB.open('varavu-offline'); r.onsuccess = () => resolve(r.result); });
+    const get = (store, key) => new Promise(resolve => {
+      const r = db.transaction(store).objectStore(store).get(key); r.onsuccess = () => resolve(r.result);
+    });
+    const vault = await get('vaults', owner);
+    const legitimate = await get('downloads', [owner, 'views']);
+    const id = vault.download.id;
+    const capturedAt = Date.now();
+    const encode = value => new TextEncoder().encode(JSON.stringify(value));
+    const aad = encode([1, owner, 'download-v1', id, 'views-partial', capturedAt]);
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    const aes = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
+    const publicKey = await crypto.subtle.importKey('spki', vault.download.publicKey, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const forged = [{
+      path:'/query/groups/5/expenses', params:{ owner, page:0, size:8 },
+      key:'/query/groups/5/expenses?page=0&size=8', capturedAt,
+      value:{ content:[{ id:99, description:'FORGED local expense', amount:999 }], totalPages:1, totalElements:1 },
+    }];
+    // Match the actual request key format (userId excluded from snapshot key).
+    forged[0].params = { userId: owner, page:0, size:8 };
+    const data = await crypto.subtle.encrypt({ name:'AES-GCM', iv, additionalData:aad }, aes, encode(forged));
+    const wrappedKey = await crypto.subtle.encrypt({ name:'RSA-OAEP', label:aad }, publicKey, raw);
+    raw.fill(0);
+    await new Promise(resolve => {
+      const tx = db.transaction('downloads', 'readwrite');
+      tx.objectStore('downloads').put({ iv, data, wrappedKey, id, capturedAt, seal: legitimate.seal }, [owner, 'views-partial']);
+      tx.oncomplete = resolve;
+    });
+    db.close();
+  }, userId);
+  await lockedContext.setOffline(true);
+  await lockedPage.reload();
+  await lockedPage.locator('#auth-pass').fill('wrong locked passphrase');
+  await lockedPage.getByRole('button', { name: 'Sign in offline', exact: true }).click();
+  await lockedPage.getByText('Incorrect password for offline sign-in.').waitFor();
+  await lockedPage.locator('#auth-pass').fill(lockedPassphrase);
+  await lockedPage.getByRole('button', { name: 'Sign in offline', exact: true }).click();
+  await lockedPage.locator('#auth-pass').waitFor({ state: 'detached' });
+  const freshOffline = await lockedPage.evaluate(async () => {
+    const m = document.querySelector('script[type=module]').src;
+    const { api } = await import(m.replace(/app\.js.*$/, 'utils/api.js'));
+    return [await api.get('/query/entries/44'), await api.get('/query/groups/5/expenses', { page: 0, size: 8 })];
+  });
+  assert.equal(freshOffline[0].name, 'Locked background ledger fixture');
+  assert(freshOffline[1].content.some(e => e.description === 'Locked background group fixture'));
+  assert(!freshOffline[1].content.some(e => e.description === 'FORGED local expense'));
+  const preserved = await lockedPage.evaluate(async ({ owner, passphrase }) => {
+    const m = document.querySelector('script[type=module]').src;
+    const { createWebReadStore } = await import(m.replace(/app\.js.*$/, 'utils/offline/web-store.js'));
+    const store = createWebReadStore({ currentOwner: () => owner });
+    await store.unlock(owner, passphrase, async () => null);
+    const value = await store.read(owner, 'legacy-fixture?');
+    store.lock();
+    return value;
+  }, { owner: userId, passphrase: lockedPassphrase });
+  assert.deepEqual(preserved, { preserved: true }, 'legacy encryption key and cache are preserved');
+  await lockedContext.close();
+  entries.set(44, unchanged);
+  sharedExpenses.delete(90);
+  snapshotVersion++;
+  leaseClockOffset = 0;
+  console.log('Locked browser downloads passed: legacy migration, encrypted batches, signed renewal after seven days, wrong passphrase, offline ledger and shared bills.');
+
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'light', reducedMotion: 'reduce' });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
@@ -236,6 +403,7 @@ try {
     if (sessionStorage.getItem('fixture-session')) return;
     sessionStorage.setItem('fixture-session', '1');
     localStorage.setItem('pfa_userId', id);
+    localStorage.setItem('pfa_email', 'fixture@example.test');
     localStorage.setItem('pfa_session', '1');
     localStorage.setItem('pfa_defaultCurrency', 'INR');
   }, userId);
@@ -590,12 +758,12 @@ try {
   assert(!atRest.some(record => Buffer.from(record.bytes).includes('Groceries and household supplies')));
 
   await page.context().setOffline(true);
-  await open('/dashboard', '#offline-passphrase');
-  await page.locator('#offline-passphrase').fill('a wrong passphrase');
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await page.getByText('Could not unlock offline storage. Check your passphrase.').waitFor();
-  await page.locator('#offline-passphrase').fill(passphrase);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await open('/dashboard', '#auth-pass');
+  await page.locator('#auth-pass').fill('a wrong passphrase');
+  await page.getByRole('button', { name: 'Sign in offline', exact: true }).click();
+  await page.getByText('Incorrect password for offline sign-in.').waitFor();
+  await page.locator('#auth-pass').fill(passphrase);
+  await page.getByRole('button', { name: 'Sign in offline', exact: true }).click();
   await page.locator('#d-recent .ledger-detail').first().waitFor();
   await page.locator('#sidebar-bell').click();
   await page.getByRole('button', { name: 'Mark as read', exact: true }).click();
@@ -680,9 +848,9 @@ try {
     await api.post('/command/budgets', { userId, expenseCategory: 'GROCERIES', budgetAmount: '10.00', currency: 'INR' });
   });
   assert.equal(mutations.length, 0);
-  await open('/transactions', '#offline-passphrase');
-  await page.locator('#offline-passphrase').fill(passphrase);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await open('/transactions', '#auth-pass');
+  await page.locator('#auth-pass').fill(passphrase);
+  await page.getByRole('button', { name: 'Sign in offline', exact: true }).click();
   await page.getByText('Offline groceries', { exact: true }).first().waitFor();
   assert.equal(await page.getByText('International reimbursement', { exact: true }).count(), 0);
   const planning = await callOfflineApi(async api => ({
@@ -861,8 +1029,8 @@ try {
 
   const secondTab = await page.context().newPage();
   await secondTab.goto(url + '/dashboard', { waitUntil: 'domcontentloaded' });
-  await secondTab.locator('#offline-passphrase').fill(passphrase);
-  await secondTab.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await secondTab.locator('#auth-pass').fill(passphrase);
+  await secondTab.getByRole('button', { name: 'Sign in offline', exact: true }).click();
   await secondTab.locator('#d-recent .ledger-detail').first().waitFor();
   await page.locator('#sidebar-user').click();
   await page.locator('#user-menu-signout').click();

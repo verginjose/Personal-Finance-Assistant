@@ -20,6 +20,10 @@ spec:
         reloader.stakater.com/auto: 'true'
     spec:
       serviceAccountName: vector
+      dnsConfig:
+        options:
+        - name: ndots
+          value: '1'
       tolerations:
       - operator: Exists
       containers:

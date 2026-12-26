@@ -69,6 +69,15 @@ class BootstrapTests(unittest.TestCase):
         result, _ = self.run_hook('permission-denied')
         self.assertNotEqual(result.returncode, 0)
 
+    def test_rabbitmq_probes_avoid_beam_exec_storms(self):
+        docs = list(yaml.safe_load_all(MANIFEST.read_text()))
+        sts = next(d for d in docs if d['kind'] == 'StatefulSet')
+        container = sts['spec']['template']['spec']['containers'][0]
+        self.assertEqual(container['readinessProbe']['tcpSocket'], {'port': 5672})
+        self.assertEqual(container['livenessProbe']['tcpSocket'], {'port': 5672})
+        env = {item['name']: item.get('value') for item in container['env']}
+        self.assertEqual(env['RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS'], '+S 2:2 +SDcpu 2:2')
+
     def test_ocr_rollout_has_no_legacy_deployment_or_handoff(self):
         root = MANIFEST.parents[2]
         docs = {d['kind']: d for d in yaml.safe_load_all((root / 'k8s/apps/ocr-service.yaml').read_text())}

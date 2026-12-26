@@ -69,6 +69,10 @@ spec:
     spec:
       serviceAccountName: brevo-egress
       automountServiceAccountToken: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
       securityContext:
         fsGroup: 101
         seccompProfile: {type: RuntimeDefault}
@@ -191,4 +195,6 @@ spec:
   location: MESH_EXTERNAL
   ports:
     - {number: 443, name: tls, protocol: TLS}
-  resolution: DNS
+  # NONE (ORIGINAL_DST by SNI) avoids every Istio sidecar in pfa polling
+  # api.brevo.com in the background; nginx resolves it directly (valid=60s).
+  resolution: NONE

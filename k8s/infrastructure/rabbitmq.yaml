@@ -109,7 +109,10 @@ spec:
               exec:
                 command: ["/bin/sh", "/etc/rabbitmq/ensure-service-user.sh"]
           env:
-            # Keep each short-lived CLI VM small under the 500m CPU quota.
+            # Keep both the broker and short-lived CLI VMs sized to the 500m
+            # CPU quota instead of spawning schedulers for every host core.
+            - name: RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS
+              value: "+S 2:2 +SDcpu 2:2"
             - name: RABBITMQ_CTL_ERL_ARGS
               value: "+S 1:1 +A 2"
             - name: RABBITMQ_DEFAULT_USER
@@ -139,19 +142,22 @@ spec:
             limits:
               cpu: 500m
               memory: 1Gi
+          # TCP probes avoid booting a fresh Erlang BEAM VM (rabbitmq-diagnostics)
+          # every 10s/30s, which consumed ~350m CPU and throttled ~49% of periods.
+          # RabbitMQ opens AMQP :5672 only after startup completes.
           readinessProbe:
-            exec:
-              command: ["rabbitmq-diagnostics", "-q", "ping"]
-            initialDelaySeconds: 20
+            tcpSocket:
+              port: 5672
+            initialDelaySeconds: 15
             periodSeconds: 10
-            timeoutSeconds: 10
+            timeoutSeconds: 3
             failureThreshold: 6
           livenessProbe:
-            exec:
-              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            tcpSocket:
+              port: 5672
             initialDelaySeconds: 60
-            periodSeconds: 30
-            timeoutSeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
             failureThreshold: 6
           securityContext:
             allowPrivilegeEscalation: false

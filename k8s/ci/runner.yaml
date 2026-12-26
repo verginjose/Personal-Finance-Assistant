@@ -63,6 +63,10 @@ spec:
         app.kubernetes.io/part-of: personal-finance-assistant
     spec:
       serviceAccountName: ci-runner
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
       # The runner holds no RBAC: it builds and proposes image tags through PRs.
       # There is no kubectl in the workflow, so it never needs a token.
       automountServiceAccountToken: false

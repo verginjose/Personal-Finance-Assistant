@@ -91,7 +91,7 @@ class GrafanaCloudTests(unittest.TestCase):
 
     def test_machine_checked_alert_dependency_inventory(self):
         entries = inventory.verify_inventory()
-        self.assertEqual(len(entries), 49)
+        self.assertEqual(len(entries), 55)
 
     def test_no_alloy_pvc_and_cutover_preserves_canary(self):
         alloy = yaml.safe_load((render.CLOUD / "alloy.yaml").read_text())
@@ -198,7 +198,10 @@ class GrafanaCloudTests(unittest.TestCase):
         # Cutover Vector config combines Cloud Loki + pfa_log_errors_total exporter in one RAM-only pod.
         cut_cfg = yaml.safe_load((render.CLOUD_LOGS_CUTOVER / "vector.yaml").read_text())
         self.assertEqual(set(cut_cfg["sinks"]), {"grafana_cloud_loki", "prometheus_exporter"})
-        self.assertEqual(cut_cfg["sinks"]["prometheus_exporter"]["inputs"], ["error_metrics"])
+        self.assertEqual(cut_cfg["sinks"]["prometheus_exporter"]["inputs"], ["error_metrics", "loki_metrics"])
+        self.assertEqual(cut_cfg["sinks"]["grafana_cloud_loki"]["inputs"], ["mask_pii", "heartbeat_labels"])
+        self.assertEqual(cut_cfg["sources"]["loki_heartbeat"]["interval"], 60)
+        self.assertIn("vector-heartbeat", cut_cfg["transforms"]["heartbeat_labels"]["source"])
         cut_ds = yaml.safe_load((render.CLOUD_LOGS_CUTOVER / "workloads.yaml").read_text())
         cut_vols = {v["name"]: v for v in cut_ds["spec"]["template"]["spec"]["volumes"]}
         self.assertEqual(cut_vols["data"]["emptyDir"]["medium"], "Memory")
@@ -220,6 +223,19 @@ class GrafanaCloudTests(unittest.TestCase):
             self.assertIn("pfa_postgres_", result[uid]["data"][0]["model"]["expr"])
         self.assertTrue(all(not r["isPaused"] for g in import_cloud.alerts("cloud-metrics", active=True)
                             for r in g["rules"]))
+
+    def test_loki_alerts_use_the_correct_datasource(self):
+        groups = import_cloud.alerts("cloud-metrics", active=True, loki_uid="cloud-logs")
+        rules = {r["uid"]: r for g in groups for r in g["rules"] if g["title"] == "cloud-collector"}
+        for uid in ("pfa-cloud-loki-missing", "pfa-cloud-logs-volume-low"):
+            query = rules[uid]["data"][0]
+            self.assertEqual(query["datasourceUid"], "cloud-logs")
+            self.assertEqual(query["model"]["queryType"], "instant")
+        for suffix in ("errors", "drops", "monitor-missing"):
+            query = rules["pfa-cloud-loki-" + suffix]["data"][0]
+            self.assertEqual(query["datasourceUid"], "cloud-metrics")
+            self.assertIn('component_id="grafana_cloud_loki"', query["model"]["expr"])
+        self.assertEqual(rules["pfa-cloud-loki-missing"]["noDataState"], "Alerting")
 
     def test_apply_refuses_to_repause_live_alert_without_flag(self):
         class FakeGrafana(import_cloud.Grafana):

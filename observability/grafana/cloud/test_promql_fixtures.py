@@ -15,7 +15,7 @@ import import_cloud
 
 
 def rule_expr(uid):
-    for group in import_cloud.alerts("cloud-metrics", active=True):
+    for group in import_cloud.alerts("cloud-metrics", active=True, loki_uid="cloud-logs"):
         for rule in group["rules"]:
             if rule["uid"] == uid:
                 return rule["data"][0]["model"]["expr"]
@@ -178,9 +178,8 @@ def build_suite():
                 "interval": "30s",
                 "input_series": [
                     {"series": 'prometheus_remote_storage_samples_failed_total{job="alloy"}', "values": "0 0 0 5 10"},
-                    {"series": 'prometheus_remote_storage_samples_dropped_total{job="alloy"}', "values": "0 0 0 0 0"},
                     {"series": 'prometheus_remote_storage_highest_timestamp_in_seconds{job="alloy"}', "values": "1000 1030 1060 1200 1300"},
-                    {"series": 'prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="alloy"}', "values": "990 1020 1050 1050 1050"},
+                    {"series": 'prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="alloy",remote_name="cloud"}', "values": "990 1020 1050 1050 1050"},
                 ],
                 "promql_expr_test": [
                     {
@@ -193,6 +192,30 @@ def build_suite():
                         "eval_time": "2m",
                         "exp_samples": [{"labels": "{}", "value": 250}],
                     },
+                ],
+            },
+            {
+                "name": "Loki errors and drops can appear with just one sample",
+                "interval": "30s",
+                "input_series": [
+                    {"series": 'vector_component_errors_total{component_id="grafana_cloud_loki",job="vector"}', "values": "1"},
+                    {"series": 'vector_buffer_discarded_events_total{component_id="grafana_cloud_loki",job="vector"}', "values": "2"},
+                    {"series": 'vector_component_discarded_events_total{component_id="grafana_cloud_loki",job="vector"}', "values": "3"},
+                    {"series": 'vector_component_errors_total{component_id="other",job="vector"}', "values": "10"},
+                ],
+                "promql_expr_test": [
+                    {"expr": rule_expr("pfa-cloud-loki-errors"), "eval_time": "0m", "exp_samples": [{"labels": "{}", "value": 1}]},
+                    {"expr": rule_expr("pfa-cloud-loki-drops"), "eval_time": "0m", "exp_samples": [{"labels": "{}", "value": 5}]},
+                ],
+            },
+            {
+                "name": "Metric delivery falls below one fifth of baseline",
+                "interval": "1m",
+                "input_series": [
+                    {"series": 'prometheus_remote_storage_samples_total{job="alloy"}', "values": "0+600x60 36060+60x4"},
+                ],
+                "promql_expr_test": [
+                    {"expr": rule_expr("pfa-cloud-metrics-volume-low"), "eval_time": "65m", "exp_samples": [{"labels": "{}", "value": 1}]},
                 ],
             },
         ],

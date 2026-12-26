@@ -160,7 +160,17 @@ def dashboards(uid, logs_uid=None, loki_uid=None):
         yield retarget(dashboard, uid, logs_uid)
 
 
-def alerts(uid, org_id=1, active=False):
+def export_failures(selector, *counters):
+    # Error counters can first appear at 1. Until a baseline exists, use that
+    # initial value. Aggregate each counter separately because labels differ.
+    terms = []
+    for counter in counters:
+        series = f'{counter}{{{selector}}}'
+        terms.append(f'(sum(({series} unless {series} offset 5m) or increase({series}[5m])) or vector(0))')
+    return " + ".join(terms)
+
+
+def alerts(uid, org_id=1, active=False, loki_uid=None):
     original = yaml.safe_load((ROOT / "provisioning/alerting/rules.yml").read_text())
     for source_group in original["groups"]:
         group = {"title": source_group["name"], "folderUid": FOLDER_UID,
@@ -184,14 +194,18 @@ def alerts(uid, org_id=1, active=False):
         yield group
     # Cloud collector heartbeat + Free-tier quota & remote-write health rules.
     def cloud_rule(uid, title, expr, threshold, for_dur, severity, category, summary, description,
-                   no_data="OK"):
+                   no_data="OK", loki=False):
+        source = loki_uid if loki else uid_metrics
+        model = {"refId": "A", "expr": expr, "instant": True, "range": False,
+                 "intervalMs": 15000, "maxDataPoints": 43200}
+        if loki:
+            model.update(queryType="instant", datasource={"type": "loki", "uid": source})
         return {
             "uid": uid, "title": title, "orgID": org_id, "folderUID": FOLDER_UID,
             "ruleGroup": "cloud-collector", "condition": "C",
             "data": [
-                {"refId": "A", "datasourceUid": uid_metrics, "relativeTimeRange": {"from": 300, "to": 0},
-                 "model": {"refId": "A", "expr": expr, "instant": True, "range": False,
-                           "intervalMs": 15000, "maxDataPoints": 43200}},
+                {"refId": "A", "datasourceUid": source, "relativeTimeRange": {"from": 300, "to": 0},
+                 "model": model},
                 {"refId": "C", "datasourceUid": "__expr__", "relativeTimeRange": {"from": 0, "to": 0},
                  "model": {"refId": "C", "type": "threshold", "expression": "A",
                            "datasource": {"type": "__expr__", "uid": "__expr__"},
@@ -205,7 +219,7 @@ def alerts(uid, org_id=1, active=False):
         }
 
     uid_metrics = uid
-    yield {"title": "cloud-collector", "folderUid": FOLDER_UID, "interval": 60, "rules": [
+    rules = [
         cloud_rule(
             "pfa-cloud-collector-missing", "Home server metrics stopped",
             'absent_over_time(up{job="alloy"}[5m]) or on() vector(0)', 0, "2m",
@@ -227,17 +241,64 @@ def alerts(uid, org_id=1, active=False):
         ),
         cloud_rule(
             "pfa-cloud-remote-write-failing", "Alloy remote write failures or drops",
-            'sum(increase(prometheus_remote_storage_samples_failed_total{job="alloy"}[5m]) + increase(prometheus_remote_storage_samples_dropped_total{job="alloy"}[5m]))',
-            0, "5m", "warning", "availability", "Alloy failed or dropped samples to Grafana Cloud",
+            export_failures('job="alloy"', "prometheus_remote_storage_samples_failed_total",
+                            "prometheus_remote_storage_samples_dropped_total"),
+            0, "1m", "warning", "availability", "Alloy failed or dropped samples to Grafana Cloud",
             "Check Alloy logs for HTTP 401/429/5xx rejections, quota limits or WAN instability.",
         ),
         cloud_rule(
             "pfa-cloud-remote-write-lag", "Alloy remote write backlog stale",
-            'max(prometheus_remote_storage_highest_timestamp_in_seconds{job="alloy"} - prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="alloy"})',
+            'max(max by (instance, component_id) (prometheus_remote_storage_highest_timestamp_in_seconds{job="alloy"}) '
+            '- min by (instance, component_id) (prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="alloy"}))',
             120, "5m", "warning", "availability", "Alloy remote-write queue is more than 2 minutes behind",
             "Check WAN connectivity, Alloy WAL capacity and Grafana Cloud ingestion health.",
+            no_data="Alerting",
         ),
-    ]}
+        cloud_rule(
+            "pfa-cloud-metrics-volume-low", "Alloy sample delivery rate fell over 80%",
+            '0.2 * sum(rate(prometheus_remote_storage_samples_total{job="alloy"}[1h] offset 5m)) '
+            '- (sum(rate(prometheus_remote_storage_samples_total{job="alloy"}[5m])) or vector(0))',
+            0, "10m", "warning", "availability", "Metric delivery fell below 20% of the preceding hour",
+            "Compare Alloy scrape targets, remote-write throughput and recent relabel changes.",
+        ),
+    ]
+    if loki_uid:
+        sink = 'job="vector",component_id="grafana_cloud_loki"'
+        rules.extend([
+            cloud_rule(
+                "pfa-cloud-loki-missing", "Vector heartbeat missing in Loki",
+                'sum(absent_over_time({namespace="pfa-system",service="vector-heartbeat"}[5m])) or vector(0)',
+                0, "2m", "critical", "availability", "No Vector heartbeat in Loki for five minutes",
+                "Check Vector, Loki credentials, ingestion limits and network connectivity.",
+                no_data="Alerting", loki=True,
+            ),
+            cloud_rule(
+                "pfa-cloud-loki-errors", "Vector Loki delivery errors",
+                export_failures(sink, "vector_component_errors_total"),
+                0, "1m", "warning", "availability", "Vector reported Loki sink errors",
+                "Check Vector logs for failed requests, retries and rejected batches.",
+            ),
+            cloud_rule(
+                "pfa-cloud-loki-drops", "Vector dropped logs destined for Loki",
+                export_failures(sink, "vector_buffer_discarded_events_total", "vector_component_discarded_events_total"),
+                0, "0s", "critical", "availability", "Vector discarded log events",
+                "Check the Loki sink buffer, ingestion quota and rejected events.",
+            ),
+            cloud_rule(
+                "pfa-cloud-loki-monitor-missing", "Vector Loki sink metrics missing",
+                'absent_over_time(vector_component_received_events_total{job="vector",component_id="grafana_cloud_loki"}[5m]) or on() vector(0)',
+                0, "2m", "warning", "availability", "Vector sink telemetry missing",
+                "Check the Vector internal metrics filter, exporter and Alloy vector scrape.",
+            ),
+            cloud_rule(
+                "pfa-cloud-logs-volume-low", "Application log rate fell over 80%",
+                '0.2 * sum(rate({namespace="pfa"}[1h] offset 5m)) '
+                '- (sum(rate({namespace="pfa"}[5m])) or vector(0))',
+                0, "10m", "warning", "availability", "PFA log delivery fell below 20% of the preceding hour",
+                "Check Kubernetes log collection, filters, traffic and Loki ingestion.", loki=True,
+            ),
+        ])
+    yield {"title": "cloud-collector", "folderUid": FOLDER_UID, "interval": 60, "rules": rules}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -317,6 +378,7 @@ class Grafana:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metrics-uid", required=True, help="Cloud Prometheus datasource UID")
+    parser.add_argument("--collector-only", action="store_true", help="Import only the cloud-collector alert group")
     parser.add_argument("--loki-uid", help="Optional Grafana Cloud Loki datasource UID (converts log panels to LogQL)")
     parser.add_argument("--victorialogs-uid", help="Optional existing, privately reachable VictoriaLogs datasource UID")
     parser.add_argument("--url", default=os.getenv("GRAFANA_CLOUD_URL"))
@@ -331,7 +393,7 @@ def main():
         parser.error("--activate-alerts requires --apply")
     if options.activate_alerts and options.pause_alerts:
         parser.error("--activate-alerts and --pause-alerts are mutually exclusive")
-    ds = list(dashboards(options.metrics_uid, options.victorialogs_uid, options.loki_uid))
+    ds = [] if options.collector_only else list(dashboards(options.metrics_uid, options.victorialogs_uid, options.loki_uid))
     client = None
     org_id = 1
     if options.apply:
@@ -340,7 +402,9 @@ def main():
             parser.error("--apply requires the Grafana Cloud URL and GRAFANA_CLOUD_ADMIN_TOKEN")
         client = Grafana(options.url, token)
         org_id = client.request("GET", "/api/org")["id"]
-    groups = list(alerts(options.metrics_uid, org_id, options.activate_alerts))
+    groups = list(alerts(options.metrics_uid, org_id, options.activate_alerts, options.loki_uid))
+    if options.collector_only:
+        groups = [group for group in groups if group["title"] == "cloud-collector"]
     if options.output:
         options.output.write_text(json.dumps({"dashboards": ds, "alertGroups": groups}, indent=2) + "\n")
     print(f"{len(ds)} dashboards, {sum(len(g['rules']) for g in groups)} alert rules; "

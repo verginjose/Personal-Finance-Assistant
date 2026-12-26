@@ -235,6 +235,33 @@ If Cloud quota warnings (`pfa-cloud-active-series-high`, `pfa-cloud-dpm-high`,
    Cloud billing headroom, notification delivery, and fallback behavior are
    verified.
 
+### Check delivery to Cloud
+
+The cutover Vector sends one synthetic heartbeat per minute through the same
+Loki sink as the redacted logs. Check `{namespace="pfa-system",service="vector-heartbeat"}`
+in Loki and `vector_component_received_events_total{job="vector",component_id="grafana_cloud_loki"}`
+in Prometheus after the Vector rollout. The heartbeat checks the sink. The
+application volume rule checks the separate Kubernetes log collection path.
+
+With the credentials from the import step, refresh only the collector group:
+
+```sh
+python3 observability/grafana/cloud/import_cloud.py --collector-only \
+  --metrics-uid YOUR_METRICS_UID --loki-uid YOUR_LOKI_UID --apply --activate-alerts
+```
+
+The Loki UID enables the log rules. Missing heartbeat or sink telemetry for
+five minutes starts a two-minute pending period. Sink errors and discarded
+events use five-minute counters. A new counter already above zero counts
+immediately. The drop alert can fire on the next evaluation. For the RAM
+buffer, inspect Vector's Loki sink logs and check HTTP 429 responses before
+raising ingestion limits.
+
+The two volume warnings compare the last five minutes of Alloy samples sent
+and `pfa` logs received with the preceding hour, independently. A rate below
+20% of its baseline for ten minutes triggers a warning. Compare traffic and
+recent CI runs with the heartbeat before treating a quiet period as an outage.
+
 ## Optional: Export logs to Grafana Cloud Loki
 
 Raw logs stay local in VictoriaLogs by default. To also export redacted logs

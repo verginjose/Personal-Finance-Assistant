@@ -47,6 +47,7 @@ REQUIRED_CLOUD_UIDS = {
     "pfa-cloud-dpm-high",
     "pfa-cloud-remote-write-failing",
     "pfa-cloud-remote-write-lag",
+    "pfa-cloud-metrics-volume-low",
 }
 
 PROMQL_KEYWORDS = {
@@ -132,7 +133,7 @@ def cloud_relabel_rules_by_job():
 
 
 def build_inventory():
-    groups = list(import_cloud.alerts("cloud-metrics", active=True))
+    groups = list(import_cloud.alerts("cloud-metrics", active=True, loki_uid="cloud-logs"))
     relabel_by_job = cloud_relabel_rules_by_job()
     spec = render.load_prometheus()
     base_intervals = {
@@ -158,8 +159,10 @@ def build_inventory():
                 expr = model.get("expr", "")
                 if not expr:
                     continue
-                metrics.update(extract_promql_metrics(expr))
                 windows.update(re.findall(r"\[(\d+[smhd])\]", expr))
+                if item["datasourceUid"] == "cloud-logs":
+                    continue
+                metrics.update(extract_promql_metrics(expr))
                 selectors.extend(extract_label_matchers(expr))
                 joins.extend(re.findall(r"\b(?:on|ignoring)\s*\([^)]*\)", expr))
                 min_samples.extend(re.findall(r"count_over_time\([^)]+\)\s*>=\s*(\d+)", expr))
@@ -237,7 +240,7 @@ def main():
             print(f"{e['uid']:34s} | {e['severity']:8s} | for={e['for']:4s} | nd={e['noDataState']:8s} | "
                   f"jobs={','.join(e['explicit_jobs']) or '*':20s} | metrics={','.join(e['metrics'])}")
         print(f"\nVerified {len(entries)} Cloud alert rules ({len(REQUIRED_CRITICAL_UIDS)} critical + "
-              f"1 critical collector heartbeat + 4 quota/remote-write warnings).")
+              f"{sum(e['group'] == 'cloud-collector' for e in entries)} collector rules).")
 
 
 if __name__ == "__main__":

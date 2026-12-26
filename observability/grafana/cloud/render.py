@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Generate the cloud collector and the minimal local canary scrape config.
+
+The rendered K3s scrape config is the input (not the Compose config).
+Run after modifying the existing Prometheus scrape configuration.
+"""
+import argparse
+import json
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+CLOUD = ROOT / "k8s/optional/grafana-cloud"
+CLOUD_LOGS = ROOT / "k8s/optional/grafana-cloud-logs"
+CUTOVER = ROOT / "k8s/optional/grafana-cloud-cutover"
+SOURCE = ROOT / "k8s/config/infra/prometheus-config.yaml"
+VECTOR_SOURCE = ROOT / "k8s/system/vector.yaml"
+
+REMOTE = """prometheus.remote_write "cloud" {
+  endpoint {
+    url = sys.env("GRAFANA_CLOUD_REMOTE_WRITE_URL")
+    basic_auth {
+      username = sys.env("GRAFANA_CLOUD_METRICS_USER")
+      password = sys.env("GRAFANA_CLOUD_METRICS_TOKEN")
+    }
+    queue_config {
+      max_shards = 4
+      capacity = 2500
+      max_samples_per_send = 500
+    }
+  }
+  wal {
+    truncate_frequency = "30m"
+    min_keepalive_time = "5m"
+    max_keepalive_time = "1h"
+  }
+}
+"""
+
+# Proven tolerant noncritical jobs scraped at 60s in Cloud to stay within the
+# conservative 8,000 DPM Free-tier engineering budget (1 DPM/series baseline).
+# Critical jobs stay at 30s; laptop stays at 15s (8 samples in 2m for NVMe).
+CLOUD_SCRAPE_INTERVALS = {
+    "kubelet-cadvisor": "60s",
+    "coredns": "60s",
+}
+
+# Cloud-specific metric filters applied only to Grafana Cloud remote_write.
+# Local Prometheus and canary-prometheus.yml remain unchanged for releases,
+# Kiali and diagnostics. Every dropped family has zero Cloud alert/dashboard
+# references (enforced by observability/grafana/cloud/inventory.py).
+CLOUD_METRIC_RELABEL = {
+    "istio-proxy": [
+        # Canary p95 histograms and Kiali TCP bytes stay local in canary-prometheus.yml.
+        # Cloud only needs source-side istio_requests_total for pfa-istio-routing + up.
+        {"source_labels": ["__name__", "reporter"], "regex": "istio_requests_total;source", "action": "keep"},
+    ],
+    "query-service": [
+        {"source_labels": ["__name__"], "regex": "http_server_requests_seconds_(count|bucket)", "action": "keep"},
+        {"source_labels": ["uri"], "regex": "/actuator/prometheus", "action": "drop"},
+    ],
+    "command-service": [
+        {
+            "source_labels": ["__name__"],
+            "regex": "http_server_requests_seconds_(count|bucket)|outbox_oldest_eligible_age_seconds|pfa_redis_(used_bytes|maxmemory_bytes|evicted_keys_total|sample_ok)",
+            "action": "keep",
+        },
+        {"source_labels": ["uri"], "regex": "/notifications/stream|/actuator/prometheus", "action": "drop"},
+    ],
+    "auth-service": [
+        {"source_labels": ["__name__"], "regex": "http_server_requests_seconds_(count|bucket)", "action": "keep"},
+        {"source_labels": ["uri"], "regex": "/actuator/prometheus", "action": "drop"},
+    ],
+    "ocr-service": [
+        {"source_labels": ["__name__"], "regex": "ocr_job_duration_seconds_(bucket|count)", "action": "keep"},
+    ],
+}
+
+# Extra Cloud-only drops appended after base metric_relabel_configs.
+CLOUD_EXTRA_DROPS = {
+    "laptop": [
+        # All alerts and dashboards use mode="idle" only (drops 112 series / 448 DPM at 15s).
+        # RE2 has no negative lookahead, so match the non-idle Linux CPU modes explicitly.
+        {
+            "source_labels": ["__name__", "mode"],
+            "regex": "node_cpu_seconds_total;(user|nice|system|iowait|irq|softirq|steal|guest|guest_nice)",
+            "action": "drop",
+        },
+        # Unused by any alert or dashboard (9 series / 36 DPM at 15s).
+        {"source_labels": ["__name__"], "regex": "node_scrape_collector_success", "action": "drop"},
+    ],
+    "kubelet-cadvisor": [
+        # Runbook-only diagnostic counters; unused by any alert or dashboard (54 series).
+        {"source_labels": ["__name__"], "regex": "container_network_(receive|transmit)_bytes_total", "action": "drop"},
+    ],
+}
+
+POSTGRES = """prometheus.exporter.postgres "health" {
+  data_source_names = [
+    "postgresql://" + encoding.url_encode(sys.env("POSTGRES_DS_USER")) + ":" + encoding.url_encode(sys.env("POSTGRES_DS_PASSWORD")) + "@postgres-primary:5432/" + encoding.url_encode(sys.env("POSTGRES_DS_DB")) + "?sslmode=verify-full&sslrootcert=/etc/postgres-ca/ca.crt",
+  ]
+  disable_default_metrics = true
+  custom_queries_config_path = "/etc/alloy/postgres-queries.yaml"
+}
+
+prometheus.relabel "postgres" {
+  forward_to = [prometheus.remote_write.cloud.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex = "up|pfa_postgres_.*|pg_up|pg_exporter_last_scrape_error"
+    action = "keep"
+  }
+}
+
+prometheus.scrape "postgres" {
+  targets = prometheus.exporter.postgres.health.targets
+  job_name = "postgres-health"
+  scrape_interval = "30s"
+  scrape_timeout = "10s"
+  forward_to = [prometheus.relabel.postgres.receiver]
+}
+
+prometheus.scrape "alloy" {
+  targets = [{"__address__" = "127.0.0.1:12345"}]
+  job_name = "alloy"
+  scrape_interval = "30s"
+  forward_to = [prometheus.relabel.alloy.receiver]
+}
+
+prometheus.relabel "alloy" {
+  forward_to = [prometheus.remote_write.cloud.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex = "up|prometheus_remote_storage_(samples_pending|samples_total|samples_failed_total|samples_dropped_total|samples_retried_total|highest_timestamp_in_seconds|queue_highest_sent_timestamp_seconds)"
+    action = "keep"
+  }
+}
+"""
+
+
+def quoted(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def block(kind, name, body):
+    return f'{kind} "{name}" {{\n' + "\n".join(body) + "\n}\n"
+
+
+def args(values, indent="  "):
+    return [f"{indent}{key} = {quoted(value)}" for key, value in values.items()]
+
+
+def rules(values):
+    lines = []
+    for item in values:
+        lines += ["  rule {", *args(item, "    "), "  }"]
+    return lines
+
+
+def metric_rules(values):
+    # Prometheus metric_relabel_configs don't touch generated up/scrape_*.
+    # Alloy relabel sees those samples too: preserve up through all keeps and
+    # drop unused scrape_* self-metrics (~100 series / ~200 DPM) from Cloud.
+    output = [{"source_labels": ["__name__"], "regex": "scrape_.*", "action": "drop"}]
+    for value in values:
+        value = dict(value)
+        if value.get("action") == "keep":
+            if value.get("separator", ";") != ";":
+                raise ValueError("Nonstandard metric relabel separator")
+            value["source_labels"] = ["__name__"] + value.get("source_labels", [])
+            value["regex"] = "up;.*|.*;(" + value["regex"] + ")"
+        output.append(value)
+    return output
+
+
+def load_prometheus():
+    return yaml.safe_load(yaml.safe_load(SOURCE.read_text())["data"]["prometheus.yml"])
+
+
+def render_vector_cloud():
+    """Derive the opt-in Grafana Cloud Loki Vector config from k8s/system/vector.yaml.
+
+    Preserves the exact parse_logs, filter_noise and mask_pii redaction pipeline,
+    excludes vector-cloud-logs itself, and ships only bounded stream labels
+    (service, level, namespace, container) to Grafana Cloud Loki.
+    """
+    docs = list(yaml.safe_load_all(VECTOR_SOURCE.read_text()))
+    cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "vector-config")
+    base = yaml.safe_load(cm["data"]["vector.yaml"])
+    transforms = {
+        name: dict(base["transforms"][name])
+        for name in ("exclude_self", "parse_logs", "filter_noise", "mask_pii")
+    }
+    transforms["exclude_self"]["condition"] = transforms["exclude_self"]["condition"].replace(
+        '.kubernetes.pod_labels.app != "vector"',
+        '.kubernetes.pod_labels.app != "vector" && .kubernetes.pod_labels.app != "vector-cloud-logs"',
+    )
+    cloud_cfg = {
+        "api": {"enabled": False},
+        "sources": base["sources"],
+        "transforms": transforms,
+        "sinks": {
+            "grafana_cloud_loki": {
+                "type": "loki",
+                "inputs": ["mask_pii"],
+                "endpoint": "${GRAFANA_CLOUD_LOKI_URL}",
+                "auth": {
+                    "strategy": "basic",
+                    "user": "${GRAFANA_CLOUD_LOKI_USER}",
+                    "password": "${GRAFANA_CLOUD_LOKI_TOKEN}",
+                },
+                "compression": "gzip",
+                "encoding": {"codec": "json"},
+                # Bounded Loki stream labels only (no pod, trace_id or logger labels).
+                "labels": {
+                    "service": "{{ service }}",
+                    "level": "{{ level }}",
+                    "namespace": "{{ compose_project }}",
+                    "container": "{{ container }}",
+                },
+                "out_of_order_action": "accept",
+                "batch": {"max_bytes": 1048576, "timeout_secs": 30},
+                "buffer": {"type": "memory", "max_events": 2000, "when_full": "drop_newest"},
+                "healthcheck": {"enabled": False},
+            }
+        },
+    }
+    return "# Generated by observability/grafana/cloud/render.py from k8s/system/vector.yaml. Do not edit.\n" + yaml.safe_dump(
+        cloud_cfg, sort_keys=False
+    )
+
+
+def render():
+    spec = load_prometheus()
+    output = ["// Generated by observability/grafana/cloud/render.py. Do not edit.", REMOTE]
+    for original in spec["scrape_configs"]:
+        job = dict(original)
+        name = job.pop("job_name")
+        if name == "grafana":  # cloud alert state is native to Cloud Grafana
+            continue
+        key = name.replace("-", "_")
+        if "kubernetes_sd_configs" in job:
+            sd, = job.pop("kubernetes_sd_configs")
+            sd = dict(sd)
+            namespaces = sd.pop("namespaces", None)
+            selectors = sd.pop("selectors", [])
+            lines = args(sd)
+            if namespaces:
+                lines += ["  namespaces {", *args(namespaces, "    "), "  }"]
+            for selector in selectors:
+                lines += ["  selectors {", *args(selector, "    "), "  }"]
+            output.append(block("discovery.kubernetes", key, lines))
+            targets = f"discovery.kubernetes.{key}.targets"
+        else:
+            static, = job.pop("static_configs")
+            assert set(static) == {"targets"}, static
+            targets = "[" + ", ".join('{"__address__" = ' + quoted(t) + "}" for t in static["targets"]) + "]"
+        relabel = job.pop("relabel_configs", [])
+        if name == "istio-proxy":
+            # 5s canary scraping stays on local canary-prometheus.yml, not Cloud.
+            relabel = [r for r in relabel if r.get("target_label") not in {"__scrape_interval__", "__scrape_timeout__"}]
+        if relabel:
+            output.append(block("discovery.relabel", key, [f"  targets = {targets}", *rules(relabel)]))
+            targets = f"discovery.relabel.{key}.output"
+        metric_relabel = job.pop("metric_relabel_configs", [])
+        if name in CLOUD_METRIC_RELABEL:
+            metric_relabel = CLOUD_METRIC_RELABEL[name]
+        elif name in CLOUD_EXTRA_DROPS:
+            metric_relabel = list(metric_relabel) + CLOUD_EXTRA_DROPS[name]
+        receiver = "prometheus.remote_write.cloud.receiver"
+        output.append(block("prometheus.relabel", key, ["  max_cache_size = 4096", f"  forward_to = [{receiver}]", *rules(metric_rules(metric_relabel))]))
+        receiver = f"prometheus.relabel.{key}.receiver"
+        tls = job.pop("tls_config", None)
+        job["scrape_interval"] = CLOUD_SCRAPE_INTERVALS.get(
+            name, job.get("scrape_interval", spec["global"]["scrape_interval"])
+        )
+        if "fallback_scrape_protocol" in job:
+            job["scrape_fallback_protocol"] = job.pop("fallback_scrape_protocol")
+        supported = {"scheme", "metrics_path", "scrape_interval", "scrape_timeout",
+                     "scrape_fallback_protocol", "honor_timestamps", "bearer_token_file"}
+        if set(job) - supported:
+            raise ValueError(f"Unsupported scrape fields for {name}: {set(job) - supported}")
+        lines = [f"  targets = {targets}", f"  forward_to = [{receiver}]", *args({"job_name": name, **job})]
+        if tls:
+            lines += ["  tls_config {", *args(tls, "    "), "  }"]
+        output.append(block("prometheus.scrape", key, lines))
+    output.append(POSTGRES)
+    # Only Envoy metrics are required by the local rollout gate and optional Kiali.
+    local = {"global": spec["global"], "scrape_configs": [
+        j for j in spec["scrape_configs"] if j["job_name"] in {"istio-proxy", "argo-rollouts"}
+    ]}
+    # The final source of pfa-infra intentionally overrides these two existing
+    # Deployments only; existing Services, RBAC, PVCs and other infra stay put.
+    prom_docs = list(yaml.safe_load_all((ROOT / "k8s/infrastructure/prometheus.yaml").read_text()))
+    grafana_docs = list(yaml.safe_load_all((ROOT / "k8s/infrastructure/grafana.yaml").read_text()))
+    prometheus = next(d for d in prom_docs if d["kind"] == "Deployment")
+    grafana = next(d for d in grafana_docs if d["kind"] == "Deployment")
+    grafana["spec"]["replicas"] = 0
+    pod = prometheus["spec"]["template"]["spec"]
+    pod["containers"] = [c for c in pod["containers"] if c["name"] == "prometheus"]
+    pod["containers"][0]["args"] += ["--storage.tsdb.retention.time=2h", "--storage.tsdb.retention.size=128MB"]
+    pod["containers"][0]["resources"] = {"requests": {"cpu": "50m", "memory": "128Mi"},
+                                             "limits": {"cpu": "300m", "memory": "512Mi"}}
+    pod["containers"][0]["env"][0]["value"] = "256MiB"
+    for volume in pod["volumes"]:
+        if volume["name"] == "config":
+            volume["configMap"]["name"] = "canary-prometheus-config"
+        if volume["name"] == "data":
+            volume.pop("persistentVolumeClaim")
+            volume["emptyDir"] = {"medium": "Memory", "sizeLimit": "256Mi"}
+    return {
+        CUTOVER / "workloads.yaml": "# Generated by observability/grafana/cloud/render.py. Do not edit.\n" + yaml.safe_dump_all([prometheus, grafana], sort_keys=False),
+        CLOUD / "config.alloy": "\n".join(output),
+        CLOUD_LOGS / "vector.yaml": render_vector_cloud(),
+        CUTOVER / "canary-prometheus.yml": yaml.safe_dump(local, sort_keys=False),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    options = parser.parse_args()
+    for path, contents in render().items():
+        if options.check:
+            if not path.exists() or path.read_text() != contents:
+                raise SystemExit(f"Stale generated file: {path.relative_to(ROOT)}")
+        else:
+            path.write_text(contents)
+
+
+if __name__ == "__main__":
+    main()

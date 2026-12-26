@@ -1,0 +1,130 @@
+# Alloy has no public ingress. External egress is HTTPS only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alloy-egress
+  namespace: pfa
+spec:
+  podSelector:
+    matchLabels:
+      app: alloy
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress: []
+  egress:
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: argo-rollouts
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: argo-rollouts
+    ports:
+    - protocol: TCP
+      port: 8090
+  - to:
+    - podSelector:
+        matchLabels:
+          app: rabbitmq
+    ports:
+    - protocol: TCP
+      port: 15692
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: pfa-system
+      podSelector:
+        matchLabels:
+          app: laptop-metrics
+    ports:
+    - protocol: TCP
+      port: 9100
+  - to:
+    - podSelector:
+        matchLabels:
+          app: edge-router
+    - podSelector:
+        matchLabels:
+          app: auth-service
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: pfa-system
+      podSelector:
+        matchLabels:
+          app: vector
+    ports:
+    - protocol: TCP
+      port: 9090
+  - to:
+    - podSelector:
+        matchLabels:
+          app: command-service
+    ports:
+    - protocol: TCP
+      port: 8081
+  - to:
+    - podSelector:
+        matchLabels:
+          app: query-service
+    ports:
+    - protocol: TCP
+      port: 8084
+  - to:
+    - podSelector:
+        matchLabels:
+          app: ocr-service
+    ports:
+    - protocol: TCP
+      port: 8100
+  - to:
+    - podSelector:
+        matchLabels:
+          sidecar.istio.io/inject: 'true'
+    ports:
+    - protocol: TCP
+      port: 15090
+  - to:
+    - ipBlock:
+        cidr: 10.99.99.1/32
+    ports:
+    - protocol: TCP
+      port: 10250
+    - protocol: TCP
+      port: 6443
+  - to:
+    - ipBlock:
+        cidr: 10.43.0.0/16
+    ports:
+    - protocol: TCP
+      port: 443
+  - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+    ports:
+    - protocol: TCP
+      port: 9153
+  - to:
+    - podSelector:
+        matchLabels:
+          app: postgres-primary
+    ports:
+    - protocol: TCP
+      port: 5432
+  - to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+        - 10.0.0.0/8
+        - 172.16.0.0/12
+        - 192.168.0.0/16
+        - 169.254.0.0/16
+        - 127.0.0.0/8
+        - 100.64.0.0/10
+    ports:
+    - protocol: TCP
+      port: 443

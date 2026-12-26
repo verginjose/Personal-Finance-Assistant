@@ -1,0 +1,115 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alloy
+  namespace: pfa
+  labels: {app: alloy, app.kubernetes.io/part-of: personal-finance-assistant}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: alloy}
+  template:
+    metadata:
+      labels:
+        app: alloy
+        app.kubernetes.io/part-of: personal-finance-assistant
+        sidecar.istio.io/inject: "true"
+      annotations:
+        reloader.stakater.com/auto: "true"
+        # Reuse the existing, authorized metrics identity and Istio certificates.
+        traffic.sidecar.istio.io/includeInboundPorts: ""
+        traffic.sidecar.istio.io/includeOutboundIPRanges: ""
+        proxy.istio.io/config: |
+          proxyMetadata:
+            OUTPUT_CERTS: /etc/istio-output-certs
+        sidecar.istio.io/userVolumeMount: '[{"name":"istio-certs","mountPath":"/etc/istio-output-certs"}]'
+    spec:
+      serviceAccountName: prometheus
+      securityContext:
+        fsGroup: 65534
+        runAsUser: 65534
+        runAsGroup: 65534
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: alloy
+          image: grafana/alloy:v1.21.2
+          imagePullPolicy: IfNotPresent
+          args:
+            - run
+            - /etc/alloy/config.alloy
+            - --storage.path=/var/lib/alloy
+            - --server.http.listen-addr=0.0.0.0:12345
+            - --disable-reporting
+          env:
+            - name: GOMEMLIMIT
+              value: 384MiB
+            - name: GRAFANA_CLOUD_REMOTE_WRITE_URL
+              valueFrom:
+                secretKeyRef: {name: grafana-cloud-metrics, key: url}
+            - name: GRAFANA_CLOUD_METRICS_USER
+              valueFrom:
+                secretKeyRef: {name: grafana-cloud-metrics, key: username}
+            - name: GRAFANA_CLOUD_METRICS_TOKEN
+              valueFrom:
+                secretKeyRef: {name: grafana-cloud-metrics, key: token}
+            - name: POSTGRES_DS_DB
+              valueFrom:
+                secretKeyRef: {name: postgres-grafana-secrets, key: DB_NAME}
+            - name: POSTGRES_DS_USER
+              valueFrom:
+                secretKeyRef: {name: postgres-grafana-secrets, key: DB_USER}
+            - name: POSTGRES_DS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: postgres-grafana-secrets, key: DB_PASSWORD}
+          ports:
+            - {name: http, containerPort: 12345}
+          readinessProbe:
+            httpGet: {path: /-/ready, port: http}
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: {path: /-/healthy, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/alloy, readOnly: true}
+            - {name: wal, mountPath: /var/lib/alloy}
+            - {name: istio-certs, mountPath: /etc/prom-certs, readOnly: true}
+            - {name: postgres-ca, mountPath: /etc/postgres-ca, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        - name: workload-state
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+          args:
+            - --host=127.0.0.1
+            - --telemetry-host=127.0.0.1
+            - --namespaces=pfa
+            - --resources=deployments,statefulsets,pods,cronjobs
+            - --metric-allowlist=kube_deployment_spec_replicas,kube_deployment_status_replicas_ready,kube_statefulset_replicas,kube_statefulset_status_replicas_ready,kube_pod_container_status_restarts_total,kube_pod_status_ready,kube_cronjob_created,kube_cronjob_status_last_successful_time,kube_cronjob_status_last_schedule_time,kube_cronjob_status_active,kube_cronjob_spec_suspend
+          resources:
+            requests: {cpu: 5m, memory: 24Mi}
+            limits: {cpu: 100m, memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: grafana-cloud-alloy}
+        - name: wal
+          # Temporary buffering only; no PVC / NVMe writes. Lost on pod deletion.
+          emptyDir: {medium: Memory, sizeLimit: 256Mi}
+        - name: istio-certs
+          emptyDir: {medium: Memory}
+        - name: postgres-ca
+          configMap: {name: postgres-ca}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 32Mi}

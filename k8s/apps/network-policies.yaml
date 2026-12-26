@@ -97,6 +97,9 @@ spec:
     - podSelector:
         matchLabels:
           app: prometheus
+    - podSelector:
+        matchLabels:
+          app: alloy
     ports:
     - protocol: TCP
       port: 9090
@@ -147,6 +150,9 @@ spec:
     - podSelector:
         matchLabels:
           app: prometheus
+    - podSelector:
+        matchLabels:
+          app: alloy
     ports:
     - protocol: TCP
       port: 9090
@@ -186,6 +192,9 @@ spec:
     - podSelector:
         matchLabels:
           app: prometheus
+    - podSelector:
+        matchLabels:
+          app: alloy
     - podSelector:
         matchLabels:
           app: ocr-service
@@ -242,6 +251,9 @@ spec:
     - podSelector:
         matchLabels:
           app: prometheus
+    - podSelector:
+        matchLabels:
+          app: alloy
     ports:
     - protocol: TCP
       port: 8084
@@ -297,6 +309,9 @@ spec:
     - podSelector:
         matchLabels:
           app: prometheus
+    - podSelector:
+        matchLabels:
+          app: alloy
     ports:
     - protocol: TCP
       port: 8100
@@ -374,6 +389,9 @@ spec:
     - podSelector:
         matchLabels:
           app: prometheus
+    - podSelector:
+        matchLabels:
+          app: alloy
     ports:
     - protocol: TCP
       port: 15692
@@ -462,6 +480,9 @@ spec:
     - podSelector:
         matchLabels:
           app: grafana
+    - podSelector:
+        matchLabels:
+          app: alloy
     - podSelector:
         matchLabels:
           app: postgres-replica

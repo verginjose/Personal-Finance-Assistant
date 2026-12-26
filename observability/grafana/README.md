@@ -242,3 +242,10 @@ finished:
 kubectl -n pfa patch configmap auth-service-config \
   --type json -p '[{"op":"remove","path":"/data/ALERT_TEST_5XX_USERS"}]'
 ```
+
+## Optional Grafana Cloud
+
+To move new metrics, dashboards and alert evaluation to Grafana Cloud without
+backfilling the local Prometheus database, follow the staged
+[Grafana Cloud migration](cloud/README.md). The cutover preserves the local
+canary query path while removing live metric storage from NVMe.

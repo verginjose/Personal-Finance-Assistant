@@ -71,6 +71,10 @@ spec:
             matchLabels: { kubernetes.io/metadata.name: pfa }
           podSelector:
             matchLabels: { app: prometheus }
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: pfa }
+          podSelector:
+            matchLabels: { app: alloy }
       ports:
         - { protocol: TCP, port: 9090 }
   egress:
@@ -128,5 +132,9 @@ spec:
             matchLabels: { kubernetes.io/metadata.name: pfa }
           podSelector:
             matchLabels: { app: prometheus }
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: pfa }
+          podSelector:
+            matchLabels: { app: alloy }
       ports:
         - { protocol: TCP, port: 9100 }

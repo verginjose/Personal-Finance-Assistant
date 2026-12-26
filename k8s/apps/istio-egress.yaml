@@ -13,6 +13,9 @@ spec:
         - podSelector:
             matchLabels:
               app: prometheus
+        - podSelector:
+            matchLabels:
+              app: alloy
       ports:
         - protocol: TCP
           port: 15090

@@ -1,0 +1,52 @@
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+scrape_configs:
+- job_name: argo-rollouts
+  static_configs:
+  - targets:
+    - argo-rollouts-metrics.argo-rollouts.svc.cluster.local:8090
+  metric_relabel_configs:
+  - source_labels:
+    - __name__
+    regex: rollout_info(_replicas_(desired|available))?
+    action: keep
+- job_name: istio-proxy
+  scrape_interval: 30s
+  metrics_path: /stats/prometheus
+  kubernetes_sd_configs:
+  - role: pod
+    namespaces:
+      names:
+      - pfa
+    selectors:
+    - role: pod
+      label: sidecar.istio.io/inject=true
+  relabel_configs:
+  - source_labels:
+    - __meta_kubernetes_pod_phase
+    - __meta_kubernetes_pod_container_port_number
+    regex: Running;15090
+    action: keep
+  - source_labels:
+    - __meta_kubernetes_pod_name
+    target_label: pod
+  - source_labels:
+    - __meta_kubernetes_pod_label_rollouts_pod_template_hash
+    target_label: revision
+  - source_labels:
+    - __meta_kubernetes_pod_label_release_track
+    regex: canary
+    target_label: __scrape_interval__
+    replacement: 5s
+  - source_labels:
+    - __meta_kubernetes_pod_label_release_track
+    regex: canary
+    target_label: __scrape_timeout__
+    replacement: 4s
+  metric_relabel_configs:
+  - source_labels:
+    - __name__
+    - reporter
+    regex: istio_(requests_total|tcp_sent_bytes_total);.*|istio_request_duration_milliseconds_bucket;destination
+    action: keep

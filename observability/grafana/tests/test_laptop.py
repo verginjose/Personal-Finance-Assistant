@@ -57,13 +57,23 @@ class LaptopTests(unittest.TestCase):
         self.assertEqual(exporter['podSelector']['matchLabels'], {'app': app})
         self.assertEqual(exporter.get('egress', []), [])
         self.assertEqual(len(exporter['ingress']), 1)
-        prom = policy('k8s/apps/network-policies.yaml', 'prometheus-ingress')
-        for rules, direction, ns, peer in [(prom['egress'], 'to', 'pfa-system', app),
-                                           (exporter['ingress'], 'from', 'pfa', 'prometheus')]:
-            self.assertIn({direction: [{
-                'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': ns}},
-                'podSelector': {'matchLabels': {'app': peer}},
-            }], 'ports': [{'port': port['containerPort'], 'protocol': 'TCP'}]}, rules)
+        ports = [{'port': port['containerPort'], 'protocol': 'TCP'}]
+
+        def peer(namespace, name):
+            return {
+                'namespaceSelector': {'matchLabels': {'kubernetes.io/metadata.name': namespace}},
+                'podSelector': {'matchLabels': {'app': name}},
+            }
+
+        self.assertEqual(exporter['ingress'], [{
+            'from': [peer('pfa', 'prometheus'), peer('pfa', 'alloy')],
+            'ports': ports,
+        }])
+        for path, name in [('k8s/apps/network-policies.yaml', 'prometheus-ingress'),
+                           ('k8s/optional/grafana-cloud/network-policy.yaml', 'alloy-egress')]:
+            with self.subTest(collector=name):
+                self.assertIn({'to': [peer('pfa-system', app)], 'ports': ports},
+                              policy(path, name)['egress'])
 
     def test_exporter_reads_only_selected_host_paths(self):
         self.assertFalse(self.pod['automountServiceAccountToken'])

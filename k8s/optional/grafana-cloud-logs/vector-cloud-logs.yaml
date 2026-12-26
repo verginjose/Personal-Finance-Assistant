@@ -1,0 +1,98 @@
+# Opt-in Vector log forwarder to Grafana Cloud Loki.
+#
+# Lives in pfa-system alongside the local Vector DaemonSet (reuses its
+# ServiceAccount/RBAC and hostPath /var/log/pods access). Keeps local
+# VictoriaLogs untouched; ships redacted logs after mask_pii using a dedicated
+# logs:write Secret and bounded Loki stream labels. RAM-only checkpoints
+# avoid extra NVMe writes.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: vector-cloud-logs
+  namespace: pfa-system
+  labels:
+    app: vector-cloud-logs
+    app.kubernetes.io/part-of: personal-finance-assistant
+spec:
+  selector:
+    matchLabels:
+      app: vector-cloud-logs
+  template:
+    metadata:
+      labels:
+        app: vector-cloud-logs
+        app.kubernetes.io/part-of: personal-finance-assistant
+      annotations:
+        reloader.stakater.com/auto: "true"
+    spec:
+      serviceAccountName: vector
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: vector
+          image: ghcr.io/vectordotdev/vector:0.63.0-distroless-static@sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
+          imagePullPolicy: IfNotPresent
+          args: ["--config", "/etc/vector/vector.yaml"]
+          env:
+            - name: VECTOR_DANGEROUSLY_ALLOW_ENV_VAR_INTERPOLATION
+              value: "true"
+            - name: PFA_LOG_START_TIME
+              valueFrom:
+                configMapKeyRef:
+                  name: pfa-log-reset-checkpoint
+                  key: cutoff
+                  optional: true
+            - name: VECTOR_SELF_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: GRAFANA_CLOUD_LOKI_URL
+              valueFrom:
+                secretKeyRef: {name: grafana-cloud-logs, key: url}
+            - name: GRAFANA_CLOUD_LOKI_USER
+              valueFrom:
+                secretKeyRef: {name: grafana-cloud-logs, key: username}
+            - name: GRAFANA_CLOUD_LOKI_TOKEN
+              valueFrom:
+                secretKeyRef: {name: grafana-cloud-logs, key: token}
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vector/vector.yaml
+              subPath: vector.yaml
+              readOnly: true
+            - name: var-log-pods
+              mountPath: /var/log/pods
+              readOnly: true
+              recursiveReadOnly: Enabled
+            - name: data
+              mountPath: /var/lib/vector
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+      volumes:
+        - name: config
+          configMap:
+            name: grafana-cloud-vector
+        - name: var-log-pods
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        - name: data
+          # RAM-only checkpoints: zero NVMe writes (resumes from tail/cutoff on restart).
+          emptyDir: {medium: Memory, sizeLimit: 32Mi}
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}

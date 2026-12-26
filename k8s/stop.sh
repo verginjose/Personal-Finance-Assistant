@@ -69,8 +69,6 @@ fi
 if ${STOP_ALL} && ! systemctl is-active --quiet k3s 2>/dev/null; then
   echo 'k3s is not running; skipping Finance resource removal.'
 else
-  # Kiali runs outside pfa. Scale it down before archiving its Application.
-  "${ROOT_DIR}/argocd/istio/kiali.sh" off
   python3 "${K8S_DIR}/finance-deployment.py" stop
 fi
 

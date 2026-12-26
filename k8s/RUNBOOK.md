@@ -3,8 +3,8 @@
 **[Istio sidecar runbook](../argocd/istio/README.md)** · The six application pods use Envoy and
 dedicated service accounts. Internal application calls require mTLS. Frontend
 port 80 accepts existing ingress traffic. Prometheus collects Envoy metrics for
-the **Istio • Service traffic** Grafana dashboard and the optional Kiali graph.
-Run `./start.sh --with-kiali` to enable Kiali on localhost port 20001. Use the runbook for access, installation order and rollback.
+the **Istio • Service traffic** Grafana dashboard.
+Use the runbook for installation order and rollback.
 
 ## Optional Argo CD controllers
 

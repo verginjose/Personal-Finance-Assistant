@@ -9,7 +9,6 @@ flowchart TB
   subgraph ControlPlane["Control plane (istio-system)"]
     Istiod["istiod (1 replica, port 15012 xDS + CA)"]
     CNI["istio-cni-node DaemonSet (programs pod iptables)"]
-    Kiali["kiali (optional, replicas: 0 by default)"]
   end
 
   subgraph DataPlane["Data plane (namespace pfa, opt-in sidecar.istio.io/inject=true)"]
@@ -48,7 +47,6 @@ Istio is installed via standalone Argo CD applications outside the auto-pruned `
 1. **`pfa-istio-base`** ([base.yaml](../../../argocd/istio/base.yaml)): Installs Istio CRDs (Custom Resource Definitions).
 2. **`pfa-istio-cni`** ([cni.yaml](../../../argocd/istio/cni.yaml)): Runs `istio-cni-node` as a chained CNI (Container Network Interface) plugin configured for K3s paths (`cniBinDir: /var/lib/rancher/k3s/data/cni`, `cniConfDir: /var/lib/rancher/k3s/agent/etc/cni/net.d`, `ambient.enabled: false`). Using the CNI plugin means application pods do **not** need a privileged `istio-init` container with `NET_ADMIN`, keeping namespace `pfa` compliant with Kubernetes `baseline` Pod Security Admission.
 3. **`pfa-istio-istiod`** ([istiod.yaml](../../../argocd/istio/istiod.yaml)): Runs 1 replica of `istiod` with `holdApplicationUntilProxyStarts: true` so application containers do not fire startup network calls before Envoy is listening on `15001`/`15006`.
-4. **`pfa-kiali`** ([kiali.yaml](../../../argocd/istio/kiali.yaml)): Optional read-only mesh graph UI (`replicas: 0` by default; toggled on via `./start.sh --with-kiali` or `./argocd/istio/kiali.sh on`).
 
 ## Workload identities, `PeerAuthentication`, and `AuthorizationPolicy`
 

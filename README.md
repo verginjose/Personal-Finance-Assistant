@@ -161,7 +161,7 @@ All API traffic passes through **Traefik** (`edge-router:8080`).
 ### 5. Telemetry & Observability Pipeline
 A robust, zero-disk-write observability stack monitors the K3s cluster using **Grafana Cloud Free** (14-day retention, 10k active series / 50 GB logs):
 - **Log Aggregation (Vector → Grafana Cloud Loki)**: Every microservice outputs structured JSON logs. A single RAM-only **Vector** DaemonSet (`pfa-system`) reads Kubernetes pod logs, parses and normalizes fields while redacting PII (`mask_pii`), ships bounded-label streams (`service`, `level`, `namespace`, `container`) to **Grafana Cloud Loki**, and exports `pfa_log_errors_total` on `:9090`. Local **VictoriaLogs** is scaled to `0` on K3s (PVC retained unmounted for rollback; still active in Docker Compose).
-- **Metrics Scraping (Grafana Alloy + RAM-only Canary Prometheus)**: **Grafana Alloy** (`pfa`, RAM-only WAL) scrapes backend services (`60s`), `laptop-metrics` (`15s`), gateway/mesh/infra targets (`30s`), kubelet **cAdvisor** (`60s`), and PostgreSQL aggregate health over verified TLS, pushing a Free-tier-filtered stream (~5,450 DPM steady state) to **Grafana Cloud Prometheus**. A tiny RAM-only local **Prometheus** (2h / 128 MB) scrapes `istio-proxy` (5s during canaries) and `argo-rollouts` strictly for local canary gates and optional Kiali.
+- **Metrics Scraping (Grafana Alloy + RAM-only Canary Prometheus)**: **Grafana Alloy** (`pfa`, RAM-only WAL) scrapes backend services (`60s`), `laptop-metrics` (`15s`), gateway/mesh/infra targets (`30s`), kubelet **cAdvisor** (`60s`), and PostgreSQL aggregate health over verified TLS, pushing a Free-tier-filtered stream (~5,450 DPM steady state) to **Grafana Cloud Prometheus**. A tiny RAM-only local **Prometheus** (2h / 128 MB) scrapes `istio-proxy` (5s during canaries) and `argo-rollouts` strictly for local canary gates.
 - **Visualization & Alerting (Grafana Cloud)**: **Grafana Cloud** hosts all **five dashboards** (*Varavu — System health*, *Finance Assistant — Production Overview*, *Pods — App, CI & Infrastructure*, *Laptop — Temperature & resources*, and *Logs — Investigation* using LogQL) and **49 Grafana Unified Alerting rules** (44 production rules + Cloud collector heartbeat + 4 quota/remote-write warnings) routed to Telegram and PagerDuty. Local Grafana is scaled to `0` (PVC retained for rollback). External public-route uptime checks also run every 5 minutes via GitHub Actions. See [`observability/grafana/cloud/README.md`](observability/grafana/cloud/README.md), [`observability/grafana/README.md`](observability/grafana/README.md), and [Observability guides](docs/learn/07-observability/README.md).
 
 ---
@@ -261,8 +261,8 @@ through the internal frontend and checks the full public route inventory.
 **[Istio sidecar runbook](argocd/istio/README.md)** · Application pods opt in to Envoy sidecars and
 dedicated service accounts. Internal application calls require strict mTLS. Frontend
 port 80 accepts existing ingress traffic. Prometheus collects Envoy metrics for
-cluster health alerting and the optional Kiali graph.
-Run `./start.sh --with-kiali` to enable Kiali on localhost port 20001. Use the runbook for access, installation order and rollback.
+cluster health alerting.
+Use the runbook for installation order and rollback.
 
 The local [k3s](https://k3s.io) cluster runs one Finance deployment, with
 application workloads in `pfa` and platform services in `pfa-system`. Argo CD
@@ -386,7 +386,7 @@ kubectl -n kube-system rollout status deploy/sealed-secrets-controller
 ./k8s/seal-secrets.sh
 git add k8s/sealed      # commit the regenerated files if you keep this cluster
 
-# 6. bootstrap Argo CD, Istio sidecars and the optional Kiali deployment
+# 6. bootstrap Argo CD, Istio sidecars
 ./k8s/apply.sh
 
 # 7. register the repository and hand over to the Argo CD root
@@ -400,7 +400,7 @@ gh workflow run build-and-deploy -f service=all
 
 # 9. verify
 ./k8s/ci/debug.sh
-kubectl -n argocd get applications                  # check PFA, Istio and Kiali sync and health
+kubectl -n argocd get applications                  # check PFA and Istio sync and health
 ```
 
 Two host-level steps are not Kubernetes objects and stay manual:

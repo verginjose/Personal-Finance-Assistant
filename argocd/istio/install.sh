@@ -12,6 +12,3 @@ for component in base cni istiod; do
     istiod) kubectl -n istio-system rollout status deployment/istiod --timeout=3m ;;
   esac
 done
-kubectl apply -f kiali.yaml
-kubectl -n argocd wait application/pfa-kiali --for=jsonpath='{.status.sync.status}'=Synced --timeout=5m
-kubectl -n istio-system rollout status deployment/kiali --timeout=3m

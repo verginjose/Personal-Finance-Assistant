@@ -67,11 +67,11 @@ CLOUD_SCRAPE_INTERVALS = {
 
 # Cloud-specific metric filters applied only to Grafana Cloud remote_write.
 # Local Prometheus and canary-prometheus.yml remain unchanged for releases,
-# Kiali and diagnostics. Every dropped family has zero Cloud alert/dashboard
+# and diagnostics. Every dropped family has zero Cloud alert/dashboard
 # references (enforced by observability/grafana/cloud/inventory.py).
 CLOUD_METRIC_RELABEL = {
     "istio-proxy": [
-        # Canary p95 histograms and Kiali TCP bytes stay local in canary-prometheus.yml.
+        # Canary p95 histograms and mesh TCP bytes stay local in canary-prometheus.yml.
         # Cloud only needs source-side istio_requests_total for pfa-istio-routing + up.
         {"source_labels": ["__name__", "reporter"], "regex": "istio_requests_total;source", "action": "keep"},
     ],
@@ -362,7 +362,7 @@ def render():
         output.append(block("prometheus.scrape", key, lines))
     output.append(POSTGRES)
     # Unified cutover Prometheus: preserves local 5s canary scraping (istio-proxy +
-    # argo-rollouts) for Argo Rollouts/Kiali while remote-writing all Cloud jobs
+    # argo-rollouts) for Argo Rollouts while remote-writing all Cloud jobs
     # directly to Grafana Cloud so the separate Alloy pod is no longer needed.
     cutover_jobs = []
     for original in spec["scrape_configs"]:

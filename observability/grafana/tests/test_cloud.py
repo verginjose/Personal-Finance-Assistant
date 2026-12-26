@@ -36,7 +36,7 @@ class GrafanaCloudTests(unittest.TestCase):
 
     def test_free_tier_allowlists_and_cadence_contracts(self):
         relabel_by_job = inventory.cloud_relabel_rules_by_job()
-        # Cloud drops heavy canary histograms, Kiali TCP bytes, _sum, and scrape_*.
+        # Cloud drops heavy canary histograms, mesh TCP bytes, _sum, and scrape_*.
         self.assertFalse(inventory.simulate_relabel(
             {"__name__": "istio_request_duration_milliseconds_bucket", "reporter": "destination"},
             relabel_by_job["istio-proxy"],

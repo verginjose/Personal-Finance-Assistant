@@ -15,7 +15,7 @@ flowchart TB
   Root -->|"wave 2"| Sys["pfa-system\nk8s/system -> pfa-system\n(ignore buildkitd replicas)"]
   Root -->|"wave 3"| CI["pfa-ci\nk8s/ci -> pfa\n(ignore registry readonly)"]
   Root -->|"wave 4"| Edge["pfa-edge\nk8s/edge -> pfa"]
-  Manual["Standalone installers\n(outside pfa-root auto-prune)"] --> Istio["argocd/istio/install.sh\n(base, cni, istiod, kiali@0)"]
+  Manual["Standalone installers\n(outside pfa-root auto-prune)"] --> Istio["argocd/istio/install.sh\n(base, cni, istiod)"]
   Manual --> Roll["argocd/rollouts/install.sh\n(argo-rollouts controller + CRDs)"]
 ```
 
@@ -55,7 +55,7 @@ From [argocd/rollouts/README.md](../../../argocd/rollouts/README.md) and [argocd
   - **Inconclusive (pause):** Fewer than 10 estimated requests per window, missing data, or mixed samples pause the Rollout for operator inspection.
 - **Frontend:** Blue-green Rollout (`frontend` active Service + `frontend-preview` Service). A pre-promotion analysis reads the preview manifest and service worker twice before switching selectors, keeping the old ReplicaSet up for 30 seconds during convergence.
 - **OCR (`ocr-service`):** Single GPU, single replica, `maxSurge: 0`, `maxUnavailable: 1`—terminates the old pod to free `nvidia.com/gpu: 1` before scheduling the replacement.
-- **Istio 1.32.2 sidecars:** Opt-in per pod (`sidecar.istio.io/inject: "true"`), strict mTLS via `PeerAuthentication` (with a plaintext exception on `frontend` port 80 for Traefik/Cloudflared ingress), service-account `AuthorizationPolicy` rules, and optional Kiali (`./argocd/istio/kiali.sh on`, scaled to 0 by default).
+- **Istio 1.32.2 sidecars:** Opt-in per pod (`sidecar.istio.io/inject: "true"`), strict mTLS via `PeerAuthentication` (with a plaintext exception on `frontend` port 80 for Traefik/Cloudflared ingress), service-account `AuthorizationPolicy` rules.
 
 ## Worked example: opting into the `k8s/home-safe` overlay
 

@@ -545,12 +545,6 @@ spec:
     - podSelector:
         matchLabels:
           app: grafana
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: istio-system
-      podSelector:
-        matchLabels:
-          app: kiali
     ports:
     - protocol: TCP
       port: 9090

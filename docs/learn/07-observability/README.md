@@ -2,25 +2,25 @@
 
 # Where should I look when something breaks in Varavu?
 
-Start with a UTC time window, the affected screen or endpoint, and a synthetic action. Metrics tell you **how often and how fast** something happened (Prometheus). Logs explain **why one request or worker failed** (Vector → VictoriaLogs, or host `journalctl` / `kubectl logs`). Kubernetes events record **scheduling, probes, OOM kills, and container lifecycle**. PostgreSQL tables hold the **authoritative business state**, not an audit log substitute.
+Start with a UTC time window, the affected screen or endpoint, and a synthetic action. Metrics tell you **how often and how fast** something happened (Grafana Cloud Prometheus via Alloy, plus local RAM-only canary Prometheus for Argo Rollouts). Logs explain **why one request or worker failed** (Vector → Grafana Cloud Loki on K3s, or VictoriaLogs in Docker Compose, plus host `journalctl` / `kubectl logs`). Kubernetes events record **scheduling, probes, OOM kills, and container lifecycle**. PostgreSQL tables hold the **authoritative business state**, not an audit log substitute.
 
 ```mermaid
 flowchart LR
   Host["Fedora host & kernel"] --> J["systemd journal"]
-  Pods["Labeled K3s pods"] --> V["Vector (pfa-system)"]
-  V --> VL["VictoriaLogs (7d PVC)"]
-  V -->|"ERROR counter"| P["Prometheus (pfa)"]
-  Targets["App, Envoy, host & K8s exporters"] --> P
-  P --> G["Grafana (5 dashboards)"]
-  VL --> G
-  PG["PostgreSQL primary"] -->|"Direct SQL"| G
-  R["Redis"] -->|"Direct plugin"| G
-  G --> A["Alert rules (4 groups)"]
-  A -. "UI-managed policy" .-> CP["Contact point (not in git)"]
+  Pods["Labeled K3s pods"] --> V["Vector (pfa-system, RAM)"]
+  V -->|"mask_pii + bounded labels"| Loki["Grafana Cloud Loki (14d)"]
+  V -->|"ERROR counter :9090"| Alloy["Grafana Alloy (pfa, RAM WAL)"]
+  Targets["App, Envoy, host & K8s exporters"] --> Alloy
+  PG["PostgreSQL primary"] -->|"TLS verify-full (3 stats)"| Alloy
+  Alloy -->|"remote_write (~5,450 DPM)"| CloudProm["Grafana Cloud Prometheus (14d)"]
+  CloudProm --> G["Grafana Cloud (5 dashboards + 49 alerts)"]
+  Loki --> G
+  G -. "UI-managed policies" .-> CP["Telegram + PagerDuty"]
+  Envoy["istio-proxy (5s canary) + Rollouts"] --> CPROM["Canary Prometheus (RAM 2h)"]
   K["Kubernetes events"] --> CLI["kubectl (short TTL)"]
 ```
 
-The diagram maps every active telemetry path configured in the repository. Unlabeled pods, host systemd units, and Cloudflare edge requests do not enter VictoriaLogs, so incident triage always pairs Grafana with local read-only CLI checks. Live cluster outputs, runtime disk usage, and UI-managed Grafana alert contact points were not verified against a live cluster for this guide.
+The diagram maps the active K3s production telemetry path after the [Grafana Cloud Free cutover](grafana-cloud.md) (local Grafana and VictoriaLogs are scaled to `0` with PVCs retained unmounted for rollback; Docker Compose keeps local Prometheus, VictoriaLogs, and Grafana). Unlabeled pods, host systemd units, and Cloudflare edge requests do not enter Loki, so incident triage still pairs Grafana Cloud with local read-only CLI checks.
 
 ## Observability reading path
 
@@ -33,10 +33,11 @@ The diagram maps every active telemetry path configured in the repository. Unlab
 7. [Collector and log storage](collector-and-log-storage.md) — Vector transforms, noise filters, PII masking, buffering, VictoriaLogs, and historical ClickHouse.
 8. [Prometheus and exporters](prometheus-and-exporters.md) — scrape jobs, mTLS pod discovery, relabeling, allowlists, and PromQL basics.
 9. [Grafana and alerts](grafana-and-alerts.md) — five dashboards, data sources, four provisioned alert groups, and silent-alert checks.
-10. [Delivery and admin logs](delivery-and-admin-logs.md) — GitHub Actions, self-hosted runner, BuildKit, registry GC, Argo CD, Rollouts, and backups.
-11. [Request correlation](request-correlation.md) — tracing one synthetic request and async flow, what IDs propagate, and where correlation breaks.
-12. [Retention, privacy and cost](retention-privacy-and-cost.md) — retention windows, redaction limits, loss boundaries, SSD write amplification, and label cardinality.
-13. [Troubleshooting labs](troubleshooting-labs.md) — step-by-step walkthroughs for 13 real Varavu failure modes.
+10. [Grafana Cloud Free & zero-disk-write cutover](grafana-cloud.md) — Alloy + Vector Loki pipeline, Free-tier DPM/series budget, Postgres TLS exporter, Kustomize patch overlays, Telegram/PagerDuty routing, and rollback.
+11. [Delivery and admin logs](delivery-and-admin-logs.md) — GitHub Actions, self-hosted runner, BuildKit, registry GC, Argo CD, Rollouts, and backups.
+12. [Request correlation](request-correlation.md) — tracing one synthetic request and async flow, what IDs propagate, and where correlation breaks.
+13. [Retention, privacy and cost](retention-privacy-and-cost.md) — retention windows, redaction limits, loss boundaries, SSD write amplification, and label cardinality.
+14. [Troubleshooting labs](troubleshooting-labs.md) — step-by-step walkthroughs for 13 real Varavu failure modes.
 
 ## First read-only checks
 

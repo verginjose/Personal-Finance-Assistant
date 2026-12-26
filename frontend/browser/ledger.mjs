@@ -63,6 +63,7 @@ let holdGroupRefresh = null;
 let heldGroupRequests = 0;
 
 function fixture(path) {
+  if (path === '/api/auth/login') return { token: fixtureToken, userId, email: 'fixture@example.test' };
   if (path === '/api/auth/refresh') return { token: fixtureToken };
   if (path === '/api/auth/me') return { userId, username: 'Fixture', email: 'fixture@example.test', defaultCurrency: 'INR' };
   if (path.endsWith('/stream-ticket')) return { ticket: 'fixture-ticket' };
@@ -250,6 +251,7 @@ try {
     if (sessionStorage.getItem('fixture-session')) return;
     sessionStorage.setItem('fixture-session', '1');
     localStorage.setItem('pfa_userId', id);
+    localStorage.setItem('pfa_email', 'fixture@example.test');
     localStorage.setItem('pfa_session', '1');
     localStorage.setItem('pfa_defaultCurrency', 'INR');
   }, userId);
@@ -359,12 +361,12 @@ try {
   }, userId);
   await lockedContext.setOffline(true);
   await lockedPage.reload();
-  await lockedPage.locator('#offline-passphrase').fill('wrong locked passphrase');
-  await lockedPage.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await lockedPage.getByText('Could not unlock offline storage. Check your passphrase.').waitFor();
-  await lockedPage.locator('#offline-passphrase').fill(lockedPassphrase);
-  await lockedPage.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await lockedPage.locator('#offline-passphrase').waitFor({ state: 'detached' });
+  await lockedPage.locator('#auth-pass').fill('wrong locked passphrase');
+  await lockedPage.getByRole('button', { name: 'Sign in offline', exact: true }).click();
+  await lockedPage.getByText('Incorrect password for offline sign-in.').waitFor();
+  await lockedPage.locator('#auth-pass').fill(lockedPassphrase);
+  await lockedPage.getByRole('button', { name: 'Sign in offline', exact: true }).click();
+  await lockedPage.locator('#auth-pass').waitFor({ state: 'detached' });
   const freshOffline = await lockedPage.evaluate(async () => {
     const m = document.querySelector('script[type=module]').src;
     const { api } = await import(m.replace(/app\.js.*$/, 'utils/api.js'));
@@ -401,6 +403,7 @@ try {
     if (sessionStorage.getItem('fixture-session')) return;
     sessionStorage.setItem('fixture-session', '1');
     localStorage.setItem('pfa_userId', id);
+    localStorage.setItem('pfa_email', 'fixture@example.test');
     localStorage.setItem('pfa_session', '1');
     localStorage.setItem('pfa_defaultCurrency', 'INR');
   }, userId);
@@ -755,12 +758,12 @@ try {
   assert(!atRest.some(record => Buffer.from(record.bytes).includes('Groceries and household supplies')));
 
   await page.context().setOffline(true);
-  await open('/dashboard', '#offline-passphrase');
-  await page.locator('#offline-passphrase').fill('a wrong passphrase');
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await page.getByText('Could not unlock offline storage. Check your passphrase.').waitFor();
-  await page.locator('#offline-passphrase').fill(passphrase);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await open('/dashboard', '#auth-pass');
+  await page.locator('#auth-pass').fill('a wrong passphrase');
+  await page.getByRole('button', { name: 'Sign in offline', exact: true }).click();
+  await page.getByText('Incorrect password for offline sign-in.').waitFor();
+  await page.locator('#auth-pass').fill(passphrase);
+  await page.getByRole('button', { name: 'Sign in offline', exact: true }).click();
   await page.locator('#d-recent .ledger-detail').first().waitFor();
   await page.locator('#sidebar-bell').click();
   await page.getByRole('button', { name: 'Mark as read', exact: true }).click();
@@ -845,9 +848,9 @@ try {
     await api.post('/command/budgets', { userId, expenseCategory: 'GROCERIES', budgetAmount: '10.00', currency: 'INR' });
   });
   assert.equal(mutations.length, 0);
-  await open('/transactions', '#offline-passphrase');
-  await page.locator('#offline-passphrase').fill(passphrase);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await open('/transactions', '#auth-pass');
+  await page.locator('#auth-pass').fill(passphrase);
+  await page.getByRole('button', { name: 'Sign in offline', exact: true }).click();
   await page.getByText('Offline groceries', { exact: true }).first().waitFor();
   assert.equal(await page.getByText('International reimbursement', { exact: true }).count(), 0);
   const planning = await callOfflineApi(async api => ({
@@ -1026,8 +1029,8 @@ try {
 
   const secondTab = await page.context().newPage();
   await secondTab.goto(url + '/dashboard', { waitUntil: 'domcontentloaded' });
-  await secondTab.locator('#offline-passphrase').fill(passphrase);
-  await secondTab.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await secondTab.locator('#auth-pass').fill(passphrase);
+  await secondTab.getByRole('button', { name: 'Sign in offline', exact: true }).click();
   await secondTab.locator('#d-recent .ledger-detail').first().waitFor();
   await page.locator('#sidebar-user').click();
   await page.locator('#user-menu-signout').click();

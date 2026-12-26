@@ -1,6 +1,6 @@
 // Import the shared modules without a version query: a distinct specifier
 // would load a second module instance with its own in-memory access token.
-import { api, Auth, toast } from '../utils/api.js';
+import { api, Auth, toast, signInWithVault, resetRecoveredVault, webOfflineAvailable } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import { currencyOptionHtml } from '../utils/ui.js';
 
@@ -18,7 +18,7 @@ function localCurrencyGuess() {
   return 'INR';
 }
 
-export function renderAuth(container) {
+export function renderAuth(container, { savedAccount = false } = {}) {
   let mode = 'login';
 
   function draw() {
@@ -99,6 +99,15 @@ export function renderAuth(container) {
 
     const form = container.querySelector('#auth-form');
     const errorEl = container.querySelector('#auth-error');
+    if (savedAccount && Auth.hasSession() && mode === 'login') {
+      container.querySelector('#auth-email').value = Auth.getEmail() || '';
+      const button = document.createElement('button');
+      button.type = 'submit';
+      button.id = 'offline-sign-in';
+      button.className = 'btn btn-ghost btn-block';
+      button.textContent = 'Sign in offline';
+      form.append(button);
+    }
     const clearError = () => { errorEl.textContent = ''; errorEl.hidden = true; };
     container.querySelector('#tab-login').onclick = () => { mode = 'login'; draw(); };
     container.querySelector('#tab-register').onclick = () => { mode = 'register'; draw(); };
@@ -137,7 +146,7 @@ export function renderAuth(container) {
   }
 
   // The reset token is deliberately kept only in this short-lived closure.
-  // Password recovery never writes to, unlocks or deletes any offline vault.
+  // Only a completed reset identifies the account whose vault can be removed.
   function startRecovery(initialEmail) {
     const card = container.querySelector('.auth-card');
     let email = initialEmail;
@@ -195,7 +204,13 @@ export function renderAuth(container) {
             if (Array.from(newPassword).length < 8 || new TextEncoder().encode(newPassword).length > 72)
               throw new Error('Use at least 8 characters and at most 72 bytes');
             if (newPassword !== form.querySelector('#recovery-confirm').value) throw new Error('The new passwords do not match');
-            await api.post('/auth/password/reset', { email, resetToken, newPassword });
+            if (webOfflineAvailable() && !window.confirm('Reset password and offline vault? Unsynced edits for this account on this browser will be lost. Server data will be downloaded after sign-in.')) {
+              btn.disabled = false;
+              return;
+            }
+            const result = await api.post('/auth/password/reset', { email, resetToken, newPassword });
+            try { await resetRecoveredVault(result?.userId); }
+            catch { toast('Password reset succeeded. Could not clear local storage. Reset the vault after signing in.', 'error'); }
             resetToken = '';
             if (!form.isConnected) return;
             mode = 'login';
@@ -235,6 +250,7 @@ export function renderAuth(container) {
     e.preventDefault();
     const btn = document.getElementById('auth-submit');
     const email = document.getElementById('auth-email').value.trim();
+    if (btn.disabled) return;
     const password = document.getElementById('auth-pass').value;
     const errorEl = container.querySelector('#auth-error');
     if (errorEl) { errorEl.textContent = ''; errorEl.hidden = true; }
@@ -265,8 +281,9 @@ export function renderAuth(container) {
         await api.post('/auth/register', { email, username, password, role: 'USER', defaultCurrency, otp: registrationOtp });
         toast('Account created! Signing in…', 'success');
       }
-      const data = await api.post('/auth/login', { email, password });
-      Auth.save({ ...data, email });
+      const offline = savedAccount && Auth.hasSession() && mode === 'login' &&
+        (e.submitter?.id === 'offline-sign-in' || navigator.onLine === false);
+      await signInWithVault(email, password, { offline });
       toast('Welcome back!', 'success');
       window.dispatchEvent(new Event('auth-change'));
     } catch (err) {

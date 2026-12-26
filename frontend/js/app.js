@@ -3,7 +3,7 @@ import { closeOverlays, hasOpenOverlay, showOverlay } from './utils/overlays.js'
    app.js — Router + application shell
    ═══════════════════════════════════════════════════════════════════════════ */
 import {
-  signOut, webLedgerEnabled, webOfflineAvailable, webOfflineConfigured, webOfflineUnlocked, openWebOffline, lockWebOffline,
+  signOut, webLedgerEnabled, webOfflineAvailable, webOfflineConfigured, webOfflineUnlocked, openWebOffline, lockWebOffline, signInWithVault,
   webOfflineShellAvailable, webOfflineUnavailableReason,
   Auth, SseManager, api, toast, ensureSession,
   isNativeMobile, mobileLedgerStatus, discardMobileLedgerChanges, startMobileLedgerSync,
@@ -122,18 +122,13 @@ async function refreshWebVaultStatus() {
   catch { webVaultConfigured = false; }
 }
 
-function offlineForm(root, configured, { modal = false, onUnlocked } = {}) {
+function offlineForm(root, configured, { modal = false, reset = false, onUnlocked } = {}) {
   root.innerHTML = `
     <form class="web-offline-form">
-      ${modal ? '' : '<h1>Unlock offline storage</h1>'}
-      <p>${configured
-        ? 'Enter your offline passphrase to open previously downloaded views. If you have an older vault, unlock once while online to enable downloads while locked.'
-        : 'On a private device, choose a separate passphrase. Personal entries, groups, and analytics download in the background while you are signed in online, even if the vault is locked. Unlock to read saved data or replay pending offline edits. The browser may clear stored data.'}</p>
-      <label for="offline-passphrase">Offline passphrase</label>
-      <input id="offline-passphrase" type="password" required
-        autocomplete="${configured ? 'current-password' : 'new-password'}"
-        ${configured ? '' : 'minlength="12"'} />
-      <button class="btn btn-primary" type="submit">${configured ? 'Unlock' : 'Enable'}</button>
+      <p>${reset ? 'This deletes unsynced edits on this device and downloads your server data again.' : 'Use your account password to access saved data on this device.'}</p>
+      <label for="offline-passphrase">Account password</label>
+      <input id="offline-passphrase" type="password" required autocomplete="current-password" />
+      <button class="btn btn-primary" type="submit">${reset ? 'Reset vault' : configured ? 'Unlock' : 'Enable'}</button>
       <p role="alert"></p>
       ${modal ? '' : '<button class="btn btn-ghost" type="button" data-offline-signout>Sign out</button>'}
     </form>`;
@@ -147,8 +142,11 @@ function offlineForm(root, configured, { modal = false, onUnlocked } = {}) {
     const input = form.querySelector('input');
     button.disabled = true;
     try {
-      await openWebOffline(input.value, configured);
+      if (configured && !reset) await openWebOffline(input.value, true);
+      else await signInWithVault(Auth.getEmail(), input.value, { reset });
+      if (!webOfflineUnlocked()) throw new Error('Offline storage is unavailable. Please try again.');
       webVaultConfigured = true;
+      if (reset) downloadOfflineData({ force: true });
       if (!configured && !webOfflineShellAvailable()) {
         toast('Offline storage is on. This browser cannot install the offline app; saved data and queued changes work while Varavu stays open.', 'info', { duration: 12000 });
       }
@@ -182,7 +180,8 @@ function renderShell() {
   if (webVaultConfigured && !Auth.getToken() && !webOfflineUnlocked()) {
     window.dispatchEvent(new Event('view-unmount'));
     closeOverlays();
-    offlineForm(root, true);
+    root.innerHTML = '<div id="view-root"></div>';
+    renderAuth(document.getElementById('view-root'), { savedAccount: true });
     return;
   }
 
@@ -257,7 +256,7 @@ function renderShell() {
               </div>
             </div>
             ${isNativeMobile() ? '' : webOfflineAvailable()
-              ? `<button type="button" class="user-menu-item" role="menuitem" id="user-menu-offline"><span data-offline-action-label>${offlineActionLabel}</span></button>`
+              ? `<button type="button" class="user-menu-item" role="menuitem" id="user-menu-offline"><span data-offline-action-label>${offlineActionLabel}</span></button><button type="button" class="user-menu-item" data-reset-vault>Reset vault</button>`
               : `<button type="button" class="user-menu-item" role="menuitem" id="user-menu-offline-unavailable" title="${escAttr(webOfflineUnavailableReason())}">Offline storage unavailable</button>`}
             <button type="button" class="user-menu-item" role="menuitem" id="user-menu-signout">${icon('log-out', 'sm')} Sign out</button>
           </div>
@@ -309,7 +308,7 @@ function renderShell() {
           ${NAV_ITEMS.filter(n => MORE_VIEWS.includes(n.id)).map(n => `
             <a href="${n.path}" data-view="${n.id}" class="more-menu-item">${icon(n.icon)} ${esc(n.label)}</a>`).join('')}
           ${isNativeMobile() ? '' : webOfflineAvailable()
-            ? `<button type="button" class="more-menu-item" id="more-menu-offline">${icon('download')} <span data-offline-action-label>${offlineActionLabel}</span></button>`
+            ? `<button type="button" class="more-menu-item" id="more-menu-offline">${icon('download')} <span data-offline-action-label>${offlineActionLabel}</span></button><button type="button" class="more-menu-item" data-reset-vault>Reset vault</button>`
             : `<button type="button" class="more-menu-item" id="more-menu-offline-unavailable">${icon('warning')} Offline storage unavailable</button>`}
         </div>
       </div>
@@ -445,6 +444,12 @@ function wireShell() {
   };
   moreBtn.onclick = () => { if (moreLayer) moreLayer.dismiss(); else openMore(); };
   moreOverlay.onclick = () => moreLayer?.dismiss();
+  document.querySelectorAll('[data-reset-vault]').forEach(button => {
+    button.onclick = () => {
+      moreLayer?.close();
+      resetVault();
+    };
+  });
   document.getElementById('more-menu-offline')?.addEventListener('click', () => {
     moreLayer?.close();
     openOfflineStorageAction();
@@ -512,6 +517,13 @@ function wireUserMenu() {
     const confirmed = await signOut();
     toast(confirmed ? 'Signed out' : 'Signed out on this device. Server sign-out could not be confirmed.', 'info');
   };
+}
+
+function resetVault() {
+  closeUserMenu();
+  if (!Auth.getToken() || navigator.onLine === false) return toast('Sign in online to reset the vault.', 'info');
+  const { overlay } = openModal('Reset vault', '<div data-offline-form></div>');
+  offlineForm(overlay.querySelector('[data-offline-form]'), true, { modal: true, reset: true });
 }
 
 function openOfflineStorageAction() {

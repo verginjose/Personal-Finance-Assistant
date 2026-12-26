@@ -7,7 +7,7 @@ management, ForwardAuth and privileged OCR callbacks are infrastructure only.
 
 Durable denotes the installed Android ledger queue, which is exercised by
 `frontend/tests/offline-ledger.test.js`. Cached denotes a previously fetched
-response. Encrypted snapshot denotes this branch's opt-in browser cache,
+response. Encrypted snapshot denotes this branch's automatic browser cache,
 exercised by `frontend/browser/ledger.mjs`. Online marks business work still
 pending for offline use. Online only marks operations that require remote
 authority or credentials even after rollout. The browser personal ledger and single-notification read queues use encrypted IndexedDB. Command and Auth remain authoritative after reconnect.
@@ -125,7 +125,7 @@ reviewed alongside the routes.
 - CSV transaction review is local where parseable. Bulk commit and linked
   receipts still require the server. Splitwise preview/import and OCR results
   lack a durable client-side draft/job queue.
-- The browser fixture exercises opt-in, encrypted storage, wrong passphrase,
+- The browser fixture exercises automatic setup, encrypted storage, wrong password,
   offline reload and unlock, subsequent lock and API exclusion from CacheStorage.
   Rust tests cover observed notification request normalization. Local database
   integration covers ID ownership, a later event, duplicate replay and key reuse.
@@ -138,14 +138,14 @@ PATCH method prevents an older server from applying an unscoped clear or
 read-all when replaying an observed ID set. Keep the endpoint available once
 clients begin queueing these requests.
 
-The browser cache is opt-in. It keeps encrypted exact-query snapshots with a
+Supported browsers set up offline storage on password sign-in. It keeps encrypted exact-query snapshots with a
 500-item per-owner limit and a 512 KiB per-item limit. AES-GCM binds ciphertext
 to the owner, record kind and keyed request index. The random keys are
-passphrase-wrapped with PBKDF2-SHA-256. IndexedDB exposes owner partition and
+password-wrapped with PBKDF2-SHA-256. IndexedDB exposes owner partition and
 cache insertion metadata. Device compromise, script execution in an unlocked
 session, hostile clock changes and browser eviction are outside this protection.
 
-Opted-in browsers can download while the vault is locked once an existing
+Supported browsers can download while the vault is locked once an existing
 vault has been unlocked online to upgrade (new vaults upgrade at setup).
 A separate RSA-OAEP-3072 public key seals random AES-256-GCM batch keys; its
 private key and the server Ed25519 verification-key pin are encrypted under
@@ -157,7 +157,7 @@ arbitrary client assertion is authoritative. Changing the ciphertext, vault,
 account, or slot invalidates the seal; local rollback and malicious scripts
 with a live authenticated session remain outside the threat model. The
 signing key is derived with a domain-separated HMAC from the existing
-JWT_SECRET; rotation needs one online passphrase unlock to pin the new key.
+JWT_SECRET; rotation needs one online password unlock to pin the new key.
 
 Only allowlisted GETs run while locked; no existing private state or outbox is
 decrypted. At most three encrypted slots per owner (16 MiB each) retain a
@@ -198,7 +198,7 @@ operations remain outside the browser queue.
 
 When the encrypted vault is configured but locked, a browser write tries the
 network first. A transient failure (outage, lost connection or an HTML proxy
-denial) prompts for the passphrase and then queues the same edit instead of
+denial) prompts for the password and then queues the same edit instead of
 discarding it. Creates reuse one idempotency key across the online attempt and
 the queued replay. For personal updates and deletes with a known server base
 revision, both attempts send that captured revision. When a legacy request or
@@ -208,3 +208,8 @@ This covers personal transactions, goals, budgets, contributions, shared group
 expenses and single-notification reads. Read-all, clear-inbox, settlements,
 subscription lifecycle, group lifecycle, profile and credential changes still
 require remote authority and are not queued.
+
+
+### Browser password lifecycle
+
+The sign-in form opens saved data for the last signed-in account while offline, within the seven-day lease. Explicit sign-out requires online sign-in again. Restoring a cookie alone cannot decrypt the vault. A normal password change rewraps the existing secret on this browser, preserving pending edits. A successful OTP reset clears only the returned account’s local vault after a warning. The next online sign-in creates a fresh vault with the new password. Reset vault in the account menu requires online password confirmation and also discards unsynced edits. A disconnected device cannot be wiped remotely. On another device, confirm rebuilding an incompatible vault after successful online sign-in.

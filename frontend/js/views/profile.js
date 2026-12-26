@@ -1,4 +1,4 @@
-import { signOut, api, Auth, toast, localViewAvailable, beginViewRefresh } from '../utils/api.js';
+import { changeVaultPassword, signOut, api, Auth, toast, localViewAvailable, beginViewRefresh } from '../utils/api.js';
 import { icon } from '../utils/icons.js';
 import {
   esc, escAttr, safeImageUrl, pageHeader, openModal, currencyOptionHtml, formatMoney, createSearchableSelect,
@@ -201,6 +201,8 @@ export async function renderProfile(container) {
         const confirm = document.getElementById('pw-confirm').value;
         if (next !== confirm) throw new Error('The new passwords do not match');
         await api.post('/auth/change-password', { currentPassword: current, newPassword: next });
+        try { await changeVaultPassword(owner, current, next); }
+        catch { toast('Could not update offline storage. Reset the vault after signing in again.', 'error'); }
         // The server revokes every session (refresh tokens and live access
         // tokens) on a password change. Sign out here so the UI reflects that
         // instead of failing on the next request.

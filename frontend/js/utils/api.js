@@ -787,6 +787,54 @@ export const webOfflineUnlocked = () => webReadStore?.unlocked(webOwner()) ?? fa
 export const webOfflineConfigured = async () => !!webOwner() && !!(await webReadStore?.hasVault(webOwner()));
 export const lockWebOffline = () => webReadStore?.lock();
 
+window.addEventListener('storage', event => {
+  if (event.key !== 'varavu-vault-invalidated' || !event.newValue) return;
+  try {
+    const [owner] = JSON.parse(event.newValue);
+    if (owner === webOwner()) lockWebOffline();
+  } catch { /* Ignore malformed storage events. */ }
+});
+
+export async function resetRecoveredVault(owner) {
+  if (!webOfflineAvailable() || !owner) return;
+  if (String(owner) === webOwner()) Auth.clear();
+  await webReadStore.reset(String(owner));
+}
+
+export async function changeVaultPassword(owner, current, next) {
+  if (webOfflineAvailable() && owner) await webReadStore.rewrap(owner, current, next);
+}
+
+export async function signInWithVault(email, password, { offline = false, reset = false } = {}) {
+  if (offline) {
+    if (!webOfflineAvailable() || !webOwner() || email.toLowerCase() !== Auth.getEmail()?.toLowerCase())
+      throw new Error('Sign in online first on this device.');
+    // Never issue a token or create a session from the local password.
+    return openWebOffline(password, true, true);
+  }
+  const owner = webOwner();
+  const data = await api.post('/auth/login', { email, password });
+  if (!data?.token || !data.userId) throw new Error('Sign-in could not be verified.');
+  if (reset && (!owner || owner !== webOwner() || String(data.userId) !== owner))
+    throw new Error('The active account changed.');
+  Auth.save({ ...data, email: data.email || email });
+  if (!webOfflineAvailable()) return;
+  const account = String(data.userId);
+  try {
+    const configured = await webOfflineConfigured();
+    if (webOwner() !== account) return;
+    await openWebOffline(password, configured && !reset, false, reset);
+  } catch (error) {
+    if (reset) throw error;
+    if (error.vaultMismatch && webOwner() === account &&
+        window.confirm('Your saved vault uses an older password. Rebuild it with this password? Unsynced edits on this device will be lost.')) {
+      await openWebOffline(password, false, false, true);
+      return;
+    }
+    toast('Signed in online. Offline storage is unavailable. Retry from the account menu.', 'info');
+  }
+}
+
 async function verifyWebOwner(owner, vaultId, digest) {
   if (navigator.onLine === false) return null;
   await ensureSession();
@@ -820,13 +868,13 @@ async function prepareWebOfflineShell() {
   return true;
 }
 
-export async function openWebOffline(passphrase, configured) {
+export async function openWebOffline(passphrase, configured, offlineOnly = false, replace = false) {
   if (!webOfflineAvailable()) throw new Error(webOfflineUnavailableReason());
   const owner = webOwner();
   if (!owner) throw new Error('Sign in online first.');
   if (configured) {
     await webReadStore.unlock(owner, passphrase, async vaultId => {
-      const verified = await verifyWebOwner(owner, vaultId);
+      const verified = offlineOnly ? null : await verifyWebOwner(owner, vaultId);
       if (verified && webOfflineShellAvailable() && !navigator.serviceWorker.controller) {
         await prepareWebOfflineShell();
       }
@@ -843,7 +891,7 @@ export async function openWebOffline(passphrase, configured) {
       const verified = await verifyWebOwner(owner, vaultId);
       if (!verified) throw new Error('Sign in online to enable offline storage.');
       return verified;
-    });
+    }, replace);
   }
 }
 

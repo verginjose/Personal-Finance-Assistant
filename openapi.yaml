@@ -398,7 +398,15 @@ paths:
                 newPassword: {type: string, format: password, maxLength: 72}
       responses:
         '200':
-          description: Password reset; sign in again
+          description: Password reset. Clear this account’s local vault and sign in again.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, userId]
+                properties:
+                  message: {type: string}
+                  userId: {type: string, format: uuid}
         '400': {description: Invalid input or expired or invalid credential}
         '429': {description: Too many requests}
         '503': {description: Recovery or dependencies unavailable}

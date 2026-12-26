@@ -184,10 +184,49 @@ export function createWebReadStore({ currentOwner, onLock }) {
 
   const withVault = (owner, task) => navigator.locks.request(`varavu-vault:${owner}`, task);
 
-  async function enable(owner, passphrase, verifyOnline) {
+  // Delete one account atomically, including its encrypted outbox. The
+  // caller must first verify account ownership and obtain reset consent.
+  async function reset(owner, replacement) {
+    if (!owner) throw new Error('No account selected.');
+    const db = await open();
+    await new Promise((resolve, reject) => {
+      const stores = ['reads', 'state', 'downloads'];
+      const tx = db.transaction(['vaults', ...stores], 'readwrite');
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error || new Error('Offline reset failed.'));
+      if (replacement) tx.objectStore('vaults').put(replacement, owner);
+      else tx.objectStore('vaults').delete(owner);
+      const range = IDBKeyRange.bound([owner], [owner, []]);
+      for (const name of stores) tx.objectStore(name).delete(range);
+    });
+    invalidate(owner);
+  }
+
+  function invalidate(owner) {
+    if (active?.owner === owner) lock();
+    // Other tabs must drop old keys even when the account ID hasn't changed.
+    try { localStorage.setItem('varavu-vault-invalidated', JSON.stringify([owner, crypto.randomUUID()])); }
+    catch { /* Storage notifications unavailable. */ }
+  }
+
+  async function rewrap(owner, current, next) {
+    const record = await vault(owner);
+    if (!record) return;
+    const aad = associatedData(owner, 'vault', record.verifiedAt);
+    const oldKey = await keyFromPassphrase(current, record.salt);
+    const secret = new Uint8Array(await decrypt(oldKey, record.wrapped, aad));
+    try {
+      const salt = random(16);
+      const wrapped = await encrypt(await keyFromPassphrase(next, salt), secret, aad);
+      await transaction('vaults', 'readwrite', store => store.put({ ...record, salt, wrapped }, owner));
+      invalidate(owner);
+    } finally { secret.fill(0); }
+  }
+
+  async function enable(owner, passphrase, verifyOnline, replace = false) {
     const epoch = ++generation;
     check(owner, epoch);
-    if (passphrase.length < 12) throw new Error('Use an offline passphrase of at least 12 characters.');
+    if (passphrase.length < 8) throw new Error('Use at least 8 characters.');
     const salt = random(16);
     const wrappingKey = await keyFromPassphrase(passphrase, salt);
     const keys = await newDownloadKeys().catch(() => null);
@@ -204,8 +243,9 @@ export function createWebReadStore({ currentOwner, onLock }) {
       const receiving = download && await loadDownload(owner, sessionKey, record);
       check(owner, epoch);
       // add prevents replacing an existing vault from a second tab.
-      await transaction('vaults', 'readwrite', store => store.add(record, owner));
-      await activate(owner, epoch, secret, Math.max(verifiedAt + MAX_OFFLINE_MS, download?.lease.expiresAt || 0), receiving);
+      if (replace) await reset(owner, record);
+      else await transaction('vaults', 'readwrite', store => store.add(record, owner));
+      await activate(owner, replace ? generation : epoch, secret, Math.max(verifiedAt + MAX_OFFLINE_MS, download?.lease.expiresAt || 0), receiving);
     } finally {
       secret.fill(0);
       keys?.privateKey.fill(0);
@@ -222,7 +262,7 @@ export function createWebReadStore({ currentOwner, onLock }) {
     try {
       secret = new Uint8Array(await decrypt(wrappingKey, record.wrapped, associatedData(owner, 'vault', record.verifiedAt)));
     } catch {
-      throw new Error('Could not unlock offline storage. Check your passphrase.');
+      throw Object.assign(new Error('Incorrect password for offline sign-in.'), { vaultMismatch: true });
     }
     let keys;
     try {
@@ -459,6 +499,8 @@ export function createWebReadStore({ currentOwner, onLock }) {
   }
 
   return { hasVault: async owner => !!(await vault(owner)),
+    reset: owner => withVault(owner, () => reset(owner)),
+    rewrap: (owner, current, next) => withVault(owner, () => rewrap(owner, current, next)),
     enable: (owner, ...args) => withVault(owner, () => enable(owner, ...args)),
     unlock: (owner, ...args) => withVault(owner, () => unlock(owner, ...args)),
     lock, unlocked, touch, read, save, remove, state, prepareDownload, stage, importDownloads };

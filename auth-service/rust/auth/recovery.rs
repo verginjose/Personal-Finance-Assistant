@@ -489,6 +489,7 @@ async fn reset_inner(app: &App, body: &Value) -> Result<Response> {
     revoke_all_sessions(app, &user.email, user.id).await?;
     tx.commit().await.map_err(Error::internal)?;
     publish_all_sessions_revoked(app, user.id).await;
+    let owner = user.id;
     // A notification is best-effort, does not affect the completed reset and
     // is also counted against the shared sender budget.
     let mut redis = app.redis.clone();
@@ -509,8 +510,11 @@ return 1
             tracing::warn!("Password-reset confirmation delivery was not confirmed");
         }
     });
-    let mut response =
-        Json(json!({"message":"Password reset. Please sign in again."})).into_response();
+    let mut response = Json(json!({
+        "message": "Password reset. Please sign in again.",
+        "userId": owner
+    }))
+    .into_response();
     response
         .headers_mut()
         .insert("set-cookie", cookie("", true));

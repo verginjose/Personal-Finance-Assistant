@@ -164,6 +164,13 @@ class GrafanaCloudTests(unittest.TestCase):
         self.assertNotIn("not available", loki_json)
         self.assertIn("count_over_time", loki_json)
         self.assertIn("LokiVariableQueryEditor-VariableQuery", loki_json)
+        # Ensure Loki queries include a non-empty matcher and don't escape allValue=".*" via :regex.
+        self.assertIn('namespace=~\\".+\\"', loki_json)
+        self.assertNotIn("${service:regex}", loki_json)
+        self.assertNotIn("${level:regex}", loki_json)
+        # Ensure Postgres relabel normalizes integrations/postgres -> postgres-health.
+        alloy_cfg = (render.CLOUD / "config.alloy").read_text()
+        self.assertIn('replacement = "postgres-health"', alloy_cfg)
         with self.assertRaises(ValueError):
             list(import_cloud.dashboards("cloud-metrics", "private-logs", "cloud-loki"))
 

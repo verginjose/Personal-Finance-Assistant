@@ -111,6 +111,11 @@ prometheus.relabel "postgres" {
     regex = "up|pfa_postgres_.*|pg_up|pg_exporter_last_scrape_error"
     action = "keep"
   }
+  rule {
+    target_label = "job"
+    replacement = "postgres-health"
+    action = "replace"
+  }
 }
 
 prometheus.scrape "postgres" {

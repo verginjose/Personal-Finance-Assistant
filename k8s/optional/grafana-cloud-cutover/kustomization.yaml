@@ -1,9 +1,13 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: pfa
 resources:
-  - workloads.yaml
+  - ../../infrastructure
+patches:
+  - path: workloads.yaml
 configMapGenerator:
   - name: canary-prometheus-config
+    namespace: pfa
     files:
       - prometheus.yml=canary-prometheus.yml
+generatorOptions:
+  disableNameSuffixHash: true

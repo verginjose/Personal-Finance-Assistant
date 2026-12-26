@@ -13,13 +13,10 @@ metadata:
     argocd.argoproj.io/sync-wave: "2"
 spec:
   project: pfa-system
-  sources:
-    - repoURL: https://github.com/verginjose/Personal-Finance-Assistant.git
-      targetRevision: master
-      path: k8s/system
-    - repoURL: https://github.com/verginjose/Personal-Finance-Assistant.git
-      targetRevision: master
-      path: k8s/optional/grafana-cloud-logs-cutover
+  source:
+    repoURL: https://github.com/verginjose/Personal-Finance-Assistant.git
+    targetRevision: master
+    path: k8s/optional/grafana-cloud-logs-cutover
   destination:
     server: https://kubernetes.default.svc
     namespace: pfa-system

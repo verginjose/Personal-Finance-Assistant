@@ -30,19 +30,19 @@ LOKI_QUERY_MAP = {
         "maxLines": 100,
     },
     'service:~"^(${service:raw})$" level:~"^(${level:raw})$" (_msg:~"(?i)${search:raw}" OR logger:~"(?i)${search:raw}") | stats count() value': {
-        "expr": 'sum(count_over_time({service=~"${service:regex}", level=~"${level:regex}"} |~ "(?i)${search:raw}" [$__range]))',
+        "expr": 'sum(count_over_time({namespace=~".+", service=~"${service:raw}", level=~"${level:raw}"} |~ "(?i)${search:raw}" [$__range]))',
         "queryType": "instant",
     },
     'service:~"^(${service:raw})$" level:="ERROR" (_msg:~"(?i)${search:raw}" OR logger:~"(?i)${search:raw}") | stats count() value': {
-        "expr": 'sum(count_over_time({service=~"${service:regex}", level="ERROR"} |~ "(?i)${search:raw}" [$__range]))',
+        "expr": 'sum(count_over_time({namespace=~".+", service=~"${service:raw}", level="ERROR"} |~ "(?i)${search:raw}" [$__range]))',
         "queryType": "instant",
     },
     'service:~"^(${service:raw})$" level:="WARN" (_msg:~"(?i)${search:raw}" OR logger:~"(?i)${search:raw}") | stats count() value': {
-        "expr": 'sum(count_over_time({service=~"${service:regex}", level="WARN"} |~ "(?i)${search:raw}" [$__range]))',
+        "expr": 'sum(count_over_time({namespace=~".+", service=~"${service:raw}", level="WARN"} |~ "(?i)${search:raw}" [$__range]))',
         "queryType": "instant",
     },
     'service:~"^(${service:raw})$" level:~"^(${level:raw})$" (_msg:~"(?i)${search:raw}" OR logger:~"(?i)${search:raw}") | limit 1000': {
-        "expr": '{service=~"${service:regex}", level=~"${level:regex}"} |~ "(?i)${search:raw}"',
+        "expr": '{namespace=~".+", service=~"${service:raw}", level=~"${level:raw}"} |~ "(?i)${search:raw}"',
         "queryType": "range",
         "maxLines": 1000,
     },

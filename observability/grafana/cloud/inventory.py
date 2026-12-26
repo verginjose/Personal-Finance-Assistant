@@ -122,13 +122,14 @@ def cloud_relabel_rules_by_job():
     by_job["postgres-health"] = [
         {"source_labels": ["__name__"], "regex": "up|pfa_postgres_.*|pg_up|pg_exporter_last_scrape_error", "action": "keep"},
     ]
-    by_job["alloy"] = [
+    by_job["prometheus"] = [
         {
             "source_labels": ["__name__"],
             "regex": "up|prometheus_remote_storage_(samples_pending|samples_total|samples_failed_total|samples_dropped_total|samples_retried_total|highest_timestamp_in_seconds|queue_highest_sent_timestamp_seconds)",
             "action": "keep",
         },
     ]
+    by_job["alloy"] = by_job["prometheus"]
     return by_job
 
 
@@ -144,6 +145,7 @@ def build_inventory():
         if j["job_name"] != "grafana"
     }
     base_intervals["postgres-health"] = "30s"
+    base_intervals["prometheus"] = "30s"
     base_intervals["alloy"] = "30s"
 
     entries = []

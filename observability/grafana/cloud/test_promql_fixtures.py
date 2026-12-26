@@ -30,7 +30,7 @@ def build_suite():
                 "name": "pfa-cloud-collector-missing: healthy vs stopped heartbeat",
                 "interval": "30s",
                 "input_series": [
-                    {"series": 'up{job="alloy"}', "values": "1 1 1 1 1 _ _ _ _ _ _ _ _ _ _ _"},
+                    {"series": 'up{job="prometheus"}', "values": "1 1 1 1 1 _ _ _ _ _ _ _ _ _ _ _"},
                 ],
                 "promql_expr_test": [
                     {
@@ -41,15 +41,15 @@ def build_suite():
                     {
                         "expr": rule_expr("pfa-cloud-collector-missing"),
                         "eval_time": "8m",
-                        "exp_samples": [{"labels": '{job="alloy"}', "value": 1}],
+                        "exp_samples": [{"labels": '{job="prometheus"}', "value": 1}],
                     },
                 ],
             },
             {
-                "name": "pfa-target-down: exporter fails while alloy stays up",
+                "name": "pfa-target-down: exporter fails while prometheus stays up",
                 "interval": "30s",
                 "input_series": [
-                    {"series": 'up{job="alloy"}', "values": "1x6"},
+                    {"series": 'up{job="prometheus"}', "values": "1x6"},
                     {"series": 'up{job="workload-state"}', "values": "1x6"},
                     {"series": 'up{job="laptop"}', "values": "1 1 0 0 0 0"},
                     {"series": 'up{job="vector"}', "values": "1x6"},
@@ -65,8 +65,8 @@ def build_suite():
                     {"series": 'up{job="rabbitmq"}', "values": "1x6"},
                     {"series": 'kube_deployment_spec_replicas{job="workload-state",namespace="pfa",deployment="edge-router"}', "values": "1x6"},
                     {"series": 'kube_deployment_status_replicas_ready{job="workload-state",namespace="pfa",deployment="edge-router"}', "values": "1x6"},
-                    {"series": 'kube_deployment_spec_replicas{job="workload-state",namespace="pfa",deployment="alloy"}', "values": "1x6"},
-                    {"series": 'kube_deployment_status_replicas_ready{job="workload-state",namespace="pfa",deployment="alloy"}', "values": "1x6"},
+                    {"series": 'kube_deployment_spec_replicas{job="workload-state",namespace="pfa",deployment="prometheus"}', "values": "1x6"},
+                    {"series": 'kube_deployment_status_replicas_ready{job="workload-state",namespace="pfa",deployment="prometheus"}', "values": "1x6"},
                     {"series": 'rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name="auth-service"}', "values": "2x6"},
                     {"series": 'rollout_info_replicas_available{job="argo-rollouts",namespace="pfa",name="auth-service"}', "values": "2x6"},
                     {"series": 'rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name="command-service"}', "values": "2x6"},
@@ -177,9 +177,9 @@ def build_suite():
                 "name": "pfa-cloud-remote-write-failing and lag",
                 "interval": "30s",
                 "input_series": [
-                    {"series": 'prometheus_remote_storage_samples_failed_total{job="alloy"}', "values": "0 0 0 5 10"},
-                    {"series": 'prometheus_remote_storage_highest_timestamp_in_seconds{job="alloy"}', "values": "1000 1030 1060 1200 1300"},
-                    {"series": 'prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="alloy",remote_name="cloud"}', "values": "990 1020 1050 1050 1050"},
+                    {"series": 'prometheus_remote_storage_samples_failed_total{job="prometheus"}', "values": "0 0 0 5 10"},
+                    {"series": 'prometheus_remote_storage_highest_timestamp_in_seconds{job="prometheus"}', "values": "1000 1030 1060 1200 1300"},
+                    {"series": 'prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="prometheus",remote_name="cloud"}', "values": "990 1020 1050 1050 1050"},
                 ],
                 "promql_expr_test": [
                     {
@@ -212,7 +212,7 @@ def build_suite():
                 "name": "Metric delivery falls below one fifth of baseline",
                 "interval": "1m",
                 "input_series": [
-                    {"series": 'prometheus_remote_storage_samples_total{job="alloy"}', "values": "0+600x60 36060+60x4"},
+                    {"series": 'prometheus_remote_storage_samples_total{job="prometheus"}', "values": "0+600x60 36060+60x4"},
                 ],
                 "promql_expr_test": [
                     {"expr": rule_expr("pfa-cloud-metrics-volume-low"), "eval_time": "65m", "exp_samples": [{"labels": "{}", "value": 1}]},

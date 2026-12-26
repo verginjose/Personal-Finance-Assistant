@@ -57,9 +57,9 @@ def pg_expr(sql):
 
 
 def rewrite_promql(expr):
-    # The cloud collector replaces the local Grafana metrics job.
-    return expr.replace('grafana|', 'alloy|').replace('|grafana', '|alloy').replace(
-        'job="grafana"', 'job="alloy"').replace('deployment="grafana"', 'deployment="alloy"')
+    # Unified Prometheus replaces both local Grafana metrics and standalone Alloy.
+    return expr.replace('grafana|', '').replace('|grafana', '').replace(
+        'job="grafana"', 'job="prometheus"').replace('deployment="grafana"', 'deployment="prometheus"')
 
 
 def retarget(obj, uid, logs_uid=None):
@@ -72,7 +72,7 @@ def retarget(obj, uid, logs_uid=None):
         if obj == "victorialogs-ds" and logs_uid:
             return logs_uid
         if isinstance(obj, str):
-            return obj.replace("prometheus|grafana|vector|cloudflared", "prometheus|alloy|vector|cloudflared")
+            return obj.replace("prometheus|grafana|vector|cloudflared", "prometheus|vector|cloudflared")
         return obj
     result = {}
     for name, value in obj.items():
@@ -222,8 +222,8 @@ def alerts(uid, org_id=1, active=False, loki_uid=None):
     rules = [
         cloud_rule(
             "pfa-cloud-collector-missing", "Home server metrics stopped",
-            'absent_over_time(up{job="alloy"}[5m]) or on() vector(0)', 0, "2m",
-            "critical", "availability", "No Alloy heartbeat received",
+            'absent_over_time(up{job="prometheus"}[5m]) or on() vector(0)', 0, "2m",
+            "critical", "availability", "No Prometheus heartbeat received",
             "Check K3s, internet connectivity and the Grafana Cloud token.",
             no_data="Alerting",
         ),
@@ -235,31 +235,31 @@ def alerts(uid, org_id=1, active=False, loki_uid=None):
         ),
         cloud_rule(
             "pfa-cloud-dpm-high", "Grafana Cloud DPM nearing Free budget",
-            'sum(rate(prometheus_remote_storage_samples_total{job="alloy"}[5m])) * 60', 8000, "10m",
-            "warning", "availability", "Alloy upload rate exceeded 8,000 samples/min",
+            'sum(rate(prometheus_remote_storage_samples_total{job="prometheus"}[5m])) * 60', 8000, "10m",
+            "warning", "availability", "Prometheus upload rate exceeded 8,000 samples/min",
             "Verify Grafana Cloud Billing & Usage DPM and trim optional uploads before exceeding Free limits.",
         ),
         cloud_rule(
-            "pfa-cloud-remote-write-failing", "Alloy remote write failures or drops",
-            export_failures('job="alloy"', "prometheus_remote_storage_samples_failed_total",
+            "pfa-cloud-remote-write-failing", "Prometheus remote write failures or drops",
+            export_failures('job="prometheus"', "prometheus_remote_storage_samples_failed_total",
                             "prometheus_remote_storage_samples_dropped_total"),
-            0, "1m", "warning", "availability", "Alloy failed or dropped samples to Grafana Cloud",
-            "Check Alloy logs for HTTP 401/429/5xx rejections, quota limits or WAN instability.",
+            0, "1m", "warning", "availability", "Prometheus failed or dropped samples to Grafana Cloud",
+            "Check Prometheus logs for HTTP 401/429/5xx rejections, quota limits or WAN instability.",
         ),
         cloud_rule(
-            "pfa-cloud-remote-write-lag", "Alloy remote write backlog stale",
-            'max(max by (instance, component_id) (prometheus_remote_storage_highest_timestamp_in_seconds{job="alloy"}) '
-            '- min by (instance, component_id) (prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="alloy"}))',
-            120, "5m", "warning", "availability", "Alloy remote-write queue is more than 2 minutes behind",
-            "Check WAN connectivity, Alloy WAL capacity and Grafana Cloud ingestion health.",
+            "pfa-cloud-remote-write-lag", "Prometheus remote write backlog stale",
+            'max(max by (instance) (prometheus_remote_storage_highest_timestamp_in_seconds{job="prometheus"}) '
+            '- min by (instance) (prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="prometheus"}))',
+            120, "5m", "warning", "availability", "Prometheus remote-write queue is more than 2 minutes behind",
+            "Check WAN connectivity, Prometheus WAL capacity and Grafana Cloud ingestion health.",
             no_data="Alerting",
         ),
         cloud_rule(
-            "pfa-cloud-metrics-volume-low", "Alloy sample delivery rate fell over 80%",
-            '0.2 * sum(rate(prometheus_remote_storage_samples_total{job="alloy"}[1h] offset 5m)) '
-            '- (sum(rate(prometheus_remote_storage_samples_total{job="alloy"}[5m])) or vector(0))',
+            "pfa-cloud-metrics-volume-low", "Prometheus sample delivery rate fell over 80%",
+            '0.2 * sum(rate(prometheus_remote_storage_samples_total{job="prometheus"}[1h] offset 5m)) '
+            '- (sum(rate(prometheus_remote_storage_samples_total{job="prometheus"}[5m])) or vector(0))',
             0, "10m", "warning", "availability", "Metric delivery fell below 20% of the preceding hour",
-            "Compare Alloy scrape targets, remote-write throughput and recent relabel changes.",
+            "Compare Prometheus scrape targets, remote-write throughput and recent relabel changes.",
         ),
     ]
     if loki_uid:

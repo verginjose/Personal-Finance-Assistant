@@ -108,8 +108,10 @@ class GrafanaCloudTests(unittest.TestCase):
         local_istio = next(j for j in local["scrape_configs"] if j["job_name"] == "istio-proxy")
         self.assertTrue(any(r.get("replacement") == "5s" for r in local_istio["relabel_configs"]))
         self.assertTrue(any(r.get("replacement") == "4s" for r in local_istio["relabel_configs"]))
-        pro, grafana = yaml.safe_load_all((render.CUTOVER / "workloads.yaml").read_text())
+        pro, grafana, victorialogs = yaml.safe_load_all((render.CUTOVER / "workloads.yaml").read_text())
         self.assertEqual(grafana["spec"]["replicas"], 0)
+        self.assertEqual(victorialogs["spec"]["replicas"], 0)
+        self.assertEqual(victorialogs["kind"], "StatefulSet")
         self.assertEqual(pro["spec"]["replicas"], 1)
         self.assertEqual(pro["spec"]["selector"], {"matchLabels": {"app": "prometheus"}})
         pod = pro["spec"]["template"]["spec"]
@@ -192,6 +194,14 @@ class GrafanaCloudTests(unittest.TestCase):
         self.assertEqual(np["ingress"], [])
         external = [r for r in np["egress"] if any(p.get("ipBlock", {}).get("cidr") == "0.0.0.0/0" for p in r["to"])]
         self.assertEqual(external[0]["ports"], [{"port": 443, "protocol": "TCP"}])
+        # Cutover Vector config combines Cloud Loki + pfa_log_errors_total exporter in one RAM-only pod.
+        cut_cfg = yaml.safe_load((render.CLOUD_LOGS_CUTOVER / "vector.yaml").read_text())
+        self.assertEqual(set(cut_cfg["sinks"]), {"grafana_cloud_loki", "prometheus_exporter"})
+        self.assertEqual(cut_cfg["sinks"]["prometheus_exporter"]["inputs"], ["error_metrics"])
+        cut_ds = yaml.safe_load((render.CLOUD_LOGS_CUTOVER / "workloads.yaml").read_text())
+        cut_vols = {v["name"]: v for v in cut_ds["spec"]["template"]["spec"]["volumes"]}
+        self.assertEqual(cut_vols["data"]["emptyDir"]["medium"], "Memory")
+        self.assertEqual(cut_vols["tmp"]["emptyDir"]["medium"], "Memory")
 
     def test_alerts_preserve_rule_uids_and_thresholds(self):
         original = yaml.safe_load((import_cloud.ROOT / "provisioning/alerting/rules.yml").read_text())

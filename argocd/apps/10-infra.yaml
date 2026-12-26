@@ -28,6 +28,9 @@ spec:
     - repoURL: https://github.com/verginjose/Personal-Finance-Assistant.git
       targetRevision: master
       path: k8s/config/infra
+    - repoURL: https://github.com/verginjose/Personal-Finance-Assistant.git
+      targetRevision: master
+      path: k8s/optional/grafana-cloud-cutover
   destination:
     server: https://kubernetes.default.svc
     namespace: pfa

@@ -1,0 +1,202 @@
+# Grafana Cloud metrics, dashboards and alerts (opt-in)
+
+This migration is intentionally not deployed by a normal merge. It starts a
+single Alloy collector on the existing K3s cluster, sends *new* metrics
+to Grafana Cloud and imports the repository's dashboards and alert rules.
+No historical Prometheus data is transferred. Metrics buffering uses RAM
+rather than a PVC. Keep the cloud stack on the desired Free plan and check
+actual usage before cutting over: application and Envoy label cardinality,
+scrape frequency and series churn affect usage. There is no hard bill cap in
+this manifest. If usage is too high, stop the Alloy app and trim unused
+metrics only after checking dashboard/alert queries.
+
+## 1. Credentials and collector
+
+In Grafana Cloud, choose **Connect Prometheus metrics → existing instance →
+send metrics → Alloy**. Create a stack-scoped access policy token with
+`metrics:write` only. Copy the remote-write URL and numeric metrics instance ID.
+On the laptop from the updated repo root:
+
+```sh
+# Fedora: install python3-pyyaml if PyYAML is missing.
+python3 observability/grafana/cloud/credentials.py
+kubectl -n argocd get app pfa-infra pfa-apps pfa-system
+kubectl kustomize k8s/optional/grafana-cloud >/dev/null
+kubectl apply --dry-run=server -k k8s/optional/grafana-cloud
+kubectl apply -f argocd/optional/grafana-cloud.yaml
+kubectl -n pfa rollout status deploy/alloy --timeout=180s
+kubectl -n pfa logs deploy/alloy -c alloy --tail=100
+```
+
+Ensure the existing pfa-infra, pfa-apps and pfa-system applications are
+Synced/Healthy first (updated ingress rules are required). The opt-in
+pfa-grafana-cloud app is independently managed by Argo CD and does not change
+the normal app-of-apps. There is no public Alloy Service. It reuses
+the existing Prometheus service account, Istio mTLS certificates,
+K3s discovery, workload-state sidecar and laptop/Vector exporters.
+The PostgreSQL exporter uses the existing read-only monitoring role and TLS
+`verify-full` inside the cluster. Only three numerical replication/connection
+statistics are exported, not transaction rows or SQL text.
+Raw logs and traces are **not** uploaded; Vector still exports error counts.
+
+The access token belongs only in the Kubernetes Secret (or use your normal
+SealedSecret procedure). Do not paste it in a PR/chat or use
+`kubectl get secret -o yaml` in screenshots. Rotate using the same credentials
+script, then restart Alloy if the reloader did not do so. Recreate the Secret
+after a cluster restore. An expired token stops uploads. A RAM-only WAL is
+bounded by its volume size; a pod deletion or long WAN outage can lose queued
+samples. No local history is promised.
+
+Allow several scrapes, and open Grafana Cloud Explore with the built-in
+Prometheus source. Verify all core targets, TLS, and query results:
+
+```promql
+count by(job) (up)
+up{job="alloy"}
+up{job="laptop"}
+up{job="workload-state"}
+up{job="kubelet-cadvisor"}
+pg_up{job="postgres-health"}
+pfa_postgres_connections_percent{job="postgres-health"}
+pfa_postgres_streaming_replicas{job="postgres-health"}
+pfa_postgres_replay_lag_seconds{job="postgres-health"}
+prometheus_remote_storage_samples_pending{job="alloy"}
+count({__name__=~".+"})
+```
+
+The last query estimates currently queryable series, **not** the billing
+measurement. Check actual active/billable series and plan limits in the
+Cloud usage page. Each target used by existing alerts must be present;
+readiness alone does not prove remote-write delivery. Inspect the Alloy UI
+locally with `kubectl -n pfa port-forward deploy/alloy 12345:12345` (bind to
+localhost) and compare the original dashboard queries. Scrape and WAL
+resource requests are starting estimates, not measured savings.
+
+## 2. Import dashboards and alert rules
+
+Find the built-in **Prometheus** data source UID (Connections → Data sources
+→ open it; UID is in the URL). Create a separate, temporary **Grafana
+service account token** in the Cloud stack with permissions to read the data
+source, and edit dashboards, folders and alert rules. This is not the metrics
+write token. Keep it on the laptop only.
+
+```sh
+python3 observability/grafana/cloud/import_cloud.py --metrics-uid YOUR_UID
+export GRAFANA_CLOUD_URL=https://YOUR_STACK.grafana.net
+read -rsp 'Grafana service account token: ' GRAFANA_CLOUD_ADMIN_TOKEN; echo
+export GRAFANA_CLOUD_ADMIN_TOKEN
+python3 observability/grafana/cloud/import_cloud.py --metrics-uid YOUR_UID --apply
+```
+
+The importer uses the Grafana dashboard and legacy alerting provisioning HTTP
+APIs (still supported) and starts all rules **paused**. It preserves dashboard
+and rule UIDs, titles, evaluation intervals, thresholds, severity and existing
+rule conditions. The folder is Varavu Production. It maps SQL-based health
+panels and three PostgreSQL alerts to the local SQL exporter metrics, replaces
+local Grafana availability checks with Alloy and adds a cloud heartbeat
+alert. The alert state lists are native to Cloud; the local firing-count
+metric is replaced with a link to the Cloud alert list.
+
+The five dashboards are imported. Since raw logs are not sent, log panels
+and the Logs Explorer display a clear unavailable notice; application
+error-rate alerts still work. If a privately connected VictoriaLogs
+data source is already configured and working in your cloud stack, add
+`--victorialogs-uid YOUR_LOGS_UID` to retain the original LogsQL panels.
+Do not expose VictoriaLogs, Redis or PostgreSQL publicly. Cloud dashboard
+links to the unprovisioned Postgres/Redis debug dashboards are removed.
+
+Test the graphs, recent query windows, alert rule previews and contact point
+delivery. Recreate Telegram/email/PagerDuty contact points and the notification
+policy in Cloud manually (secrets are intentionally not in Git). Set any
+scheduled downtime mute timings if you stop K3s nightly. Confirm a notification
+reaches you, then unpause Cloud alerts:
+
+```sh
+python3 observability/grafana/cloud/import_cloud.py --metrics-uid YOUR_UID --apply --activate-alerts
+unset GRAFANA_CLOUD_ADMIN_TOKEN
+```
+
+Use the same optional logs UID on both imports. A rerun updates the
+repository's dashboards/rules; it will refuse existing unrelated folder or rule
+UIDs and unexpected rules in the groups. Do not rerun without
+`--activate-alerts` after cutover unless intentionally pausing them. Changes
+are not atomic across the cloud API; inspect the results and rerun if a request
+fails. Revoke the temporary service account token when done. Remove duplicate
+local notifications only after Cloud notifications are confirmed.
+
+## 3. Cut over local storage
+
+Once Cloud has working dashboards/alerts and the active series fit the chosen
+plan, add this as the **last** source of `spec.sources` in
+`argocd/apps/10-infra.yaml` in a follow-up Git commit (do **not** do this
+before validation):
+
+```yaml
+    - repoURL: https://github.com/verginjose/Personal-Finance-Assistant.git
+      targetRevision: master
+      path: k8s/optional/grafana-cloud-cutover
+```
+
+Argo CD deliberately takes the last definition when multiple sources define
+a resource. The expected RepeatedResourceWarning names only
+Deployment/prometheus and Deployment/grafana. All other resources, including
+PVCs, RBAC, exporters and databases, stay unchanged. The overlay scales
+local Grafana to zero and keeps only a **RAM-backed, two-hour / 128 MB**
+local Prometheus query path for the existing Argo Rollouts canary gate and
+optional Kiali; the memory volume is capped at 256 MiB. It does not forward
+anything to the cloud; Alloy is the sole uploader. Incoming traffic and
+canary analysis remain local even if the internet is down. This is a purposely
+small local exception to cloud-only collection rather than breaking safe releases.
+
+```sh
+kubectl kustomize k8s/optional/grafana-cloud-cutover >/dev/null
+kubectl apply --dry-run=server -k k8s/optional/grafana-cloud-cutover
+kubectl -n pfa rollout status deploy/prometheus --timeout=180s
+kubectl -n pfa exec deploy/prometheus -c prometheus -- promtool query instant http://localhost:9090 'up{job="istio-proxy"}'
+kubectl -n pfa get pods -l app=grafana
+kubectl -n pfa top pods
+```
+
+Do not cut over during an active rollout. Wait for several scrapes and
+verify the next canary analysis. Existing volumes are kept unmounted for
+rollback; this avoids destroying Grafana-managed notification settings or
+Prometheus data before verification. They occupy disk space but get no new
+metric writes. The old Grafana hostname will stop working; remove its
+Cloudflare public hostname after successful cutover. Use the cloud stack URL
+instead. Local VictoriaLogs and Vector remain because this is a metrics-only
+migration, not a log-storage migration. Avoid standalone
+`k8s/apply-observability.sh` or other manual commands that restore the base
+local monitoring after the overlay is active.
+
+To roll back, revert the extra source in Git and sync pfa-root/pfa-infra;
+wait until local dashboards and alerts work. Pause Cloud rules, then delete
+the opt-in Alloy Application and its dedicated token/Secret (use cascade
+deletion of the app's resources; do not remove shared RBAC or exporter pods).
+The retained PVCs make rollback possible without backfilling Cloud.
+
+## Maintaining the configs
+
+After modifying the base Prometheus scrape config, or the Prometheus/Grafana
+workload manifests, run:
+
+```sh
+python3 observability/grafana/cloud/render.py
+python3 observability/grafana/cloud/render.py --check
+python3 -m unittest discover -s observability/grafana/tests -p 'test_cloud.py'
+```
+
+Keep the generated Alloy config and canary override in sync. Before deploying,
+validate the native config with the pinned Alloy image (Podman example;
+dummy values are used for config validation only):
+
+```sh
+podman run --rm -v "$PWD/k8s/optional/grafana-cloud:/etc/alloy:ro,Z" \
+  -e GRAFANA_CLOUD_REMOTE_WRITE_URL=https://prometheus-example.grafana.net/api/prom/push \
+  -e GRAFANA_CLOUD_METRICS_USER=1 -e GRAFANA_CLOUD_METRICS_TOKEN=placeholder \
+  -e POSTGRES_DS_USER=monitor -e POSTGRES_DS_PASSWORD=placeholder -e POSTGRES_DS_DB=finance \
+  grafana/alloy:v1.21.2 validate /etc/alloy/config.alloy
+```
+
+References: [Alloy scrape](https://grafana.com/docs/alloy/latest/reference/components/prometheus/prometheus.scrape/),
+[remote write](https://grafana.com/docs/alloy/latest/reference/components/prometheus/prometheus.remote_write/),
+[alert provisioning](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/alerting_provisioning/).

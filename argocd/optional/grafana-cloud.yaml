@@ -1,0 +1,23 @@
+# Opt-in: apply after creating the cloud upload Secret and syncing pfa-apps/system.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pfa-grafana-cloud
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: pfa-infra
+  source:
+    repoURL: https://github.com/verginjose/Personal-Finance-Assistant.git
+    targetRevision: master
+    path: k8s/optional/grafana-cloud
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: pfa
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false

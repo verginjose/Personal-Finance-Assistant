@@ -16,6 +16,7 @@ resources:
   - canary-analysis.yaml
   - cluster-test-script.yaml
   - cluster-test.yaml
+  - test-data-cleanup.yaml
   - ../cluster-test
 patches:
   - patch: |-
@@ -31,5 +32,11 @@ configMapGenerator:
     namespace: pfa
     files:
       - canary-traffic.py
+    options:
+      disableNameSuffixHash: true
+  - name: test-data-cleanup-script
+    namespace: pfa
+    files:
+      - test-data-cleanup.py
     options:
       disableNameSuffixHash: true

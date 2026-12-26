@@ -44,7 +44,7 @@ spec:
         - name: GOMEMLIMIT
           value: 256MiB
         args:
-        - --config.file=/etc/prometheus/prometheus.yml
+        - --config.file=/run/prometheus/prometheus.yml
         - --storage.tsdb.path=/prometheus
         - --web.enable-lifecycle
         - --storage.tsdb.retention.time=2h
@@ -57,11 +57,14 @@ spec:
         - name: istio-certs
           mountPath: /etc/prom-certs
           readOnly: true
-        - name: config
-          mountPath: /etc/prometheus/prometheus.yml
-          subPath: prometheus.yml
         - name: data
           mountPath: /prometheus
+        - name: prometheus-rendered
+          mountPath: /run/prometheus
+          readOnly: true
+        - name: grafana-cloud-metrics
+          mountPath: /etc/grafana-cloud
+          readOnly: true
         resources:
           requests:
             cpu: 50m
@@ -87,6 +90,74 @@ spec:
             drop:
             - ALL
           readOnlyRootFilesystem: true
+      - name: workload-state
+        image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+        args:
+        - --host=127.0.0.1
+        - --telemetry-host=127.0.0.1
+        - --namespaces=pfa
+        - --resources=deployments,statefulsets,pods,cronjobs
+        - --metric-allowlist=kube_deployment_spec_replicas,kube_deployment_status_replicas_ready,kube_statefulset_replicas,kube_statefulset_status_replicas_ready,kube_pod_container_status_restarts_total,kube_pod_status_ready,kube_cronjob_created,kube_cronjob_status_last_successful_time,kube_cronjob_status_last_schedule_time,kube_cronjob_status_active,kube_cronjob_spec_suspend
+        resources:
+          requests:
+            cpu: 5m
+            memory: 24Mi
+          limits:
+            cpu: 100m
+            memory: 96Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      - name: postgres-exporter
+        image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1@sha256:38606faa38c54787525fb0ff2fd6b41b4cfb75d455c1df294927c5f611699b17
+        imagePullPolicy: IfNotPresent
+        args:
+        - --web.listen-address=127.0.0.1:9187
+        - --disable-default-metrics
+        - --disable-settings-metrics
+        - --extend.query-path=/etc/postgres-exporter/postgres-queries.yaml
+        env:
+        - name: POSTGRES_DS_DB
+          valueFrom:
+            secretKeyRef:
+              name: postgres-grafana-secrets
+              key: DB_NAME
+        - name: DATA_SOURCE_USER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-grafana-secrets
+              key: DB_USER
+        - name: DATA_SOURCE_PASS
+          valueFrom:
+            secretKeyRef:
+              name: postgres-grafana-secrets
+              key: DB_PASSWORD
+        - name: DATA_SOURCE_URI
+          value: postgres-primary:5432/$(POSTGRES_DS_DB)?sslmode=verify-full&sslrootcert=/etc/postgres-ca/ca.crt
+        volumeMounts:
+        - name: config
+          mountPath: /etc/postgres-exporter/postgres-queries.yaml
+          subPath: postgres-queries.yaml
+          readOnly: true
+        - name: postgres-ca
+          mountPath: /etc/postgres-ca
+          readOnly: true
+        resources:
+          requests:
+            cpu: 5m
+            memory: 16Mi
+          limits:
+            cpu: 100m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
       volumes:
       - name: istio-certs
         emptyDir:
@@ -98,7 +169,64 @@ spec:
         emptyDir:
           medium: Memory
           sizeLimit: 256Mi
+      - name: prometheus-rendered
+        emptyDir:
+          medium: Memory
+          sizeLimit: 1Mi
+      - name: grafana-cloud-metrics
+        secret:
+          secretName: grafana-cloud-metrics
+      - name: postgres-ca
+        configMap:
+          name: postgres-ca
       $patch: replace
+      dnsConfig:
+        options:
+        - name: ndots
+          value: '1'
+      initContainers:
+      - name: render-prometheus-config
+        image: busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+        imagePullPolicy: IfNotPresent
+        command:
+        - /bin/sh
+        - -c
+        - "set -eu\nawk '{\n  s = $0\n  while ((i = index(s, \"__GRAFANA_CLOUD_REMOTE_WRITE_URL__\"\
+          )) > 0)\n    s = substr(s, 1, i - 1) ENVIRON[\"GRAFANA_CLOUD_REMOTE_WRITE_URL\"\
+          ] substr(s, i + 34)\n  while ((i = index(s, \"__GRAFANA_CLOUD_METRICS_USER__\"\
+          )) > 0)\n    s = substr(s, 1, i - 1) ENVIRON[\"GRAFANA_CLOUD_METRICS_USER\"\
+          ] substr(s, i + 30)\n  print s\n}' /etc/prometheus-template/prometheus.yml\
+          \ > /run/prometheus/prometheus.yml\n"
+        env:
+        - name: GRAFANA_CLOUD_REMOTE_WRITE_URL
+          valueFrom:
+            secretKeyRef:
+              name: grafana-cloud-metrics
+              key: url
+        - name: GRAFANA_CLOUD_METRICS_USER
+          valueFrom:
+            secretKeyRef:
+              name: grafana-cloud-metrics
+              key: username
+        volumeMounts:
+        - name: config
+          mountPath: /etc/prometheus-template
+          readOnly: true
+        - name: prometheus-rendered
+          mountPath: /run/prometheus
+        resources:
+          requests:
+            cpu: 10m
+            memory: 16Mi
+          limits:
+            cpu: 100m
+            memory: 32Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
 ---
 apiVersion: apps/v1
 kind: Deployment

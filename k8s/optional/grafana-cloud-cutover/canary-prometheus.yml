@@ -1,52 +1,368 @@
 global:
   scrape_interval: 30s
   evaluation_interval: 30s
+remote_write:
+- url: __GRAFANA_CLOUD_REMOTE_WRITE_URL__
+  basic_auth:
+    username: __GRAFANA_CLOUD_METRICS_USER__
+    password_file: /etc/grafana-cloud/token
+  queue_config:
+    max_shards: 4
+    capacity: 2500
+    max_samples_per_send: 500
+  write_relabel_configs:
+  - source_labels:
+    - __name__
+    regex: scrape_.*
+    action: drop
+  - source_labels:
+    - job
+    - __name__
+    regex: istio-proxy;(istio_tcp_sent_bytes_total|istio_request_duration_milliseconds_bucket)
+    action: drop
+  - source_labels:
+    - job
+    - __name__
+    - reporter
+    regex: istio-proxy;istio_requests_total;destination
+    action: drop
 scrape_configs:
 - job_name: argo-rollouts
+  metric_relabel_configs:
+  - action: keep
+    regex: rollout_info(_replicas_(desired|available))?
+    source_labels:
+    - __name__
   static_configs:
   - targets:
     - argo-rollouts-metrics.argo-rollouts.svc.cluster.local:8090
+- fallback_scrape_protocol: PrometheusText0.0.4
+  job_name: edge-router
+  kubernetes_sd_configs:
+  - namespaces:
+      names:
+      - pfa
+    role: pod
+    selectors:
+    - label: app=edge-router
+      role: pod
+  metric_relabel_configs:
+  - action: keep
+    regex: traefik_(service_requests_total|service_request_duration_seconds_bucket|entrypoint_requests_total)
+    source_labels:
+    - __name__
+  metrics_path: /metrics
+  relabel_configs:
+  - action: keep
+    regex: Running;9090
+    source_labels:
+    - __meta_kubernetes_pod_phase
+    - __meta_kubernetes_pod_container_port_number
+  - source_labels:
+    - __meta_kubernetes_pod_name
+    target_label: pod
+  scheme: https
+  tls_config:
+    cert_file: /etc/prom-certs/cert-chain.pem
+    insecure_skip_verify: true
+    key_file: /etc/prom-certs/key.pem
+- fallback_scrape_protocol: PrometheusText0.0.4
+  job_name: auth-service
+  kubernetes_sd_configs:
+  - namespaces:
+      names:
+      - pfa
+    role: pod
+    selectors:
+    - label: app=auth-service
+      role: pod
+  metrics_path: /actuator/prometheus
+  relabel_configs:
+  - source_labels:
+    - __meta_kubernetes_pod_label_rollouts_pod_template_hash
+    target_label: revision
+  - action: keep
+    regex: Running;9090
+    source_labels:
+    - __meta_kubernetes_pod_phase
+    - __meta_kubernetes_pod_container_port_number
+  - source_labels:
+    - __meta_kubernetes_pod_name
+    target_label: pod
+  scheme: https
+  tls_config:
+    cert_file: /etc/prom-certs/cert-chain.pem
+    insecure_skip_verify: true
+    key_file: /etc/prom-certs/key.pem
+  scrape_interval: 60s
   metric_relabel_configs:
   - source_labels:
     - __name__
-    regex: rollout_info(_replicas_(desired|available))?
+    regex: http_server_requests_seconds_(count|bucket)
     action: keep
-- job_name: istio-proxy
-  scrape_interval: 30s
-  metrics_path: /stats/prometheus
+  - source_labels:
+    - uri
+    regex: /actuator/prometheus
+    action: drop
+- fallback_scrape_protocol: PrometheusText0.0.4
+  job_name: command-service
   kubernetes_sd_configs:
-  - role: pod
-    namespaces:
+  - namespaces:
       names:
       - pfa
+    role: pod
     selectors:
-    - role: pod
-      label: sidecar.istio.io/inject=true
+    - label: app=command-service
+      role: pod
+  metric_relabel_configs:
+  - source_labels:
+    - __name__
+    regex: http_server_requests_seconds_(count|bucket)|outbox_oldest_eligible_age_seconds|pfa_redis_(used_bytes|maxmemory_bytes|evicted_keys_total|sample_ok)
+    action: keep
+  - source_labels:
+    - uri
+    regex: /notifications/stream|/actuator/prometheus
+    action: drop
+  metrics_path: /actuator/prometheus
   relabel_configs:
   - source_labels:
+    - __meta_kubernetes_pod_label_rollouts_pod_template_hash
+    target_label: revision
+  - action: keep
+    regex: Running;8081
+    source_labels:
     - __meta_kubernetes_pod_phase
     - __meta_kubernetes_pod_container_port_number
-    regex: Running;15090
+  - source_labels:
+    - __meta_kubernetes_pod_name
+    target_label: pod
+  scheme: https
+  tls_config:
+    cert_file: /etc/prom-certs/cert-chain.pem
+    insecure_skip_verify: true
+    key_file: /etc/prom-certs/key.pem
+  scrape_interval: 60s
+- fallback_scrape_protocol: PrometheusText0.0.4
+  job_name: query-service
+  kubernetes_sd_configs:
+  - namespaces:
+      names:
+      - pfa
+    role: pod
+    selectors:
+    - label: app=query-service
+      role: pod
+  metrics_path: /actuator/prometheus
+  relabel_configs:
+  - source_labels:
+    - __meta_kubernetes_pod_label_rollouts_pod_template_hash
+    target_label: revision
+  - action: keep
+    regex: Running;8084
+    source_labels:
+    - __meta_kubernetes_pod_phase
+    - __meta_kubernetes_pod_container_port_number
+  - source_labels:
+    - __meta_kubernetes_pod_name
+    target_label: pod
+  scheme: https
+  tls_config:
+    cert_file: /etc/prom-certs/cert-chain.pem
+    insecure_skip_verify: true
+    key_file: /etc/prom-certs/key.pem
+  scrape_interval: 60s
+  metric_relabel_configs:
+  - source_labels:
+    - __name__
+    regex: http_server_requests_seconds_(count|bucket)
     action: keep
+  - source_labels:
+    - uri
+    regex: /actuator/prometheus
+    action: drop
+- fallback_scrape_protocol: PrometheusText0.0.4
+  job_name: ocr-service
+  kubernetes_sd_configs:
+  - namespaces:
+      names:
+      - pfa
+    role: pod
+    selectors:
+    - label: app=ocr-service
+      role: pod
+  metrics_path: /metrics
+  relabel_configs:
+  - action: keep
+    regex: Running;8100
+    source_labels:
+    - __meta_kubernetes_pod_phase
+    - __meta_kubernetes_pod_container_port_number
+  - source_labels:
+    - __meta_kubernetes_pod_name
+    target_label: pod
+  scheme: https
+  tls_config:
+    cert_file: /etc/prom-certs/cert-chain.pem
+    insecure_skip_verify: true
+    key_file: /etc/prom-certs/key.pem
+  metric_relabel_configs:
+  - source_labels:
+    - __name__
+    regex: ocr_job_duration_seconds_(bucket|count)
+    action: keep
+- job_name: istio-proxy
+  kubernetes_sd_configs:
+  - namespaces:
+      names:
+      - pfa
+    role: pod
+    selectors:
+    - label: sidecar.istio.io/inject=true
+      role: pod
+  metric_relabel_configs:
+  - action: keep
+    regex: istio_(requests_total|tcp_sent_bytes_total);.*|istio_request_duration_milliseconds_bucket;destination
+    source_labels:
+    - __name__
+    - reporter
+  metrics_path: /stats/prometheus
+  relabel_configs:
+  - action: keep
+    regex: Running;15090
+    source_labels:
+    - __meta_kubernetes_pod_phase
+    - __meta_kubernetes_pod_container_port_number
   - source_labels:
     - __meta_kubernetes_pod_name
     target_label: pod
   - source_labels:
     - __meta_kubernetes_pod_label_rollouts_pod_template_hash
     target_label: revision
-  - source_labels:
-    - __meta_kubernetes_pod_label_release_track
-    regex: canary
-    target_label: __scrape_interval__
+  - regex: canary
     replacement: 5s
-  - source_labels:
+    source_labels:
     - __meta_kubernetes_pod_label_release_track
-    regex: canary
-    target_label: __scrape_timeout__
+    target_label: __scrape_interval__
+  - regex: canary
     replacement: 4s
+    source_labels:
+    - __meta_kubernetes_pod_label_release_track
+    target_label: __scrape_timeout__
+  scrape_interval: 30s
+- job_name: workload-state
+  scrape_interval: 30s
+  static_configs:
+  - targets:
+    - 127.0.0.1:8080
+- job_name: rabbitmq
+  metric_relabel_configs:
+  - action: keep
+    regex: rabbitmq_queue_messages_ready
+    source_labels:
+    - __name__
+  scrape_interval: 30s
+  static_configs:
+  - targets:
+    - rabbitmq:15692
+- fallback_scrape_protocol: PrometheusText0.0.4
+  honor_timestamps: false
+  job_name: vector
+  static_configs:
+  - targets:
+    - vector.pfa-system.svc.cluster.local:9090
+- bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+  fallback_scrape_protocol: PrometheusText0.0.4
+  job_name: kubelet-cadvisor
+  kubernetes_sd_configs:
+  - role: node
+  metric_relabel_configs:
+  - action: keep
+    regex: pfa|pfa-system|istio-system
+    source_labels:
+    - namespace
+  - action: keep
+    regex: .+
+    source_labels:
+    - pod
+  - action: keep
+    regex: container_(cpu_usage_seconds_total|memory_working_set_bytes|spec_cpu_period|spec_cpu_quota|spec_memory_limit_bytes|start_time_seconds|last_seen|network_(receive|transmit)_bytes_total)
+    source_labels:
+    - __name__
+  - source_labels:
+    - __name__
+    regex: container_network_(receive|transmit)_bytes_total
+    action: drop
+  metrics_path: /metrics/cadvisor
+  relabel_configs:
+  - source_labels:
+    - __meta_kubernetes_node_name
+    target_label: node
+  scheme: https
+  tls_config:
+    ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+  scrape_interval: 60s
+- job_name: laptop
+  kubernetes_sd_configs:
+  - namespaces:
+      names:
+      - pfa-system
+    role: pod
+    selectors:
+    - label: app=laptop-metrics
+      role: pod
+  metric_relabel_configs:
+  - action: keep
+    regex: node_(cpu_(seconds|core_throttles)_total|memory_(MemTotal|MemAvailable)_bytes|hwmon_(temp_celsius|chip_names|sensor_label)|disk_written_bytes_total|power_supply_(capacity|online)|textfile_scrape_error|scrape_collector_success)|laptop_(website_(timestamp_seconds|up)|process_single_cpu_cores|backup_success_seconds|nvme_(updated_seconds|critical_warning|percent_used|avail_spare|spare_thresh|media_errors|warning_temp_time|critical_temp_time)|sample_timestamp_seconds|gpu_temperature_celsius|fs_(size|available)_bytes)
+    source_labels:
+    - __name__
+  - source_labels:
+    - __name__
+    - mode
+    regex: node_cpu_seconds_total;(user|nice|system|iowait|irq|softirq|steal|guest|guest_nice)
+    action: drop
+  - source_labels:
+    - __name__
+    regex: node_scrape_collector_success
+    action: drop
+  relabel_configs:
+  - action: keep
+    regex: Running;metrics
+    source_labels:
+    - __meta_kubernetes_pod_phase
+    - __meta_kubernetes_pod_container_port_name
+  - source_labels:
+    - __meta_kubernetes_pod_node_name
+    target_label: instance
+  scrape_interval: 15s
+  scrape_timeout: 5s
+- job_name: coredns
+  metric_relabel_configs:
+  - action: keep
+    regex: coredns_(dns_request_duration_seconds_bucket|dns_responses_total|cache_misses_total|proxy_request_duration_seconds_(bucket|count))
+    source_labels:
+    - __name__
+  scrape_interval: 60s
+  static_configs:
+  - targets:
+    - kube-dns.kube-system.svc.cluster.local:9153
+- job_name: postgres-health
+  scrape_interval: 30s
+  scrape_timeout: 10s
+  static_configs:
+  - targets:
+    - 127.0.0.1:9187
   metric_relabel_configs:
   - source_labels:
     - __name__
-    - reporter
-    regex: istio_(requests_total|tcp_sent_bytes_total);.*|istio_request_duration_milliseconds_bucket;destination
+    regex: pfa_postgres_.*|pg_up|pg_exporter_last_scrape_error
+    action: keep
+- job_name: prometheus
+  scrape_interval: 30s
+  static_configs:
+  - targets:
+    - 127.0.0.1:9090
+  metric_relabel_configs:
+  - source_labels:
+    - __name__
+    regex: prometheus_remote_storage_(samples_pending|samples_total|samples_failed_total|samples_dropped_total|samples_retried_total|highest_timestamp_in_seconds|queue_highest_sent_timestamp_seconds)
     action: keep

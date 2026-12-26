@@ -30,7 +30,8 @@ transforms:
       event_time = timestamp(.timestamp) ?? t''1970-01-01T00:00:00Z''
 
       .kubernetes.pod_labels.app != "vector" && .kubernetes.pod_labels.app != "vector-cloud-logs"
-      && event_time >= cutoff
+      && event_time >= cutoff && (to_unix_timestamp(now()) - to_unix_timestamp(event_time))
+      <= 300
 
       '
   parse_logs:

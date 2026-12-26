@@ -220,8 +220,9 @@ def render_vector_cloud(include_error_metrics=False):
         transform_names += ["filter_errors", "error_metrics"]
     transforms = {name: dict(base["transforms"][name]) for name in transform_names}
     transforms["exclude_self"]["condition"] = transforms["exclude_self"]["condition"].replace(
-        '.kubernetes.pod_labels.app != "vector"',
-        '.kubernetes.pod_labels.app != "vector" && .kubernetes.pod_labels.app != "vector-cloud-logs"',
+        '.kubernetes.pod_labels.app != "vector" && event_time >= cutoff',
+        '.kubernetes.pod_labels.app != "vector" && .kubernetes.pod_labels.app != "vector-cloud-logs" '
+        '&& event_time >= cutoff && (to_unix_timestamp(now()) - to_unix_timestamp(event_time)) <= 300',
     )
     sinks = {
         "grafana_cloud_loki": {

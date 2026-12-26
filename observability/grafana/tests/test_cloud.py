@@ -118,6 +118,7 @@ class GrafanaCloudTests(unittest.TestCase):
         self.assertEqual([c["name"] for c in pod["containers"]], ["prometheus"])
         self.assertTrue(all("persistentVolumeClaim" not in v for v in pod["volumes"]))
         self.assertIn("--storage.tsdb.retention.time=2h", pod["containers"][0]["args"])
+        self.assertIn("--storage.tsdb.max-block-chunk-segment-size=16MB", pod["containers"][0]["args"])
 
     def test_network_paths(self):
         for path in ("k8s/apps/network-policies.yaml", "k8s/apps/istio-egress.yaml",

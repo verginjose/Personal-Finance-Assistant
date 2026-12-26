@@ -41,7 +41,7 @@ The diagram shows the recommended learning order from network packets and Linux 
 | `04-data` | [04 · Data](04-data/README.md) | 10 | PostgreSQL schema, transactions & locks, indexes & plans, WAL & checkpoints, replication & lag, [Read after write](04-data/read-after-write.md), Redis keys & TTL, cache invalidation, Redis persistence, backup & restore |
 | `05-async` | [05 · Async](05-async/README.md) | 8 | Transactional outbox, RabbitMQ routing, acks/retries/DLX, recurring jobs, MinIO receipt storage, GPU OCR worker, notification inbox, [SSE & reconnect](05-async/sse-and-reconnect.md) |
 | `06-operations` | [06 · Operations](06-operations/README.md) | 8 | BuildKit & local registry, GitHub Actions, Argo CD sync, Sealed Secrets & rotation, Android release, start/stop & recovery, capacity & NVMe health, incident runbooks |
-| `07-observability` | [07 · Observability](07-observability/README.md) | 13 | Signal map, host/kernel logs, K3s/container logs, network/proxy logs, app logs, DB/queue logs, Vector & VictoriaLogs, Prometheus & exporters, Grafana & alerts, delivery/admin logs, request correlation, retention/privacy/cost, 13 troubleshooting labs + layered **Logging Coverage Matrix** |
+| `07-observability` | [07 · Observability](07-observability/README.md) | 14 | Signal map, host/kernel logs, K3s/container logs, network/proxy logs, app logs, DB/queue logs, Vector & VictoriaLogs, Prometheus & exporters, Grafana & alerts, [Grafana Cloud Free cutover](07-observability/grafana-cloud.md), delivery/admin logs, request correlation, retention/privacy/cost, 13 troubleshooting labs + layered **Logging Coverage Matrix** |
 | `08-flows` | [08 · End-to-End Flows](08-flows/README.md) | 18 | Complete [Route & job index](08-flows/route-and-job-index.md), 16 user/ops walkthroughs, and [Live sync validation](08-flows/live-sync-validation.md) |
 
 ## Companion repository docs
@@ -51,7 +51,7 @@ These existing engineering documents stay authoritative for their deep-dive topi
 - Operations: [k8s/README.md](../../k8s/README.md), [k8s/SERVICES.md](../../k8s/SERVICES.md), [k8s/RUNBOOK.md](../../k8s/RUNBOOK.md), [k8s/START-STOP.md](../../k8s/START-STOP.md), [k8s/CHEATSHEET.md](../../k8s/CHEATSHEET.md)
 - Mesh & progressive delivery: [argocd/istio/README.md](../../argocd/istio/README.md), [argocd/rollouts/README.md](../../argocd/rollouts/README.md)
 - Offline & data contracts: [Offline capability matrix](../offline-capability-matrix.md), [Offline ledger reliability](../offline-ledger-reliability.md), [Transaction accounting](../transaction-accounting.md), [OCR RabbitMQ recovery](../ocr-rabbitmq-recovery.md)
-- Code & mobile: [Rust module layout](../rust-module-layout.md), [Rust code guide](../rust-code-guide.md), [frontend/README.md](../../frontend/README.md), [mobile/README.md](../../mobile/README.md), [observability/grafana/README.md](../../observability/grafana/README.md)
+- Code & mobile: [Rust module layout](../rust-module-layout.md), [Rust code guide](../rust-code-guide.md), [frontend/README.md](../../frontend/README.md), [mobile/README.md](../../mobile/README.md), [observability/grafana/README.md](../../observability/grafana/README.md), [observability/grafana/cloud/README.md](../../observability/grafana/cloud/README.md)
 
 ## Coverage and verification status
 

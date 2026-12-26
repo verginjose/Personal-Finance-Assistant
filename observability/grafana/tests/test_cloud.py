@@ -102,12 +102,32 @@ class GrafanaCloudTests(unittest.TestCase):
         self.assertEqual(next(v for v in pod["volumes"] if v["name"] == "wal")["emptyDir"]["medium"], "Memory")
         local = yaml.safe_load((render.CUTOVER / "canary-prometheus.yml").read_text())
         source = render.load_prometheus()
-        self.assertEqual(local["scrape_configs"], [j for j in source["scrape_configs"]
-                                                  if j["job_name"] in {"istio-proxy", "argo-rollouts"}])
+        local_jobs = {j["job_name"]: j for j in local["scrape_configs"]}
+        expected_jobs = ({j["job_name"] for j in source["scrape_configs"]} - {"grafana"}) | {
+            "postgres-health", "prometheus"
+        }
+        self.assertEqual(set(local_jobs), expected_jobs)
         # Local canary config still preserves 5s canary override and 4s timeout.
-        local_istio = next(j for j in local["scrape_configs"] if j["job_name"] == "istio-proxy")
+        local_istio = local_jobs["istio-proxy"]
         self.assertTrue(any(r.get("replacement") == "5s" for r in local_istio["relabel_configs"]))
         self.assertTrue(any(r.get("replacement") == "4s" for r in local_istio["relabel_configs"]))
+        # Unified Prometheus remote_write filters out local-only Istio histograms and scrape_*.
+        self.assertEqual(len(local["remote_write"]), 1)
+        rw = local["remote_write"][0]
+        self.assertEqual(rw["basic_auth"]["password_file"], "/etc/grafana-cloud/token")
+        rw_relabel = rw["write_relabel_configs"]
+        self.assertFalse(inventory.simulate_relabel(
+            {"__name__": "istio_request_duration_milliseconds_bucket", "job": "istio-proxy", "reporter": "destination"},
+            rw_relabel,
+        ))
+        self.assertFalse(inventory.simulate_relabel(
+            {"__name__": "istio_requests_total", "job": "istio-proxy", "reporter": "destination"},
+            rw_relabel,
+        ))
+        self.assertTrue(inventory.simulate_relabel(
+            {"__name__": "istio_requests_total", "job": "istio-proxy", "reporter": "source"},
+            rw_relabel,
+        ))
         pro, grafana, victorialogs = yaml.safe_load_all((render.CUTOVER / "workloads.yaml").read_text())
         self.assertEqual(grafana["spec"]["replicas"], 0)
         self.assertEqual(victorialogs["spec"]["replicas"], 0)
@@ -115,8 +135,10 @@ class GrafanaCloudTests(unittest.TestCase):
         self.assertEqual(pro["spec"]["replicas"], 1)
         self.assertEqual(pro["spec"]["selector"], {"matchLabels": {"app": "prometheus"}})
         pod = pro["spec"]["template"]["spec"]
-        self.assertEqual([c["name"] for c in pod["containers"]], ["prometheus"])
+        self.assertEqual([c["name"] for c in pod["containers"]], ["prometheus", "workload-state", "postgres-exporter"])
+        self.assertEqual([c["name"] for c in pod["initContainers"]], ["render-prometheus-config"])
         self.assertTrue(all("persistentVolumeClaim" not in v for v in pod["volumes"]))
+        self.assertIn("--config.file=/run/prometheus/prometheus.yml", pod["containers"][0]["args"])
         self.assertIn("--storage.tsdb.retention.time=2h", pod["containers"][0]["args"])
         self.assertIn("--storage.tsdb.max-block-chunk-segment-size=16MB", pod["containers"][0]["args"])
 

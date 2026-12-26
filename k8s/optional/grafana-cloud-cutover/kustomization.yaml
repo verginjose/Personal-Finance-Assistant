@@ -9,5 +9,6 @@ configMapGenerator:
     namespace: pfa
     files:
       - prometheus.yml=canary-prometheus.yml
+      - postgres-queries.yaml
 generatorOptions:
   disableNameSuffixHash: true

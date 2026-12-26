@@ -17,6 +17,16 @@ CLOUD_LOGS_CUTOVER = ROOT / "k8s/optional/grafana-cloud-logs-cutover"
 CUTOVER = ROOT / "k8s/optional/grafana-cloud-cutover"
 SOURCE = ROOT / "k8s/config/infra/prometheus-config.yaml"
 VECTOR_SOURCE = ROOT / "k8s/system/vector.yaml"
+BUSYBOX_IMAGE = "busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+POSTGRES_EXPORTER_IMAGE = (
+    "quay.io/prometheuscommunity/postgres-exporter:v0.17.1"
+    "@sha256:38606faa38c54787525fb0ff2fd6b41b4cfb75d455c1df294927c5f611699b17"
+)
+REMOTE_STORAGE_METRICS_RE = (
+    "prometheus_remote_storage_(samples_pending|samples_total|samples_failed_total"
+    "|samples_dropped_total|samples_retried_total|highest_timestamp_in_seconds"
+    "|queue_highest_sent_timestamp_seconds)"
+)
 
 REMOTE = """prometheus.remote_write "cloud" {
   endpoint {
@@ -350,10 +360,73 @@ def render():
             lines += ["  tls_config {", *args(tls, "    "), "  }"]
         output.append(block("prometheus.scrape", key, lines))
     output.append(POSTGRES)
-    # Only Envoy metrics are required by the local rollout gate and optional Kiali.
-    local = {"global": spec["global"], "scrape_configs": [
-        j for j in spec["scrape_configs"] if j["job_name"] in {"istio-proxy", "argo-rollouts"}
-    ]}
+    # Unified cutover Prometheus: preserves local 5s canary scraping (istio-proxy +
+    # argo-rollouts) for Argo Rollouts/Kiali while remote-writing all Cloud jobs
+    # directly to Grafana Cloud so the separate Alloy pod is no longer needed.
+    cutover_jobs = []
+    for original in spec["scrape_configs"]:
+        job = yaml.safe_load(yaml.safe_dump(original))
+        name = job["job_name"]
+        if name == "grafana":
+            continue
+        if name != "istio-proxy":
+            if name in CLOUD_SCRAPE_INTERVALS:
+                job["scrape_interval"] = CLOUD_SCRAPE_INTERVALS[name]
+            if name in CLOUD_METRIC_RELABEL:
+                job["metric_relabel_configs"] = [dict(r) for r in CLOUD_METRIC_RELABEL[name]]
+            elif name in CLOUD_EXTRA_DROPS:
+                job["metric_relabel_configs"] = list(job.get("metric_relabel_configs", [])) + [
+                    dict(r) for r in CLOUD_EXTRA_DROPS[name]
+                ]
+        cutover_jobs.append(job)
+    cutover_jobs.append({
+        "job_name": "postgres-health",
+        "scrape_interval": "30s",
+        "scrape_timeout": "10s",
+        "static_configs": [{"targets": ["127.0.0.1:9187"]}],
+        "metric_relabel_configs": [
+            {"source_labels": ["__name__"], "regex": "pfa_postgres_.*|pg_up|pg_exporter_last_scrape_error", "action": "keep"},
+        ],
+    })
+    cutover_jobs.append({
+        "job_name": "prometheus",
+        "scrape_interval": "30s",
+        "static_configs": [{"targets": ["127.0.0.1:9090"]}],
+        "metric_relabel_configs": [
+            {"source_labels": ["__name__"], "regex": REMOTE_STORAGE_METRICS_RE, "action": "keep"},
+        ],
+    })
+    local = {
+        "global": spec["global"],
+        "remote_write": [
+            {
+                "url": "__GRAFANA_CLOUD_REMOTE_WRITE_URL__",
+                "basic_auth": {
+                    "username": "__GRAFANA_CLOUD_METRICS_USER__",
+                    "password_file": "/etc/grafana-cloud/token",
+                },
+                "queue_config": {
+                    "max_shards": 4,
+                    "capacity": 2500,
+                    "max_samples_per_send": 500,
+                },
+                "write_relabel_configs": [
+                    {"source_labels": ["__name__"], "regex": "scrape_.*", "action": "drop"},
+                    {
+                        "source_labels": ["job", "__name__"],
+                        "regex": "istio-proxy;(istio_tcp_sent_bytes_total|istio_request_duration_milliseconds_bucket)",
+                        "action": "drop",
+                    },
+                    {
+                        "source_labels": ["job", "__name__", "reporter"],
+                        "regex": "istio-proxy;istio_requests_total;destination",
+                        "action": "drop",
+                    },
+                ],
+            }
+        ],
+        "scrape_configs": cutover_jobs,
+    }
     # The final source of pfa-infra intentionally overrides these three existing
     # workloads only; existing Services, RBAC, PVCs and other infra stay put.
     prom_docs = list(yaml.safe_load_all((ROOT / "k8s/infrastructure/prometheus.yaml").read_text()))
@@ -366,24 +439,103 @@ def render():
     victorialogs["spec"]["replicas"] = 0
     pod = prometheus["spec"]["template"]["spec"]
     pod["$patch"] = "replace"
-    pod["containers"] = [c for c in pod["containers"] if c["name"] == "prometheus"]
-    pod["containers"][0]["args"] += [
+    pod["dnsConfig"] = {"options": [{"name": "ndots", "value": "1"}]}
+    pod["initContainers"] = [
+        {
+            "name": "render-prometheus-config",
+            "image": BUSYBOX_IMAGE,
+            "imagePullPolicy": "IfNotPresent",
+            "command": [
+                "/bin/sh",
+                "-c",
+                (
+                    "set -eu\n"
+                    "awk '{\n"
+                    "  s = $0\n"
+                    "  while ((i = index(s, \"__GRAFANA_CLOUD_REMOTE_WRITE_URL__\")) > 0)\n"
+                    "    s = substr(s, 1, i - 1) ENVIRON[\"GRAFANA_CLOUD_REMOTE_WRITE_URL\"] substr(s, i + 34)\n"
+                    "  while ((i = index(s, \"__GRAFANA_CLOUD_METRICS_USER__\")) > 0)\n"
+                    "    s = substr(s, 1, i - 1) ENVIRON[\"GRAFANA_CLOUD_METRICS_USER\"] substr(s, i + 30)\n"
+                    "  print s\n"
+                    "}' /etc/prometheus-template/prometheus.yml > /run/prometheus/prometheus.yml\n"
+                ),
+            ],
+            "env": [
+                {"name": "GRAFANA_CLOUD_REMOTE_WRITE_URL", "valueFrom": {"secretKeyRef": {"name": "grafana-cloud-metrics", "key": "url"}}},
+                {"name": "GRAFANA_CLOUD_METRICS_USER", "valueFrom": {"secretKeyRef": {"name": "grafana-cloud-metrics", "key": "username"}}},
+            ],
+            "volumeMounts": [
+                {"name": "config", "mountPath": "/etc/prometheus-template", "readOnly": True},
+                {"name": "prometheus-rendered", "mountPath": "/run/prometheus"},
+            ],
+            "resources": {"requests": {"cpu": "10m", "memory": "16Mi"}, "limits": {"cpu": "100m", "memory": "32Mi"}},
+            "securityContext": {
+                "allowPrivilegeEscalation": False,
+                "capabilities": {"drop": ["ALL"]},
+                "readOnlyRootFilesystem": True,
+            },
+        }
+    ]
+    prom_container = next(c for c in pod["containers"] if c["name"] == "prometheus")
+    prom_container["args"] = [
+        "--config.file=/run/prometheus/prometheus.yml",
+        "--storage.tsdb.path=/prometheus",
+        "--web.enable-lifecycle",
         "--storage.tsdb.retention.time=2h",
         "--storage.tsdb.retention.size=128MB",
         # Compaction preallocates a whole segment on the 256 MiB tmpfs.
         "--storage.tsdb.max-block-chunk-segment-size=16MB",
     ]
-    pod["containers"][0]["resources"] = {"requests": {"cpu": "50m", "memory": "128Mi"},
-                                             "limits": {"cpu": "300m", "memory": "512Mi"}}
-    pod["containers"][0]["env"][0]["value"] = "256MiB"
+    prom_container["resources"] = {"requests": {"cpu": "50m", "memory": "128Mi"},
+                                   "limits": {"cpu": "300m", "memory": "512Mi"}}
+    prom_container["env"][0]["value"] = "256MiB"
+    prom_container["volumeMounts"] = [
+        m for m in prom_container["volumeMounts"] if m["name"] != "config"
+    ] + [
+        {"name": "prometheus-rendered", "mountPath": "/run/prometheus", "readOnly": True},
+        {"name": "grafana-cloud-metrics", "mountPath": "/etc/grafana-cloud", "readOnly": True},
+    ]
+    pod["containers"].append({
+        "name": "postgres-exporter",
+        "image": POSTGRES_EXPORTER_IMAGE,
+        "imagePullPolicy": "IfNotPresent",
+        "args": [
+            "--web.listen-address=127.0.0.1:9187",
+            "--disable-default-metrics",
+            "--disable-settings-metrics",
+            "--extend.query-path=/etc/postgres-exporter/postgres-queries.yaml",
+        ],
+        "env": [
+            {"name": "POSTGRES_DS_DB", "valueFrom": {"secretKeyRef": {"name": "postgres-grafana-secrets", "key": "DB_NAME"}}},
+            {"name": "DATA_SOURCE_USER", "valueFrom": {"secretKeyRef": {"name": "postgres-grafana-secrets", "key": "DB_USER"}}},
+            {"name": "DATA_SOURCE_PASS", "valueFrom": {"secretKeyRef": {"name": "postgres-grafana-secrets", "key": "DB_PASSWORD"}}},
+            {"name": "DATA_SOURCE_URI", "value": "postgres-primary:5432/$(POSTGRES_DS_DB)?sslmode=verify-full&sslrootcert=/etc/postgres-ca/ca.crt"},
+        ],
+        "volumeMounts": [
+            {"name": "config", "mountPath": "/etc/postgres-exporter/postgres-queries.yaml", "subPath": "postgres-queries.yaml", "readOnly": True},
+            {"name": "postgres-ca", "mountPath": "/etc/postgres-ca", "readOnly": True},
+        ],
+        "resources": {"requests": {"cpu": "5m", "memory": "16Mi"}, "limits": {"cpu": "100m", "memory": "64Mi"}},
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
+            "readOnlyRootFilesystem": True,
+        },
+    })
     for volume in pod["volumes"]:
         if volume["name"] == "config":
             volume["configMap"]["name"] = "canary-prometheus-config"
         if volume["name"] == "data":
             volume.pop("persistentVolumeClaim")
             volume["emptyDir"] = {"medium": "Memory", "sizeLimit": "256Mi"}
+    pod["volumes"] += [
+        {"name": "prometheus-rendered", "emptyDir": {"medium": "Memory", "sizeLimit": "1Mi"}},
+        {"name": "grafana-cloud-metrics", "secret": {"secretName": "grafana-cloud-metrics"}},
+        {"name": "postgres-ca", "configMap": {"name": "postgres-ca"}},
+    ]
     return {
         CUTOVER / "workloads.yaml": "# Generated by observability/grafana/cloud/render.py. Do not edit.\n" + yaml.safe_dump_all([prometheus, grafana, victorialogs], sort_keys=False),
+        CUTOVER / "postgres-queries.yaml": (CLOUD / "postgres-queries.yaml").read_text(),
         CLOUD / "config.alloy": "\n".join(output),
         CLOUD_LOGS / "vector.yaml": render_vector_cloud(include_error_metrics=False),
         CLOUD_LOGS_CUTOVER / "vector.yaml": render_vector_cloud(include_error_metrics=True),

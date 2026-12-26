@@ -58,11 +58,16 @@ k8s/
 │   ├── infra/                 # committed static ConfigMaps (Argo-managed)
 │   └── grafana/               # datasource template (password-bearing)
 └── optional/
-    └── cloudflared.yaml
+    ├── cloudflared.yaml
+    ├── grafana-cloud/              # opt-in Grafana Alloy metrics collector (RAM-only WAL)
+    ├── grafana-cloud-cutover/      # Kustomize overlay: scales Grafana/VictoriaLogs to 0, RAM-only canary Prometheus
+    ├── grafana-cloud-logs/         # opt-in parallel Vector -> Cloud Loki forwarder (for soak)
+    └── grafana-cloud-logs-cutover/ # Kustomize overlay: single RAM-only Vector -> Cloud Loki + :9090 error metrics
 
 argocd/                        # app-of-apps (see README.md "What Argo manages")
 ├── root.yaml
-└── apps/                      # 05-secrets, 10-infra, 20-apps, 30-ci, 40-edge
+├── optional/                  # opt-in standalone apps (grafana-cloud, grafana-cloud-logs)
+└── apps/                      # 05-secrets, 10-infra, 20-apps, 25-system, 30-ci, 40-edge
 ```
 
 ## How delivery works (CI/CD architecture)
@@ -123,10 +128,12 @@ Argo uses an **app-of-apps** tree under `argocd/`:
 ```
 argocd/root.yaml              → points at argocd/apps
 argocd/apps/05-secrets.yaml   → k8s/sealed            (SealedSecrets)
-argocd/apps/10-infra.yaml     → k8s/infrastructure + k8s/config/infra
+argocd/apps/10-infra.yaml     → k8s/optional/grafana-cloud-cutover (patches k8s/infrastructure) + k8s/config/infra
 argocd/apps/20-apps.yaml      → k8s/apps              (the six services)
+argocd/apps/25-system.yaml    → k8s/optional/grafana-cloud-logs-cutover (patches k8s/system)
 argocd/apps/30-ci.yaml        → k8s/ci                (registry, BuildKit, runner)
 argocd/apps/40-edge.yaml      → k8s/edge              (ingress)
+argocd/optional/grafana-cloud.yaml → k8s/optional/grafana-cloud (Alloy metrics collector)
 ```
 
 The `sync-wave` annotation on each child only orders their creation; after that

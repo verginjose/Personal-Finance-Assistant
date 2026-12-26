@@ -124,55 +124,64 @@ are not atomic across the cloud API; inspect the results and rerun if a request
 fails. Revoke the temporary service account token when done. Remove duplicate
 local notifications only after Cloud notifications are confirmed.
 
-## 3. Cut over local storage
+## 3. Cut over local storage (active on K3s)
 
-Once Cloud has working dashboards/alerts and the active series fit the chosen
-plan, add this as the **last** source of `spec.sources` in
-`argocd/apps/10-infra.yaml` in a follow-up Git commit (do **not** do this
-before validation):
+Once Cloud has working dashboards/alerts and usage fits the Free plan, cut
+over using the two Kustomize patch overlays (no `RepeatedResourceWarning` in
+Argo CD because Kustomize merges the patches before handing manifests to Argo):
 
-```yaml
-    - repoURL: https://github.com/verginjose/Personal-Finance-Assistant.git
-      targetRevision: master
-      path: k8s/optional/grafana-cloud-cutover
-```
+- `argocd/apps/10-infra.yaml` points at `k8s/optional/grafana-cloud-cutover`
+  (patches `k8s/infrastructure`: scales `Deployment/grafana` and
+  `StatefulSet/victorialogs` to `0`, and switches `Deployment/prometheus` to
+  a **RAM-backed, 2h / 128 MB** local canary query engine strictly for Argo
+  Rollouts and optional Kiali).
+- `argocd/apps/25-system.yaml` points at `k8s/optional/grafana-cloud-logs-cutover`
+  (patches `k8s/system`: switches `DaemonSet/vector` to RAM-only checkpoints,
+  ships redacted logs to Grafana Cloud Loki, and retains `pfa_log_errors_total`
+  on `:9090` for Alloy in a single pod).
 
-Argo CD deliberately takes the last definition when multiple sources define
-a resource. The expected RepeatedResourceWarning names only
-Deployment/prometheus and Deployment/grafana. All other resources, including
-PVCs, RBAC, exporters and databases, stay unchanged. The overlay scales
-local Grafana to zero and keeps only a **RAM-backed, two-hour / 128 MB**
-local Prometheus query path for the existing Argo Rollouts canary gate and
-optional Kiali; the memory volume is capped at 256 MiB. It does not forward
-anything to the cloud; Alloy is the sole uploader. Incoming traffic and
-canary analysis remain local even if the internet is down. This is a purposely
-small local exception to cloud-only collection rather than breaking safe releases.
+All existing PVCs (`prometheus-data`, `grafana-data`, `data-victorialogs-0`),
+Services, RBAC, exporters and databases stay unchanged and unmounted for
+instant rollback, with **zero observability PVC disk writes**.
+
+Measured steady-state memory on K3s (`kubectl top pods`, 2026-12-26):
+- **Before (local stack):** `grafana` 355 MiB + `prometheus` 212 MiB +
+  `victorialogs` 62 MiB + `vector` 56 MiB = **685 MiB**
+- **After (Cloud cutover):** `alloy` 230 MiB + canary `prometheus` 77 MiB +
+  `vector` 62 MiB = **369 MiB** (**-316 MiB / ~46% RAM saved**, zero
+  observability disk writes).
 
 ```sh
 kubectl kustomize k8s/optional/grafana-cloud-cutover >/dev/null
+kubectl kustomize k8s/optional/grafana-cloud-logs-cutover >/dev/null
 kubectl apply --dry-run=server -k k8s/optional/grafana-cloud-cutover
+kubectl apply --dry-run=server -k k8s/optional/grafana-cloud-logs-cutover
 kubectl -n pfa rollout status deploy/prometheus --timeout=180s
-kubectl -n pfa exec deploy/prometheus -c prometheus -- promtool query instant http://localhost:9090 'up{job="istio-proxy"}'
-kubectl -n pfa get pods -l app=grafana
-kubectl -n pfa top pods
+kubectl -n pfa exec deploy/prometheus -c prometheus -- promtool query instant http://localhost:9090 'count(up{job="istio-proxy"})'
+kubectl -n pfa get pods -l 'app in (grafana,victorialogs,prometheus,alloy)'
+kubectl -n pfa-system get pods -l app=vector
+kubectl -n pfa top pods -l 'app in (prometheus,alloy)'
 ```
 
 Do not cut over during an active rollout. Wait for several scrapes and
 verify the next canary analysis. Existing volumes are kept unmounted for
-rollback; this avoids destroying Grafana-managed notification settings or
-Prometheus data before verification. They occupy disk space but get no new
-metric writes. The old Grafana hostname will stop working; remove its
-Cloudflare public hostname after successful cutover. Use the cloud stack URL
-instead. Local VictoriaLogs and Vector remain because this is a metrics-only
-migration, not a log-storage migration. Avoid standalone
-`k8s/apply-observability.sh` or other manual commands that restore the base
-local monitoring after the overlay is active.
+rollback; they occupy disk space but get no new writes. Remove the old
+`grafana.verginjose.cloud` Cloudflare public hostname after cutover and use
+the Cloud stack URL instead. Avoid standalone `k8s/apply-observability.sh`
+or other manual commands that restore base local monitoring while the cutover
+overlays are active.
 
-To roll back, revert the extra source in Git and sync pfa-root/pfa-infra;
-wait until local dashboards and alerts work. Pause Cloud rules, then delete
-the opt-in Alloy Application and its dedicated token/Secret (use cascade
-deletion of the app's resources; do not remove shared RBAC or exporter pods).
-The retained PVCs make rollback possible without backfilling Cloud.
+**Notification routing tip (during 14-day Cloud trial):** leave the Default
+notification policy routed to `empty` so Grafana Cloud's auto-provisioned
+trial `knowledge-graph` (`Asserts*`) rules never page you, and attach nested
+policies matching `category =~ availability|http-5xx|http-4xx|logs|latency|pods|laptop`
+for Telegram (with *Continue matching* ON) and PagerDuty (`severity = critical`).
+
+**Rollback:** point `argocd/apps/10-infra.yaml` back to `k8s/infrastructure`
+and `argocd/apps/25-system.yaml` back to `k8s/system`, then sync `pfa-root` /
+`pfa-infra` / `pfa-system` to remount the retained PVCs. Once local dashboards
+and alerts are confirmed, pause Cloud rules (`import_cloud.py --apply --pause-alerts`),
+then delete `argocd/optional/grafana-cloud.yaml` and the Cloud Secrets.
 
 ## Free-tier budget, filtering and outage coverage
 
@@ -198,10 +207,13 @@ keeping local `k8s/config/infra/prometheus-config.yaml` and
   unused `outbox_processing_seconds_*` / `pfa_query_replica_wait_seconds_*`,
   non-idle `node_cpu_seconds_total` modes, `node_scrape_collector_success`,
   `container_network_*`, and `scrape_*` self-metrics.
-- **Scrape cadence:** `laptop` stays at **15s** (required for 8 samples in 2m
-  on `pfa-laptop-nvme-temp`), critical jobs stay at **30s**, local canary
-  keeps **5s / 4s timeout / 270s window**, and proven noncritical jobs
-  (`kubelet-cadvisor`, `coredns`) scrape at **60s** in Cloud.
+- **Scrape cadence & labels:** `laptop` stays at **15s** (required for 8
+  samples in 2m on `pfa-laptop-nvme-temp`), gateway/mesh/infra critical jobs
+  stay at **30s**, local canary keeps **5s / 4s timeout / 270s window**, and
+  `auth-service`, `command-service`, `query-service`, `kubelet-cadvisor`, and
+  `coredns` scrape at **60s** in Cloud (~5,450 DPM steady state, ~55% of the
+  10,000 Free DPM cap with rollout headroom). `prometheus.relabel "postgres"`
+  normalizes `integrations/postgres` → `job="postgres-health"`.
 
 If Cloud quota warnings (`pfa-cloud-active-series-high`, `pfa-cloud-dpm-high`,
 `pfa-cloud-remote-write-failing`, `pfa-cloud-remote-write-lag`) fire:

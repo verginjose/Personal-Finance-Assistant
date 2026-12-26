@@ -128,24 +128,62 @@ def alerts(uid, org_id=1, active=False):
                          "isPaused": not active or rule.get("isPaused", False)})
             group["rules"].append(rule)
         yield group
-    # When the entire laptop or upload path is down, Cloud can alert on absence.
-    yield {"title": "cloud-collector", "folderUid": FOLDER_UID, "interval": 60, "rules": [{
-        "uid": "pfa-cloud-collector-missing", "title": "Home server metrics stopped",
-        "orgID": org_id, "folderUID": FOLDER_UID, "ruleGroup": "cloud-collector",
-        "condition": "C", "data": [
-            {"refId": "A", "datasourceUid": uid, "relativeTimeRange": {"from": 300, "to": 0},
-             "model": {"refId": "A", "expr": 'absent_over_time(up{job="alloy"}[5m]) or on() vector(0)',
-                       "instant": True, "range": False, "intervalMs": 15000, "maxDataPoints": 43200}},
-            {"refId": "C", "datasourceUid": "__expr__", "relativeTimeRange": {"from": 0, "to": 0},
-             "model": {"refId": "C", "type": "threshold", "expression": "A",
-                       "datasource": {"type": "__expr__", "uid": "__expr__"},
-                       "conditions": [{"evaluator": {"type": "gt", "params": [0]},
-                                       "operator": {"type": "and"}, "query": {"params": ["C"]},
-                                       "reducer": {"type": "last", "params": []}, "type": "query"}]}}
-        ], "for": "2m", "noDataState": "Alerting", "execErrState": "Error",
-        "annotations": {"summary": "No Alloy heartbeat received", "description": "Check K3s, internet connectivity and the Grafana Cloud token."},
-        "labels": {"severity": "critical", "category": "availability"}, "isPaused": not active
-    }]}
+    # Cloud collector heartbeat + Free-tier quota & remote-write health rules.
+    def cloud_rule(uid, title, expr, threshold, for_dur, severity, category, summary, description,
+                   no_data="OK"):
+        return {
+            "uid": uid, "title": title, "orgID": org_id, "folderUID": FOLDER_UID,
+            "ruleGroup": "cloud-collector", "condition": "C",
+            "data": [
+                {"refId": "A", "datasourceUid": uid_metrics, "relativeTimeRange": {"from": 300, "to": 0},
+                 "model": {"refId": "A", "expr": expr, "instant": True, "range": False,
+                           "intervalMs": 15000, "maxDataPoints": 43200}},
+                {"refId": "C", "datasourceUid": "__expr__", "relativeTimeRange": {"from": 0, "to": 0},
+                 "model": {"refId": "C", "type": "threshold", "expression": "A",
+                           "datasource": {"type": "__expr__", "uid": "__expr__"},
+                           "conditions": [{"evaluator": {"type": "gt", "params": [threshold]},
+                                           "operator": {"type": "and"}, "query": {"params": ["C"]},
+                                           "reducer": {"type": "last", "params": []}, "type": "query"}]}},
+            ],
+            "for": for_dur, "noDataState": no_data, "execErrState": "Error",
+            "annotations": {"summary": summary, "description": description},
+            "labels": {"severity": severity, "category": category}, "isPaused": not active,
+        }
+
+    uid_metrics = uid
+    yield {"title": "cloud-collector", "folderUid": FOLDER_UID, "interval": 60, "rules": [
+        cloud_rule(
+            "pfa-cloud-collector-missing", "Home server metrics stopped",
+            'absent_over_time(up{job="alloy"}[5m]) or on() vector(0)', 0, "2m",
+            "critical", "availability", "No Alloy heartbeat received",
+            "Check K3s, internet connectivity and the Grafana Cloud token.",
+            no_data="Alerting",
+        ),
+        cloud_rule(
+            "pfa-cloud-active-series-high", "Grafana Cloud active series nearing Free cap",
+            'count({__name__=~".+"})', 8000, "10m",
+            "warning", "availability", "Active series exceeded 80% of 10,000 Free cap",
+            "Inspect top jobs and disable optional dashboard metrics first; never silence critical alerts.",
+        ),
+        cloud_rule(
+            "pfa-cloud-dpm-high", "Grafana Cloud DPM nearing Free budget",
+            'sum(rate(prometheus_remote_storage_samples_total{job="alloy"}[5m])) * 60', 8000, "10m",
+            "warning", "availability", "Alloy upload rate exceeded 8,000 samples/min",
+            "Verify Grafana Cloud Billing & Usage DPM and trim optional uploads before exceeding Free limits.",
+        ),
+        cloud_rule(
+            "pfa-cloud-remote-write-failing", "Alloy remote write failures or drops",
+            'sum(increase(prometheus_remote_storage_samples_failed_total{job="alloy"}[5m]) + increase(prometheus_remote_storage_samples_dropped_total{job="alloy"}[5m]))',
+            0, "5m", "warning", "availability", "Alloy failed or dropped samples to Grafana Cloud",
+            "Check Alloy logs for HTTP 401/429/5xx rejections, quota limits or WAN instability.",
+        ),
+        cloud_rule(
+            "pfa-cloud-remote-write-lag", "Alloy remote write backlog stale",
+            'max(prometheus_remote_storage_highest_timestamp_in_seconds{job="alloy"} - prometheus_remote_storage_queue_highest_sent_timestamp_seconds{job="alloy"})',
+            120, "5m", "warning", "availability", "Alloy remote-write queue is more than 2 minutes behind",
+            "Check WAN connectivity, Alloy WAL capacity and Grafana Cloud ingestion health.",
+        ),
+    ]}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -179,7 +217,7 @@ class Grafana:
             # Avoid echoing credentials or backend response bodies.
             raise RuntimeError(f"Grafana {method} {path}: HTTP {exc.code}") from None
 
-    def apply(self, ds, groups, metrics_uid, logs_uid):
+    def apply(self, ds, groups, metrics_uid, logs_uid, allow_pause=False):
         for uid, kind in [(metrics_uid, "prometheus"), (logs_uid, "victoriametrics-logs-datasource")]:
             if uid:
                 actual = self.request("GET", "/api/datasources/uid/" + urllib.parse.quote(uid, safe=""))
@@ -203,6 +241,10 @@ class Grafana:
                 previous = self.request("GET", "/api/v1/provisioning/alert-rules/" + rule["uid"], missing=True)
                 if previous and (previous.get("folderUID") != FOLDER_UID or previous.get("ruleGroup") != group["title"]):
                     raise ValueError(f"Alert UID collision: {rule['uid']}")
+                if previous and not previous.get("isPaused", False) and rule.get("isPaused", False) and not allow_pause:
+                    raise ValueError(
+                        f"Refusing to re-pause live alert {rule['uid']}; pass --activate-alerts to keep active or --pause-alerts to pause intentionally"
+                    )
         if folder is None:
             self.request("POST", "/api/folders", {"uid": FOLDER_UID, "title": FOLDER_TITLE})
         for dashboard in ds:
@@ -222,9 +264,12 @@ def main():
     parser.add_argument("--output", type=Path, help="Write proposed import JSON (no credentials)")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--activate-alerts", action="store_true", help="Enable imported alerts after notification policies are verified")
+    parser.add_argument("--pause-alerts", action="store_true", help="Explicitly allow pausing currently active cloud alerts")
     options = parser.parse_args()
     if options.activate_alerts and not options.apply:
         parser.error("--activate-alerts requires --apply")
+    if options.activate_alerts and options.pause_alerts:
+        parser.error("--activate-alerts and --pause-alerts are mutually exclusive")
     ds = list(dashboards(options.metrics_uid, options.victorialogs_uid))
     client = None
     org_id = 1
@@ -240,7 +285,7 @@ def main():
     print(f"{len(ds)} dashboards, {sum(len(g['rules']) for g in groups)} alert rules; "
           + ("alerts active" if options.activate_alerts else "alerts paused"))
     if client:
-        client.apply(ds, groups, options.metrics_uid, options.victorialogs_uid)
+        client.apply(ds, groups, options.metrics_uid, options.victorialogs_uid, allow_pause=options.pause_alerts)
     else:
         print("Dry run: no cloud changes made.")
 

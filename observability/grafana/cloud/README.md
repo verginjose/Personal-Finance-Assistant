@@ -174,6 +174,53 @@ the opt-in Alloy Application and its dedicated token/Secret (use cascade
 deletion of the app's resources; do not remove shared RBAC or exporter pods).
 The retained PVCs make rollback possible without backfilling Cloud.
 
+## Free-tier budget, filtering and outage coverage
+
+Grafana Cloud Free allowances (verify post-trial limits in the Cloud Portal
+before cutover): 10,000 billable series, 50 GB/month logs, 14-day retention
+and 3 active users. Billable series are computed as
+`max(active_series, total_dpm / included_dpm)` (1 DPM/series baseline = 60s
+resolution). Target at most **80% of each allowance** (<= 8,000 billable
+series; <= 8,000 DPM conservative initial engineering ceiling; 4,000–5,000
+active series steady state).
+
+`observability/grafana/cloud/render.py` applies Cloud-only filtering while
+keeping local `k8s/config/infra/prometheus-config.yaml` and
+`k8s/optional/grafana-cloud-cutover/canary-prometheus.yml` unchanged:
+
+- **Source fix (`query-service/rust/observability.rs`):** normalizes
+  `/query/goals/{id}` and unknown paths to bounded templates (eliminates the
+  unbounded goal-ID label leak).
+- **Cloud-only drops:** `istio_request_duration_milliseconds_bucket` and
+  `istio_tcp_sent_bytes_total` (stay local for Argo Rollouts canary analysis
+  and Kiali), `istio_requests_total{reporter="destination"}` (local canary
+  only), `http_server_requests_seconds_sum`, `uri="/actuator/prometheus"`,
+  unused `outbox_processing_seconds_*` / `pfa_query_replica_wait_seconds_*`,
+  non-idle `node_cpu_seconds_total` modes, `node_scrape_collector_success`,
+  `container_network_*`, and `scrape_*` self-metrics.
+- **Scrape cadence:** `laptop` stays at **15s** (required for 8 samples in 2m
+  on `pfa-laptop-nvme-temp`), critical jobs stay at **30s**, local canary
+  keeps **5s / 4s timeout / 270s window**, and proven noncritical jobs
+  (`kubelet-cadvisor`, `coredns`) scrape at **60s** in Cloud.
+
+If Cloud quota warnings (`pfa-cloud-active-series-high`, `pfa-cloud-dpm-high`,
+`pfa-cloud-remote-write-failing`, `pfa-cloud-remote-write-lag`) fire:
+
+1. Disable optional dashboard-only uploads first (e.g., `coredns` or
+   `http_server_requests_seconds_bucket` panels) — never silence critical
+   alerts to meet a quota.
+2. Remember that a WAN outage, expired token, or Cloud rejection prevents
+   Alloy from pushing `samples_failed_total` to Cloud. Cloud catches total
+   stoppage via `pfa-cloud-collector-missing` (`for: 2m`), and complete host
+   failure is independently monitored by `.github/workflows/uptime.yml`
+   (every 5 minutes via GitHub Actions).
+3. **Residual risk (WAN loss + local thermal/host faults):** Cloud cannot
+   evaluate fresh laptop sensor readings while the laptop has no internet.
+   Keep local hardware/thermal protection active on the Fedora host, and keep
+   local monitoring running (do not apply the cutover overlay) until 24h–7d
+   Cloud billing headroom, notification delivery, and fallback behavior are
+   verified.
+
 ## Maintaining the configs
 
 After modifying the base Prometheus scrape config, or the Prometheus/Grafana
@@ -182,7 +229,10 @@ workload manifests, run:
 ```sh
 python3 observability/grafana/cloud/render.py
 python3 observability/grafana/cloud/render.py --check
-python3 -m unittest discover -s observability/grafana/tests -p 'test_cloud.py'
+python3 observability/grafana/cloud/inventory.py
+python3 -m unittest discover -s observability/grafana/tests -p 'test_*.py'
+python3 observability/grafana/cloud/test_promql_fixtures.py | \
+  kubectl -n pfa exec -i deploy/prometheus -c prometheus -- env TMPDIR=/dev/shm promtool test rules /dev/stdin
 ```
 
 Keep the generated Alloy config and canary override in sync. Before deploying,

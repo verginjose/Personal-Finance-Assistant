@@ -23,8 +23,13 @@ prometheus.relabel "argo_rollouts" {
   max_cache_size = 4096
   forward_to = [prometheus.remote_write.cloud.receiver]
   rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
     source_labels = ["__name__", "__name__"]
-    regex = "(up|scrape_.*);.*|.*;(rollout_info(_replicas_(desired|available))?)"
+    regex = "up;.*|.*;(rollout_info(_replicas_(desired|available))?)"
     action = "keep"
   }
 }
@@ -64,8 +69,13 @@ prometheus.relabel "edge_router" {
   max_cache_size = 4096
   forward_to = [prometheus.remote_write.cloud.receiver]
   rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
     source_labels = ["__name__", "__name__"]
-    regex = "(up|scrape_.*);.*|.*;(traefik_(service_requests_total|service_request_duration_seconds_bucket|entrypoint_requests_total))"
+    regex = "up;.*|.*;(traefik_(service_requests_total|service_request_duration_seconds_bucket|entrypoint_requests_total))"
     action = "keep"
   }
 }
@@ -113,9 +123,29 @@ discovery.relabel "auth_service" {
   }
 }
 
+prometheus.relabel "auth_service" {
+  max_cache_size = 4096
+  forward_to = [prometheus.remote_write.cloud.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
+    source_labels = ["__name__", "__name__"]
+    regex = "up;.*|.*;(http_server_requests_seconds_(count|bucket))"
+    action = "keep"
+  }
+  rule {
+    source_labels = ["uri"]
+    regex = "/actuator/prometheus"
+    action = "drop"
+  }
+}
+
 prometheus.scrape "auth_service" {
   targets = discovery.relabel.auth_service.output
-  forward_to = [prometheus.remote_write.cloud.receiver]
+  forward_to = [prometheus.relabel.auth_service.receiver]
   job_name = "auth-service"
   scheme = "https"
   metrics_path = "/actuator/prometheus"
@@ -160,8 +190,18 @@ prometheus.relabel "command_service" {
   max_cache_size = 4096
   forward_to = [prometheus.remote_write.cloud.receiver]
   rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
+    source_labels = ["__name__", "__name__"]
+    regex = "up;.*|.*;(http_server_requests_seconds_(count|bucket)|outbox_oldest_eligible_age_seconds|pfa_redis_(used_bytes|maxmemory_bytes|evicted_keys_total|sample_ok))"
+    action = "keep"
+  }
+  rule {
     source_labels = ["uri"]
-    regex = "/notifications/stream"
+    regex = "/notifications/stream|/actuator/prometheus"
     action = "drop"
   }
 }
@@ -209,9 +249,29 @@ discovery.relabel "query_service" {
   }
 }
 
+prometheus.relabel "query_service" {
+  max_cache_size = 4096
+  forward_to = [prometheus.remote_write.cloud.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
+    source_labels = ["__name__", "__name__"]
+    regex = "up;.*|.*;(http_server_requests_seconds_(count|bucket))"
+    action = "keep"
+  }
+  rule {
+    source_labels = ["uri"]
+    regex = "/actuator/prometheus"
+    action = "drop"
+  }
+}
+
 prometheus.scrape "query_service" {
   targets = discovery.relabel.query_service.output
-  forward_to = [prometheus.remote_write.cloud.receiver]
+  forward_to = [prometheus.relabel.query_service.receiver]
   job_name = "query-service"
   scheme = "https"
   metrics_path = "/actuator/prometheus"
@@ -248,9 +308,24 @@ discovery.relabel "ocr_service" {
   }
 }
 
+prometheus.relabel "ocr_service" {
+  max_cache_size = 4096
+  forward_to = [prometheus.remote_write.cloud.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
+    source_labels = ["__name__", "__name__"]
+    regex = "up;.*|.*;(ocr_job_duration_seconds_(bucket|count))"
+    action = "keep"
+  }
+}
+
 prometheus.scrape "ocr_service" {
   targets = discovery.relabel.ocr_service.output
-  forward_to = [prometheus.remote_write.cloud.receiver]
+  forward_to = [prometheus.relabel.ocr_service.receiver]
   job_name = "ocr-service"
   scheme = "https"
   metrics_path = "/metrics"
@@ -289,26 +364,19 @@ discovery.relabel "istio_proxy" {
     source_labels = ["__meta_kubernetes_pod_label_rollouts_pod_template_hash"]
     target_label = "revision"
   }
-  rule {
-    source_labels = ["__meta_kubernetes_pod_label_release_track"]
-    regex = "canary"
-    target_label = "__scrape_interval__"
-    replacement = "5s"
-  }
-  rule {
-    source_labels = ["__meta_kubernetes_pod_label_release_track"]
-    regex = "canary"
-    target_label = "__scrape_timeout__"
-    replacement = "4s"
-  }
 }
 
 prometheus.relabel "istio_proxy" {
   max_cache_size = 4096
   forward_to = [prometheus.remote_write.cloud.receiver]
   rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
     source_labels = ["__name__", "__name__", "reporter"]
-    regex = "(up|scrape_.*);.*|.*;(istio_(requests_total|tcp_sent_bytes_total);.*|istio_request_duration_milliseconds_bucket;destination)"
+    regex = "up;.*|.*;(istio_requests_total;source)"
     action = "keep"
   }
 }
@@ -321,9 +389,19 @@ prometheus.scrape "istio_proxy" {
   metrics_path = "/stats/prometheus"
 }
 
+prometheus.relabel "workload_state" {
+  max_cache_size = 4096
+  forward_to = [prometheus.remote_write.cloud.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+}
+
 prometheus.scrape "workload_state" {
   targets = [{"__address__" = "127.0.0.1:8080"}]
-  forward_to = [prometheus.remote_write.cloud.receiver]
+  forward_to = [prometheus.relabel.workload_state.receiver]
   job_name = "workload-state"
   scrape_interval = "30s"
 }
@@ -332,8 +410,13 @@ prometheus.relabel "rabbitmq" {
   max_cache_size = 4096
   forward_to = [prometheus.remote_write.cloud.receiver]
   rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
     source_labels = ["__name__", "__name__"]
-    regex = "(up|scrape_.*);.*|.*;(rabbitmq_queue_messages_ready)"
+    regex = "up;.*|.*;(rabbitmq_queue_messages_ready)"
     action = "keep"
   }
 }
@@ -345,9 +428,19 @@ prometheus.scrape "rabbitmq" {
   scrape_interval = "30s"
 }
 
+prometheus.relabel "vector" {
+  max_cache_size = 4096
+  forward_to = [prometheus.remote_write.cloud.receiver]
+  rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+}
+
 prometheus.scrape "vector" {
   targets = [{"__address__" = "vector.pfa-system.svc.cluster.local:9090"}]
-  forward_to = [prometheus.remote_write.cloud.receiver]
+  forward_to = [prometheus.relabel.vector.receiver]
   job_name = "vector"
   honor_timestamps = false
   scrape_interval = "30s"
@@ -370,19 +463,29 @@ prometheus.relabel "kubelet_cadvisor" {
   max_cache_size = 4096
   forward_to = [prometheus.remote_write.cloud.receiver]
   rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
     source_labels = ["__name__", "namespace"]
-    regex = "(up|scrape_.*);.*|.*;(pfa|pfa-system|istio-system)"
+    regex = "up;.*|.*;(pfa|pfa-system|istio-system)"
     action = "keep"
   }
   rule {
     source_labels = ["__name__", "pod"]
-    regex = "(up|scrape_.*);.*|.*;(.+)"
+    regex = "up;.*|.*;(.+)"
     action = "keep"
   }
   rule {
     source_labels = ["__name__", "__name__"]
-    regex = "(up|scrape_.*);.*|.*;(container_(cpu_usage_seconds_total|memory_working_set_bytes|spec_cpu_period|spec_cpu_quota|spec_memory_limit_bytes|start_time_seconds|last_seen|network_(receive|transmit)_bytes_total))"
+    regex = "up;.*|.*;(container_(cpu_usage_seconds_total|memory_working_set_bytes|spec_cpu_period|spec_cpu_quota|spec_memory_limit_bytes|start_time_seconds|last_seen|network_(receive|transmit)_bytes_total))"
     action = "keep"
+  }
+  rule {
+    source_labels = ["__name__"]
+    regex = "container_network_(receive|transmit)_bytes_total"
+    action = "drop"
   }
 }
 
@@ -393,7 +496,7 @@ prometheus.scrape "kubelet_cadvisor" {
   scheme = "https"
   metrics_path = "/metrics/cadvisor"
   bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
-  scrape_interval = "30s"
+  scrape_interval = "60s"
   scrape_fallback_protocol = "PrometheusText0.0.4"
   tls_config {
     ca_file = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
@@ -428,9 +531,24 @@ prometheus.relabel "laptop" {
   max_cache_size = 4096
   forward_to = [prometheus.remote_write.cloud.receiver]
   rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
     source_labels = ["__name__", "__name__"]
-    regex = "(up|scrape_.*);.*|.*;(node_(cpu_(seconds|core_throttles)_total|memory_(MemTotal|MemAvailable)_bytes|hwmon_(temp_celsius|chip_names|sensor_label)|disk_written_bytes_total|power_supply_(capacity|online)|textfile_scrape_error|scrape_collector_success)|laptop_(website_(timestamp_seconds|up)|process_single_cpu_cores|backup_success_seconds|nvme_(updated_seconds|critical_warning|percent_used|avail_spare|spare_thresh|media_errors|warning_temp_time|critical_temp_time)|sample_timestamp_seconds|gpu_temperature_celsius|fs_(size|available)_bytes))"
+    regex = "up;.*|.*;(node_(cpu_(seconds|core_throttles)_total|memory_(MemTotal|MemAvailable)_bytes|hwmon_(temp_celsius|chip_names|sensor_label)|disk_written_bytes_total|power_supply_(capacity|online)|textfile_scrape_error|scrape_collector_success)|laptop_(website_(timestamp_seconds|up)|process_single_cpu_cores|backup_success_seconds|nvme_(updated_seconds|critical_warning|percent_used|avail_spare|spare_thresh|media_errors|warning_temp_time|critical_temp_time)|sample_timestamp_seconds|gpu_temperature_celsius|fs_(size|available)_bytes))"
     action = "keep"
+  }
+  rule {
+    source_labels = ["__name__", "mode"]
+    regex = "node_cpu_seconds_total;(user|nice|system|iowait|irq|softirq|steal|guest|guest_nice)"
+    action = "drop"
+  }
+  rule {
+    source_labels = ["__name__"]
+    regex = "node_scrape_collector_success"
+    action = "drop"
   }
 }
 
@@ -446,8 +564,13 @@ prometheus.relabel "coredns" {
   max_cache_size = 4096
   forward_to = [prometheus.remote_write.cloud.receiver]
   rule {
+    source_labels = ["__name__"]
+    regex = "scrape_.*"
+    action = "drop"
+  }
+  rule {
     source_labels = ["__name__", "__name__"]
-    regex = "(up|scrape_.*);.*|.*;(coredns_(dns_request_duration_seconds_bucket|dns_responses_total|cache_misses_total|proxy_request_duration_seconds_(bucket|count)))"
+    regex = "up;.*|.*;(coredns_(dns_request_duration_seconds_bucket|dns_responses_total|cache_misses_total|proxy_request_duration_seconds_(bucket|count)))"
     action = "keep"
   }
 }
@@ -456,7 +579,7 @@ prometheus.scrape "coredns" {
   targets = [{"__address__" = "kube-dns.kube-system.svc.cluster.local:9153"}]
   forward_to = [prometheus.relabel.coredns.receiver]
   job_name = "coredns"
-  scrape_interval = "30s"
+  scrape_interval = "60s"
 }
 
 prometheus.exporter.postgres "health" {
@@ -495,7 +618,7 @@ prometheus.relabel "alloy" {
   forward_to = [prometheus.remote_write.cloud.receiver]
   rule {
     source_labels = ["__name__"]
-    regex = "up|prometheus_remote_storage_(samples_pending|samples_failed_total|samples_retried_total|queue_highest_sent_timestamp_seconds)"
+    regex = "up|prometheus_remote_storage_(samples_pending|samples_total|samples_failed_total|samples_dropped_total|samples_retried_total|highest_timestamp_in_seconds|queue_highest_sent_timestamp_seconds)"
     action = "keep"
   }
 }

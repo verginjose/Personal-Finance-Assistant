@@ -36,6 +36,64 @@ REMOTE = """prometheus.remote_write "cloud" {
 }
 """
 
+# Proven tolerant noncritical jobs scraped at 60s in Cloud to stay within the
+# conservative 8,000 DPM Free-tier engineering budget (1 DPM/series baseline).
+# Critical jobs stay at 30s; laptop stays at 15s (8 samples in 2m for NVMe).
+CLOUD_SCRAPE_INTERVALS = {
+    "kubelet-cadvisor": "60s",
+    "coredns": "60s",
+}
+
+# Cloud-specific metric filters applied only to Grafana Cloud remote_write.
+# Local Prometheus and canary-prometheus.yml remain unchanged for releases,
+# Kiali and diagnostics. Every dropped family has zero Cloud alert/dashboard
+# references (enforced by observability/grafana/cloud/inventory.py).
+CLOUD_METRIC_RELABEL = {
+    "istio-proxy": [
+        # Canary p95 histograms and Kiali TCP bytes stay local in canary-prometheus.yml.
+        # Cloud only needs source-side istio_requests_total for pfa-istio-routing + up.
+        {"source_labels": ["__name__", "reporter"], "regex": "istio_requests_total;source", "action": "keep"},
+    ],
+    "query-service": [
+        {"source_labels": ["__name__"], "regex": "http_server_requests_seconds_(count|bucket)", "action": "keep"},
+        {"source_labels": ["uri"], "regex": "/actuator/prometheus", "action": "drop"},
+    ],
+    "command-service": [
+        {
+            "source_labels": ["__name__"],
+            "regex": "http_server_requests_seconds_(count|bucket)|outbox_oldest_eligible_age_seconds|pfa_redis_(used_bytes|maxmemory_bytes|evicted_keys_total|sample_ok)",
+            "action": "keep",
+        },
+        {"source_labels": ["uri"], "regex": "/notifications/stream|/actuator/prometheus", "action": "drop"},
+    ],
+    "auth-service": [
+        {"source_labels": ["__name__"], "regex": "http_server_requests_seconds_(count|bucket)", "action": "keep"},
+        {"source_labels": ["uri"], "regex": "/actuator/prometheus", "action": "drop"},
+    ],
+    "ocr-service": [
+        {"source_labels": ["__name__"], "regex": "ocr_job_duration_seconds_(bucket|count)", "action": "keep"},
+    ],
+}
+
+# Extra Cloud-only drops appended after base metric_relabel_configs.
+CLOUD_EXTRA_DROPS = {
+    "laptop": [
+        # All alerts and dashboards use mode="idle" only (drops 112 series / 448 DPM at 15s).
+        # RE2 has no negative lookahead, so match the non-idle Linux CPU modes explicitly.
+        {
+            "source_labels": ["__name__", "mode"],
+            "regex": "node_cpu_seconds_total;(user|nice|system|iowait|irq|softirq|steal|guest|guest_nice)",
+            "action": "drop",
+        },
+        # Unused by any alert or dashboard (9 series / 36 DPM at 15s).
+        {"source_labels": ["__name__"], "regex": "node_scrape_collector_success", "action": "drop"},
+    ],
+    "kubelet-cadvisor": [
+        # Runbook-only diagnostic counters; unused by any alert or dashboard (54 series).
+        {"source_labels": ["__name__"], "regex": "container_network_(receive|transmit)_bytes_total", "action": "drop"},
+    ],
+}
+
 POSTGRES = """prometheus.exporter.postgres "health" {
   data_source_names = [
     "postgresql://" + encoding.url_encode(sys.env("POSTGRES_DS_USER")) + ":" + encoding.url_encode(sys.env("POSTGRES_DS_PASSWORD")) + "@postgres-primary:5432/" + encoding.url_encode(sys.env("POSTGRES_DS_DB")) + "?sslmode=verify-full&sslrootcert=/etc/postgres-ca/ca.crt",
@@ -72,7 +130,7 @@ prometheus.relabel "alloy" {
   forward_to = [prometheus.remote_write.cloud.receiver]
   rule {
     source_labels = ["__name__"]
-    regex = "up|prometheus_remote_storage_(samples_pending|samples_failed_total|samples_retried_total|queue_highest_sent_timestamp_seconds)"
+    regex = "up|prometheus_remote_storage_(samples_pending|samples_total|samples_failed_total|samples_dropped_total|samples_retried_total|highest_timestamp_in_seconds|queue_highest_sent_timestamp_seconds)"
     action = "keep"
   }
 }
@@ -100,15 +158,16 @@ def rules(values):
 
 def metric_rules(values):
     # Prometheus metric_relabel_configs don't touch generated up/scrape_*.
-    # Alloy relabel sees those samples too, so preserve them through all keeps.
-    output = []
+    # Alloy relabel sees those samples too: preserve up through all keeps and
+    # drop unused scrape_* self-metrics (~100 series / ~200 DPM) from Cloud.
+    output = [{"source_labels": ["__name__"], "regex": "scrape_.*", "action": "drop"}]
     for value in values:
         value = dict(value)
         if value.get("action") == "keep":
             if value.get("separator", ";") != ";":
                 raise ValueError("Nonstandard metric relabel separator")
             value["source_labels"] = ["__name__"] + value.get("source_labels", [])
-            value["regex"] = "(up|scrape_.*);.*|.*;(" + value["regex"] + ")"
+            value["regex"] = "up;.*|.*;(" + value["regex"] + ")"
         output.append(value)
     return output
 
@@ -143,16 +202,24 @@ def render():
             assert set(static) == {"targets"}, static
             targets = "[" + ", ".join('{"__address__" = ' + quoted(t) + "}" for t in static["targets"]) + "]"
         relabel = job.pop("relabel_configs", [])
+        if name == "istio-proxy":
+            # 5s canary scraping stays on local canary-prometheus.yml, not Cloud.
+            relabel = [r for r in relabel if r.get("target_label") not in {"__scrape_interval__", "__scrape_timeout__"}]
         if relabel:
             output.append(block("discovery.relabel", key, [f"  targets = {targets}", *rules(relabel)]))
             targets = f"discovery.relabel.{key}.output"
         metric_relabel = job.pop("metric_relabel_configs", [])
+        if name in CLOUD_METRIC_RELABEL:
+            metric_relabel = CLOUD_METRIC_RELABEL[name]
+        elif name in CLOUD_EXTRA_DROPS:
+            metric_relabel = list(metric_relabel) + CLOUD_EXTRA_DROPS[name]
         receiver = "prometheus.remote_write.cloud.receiver"
-        if metric_relabel:
-            output.append(block("prometheus.relabel", key, ["  max_cache_size = 4096", f"  forward_to = [{receiver}]", *rules(metric_rules(metric_relabel))]))
-            receiver = f"prometheus.relabel.{key}.receiver"
+        output.append(block("prometheus.relabel", key, ["  max_cache_size = 4096", f"  forward_to = [{receiver}]", *rules(metric_rules(metric_relabel))]))
+        receiver = f"prometheus.relabel.{key}.receiver"
         tls = job.pop("tls_config", None)
-        job["scrape_interval"] = job.get("scrape_interval", spec["global"]["scrape_interval"])
+        job["scrape_interval"] = CLOUD_SCRAPE_INTERVALS.get(
+            name, job.get("scrape_interval", spec["global"]["scrape_interval"])
+        )
         if "fallback_scrape_protocol" in job:
             job["scrape_fallback_protocol"] = job.pop("fallback_scrape_protocol")
         supported = {"scheme", "metrics_path", "scrape_interval", "scrape_timeout",

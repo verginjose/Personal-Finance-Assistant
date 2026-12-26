@@ -345,7 +345,12 @@ def render():
     pod = prometheus["spec"]["template"]["spec"]
     pod["$patch"] = "replace"
     pod["containers"] = [c for c in pod["containers"] if c["name"] == "prometheus"]
-    pod["containers"][0]["args"] += ["--storage.tsdb.retention.time=2h", "--storage.tsdb.retention.size=128MB"]
+    pod["containers"][0]["args"] += [
+        "--storage.tsdb.retention.time=2h",
+        "--storage.tsdb.retention.size=128MB",
+        # Compaction preallocates a whole segment on the 256 MiB tmpfs.
+        "--storage.tsdb.max-block-chunk-segment-size=16MB",
+    ]
     pod["containers"][0]["resources"] = {"requests": {"cpu": "50m", "memory": "128Mi"},
                                              "limits": {"cpu": "300m", "memory": "512Mi"}}
     pod["containers"][0]["env"][0]["value"] = "256MiB"

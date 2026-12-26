@@ -49,6 +49,7 @@ spec:
         - --web.enable-lifecycle
         - --storage.tsdb.retention.time=2h
         - --storage.tsdb.retention.size=128MB
+        - --storage.tsdb.max-block-chunk-segment-size=16MB
         ports:
         - name: http
           containerPort: 9090

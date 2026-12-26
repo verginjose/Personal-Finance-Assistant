@@ -48,7 +48,7 @@ flowchart TB
 
 | Command | What it stops or removes | What survives |
 |---|---|---|
-| `./stop.sh --yes` | Runs a pre-stop PostgreSQL dump (`backup-postgres.sh --before-stop`), scales Kiali to `0`, pauses Argo and removes Finance workloads via `k8s/finance-deployment.py stop`, and stops local port-forwards. **K3s stays running.** | All PVCs under `/var/lib/rancher/k3s/storage`, container images, K3s control plane, persisted stop snapshot |
+| `./stop.sh --yes` | Runs a pre-stop PostgreSQL dump (`backup-postgres.sh --before-stop`), pauses Argo and removes Finance workloads via `k8s/finance-deployment.py stop`, and stops local port-forwards. **K3s stays running.** | All PVCs under `/var/lib/rancher/k3s/storage`, container images, K3s control plane, persisted stop snapshot |
 | `./stop.sh --yes --all` | Does everything above, then calls [k8s/host/stop-finance-host.sh](../../../k8s/host/stop-finance-host.sh) to remove legacy `pfa-*` Docker containers and stop K3s via `sudo /usr/local/bin/k3s-killall.sh` (verifying zero `containerd-shim` processes remain). | All PVCs, containerd/registry images, SQLite state, backups in `~/pfa-backups` |
 | `./k8s/cleanup.sh --app` / `--all` | **Destructive:** deletes namespace `pfa` (and all PVCs/databases!) or uninstalls K3s completely. Never part of routine shutdown. | Only external backups and Git |
 

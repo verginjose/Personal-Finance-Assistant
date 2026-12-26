@@ -134,7 +134,7 @@ Argo CD because Kustomize merges the patches before handing manifests to Argo):
   (patches `k8s/infrastructure`: scales `Deployment/grafana` and
   `StatefulSet/victorialogs` to `0`, and switches `Deployment/prometheus` to
   a **RAM-backed, 2h / 128 MB** local canary query engine strictly for Argo
-  Rollouts and optional Kiali). The canary uses 16 MiB chunk segments so
+  Rollouts). The canary uses 16 MiB chunk segments so
   compaction can preallocate a segment on the 256 MiB tmpfs. The default
   512 MiB allocation exceeds the mount capacity even when empty.
 - `argocd/apps/25-system.yaml` points at `k8s/optional/grafana-cloud-logs-cutover`
@@ -204,7 +204,7 @@ keeping local `k8s/config/infra/prometheus-config.yaml` and
   unbounded goal-ID label leak).
 - **Cloud-only drops:** `istio_request_duration_milliseconds_bucket` and
   `istio_tcp_sent_bytes_total` (stay local for Argo Rollouts canary analysis
-  and Kiali), `istio_requests_total{reporter="destination"}` (local canary
+  and local diagnostics), `istio_requests_total{reporter="destination"}` (local canary
   only), `http_server_requests_seconds_sum`, `uri="/actuator/prometheus"`,
   unused `outbox_processing_seconds_*` / `pfa_query_replica_wait_seconds_*`,
   non-idle `node_cpu_seconds_total` modes, `node_scrape_collector_success`,

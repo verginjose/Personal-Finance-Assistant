@@ -8,8 +8,7 @@ On the next `./start.sh` (or `./k8s/start.sh`), Varavu starts K3s if needed, res
 
 ```mermaid
 flowchart TB
-  Stop["./stop.sh --yes [--all]"] --> KialiOff["Scale Kiali to 0"]
-  KialiOff --> Backup["backup-postgres.sh --before-stop\n(fail-closed: aborts stop on error)"]
+  Stop["./stop.sh --yes [--all]"] --> Backup["backup-postgres.sh --before-stop\n(fail-closed: aborts stop on error)"]
   Backup --> Pause["finance-deployment.py stop\n1. Skip Argo reconcile\n2. Retain PVCs & PVs\n3. Scale workloads to 0\n4. Archive gzip Secret in workspace-system\n5. Orphan-delete Argo Apps + delete workloads"]
   Pause -->|"If --all"| HostStop["stop-finance-host.sh\n(legacy Docker + k3s-killall.sh\n+ verify 0 containerd-shims)"]
   Start["./start.sh"] --> K3sUp["Ensure k3s active + node Ready"]

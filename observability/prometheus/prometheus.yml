@@ -174,7 +174,7 @@ scrape_configs:
         replacement: 4s
     metric_relabel_configs:
       # Keep request/error counters on both ends (including passthrough),
-      # Kiali TCP traffic and destination latency buckets for Grafana p95.
+      # mesh TCP traffic and destination latency buckets for Grafana p95.
       - source_labels: [__name__, reporter]
         regex: 'istio_(requests_total|tcp_sent_bytes_total);.*|istio_request_duration_milliseconds_bucket;destination'
         action: keep

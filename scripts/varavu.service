@@ -4,13 +4,13 @@ Requires=docker.service
 After=docker.service network-online.target k3s.service
 Wants=network-online.target
 Conflicts=k3s.service
-RequiresMountsFor=/srv/varavu /opt/varavu
+RequiresMountsFor=/srv/varavu /opt/varavu-compose
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/opt/varavu/scripts/runtime.sh up
-ExecStopPost=/opt/varavu/scripts/runtime.sh down
+ExecStart=/opt/varavu-compose/scripts/runtime.sh up
+ExecStopPost=/opt/varavu-compose/scripts/runtime.sh down
 TimeoutStartSec=720
 TimeoutStopSec=300
 

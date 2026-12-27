@@ -21,19 +21,19 @@ certificate expiry and arrange ongoing backups independently.
 
 ## Operation and recovery
 
-- Check `sudo /opt/varavu/scripts/runtime.sh status` and
+- Check `sudo /opt/varavu-compose/scripts/runtime.sh status` and
   `sudo journalctl -u varavu -b --no-pager`.
 - For preparation failures correct the reported problem and rerun. If staging
   fails, the installer attempts to resume the original K3s workloads. Do not
   delete staging directories or overwrite any existing /srv/varavu.
 - After the service is installed use `sudo systemctl restart varavu` to retry
-  Compose. Use `sudo /opt/varavu/scripts/runtime.sh k3s` for K3s recovery.
+  Compose. Use `sudo /opt/varavu-compose/scripts/runtime.sh k3s` for K3s recovery.
   Its pre-start hook mounts the current data over the original PVC directories.
   Never bypass the hook, delete the PVCs, or restore older data over new writes.
   The two services conflict in systemd. Docker must remain available for
   ownership checks. Do not start an independent copy of the stack.
-- To switch back run `sudo /opt/varavu/scripts/runtime.sh compose`. This also
+- To switch back run `sudo /opt/varavu-compose/scripts/runtime.sh compose`. This also
   stops the entire K3s node. Compose remains the boot default after installation.
 - With both services stopped, use
-  `sudo BACKUP_DIR=/path/on/another/disk /opt/varavu/scripts/runtime.sh backup`
+  `sudo BACKUP_DIR=/path/on/another/disk /opt/varavu-compose/scripts/runtime.sh backup`
   to create and compare a private offline archive. Back up credentials separately.

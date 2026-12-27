@@ -6,7 +6,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 export HOME=/root KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME
 src=$(cd "$(dirname "$0")/.." && pwd -P)
-app=/opt/varavu
+app=/opt/varavu-compose
 etc=/etc/varavu
 unit=/etc/systemd/system
 drop=$unit/k3s.service.d/varavu.conf
@@ -102,7 +102,7 @@ recover() {
       python3 -I k8s/finance-deployment.py resume ||
       echo "Check K3s and run the resume action after recovery." >&2
   else
-    echo "Keep /srv/varavu. Inspect journalctl -u varavu. Recover with sudo /opt/varavu/scripts/runtime.sh k3s" >&2
+    echo "Keep /srv/varavu. Inspect journalctl -u varavu. Recover with sudo /opt/varavu-compose/scripts/runtime.sh k3s" >&2
   fi
   exit "$status"
 }

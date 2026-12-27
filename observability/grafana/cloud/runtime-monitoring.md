@@ -1,5 +1,7 @@
 # Varavu runtime monitoring
 
+Run `./scripts/setup.sh` for the combined monitoring, alert and Portainer setup. It can resume deferred steps. Run `./scripts/setup.sh --refresh` to recheck Grafana after a successful run.
+
 On the migrated Fedora laptop, run `./scripts/enable-monitoring.sh` as the
 regular user from the repository root. It asks for sudo for the local portion.
 It then prompts privately for a Grafana service account token with permission

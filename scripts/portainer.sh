@@ -59,7 +59,7 @@ case ${1:-} in
     "${dc[@]}" up -d
     for i in {1..30}; do
       if local_ready 2>/dev/null; then
-        echo 'Open https://127.0.0.1:9443 and initialize the administrator now.'
+        echo 'Local Portainer is ready at https://127.0.0.1:9443'
         exit 0
       fi
       sleep 1

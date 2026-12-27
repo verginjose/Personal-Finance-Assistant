@@ -1,5 +1,7 @@
 # Portainer CE on the Fedora Docker host
 
+For the combined monitoring, alerts and Portainer setup, run `./scripts/setup.sh` as your regular Fedora user. The individual commands below are for standalone setup or recovery.
+
 Portainer runs separately from Varavu. Its Docker socket grants host-level
 administration. Use a unique administrator password and restrict Cloudflare
 Access to trusted operators. Do not add the UI to the finance app network.

@@ -108,14 +108,7 @@ def dashboards():
             ('Reporting runtimes · expected 1',TOTAL,'','short'),
             ('Scrape health','up{runtime="compose"} and on() '+ACTIVE['compose']+
              ' or up{runtime=~"k3s|"} and on() '+ACTIVE['k3s'],'{{job}}','short')]),
-        ('compose','Varavu — Docker Compose',[
-            ('Runtime heartbeat',C,'','short'),
-            ('Healthy containers',f'sum({CONTAINERS}) and on() {FRESH}','','short'),
-            ('Collector age',f'time() - max({STAMP})','','s'),
-            ('Scrape health','up{runtime="compose"}','{{job}}','short'),
-            ('Container availability',CONTAINERS,'{{service}}','short'),
-            ('Working set',MEM,'{{service}}','bytes'),
-            ('CPU cores',CPU,'{{service}}','short'),('Restarts · 10 min',RESTARTS,'{{service}}','short')])]:
+    ]:
         ds = {'type':'prometheus','uid':DS}
         dash = {'uid':'varavu-runtime-'+runtime,'title':title,'schemaVersion':39,'refresh':'30s',
                 'time':{'from':'now-3h','to':'now'},'panels':[]}
@@ -128,6 +121,10 @@ def dashboards():
                 'targets':[{'refId':'A','expr':expr,'legendFormat':legend,'instant':stat,
                             'range':not stat,'datasource':ds}]})
         yield {'folderUid':FOLDERS[runtime],'dashboard':dash}
+
+
+    from compose_dashboards import render
+    yield from render()
 
 
 def migrate(old):

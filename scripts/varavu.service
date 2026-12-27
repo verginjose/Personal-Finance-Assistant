@@ -11,7 +11,7 @@ Type=oneshot
 RemainAfterExit=yes
 ExecStart=/opt/varavu/scripts/runtime.sh up
 ExecStopPost=/opt/varavu/scripts/runtime.sh down
-TimeoutStartSec=360
+TimeoutStartSec=720
 TimeoutStopSec=300
 
 [Install]

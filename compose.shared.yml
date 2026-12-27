@@ -3,7 +3,7 @@ x-postgres: &pg
   user: "999:999"
   environment:
     PGDATA: /var/lib/postgresql/data/pgdata
-  command: [postgres, -c, max_connections=200, -c, ssl=on, -c, ssl_cert_file=/etc/postgres-tls/tls.crt, -c, ssl_key_file=/etc/postgres-tls/tls.key]
+  command: [postgres, -c, max_connections=200, -c, ssl=on, -c, hba_file=/etc/postgres-security/pg_hba.conf, -c, ident_file=/etc/postgres-security/pg_ident.conf, -c, ssl_cert_file=/etc/postgres-tls/tls.crt, -c, ssl_key_file=/etc/postgres-tls/tls.key]
   restart: on-failure
 services:
   postgres-primary:
@@ -11,16 +11,21 @@ services:
     volumes:
       - /srv/varavu/postgres-primary:/var/lib/postgresql/data:z
       - /etc/varavu/postgres-tls:/etc/postgres-tls:ro,z
+      - /etc/varavu/pg-security:/etc/postgres-security:ro,z
+      - /etc/varavu/pg-security/passwd:/etc/passwd:ro,z
   postgres-replica:
     <<: *pg
     volumes:
       - /srv/varavu/postgres-replica:/var/lib/postgresql/data:z
       - /etc/varavu/postgres-tls:/etc/postgres-tls:ro,z
+      - /etc/varavu/pg-security:/etc/postgres-security:ro,z
+      - /etc/varavu/pg-security/passwd:/etc/passwd:ro,z
   rabbitmq:
     restart: on-failure
     hostname: rabbitmq-0
     user: "100:101"
     volumes:
+      - /etc/varavu/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro,z
       - /srv/varavu/rabbitmq:/var/lib/rabbitmq:z
   redis:
     restart: on-failure

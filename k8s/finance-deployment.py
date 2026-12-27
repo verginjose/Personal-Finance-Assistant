@@ -272,7 +272,7 @@ def resume(state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['stop', 'restore'])
+    parser.add_argument('action', choices=['stop', 'restore', 'pause', 'resume'])
     args = parser.parse_args()
     state_dir = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'pfa'
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -284,6 +284,10 @@ def main():
                 'apiVersion': 'v1', 'kind': 'Namespace', 'metadata': {'name': STATE_NS},
             })
             stop(state)
+        elif args.action == 'pause':
+            pause(state)
+        elif args.action == 'resume':
+            resume(state)
         else:
             restore(state)
 

@@ -5,14 +5,29 @@ root=/srv/varavu
 fail() { echo "$*" >&2; exit 1; }
 case ${1:-} in
   status) systemctl show -p Id,ActiveState,UnitFileState k3s.service varavu.service; exit ;;
-  compose) exec systemctl start varavu.service ;;
+  compose)
+    if systemctl is-active --quiet k3s; then
+      (( EUID == 0 )) || fail "Use sudo to pause K3s first"
+      export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+      k8s/host/backup-postgres.sh --before-stop
+      python3 -I k8s/finance-deployment.py pause
+      /usr/local/bin/k3s-killall.sh
+    fi
+    exec systemctl start varavu.service ;;
   stop) exec systemctl stop varavu.service ;;
-  k3s) exec systemctl start k3s.service ;;
+  k3s)
+    (( EUID == 0 )) || fail "Use sudo for K3s recovery"
+    systemctl start k3s.service
+    export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+    kubectl wait --for=condition=Ready nodes --all --timeout=180s
+    exec python3 -I k8s/finance-deployment.py resume ;;
 esac
 (( EUID == 0 )) || fail "Run service actions through systemd"
 export PFA_METRICS_DIR=/etc/varavu/metrics
-dc=(docker compose -p varavu --env-file /etc/varavu/compose.env -f docker-compose.yml -f compose.grafana-cloud.yml -f compose.shared.yml --profile observability)
+dc=(docker compose -p varavu --env-file /etc/varavu/compose.env -f docker-compose.yml -f compose.grafana-cloud.yml -f compose.shared.yml -f /etc/varavu/live.json --profile observability)
 case ${1:-} in
+  config) exec "${dc[@]}" config -q ;;
+  pull) exec "${dc[@]}" pull postgres-primary postgres-replica redis redis-init minio minio-init rabbitmq cloudflared prometheus postgres-exporter ;;
   down) exec "${dc[@]}" down --timeout 120 ;;
   up|bind|backup) ;;
   *) fail "Usage: $0 status|compose|stop|k3s|backup" ;;
@@ -60,5 +75,15 @@ case $1 in
     for file in /etc/varavu/postgres-tls/{tls.crt,tls.key,ca.crt} /etc/varavu/metrics/{prometheus.yml,token,postgres-password}; do
       [[ -s $file && -f $file ]] || fail "Missing $file"
     done
-    "${dc[@]}" up -d --no-build --wait --wait-timeout 240 frontend auth-service command-service query-service ocr-service edge-router prometheus cloudflared ;;
+    "${dc[@]}" up -d --no-build --wait --wait-timeout 240 frontend auth-service command-service query-service ocr-service edge-router prometheus
+    for endpoint in 3001/ 3001/api/auth/health 8081/actuator/health/readiness 8084/actuator/health/readiness; do
+      curl -fsS --max-time 5 --retry 12 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$endpoint" >/dev/null
+    done
+    for attempt in {1..30}; do
+      if "${dc[@]}" exec -T postgres-primary psql -U pfa_admin -d postgres -Atqc \
+          "SELECT count(*) FROM pg_stat_replication WHERE state='streaming'" | grep -qx 1; then break; fi
+      [[ $attempt -lt 30 ]] || fail "PostgreSQL replica is not streaming"
+      sleep 2
+    done
+    "${dc[@]}" up -d --no-build --no-deps cloudflared ;;
 esac

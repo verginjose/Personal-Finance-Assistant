@@ -43,3 +43,23 @@ stops the entire K3s node. Logs can include private operational data.
 To retire the new monitoring, restore the saved rules and remove only the
 new runtime-health rules first. Disable varavu-sampler.timer before removing
 the exporter. Preserve the original backup and host probes throughout.
+
+## Compose logs
+
+Run `./scripts/enable-loki.sh` on the Compose host. Use the public push URL,
+numeric Logs instance ID and an access policy token scoped to logs:write for
+this stack. Enter them only at the prompts. The installer sends a test line
+and encrypts the credential with the systemd host key. Use `--rotate` to
+replace it. No Grafana admin token is needed.
+
+The timer reads only the named application and infrastructure services in the
+varavu project every 30 seconds. It excludes Portainer and filters common
+sensitive messages, emails, query parameters and health checks. Redaction is
+best effort. Review what the application logs before enabling cloud delivery.
+Container logs remain subject to local Docker retention. The forwarder retries
+up to five minutes of history, at most 200 lines per container per pass.
+High-volume output or longer outages can lose lines. K3s uses its own Vector
+collector. Check the Compose Investigation dashboard or query Loki with
+`{runtime="compose",service="varavu-forwarder"}`. Inspect failures with
+`sudo journalctl -u varavu-loki.service -n 30`. To stop forwarding run
+`sudo systemctl disable --now varavu-loki.timer`.

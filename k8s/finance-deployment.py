@@ -85,8 +85,21 @@ def pause(state):
                 if key not in records: records[key]=snapshot(obj); save(state)
                 patch(kind,meta['name'],ns,paused_patch(kind))
     deadline=time.monotonic()+240
+    retry = time.monotonic() + 10
     while running():
         if time.monotonic()>deadline: raise RuntimeError('Finance pods have not stopped: '+', '.join(running()))
+        # A final Argo sync can restore replicas after the pause annotation.
+        # Retry only recorded workloads, without replacing the resume snapshot.
+        if time.monotonic() >= retry:
+            for ns in NAMESPACES:
+                for kind in ('Deployment', 'Rollout', 'StatefulSet'):
+                    if kind not in available:
+                        continue
+                    for obj in items(kind, ns):
+                        name = obj['metadata']['name']
+                        if f'{ns}/{kind}/{name}' in records and obj['spec'].get('replicas', 1):
+                            patch(kind, name, ns, paused_patch(kind))
+            retry = time.monotonic() + 15
         time.sleep(2)
     print('Finance workloads stopped; data volumes preserved.', flush=True)
 

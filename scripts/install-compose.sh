@@ -40,7 +40,7 @@ for dir in "$etc" "$app"; do
   touch "$dir/.varavu-preparation"
 done
 cd "$src"
-for file in docker-compose.yml compose.shared.yml compose.grafana-cloud.yml scripts/{runtime.sh,migrate-storage.sh,prepare-runtime.py,varavu.service,k3s-varavu.conf} k8s/{finance-deployment.py,host/backup-postgres.sh} k8s/optional/grafana-cloud-cutover/{canary-prometheus.yml,postgres-queries.yaml} observability/prometheus/{render-cloud.py,compose.yml}; do
+for file in docker-compose.yml compose.shared.yml compose.monitoring.yml compose.grafana-cloud.yml scripts/{container-metrics.py,varavu-sampler.service,varavu-sampler.timer,runtime.sh,migrate-storage.sh,prepare-runtime.py,varavu.service,k3s-varavu.conf} k8s/{finance-deployment.py,host/backup-postgres.sh} k8s/optional/grafana-cloud-cutover/{canary-prometheus.yml,postgres-queries.yaml} observability/prometheus/{render-cloud.py,compose.yml}; do
   mode=644
   if [[ $file == *.sh ]]; then mode=755; fi
   install -D -m "$mode" "$file" "$app/$file"
@@ -119,7 +119,9 @@ install -d -m 700 /srv/varavu-backups
 BACKUP_DIR=/srv/varavu-backups scripts/runtime.sh backup
 install -m 644 scripts/varavu.service "$unit/varavu.service"
 install -D -m 644 scripts/k3s-varavu.conf "$drop"
+install -m 644 scripts/varavu-sampler.{service,timer} "$unit/"
 systemctl daemon-reload
+systemctl enable varavu-sampler.timer
 phase=shared
 systemctl enable docker
 systemctl start varavu
@@ -129,7 +131,7 @@ for attempt in {1..18}; do
 import json, sys
 targets = json.load(sys.stdin)["data"]["activeTargets"]
 healthy = {t["labels"]["job"] for t in targets if t["health"] == "up"}
-expected = {"auth-service","command-service","query-service","edge-router","ocr-service","prometheus","postgres-health","rabbitmq"}
+expected = {"auth-service","command-service","query-service","edge-router","ocr-service","prometheus","postgres-health","rabbitmq","laptop"}
 sys.exit(0 if expected <= healthy else 1)'; then break; fi
   if [[ $attempt == 18 ]]; then
     echo "Warning: check missing scrapes at http://127.0.0.1:9090/targets" >&2

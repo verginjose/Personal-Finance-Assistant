@@ -32,6 +32,12 @@ def render(url, user):
     for name in ("rabbitmq", "postgres-health", "prometheus"):
         jobs.append(production[name])
     production["postgres-health"]["static_configs"] = [{"targets": ["postgres-exporter:9187"]}]
+    laptop = production["laptop"]
+    rules = laptop["metric_relabel_configs"]
+    rules[0]["regex"] += "|varavu_container_(up|sample_seconds|cpu_seconds_total|memory_bytes|limit_bytes|restarts_total)"
+    jobs.append({"job_name": "laptop", "scrape_interval": "15s",
+                 "static_configs": [{"targets": ["laptop-metrics:9100"], "labels": {"instance": "fedora"}}],
+                 "metric_relabel_configs": rules})
     config["scrape_configs"] = jobs
     return config
 

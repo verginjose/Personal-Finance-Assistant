@@ -40,13 +40,14 @@ if [[ ${1:-} == up || ${1:-} == preflight ]]; then
   chmod 444 /run/varavu/{metrics/*,pg-security/*,postgres-tls/*.crt,rabbitmq.conf}
 fi
 export PFA_METRICS_DIR=/run/varavu/metrics
-dc=(docker compose -p varavu --env-file /run/varavu/compose.env -f docker-compose.yml -f compose.grafana-cloud.yml -f compose.shared.yml -f /run/varavu/live.json --profile observability)
+dc=(docker compose -p varavu --env-file /run/varavu/compose.env -f docker-compose.yml -f compose.grafana-cloud.yml -f compose.shared.yml -f compose.monitoring.yml -f /run/varavu/live.json --profile observability)
 case ${1:-} in
   preflight)
     "${dc[@]}" config -q
-    "${dc[@]}" pull postgres-primary postgres-replica redis redis-init minio minio-init rabbitmq cloudflared prometheus postgres-exporter
+    "${dc[@]}" pull laptop-metrics postgres-primary postgres-replica redis redis-init minio minio-init rabbitmq cloudflared prometheus postgres-exporter
     ocr=$(python3 -I -c 'import json; print(json.load(open("/run/varavu/live.json"))["services"]["ocr-service"]["image"])')
     exec docker run --rm --network none --gpus all --entrypoint nvidia-smi "$ocr" -L ;;
+  monitor) exec "${dc[@]}" up -d --no-deps laptop-metrics ;;
   down) exec "${dc[@]}" down --timeout 120 ;;
   up|bind|backup) ;;
   *) fail "Usage: $0 status|compose|stop|k3s|backup" ;;
@@ -94,7 +95,7 @@ case $1 in
     for file in /run/varavu/postgres-tls/{tls.crt,tls.key,ca.crt} /run/varavu/metrics/{prometheus.yml,token,postgres-password}; do
       [[ -s $file && -f $file ]] || fail "Missing $file"
     done
-    "${dc[@]}" up -d --no-build --wait --wait-timeout 240 frontend auth-service command-service query-service ocr-service edge-router prometheus
+    "${dc[@]}" up -d --no-build --wait --wait-timeout 240 frontend auth-service command-service query-service ocr-service edge-router prometheus laptop-metrics
     for endpoint in 3001/ 3001/api/auth/health 8081/actuator/health/readiness 8084/actuator/health/readiness; do
       curl -fsS --max-time 5 --retry 12 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$endpoint" >/dev/null
     done

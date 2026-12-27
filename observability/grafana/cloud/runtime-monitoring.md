@@ -1,0 +1,43 @@
+# Varavu runtime monitoring
+
+On the migrated Fedora laptop, run `./scripts/enable-monitoring.sh` as the
+regular user from the repository root. It asks for sudo for the local portion.
+It then prompts privately for a Grafana service account token with permission
+to read the metrics datasource, read all three folders and provision rules
+in each. No Grafana admin token is used for routine platform changes.
+
+The host step adds a 64 MiB limited Node Exporter container and a systemd
+sampler every 30 seconds. The sampler reads Docker status and Fedora cgroup v2
+counters and publishes a text file, without putting the Docker socket inside
+a container. Existing application containers continue running. Prometheus
+receives a configuration reload. Its encrypted copy is updated after validation.
+
+The alert step waits for 15 service samples, the laptop exporter and a fresh
+Compose heartbeat in Grafana Cloud. Existing rules are backed up privately under
+~/.local/state/varavu. Changes use individual UID updates, preserving paused
+states and unrelated rules. If the API fails, rerun
+`python3 -B observability/grafana/cloud/runtime_rules.py --apply` to resume.
+Omit --apply for a plan. Do not run the legacy single-folder rule import.
+
+Varavu Production holds shared rules and the active runtime dashboard.
+Varavu - Docker Compose holds the container dashboard and rules.
+Varavu - Kubernetes holds the pod dashboard and K3s-only rules, including
+Vector/Loki checks since only K3s sends those logs. Host alerts remain shared.
+The website probe is host based but its metrics still need an active scraper.
+The backup freshness rule observes the existing host marker. It does not
+schedule database dumps or make the K3s backup timer work with Docker.
+
+The local Prometheus self-scrape is the runtime signal. Compose sets
+runtime=compose. K3s uses the original unlabeled series or runtime=k3s.
+Samples older than 100 seconds expire. During handover, both platform groups
+are suppressed until one runtime remains. A two-minute sustained gap or
+overlap triggers a critical alert using the existing pods routing category.
+A rule with no applicable data can appear Normal while its runtime is idle.
+No contact points or notification policies are rewritten.
+
+Use `sudo ./scripts/manage.sh` for the terminal menu. Switching to Compose
+stops the entire K3s node. Logs can include private operational data.
+
+To retire the new monitoring, restore the saved rules and remove only the
+new runtime-health rules first. Disable varavu-sampler.timer before removing
+the exporter. Preserve the original backup and host probes throughout.

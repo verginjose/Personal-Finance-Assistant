@@ -46,12 +46,15 @@ def docker(*args):
     return subprocess.check_output(['docker', *args], text=True, timeout=10)
 
 
-if __name__ == '__main__':
+def inspect_rows():
     ids = docker('ps','-aq','--filter','label=com.docker.compose.project=varavu').split()
     fmt = ('{{index .Config.Labels "com.docker.compose.service"}} {{.Id}} {{.State.Status}} '
-           '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.RestartCount}}')
-    rows = docker('inspect','--type=container','--format',fmt,*ids) if ids else ''
-    output = '\n'.join(sample(rows)) + '\n'
+           '{{with index .State "Health"}}{{.Status}}{{else}}none{{end}} {{.RestartCount}}')
+    return docker('inspect','--type=container','--format',fmt,*ids) if ids else ''
+
+
+if __name__ == '__main__':
+    output = '\n'.join(sample(inspect_rows())) + '\n'
     with tempfile.NamedTemporaryFile(dir=OUT, delete=False, mode='w') as f:
         f.write(output)
         os.fchmod(f.fileno(), 0o644)

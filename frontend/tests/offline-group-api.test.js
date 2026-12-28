@@ -256,6 +256,10 @@ it('sends X-Expense-Revision on initial PUT/DELETE including 0 and blocks silent
     if ((opts.method || 'GET') === 'GET' && path === groupPath) {
       return { status: 200, ok: true, text: async () => JSON.stringify({ ...revPage, content: [current70, revPage.content[1]] }) };
     }
+    if ((opts.method || 'GET') === 'GET' && path === `${groupPath}/70`) {
+      expect(new URL(String(url)).searchParams.get('consistency')).toBe('primary');
+      return { status: 200, ok: true, text: async () => JSON.stringify(current70) };
+    }
     if (path === `${groupWritePath}/71` && opts.method === 'PUT') {
       seenHeaders.push({ method: 'PUT', rev: opts.headers['X-Expense-Revision'], bodyRev: JSON.parse(opts.body).revision });
       return { status: 200, ok: true, text: async () => JSON.stringify({ ...revPage.content[1], expenseCategory: 'FOOD', revision: 1 }) };

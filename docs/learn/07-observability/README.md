@@ -20,7 +20,7 @@ flowchart LR
   K["Kubernetes events"] --> CLI["kubectl (short TTL)"]
 ```
 
-The diagram maps the active K3s production telemetry path after the [Grafana Cloud Free cutover](grafana-cloud.md) (local Grafana and VictoriaLogs are scaled to `0` with PVCs retained unmounted for rollback; Docker Compose keeps local Prometheus, VictoriaLogs, and Grafana). Unlabeled pods, host systemd units, and Cloudflare edge requests do not enter Loki, so incident triage still pairs Grafana Cloud with local read-only CLI checks.
+The diagram maps the active K3s production telemetry path after the [Grafana Cloud Free cutover](grafana-cloud.md) (local Grafana and VictoriaLogs are scaled to `0` with PVCs retained unmounted for rollback; Fedora 24/7 Docker Compose also pushes metrics and filtered Loki logs to Grafana Cloud with `runtime="compose"`, while only standalone dev `docker-compose.yml` uses local Prometheus, VictoriaLogs, and Grafana). Unlabeled pods, host systemd units, and Cloudflare edge requests do not enter Loki, so incident triage still pairs Grafana Cloud with local read-only CLI checks.
 
 ## Observability reading path
 
@@ -33,11 +33,12 @@ The diagram maps the active K3s production telemetry path after the [Grafana Clo
 7. [Collector and log storage](collector-and-log-storage.md) — Vector transforms, noise filters, PII masking, buffering, VictoriaLogs, and historical ClickHouse.
 8. [Prometheus and exporters](prometheus-and-exporters.md) — scrape jobs, mTLS pod discovery, relabeling, allowlists, and PromQL basics.
 9. [Grafana and alerts](grafana-and-alerts.md) — five dashboards, data sources, four provisioned alert groups, and silent-alert checks.
-10. [Grafana Cloud Free & zero-disk-write cutover](grafana-cloud.md) — unified RAM-only Prometheus `remote_write` + Vector Loki pipeline, Free-tier DPM/series budget, `postgres-exporter` TLS sidecar, Kustomize patch overlays, `render.py` file map, Telegram/PagerDuty routing, and rollback.
-11. [Delivery and admin logs](delivery-and-admin-logs.md) — GitHub Actions, self-hosted runner, BuildKit, registry GC, Argo CD, Rollouts, and backups.
-12. [Request correlation](request-correlation.md) — tracing one synthetic request and async flow, what IDs propagate, and where correlation breaks.
-13. [Retention, privacy and cost](retention-privacy-and-cost.md) — retention windows, redaction limits, loss boundaries, SSD write amplification, and label cardinality.
-14. [Troubleshooting labs](troubleshooting-labs.md) — step-by-step walkthroughs for 13 real Varavu failure modes.
+10. [Grafana Cloud Free & zero-disk-write cutover](grafana-cloud.md) — unified RAM-only Prometheus `remote_write` + Vector Loki pipeline, Free-tier DPM/series budget, `postgres-exporter` TLS sidecar, Kustomize patch overlays, `render.py` file map, Telegram/PagerDuty routing, Compose `runtime="compose"` telemetry, and rollback.
+11. [Synthetic monitoring & Cluster Test across K3s and Compose](synthetic-cluster-test.md) — three-layer synthetic verification (`uptime.yml`, `website_probe.py`, authenticated `cluster-test` + hourly OCR), safe self-cleaning fixtures, and unified `kube_cronjob_*` metrics across both runtimes.
+12. [Delivery and admin logs](delivery-and-admin-logs.md) — GitHub Actions, self-hosted runner, BuildKit, registry GC, Argo CD, Rollouts, and backups.
+13. [Request correlation](request-correlation.md) — tracing one synthetic request and async flow, what IDs propagate, and where correlation breaks.
+14. [Retention, privacy and cost](retention-privacy-and-cost.md) — retention windows, redaction limits, loss boundaries, SSD write amplification, and label cardinality.
+15. [Troubleshooting labs](troubleshooting-labs.md) — step-by-step walkthroughs for 13 real Varavu failure modes.
 
 ## First read-only checks
 

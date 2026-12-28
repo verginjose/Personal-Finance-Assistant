@@ -1,4 +1,4 @@
-[Understand Varavu](../README.md) / [Operations](README.md) / [Previous · Start, stop, and recovery](start-stop-and-recovery.md) / [Next · Capacity and NVMe](capacity-and-nvme.md)
+[Understand Varavu](../README.md) / [Operations](README.md) / [Previous · Start, stop, and recovery](start-stop-and-recovery.md) / [Next · Systemd creds & hardening](systemd-creds-and-hardening.md)
 
 # How does Varavu run both K3s and Docker Compose on one laptop without losing data or alerts?
 
@@ -113,4 +113,4 @@ Because all Compose timers declare `PartOf=varavu.service`, stopping Compose aut
 
 ---
 
-Previous: [Start, stop, and recovery](start-stop-and-recovery.md) · Next: [Capacity and NVMe](capacity-and-nvme.md)
+Previous: [Start, stop, and recovery](start-stop-and-recovery.md) · Next: [Systemd creds & hardening](systemd-creds-and-hardening.md)

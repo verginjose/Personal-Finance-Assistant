@@ -1,0 +1,27 @@
+[Unit]
+Description=Varavu OCI Cluster Test
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=varavu-oci-test
+StateDirectoryMode=0700
+LoadCredential=seed:/etc/varavu-oci/seed
+ExecStart=/usr/bin/python3 -IB /opt/varavu-oci-test/journey.py
+TimeoutStartSec=180
+MemoryMax=48M
+CPUQuota=15%
+Nice=10
+UMask=0077
+LimitCORE=0
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost

@@ -208,16 +208,6 @@ def build_suite():
                     {"expr": rule_expr("pfa-cloud-loki-drops"), "eval_time": "0m", "exp_samples": [{"labels": "{}", "value": 5}]},
                 ],
             },
-            {
-                "name": "Metric delivery falls below one fifth of baseline",
-                "interval": "1m",
-                "input_series": [
-                    {"series": 'prometheus_remote_storage_samples_total{job="prometheus"}', "values": "0+600x60 36060+60x4"},
-                ],
-                "promql_expr_test": [
-                    {"expr": rule_expr("pfa-cloud-metrics-volume-low"), "eval_time": "65m", "exp_samples": [{"labels": "{}", "value": 1}]},
-                ],
-            },
         ],
     }
 

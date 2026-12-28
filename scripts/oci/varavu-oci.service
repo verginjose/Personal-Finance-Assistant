@@ -1,0 +1,18 @@
+[Unit]
+Description=OCI service metrics and filtered logs
+After=docker.service network-online.target
+
+[Service]
+Type=oneshot
+Environment=STATE_DIRECTORY=/var/lib/varavu-oci-logs
+LoadCredential=compose-loki:/etc/varavu-oci/compose-loki
+ExecStart=/usr/bin/python3 -IB /opt/varavu-oci/sample.py
+ExecStart=/usr/bin/python3 -IB /opt/varavu-oci/collect.py
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=yes
+ReadWritePaths=/var/lib/varavu-oci-logs /var/lib/varavu-oci-metrics
+TimeoutStartSec=120
+MemoryMax=96M
+NoNewPrivileges=yes

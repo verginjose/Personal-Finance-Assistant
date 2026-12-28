@@ -91,7 +91,7 @@ class GrafanaCloudTests(unittest.TestCase):
 
     def test_machine_checked_alert_dependency_inventory(self):
         entries = inventory.verify_inventory()
-        self.assertEqual(len(entries), 55)
+        self.assertEqual(len(entries), 53)
 
     def test_no_alloy_pvc_and_cutover_preserves_canary(self):
         alloy = yaml.safe_load((render.CLOUD / "alloy.yaml").read_text())
@@ -249,7 +249,7 @@ class GrafanaCloudTests(unittest.TestCase):
     def test_loki_alerts_use_the_correct_datasource(self):
         groups = import_cloud.alerts("cloud-metrics", active=True, loki_uid="cloud-logs")
         rules = {r["uid"]: r for g in groups for r in g["rules"] if g["title"] == "cloud-collector"}
-        for uid in ("pfa-cloud-loki-missing", "pfa-cloud-logs-volume-low"):
+        for uid in ("pfa-cloud-loki-missing",):
             query = rules[uid]["data"][0]
             self.assertEqual(query["datasourceUid"], "cloud-logs")
             self.assertEqual(query["model"]["queryType"], "instant")

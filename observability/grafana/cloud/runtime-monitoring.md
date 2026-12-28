@@ -32,13 +32,18 @@ schedule database dumps or make the K3s backup timer work with Docker.
 The local Prometheus self-scrape is the runtime signal. Compose sets
 runtime=compose. K3s uses the original unlabeled series or runtime=k3s.
 Samples older than 100 seconds expire. During handover, both platform groups
-are suppressed until one runtime remains. After the last heartbeat expires, a four-minute
-gap triggers the shared critical alert (about 5m40s from the last sample).
-Overlap still alerts after two minutes. Both use the existing pods routing
-category. During a gap, dependent host, website, backup and remote-write lag
-checks wait for one reporting runtime. Individual missing inputs still alert
-when one runtime is active. Run `python3 -B observability/grafana/cloud/runtime_rules.py --apply`
-from the repository root to upgrade existing v1 rules.
+are suppressed until one runtime remains. When both Prometheus heartbeats expire,
+application and host checks stop paging. They resume automatically with fresh samples.
+The shared metrics outage alert requires ten consecutive minutes without
+Prometheus while Loki continues receiving Compose forwarder or K3s Vector
+heartbeats within each six-minute window. A final heartbeat at shutdown
+expires before the alert can fire. If both telemetry paths fail, including
+during a WAN outage, Grafana cannot distinguish that from shutdown.
+Individual missing inputs still alert while the runtime
+reports. Host sensor checks continue during overlap. Compose container
+unavailability waits five minutes and overlap alerts after two minutes.
+Run `python3 -B observability/grafana/cloud/runtime_rules.py --apply`
+from the repository root to upgrade existing rules.
 A rule with no applicable data can appear Normal while its runtime is idle.
 No contact points or notification policies are rewritten.
 

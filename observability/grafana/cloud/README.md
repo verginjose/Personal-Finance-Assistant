@@ -134,8 +134,8 @@ export GRAFANA_CLOUD_ADMIN_TOKEN
 python3 observability/grafana/cloud/import_cloud.py --metrics-uid YOUR_METRICS_UID --loki-uid YOUR_LOKI_UID --apply
 ```
 
-The importer provisions **5 dashboards** and **55 alert rules** (44 base rules +
-11 `cloud-collector` rules: 6 Prometheus metrics rules + 5 Loki log rules) into
+The importer provisions **5 dashboards** and **53 alert rules** (44 base rules +
+9 `cloud-collector` rules: 5 Prometheus metrics rules + 4 Loki log rules) into
 folder `Varavu Production`, converting LogsQL panels to LogQL and SQL-based
 Postgres panels/alerts to `postgres-health` PromQL.
 
@@ -147,7 +147,7 @@ python3 observability/grafana/cloud/import_cloud.py \
 unset GRAFANA_CLOUD_ADMIN_TOKEN
 ```
 
-To refresh only the 11 `cloud-collector` rules without touching other groups:
+To refresh only the 9 `cloud-collector` rules without touching other groups:
 
 ```sh
 python3 observability/grafana/cloud/import_cloud.py --collector-only \
@@ -195,6 +195,7 @@ from `k8s/config/infra/prometheus-config.yaml` with Cloud-friendly filtering:
   ~5.8 GB/month (~11.5% of 50 GB/month).
 
 ### Delivery and outage alerts
+- The [development runtime profile](runtime-monitoring.md) requires continuing Loki heartbeats to page for missing metrics. The following defaults describe the single-folder import.
 - A WAN outage, expired token, or Cloud rejection prevents Prometheus from
   pushing `samples_failed_total`. Cloud catches total stoppage via
   `pfa-cloud-collector-missing` (`for: 2m`) and `pfa-cloud-loki-missing`
@@ -204,9 +205,7 @@ from `k8s/config/infra/prometheus-config.yaml` with Cloud-friendly filtering:
   `prometheus_remote_storage_samples_failed_total` (excluding
   `samples_dropped_total`, which Prometheus increments for samples intentionally
   dropped by `write_relabel_configs`).
-- The two volume warnings (`pfa-cloud-metrics-volume-low`,
-  `pfa-cloud-logs-volume-low`) compare the last 5 minutes against the preceding
-  hour and warn on a > 80% drop for 10 minutes.
+- Heartbeats and delivery errors detect failures even when traffic varies.
 - **Residual risk (WAN loss + local thermal/host faults):** Cloud cannot
   evaluate fresh laptop sensors while WAN is down; keep local Fedora thermal
   protection active.

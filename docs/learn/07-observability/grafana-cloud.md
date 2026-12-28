@@ -21,7 +21,7 @@ flowchart LR
   subgraph Cloud["Grafana Cloud Free (14-day retention)"]
     Prom -->|"remote_write (~5,450 DPM, filtered)"| CloudProm["Hosted Prometheus"]
     Vector -->|"mask_pii + bounded labels + 60s heartbeat"| CloudLoki["Hosted Loki (~5.8 GB/mo)"]
-    CloudProm --> CloudGrafana["Grafana Cloud (5 dashboards + 55 alerts)"]
+    CloudProm --> CloudGrafana["Grafana Cloud (5 dashboards + 53 alerts)"]
     CloudLoki --> CloudGrafana
     CloudGrafana -. "UI-managed policies" .-> Notify["Telegram + PagerDuty"]
   end
@@ -92,24 +92,22 @@ Local Grafana previously queried `postgres-primary:5432` directly with SQL. Graf
 
 ---
 
-## 5. Dashboards, 55 alerts, and automated verification
+## 5. Dashboards, 53 alerts, and automated verification
 
 - **Import pipeline ([import_cloud.py](../../../observability/grafana/cloud/import_cloud.py)):**
   - Imports all **5 dashboards** into folder `Varavu Production` with LogsQL panels and `logs-explorer` variables converted to **LogQL** (`--loki-uid grafanacloud-logs`, using `{namespace=~".+", service=~"${service:raw}", level=~"${level:raw}"}`).
-  - Imports **55 alert rules** total: **44 base rules** + **11 `cloud-collector` rules**:
-    - **Metrics delivery (6 rules, `job="prometheus"`):**
+  - Imports **53 alert rules** total: **44 base rules** + **9 `cloud-collector` rules**:
+    - **Metrics delivery (5 rules, `job="prometheus"`):**
       - `pfa-cloud-collector-missing` (**critical**, `for: 2m`, alerts if Prometheus heartbeat stops)
       - `pfa-cloud-active-series-high` (warning > 8,000 active series)
       - `pfa-cloud-dpm-high` (warning > 8,000 samples/min)
       - `pfa-cloud-remote-write-failing` (warning on `prometheus_remote_storage_samples_failed_total`; intentionally excludes `samples_dropped_total` because `write_relabel_configs` increments it for intentionally filtered metrics)
       - `pfa-cloud-remote-write-lag` (warning when queue lags > 120s)
-      - `pfa-cloud-metrics-volume-low` (warning when 5m sample rate falls > 80% below the preceding hour)
-    - **Log delivery (5 rules, enabled with `--loki-uid`):**
+    - **Log delivery (4 rules, enabled with `--loki-uid`):**
       - `pfa-cloud-loki-missing` (**critical**, `for: 2m`, checks Vector's 60s `vector-heartbeat` stream in Loki)
       - `pfa-cloud-loki-errors` (warning on `vector_component_errors_total`)
       - `pfa-cloud-loki-drops` (**critical**, `for: 0s`, alerts on buffer or component discarded log events)
       - `pfa-cloud-loki-monitor-missing` (warning if Vector Loki sink metrics disappear)
-      - `pfa-cloud-logs-volume-low` (warning when 5m `pfa` log rate falls > 80% below the preceding hour)
   - Refuses to accidentally re-pause already-active Cloud rules on a routine import unless `--pause-alerts` is explicitly passed.
 - **Machine-checked inventory & PromQL fixtures:**
   - [inventory.py](../../../observability/grafana/cloud/inventory.py) verifies all 16 required critical UIDs + `pfa-cloud-collector-missing` and asserts that every metric/label selector survives Cloud relabeling.

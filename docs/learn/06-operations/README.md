@@ -2,7 +2,9 @@
 
 # How is Varavu built, deployed, secured, and kept healthy on a single-node laptop cluster?
 
-Varavu runs as a GitOps-managed K3s cluster on a Fedora laptop with one NVIDIA GPU and local Non-Volatile Memory Express (NVMe) storage. Code changes are built inside the cluster by an on-demand rootless BuildKit pod, promoted through validated GitHub pull requests, reconciled by Argo CD and Argo Rollouts, protected by Sealed Secrets and mutual Transport Layer Security (mTLS), and backed up automatically to local SQL dumps.
+For the independent cloud deployment, start with [Varavu on OCI](oci-compose.md).
+
+The laptop deployment runs as a GitOps-managed K3s cluster on a Fedora laptop with one NVIDIA GPU and local Non-Volatile Memory Express (NVMe) storage. Code changes are built inside the cluster by an on-demand rootless BuildKit pod, promoted through validated GitHub pull requests, reconciled by Argo CD and Argo Rollouts, protected by Sealed Secrets and mutual Transport Layer Security (mTLS), and backed up automatically to local SQL dumps.
 
 This section bridges [Async & background processing](../05-async/README.md) and [Observability](../07-observability/README.md). Every guide separates checked-in repository defaults from optional overlays (like `k8s/home-safe`), historical artifacts left in Git, and live runtime state that requires cluster, GitHub, or host access to verify.
 
@@ -39,6 +41,7 @@ The diagram shows the checked-in continuous delivery loop defined across [.githu
 9. [Single-source specs, config generators, and CI drift prevention](parity-and-generators.md) — How `runtime_spec.py`, `render.py --check`, `check-offline-capabilities.py`, and `test_postgres_init.py` enforce zero drift across K3s, Compose, Grafana Cloud, and offline clients.
 10. [Laptop capacity, thermals, and NVMe care](capacity-and-nvme.md) — How host metrics (`laptop_metrics.py`), the `laptop-metrics` DaemonSet, `laptop_guard.py`, and the optional `k8s/home-safe` thermal guard protect CPU, GPU, RAM, and NVMe endurance.
 11. [Incident triage and operational runbooks](incident-runbooks.md) — Practical checklists for common failures (ImagePullBackOff, stuck Argo sync, read-only registry, RabbitMQ auth, canary aborts, host thermal trips) and pointers to existing repo runbooks.
+12. [OCI Always Free Docker Compose](oci-compose.md) — Set up the VM, connect with SSH or Termius, migrate the data, switch the tunnel and check the CPU threshold.
 
 ## Scope and evidence boundaries
 

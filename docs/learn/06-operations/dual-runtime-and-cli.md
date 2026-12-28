@@ -2,6 +2,8 @@
 
 # How does Varavu run both K3s and Docker Compose on one laptop without losing data or alerts?
 
+For the separate OCI VM, see [OCI monitoring](../06-operations/oci-compose.md#5-install-separate-oci-monitoring) and [Cluster Test and CPU thresholds](../06-operations/oci-compose.md#6-run-cluster-test-and-assess-cpu).
+
 Varavu solves a classic homelab tension: **Kubernetes (K3s + Argo CD + Istio + BuildKit)** is great for GitOps, canary rollouts, in-cluster image builds, and learning production infrastructure, while **Docker Compose** uses far less CPU and memory for 24/7 single-instance hosting. Instead of choosing only one—or maintaining two separate databases—Varavu runs a **single-host, dual-runtime architecture** where **both platforms share the exact same physical data directories on disk**, and **only one platform runs at a time**.
 
 ```mermaid

@@ -1,0 +1,67 @@
+# Private, empty development stack. Use with docker-compose.yml and a fresh .env.
+services:
+  ocr-service:
+    profiles: [disabled]
+  cloudflared:
+    profiles: [public]
+    depends_on: [frontend]
+  postgres-primary:
+    restart: unless-stopped
+    ports: !reset []
+    command: [postgres, -c, shared_buffers=32MB, -c, work_mem=2MB]
+  postgres-replica:
+    profiles: [disabled]
+  rabbitmq:
+    profiles: [disabled]
+  redis:
+    ports: !reset []
+  minio:
+    restart: unless-stopped
+    ports: !reset []
+  auth-service:
+    environment:
+      COOKIE_SECURE: "true"
+    restart: unless-stopped
+    ports: !reset []
+    build: !reset null
+    image: varavu/auth-service:dev
+  command-service:
+    depends_on: !override
+      postgres-primary:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      OCR_ENABLED: "false"
+      RABBITMQ_HOST: !reset null
+      RABBITMQ_USER: !reset null
+      RABBITMQ_PASSWORD: !reset null
+    restart: unless-stopped
+    ports: !reset []
+    build: !reset null
+    image: varavu/command-service:dev
+  query-service:
+    depends_on: !override
+      postgres-primary:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DB_HOST: postgres-primary
+      DB_PRIMARY_HOST: postgres-primary
+      DB_MAX_CONNECTIONS: "8"
+      DB_PRIMARY_MAX_CONNECTIONS: "2"
+    restart: unless-stopped
+    ports: !reset []
+    build: !reset null
+    image: varavu/query-service:dev
+  edge-router:
+    restart: unless-stopped
+    ports: !reset []
+  frontend:
+    networks:
+      finance-network:
+        aliases: [frontend.pfa, frontend.pfa.svc, frontend.pfa.svc.cluster.local]
+    restart: unless-stopped

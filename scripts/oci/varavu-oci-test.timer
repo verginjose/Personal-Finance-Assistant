@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Varavu OCI Cluster Test every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

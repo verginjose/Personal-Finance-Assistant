@@ -26,7 +26,7 @@ NOW = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
 DAY = NOW.date()
 RUN = uuid.uuid4().hex[:10]
 SEED = os.environ["SEED"].encode()
-TARGET = os.environ.get("TARGET_URL", "http://frontend.pfa.svc.cluster.local.")
+TARGET = os.environ.get("TARGET_URL", "http://edge-router.pfa.svc.cluster.local.:8080")
 PUBLIC_TARGET = os.environ.get("PUBLIC_TARGET_URL", "https://verginjose.cloud")
 PUBLIC_BUDGET_MS = 1500
 TIMINGS = []
@@ -899,7 +899,6 @@ def public_edge():
 
 def main(image, job):
     c = Client("primary")
-    check("frontend", homepage, c)
     check("public-edge", public_edge)
     for api in ("auth", "query", "query/analytics"):
         check(api, health, c, api)

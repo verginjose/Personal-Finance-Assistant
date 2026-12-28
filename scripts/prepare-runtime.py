@@ -86,6 +86,8 @@ def refresh_images():
     config = json.loads(live.read_text())
     services = config['services']
     images = deployed_images()
+    for stale in [name for name in services if name not in images]:
+        services.pop(stale)
     for app, (source, local) in images.items():
         service = services[app]
         if service['image'] != local or sp.run(
@@ -157,9 +159,6 @@ def prepare():
         source, image = app_image(app)
         copy_image(source, image)
         svc = services[app] = {'image': image, 'pull_policy': 'never'}
-        if app == 'frontend':
-            svc['networks'] = {'finance-network': {'aliases': [
-                'frontend.pfa', 'frontend.pfa.svc', 'frontend.pfa.svc.cluster.local']}}
         if app == 'ocr-service':
             svc['environment'] = get('configmap', 'ocr-service-config')['data']
         if app in ('auth-service', 'command-service', 'query-service'):

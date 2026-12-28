@@ -344,7 +344,7 @@ class ClusterTestTests(unittest.TestCase):
              patch.object(probe, "COVERED", set()), patch.object(probe, "TIMINGS", []):
             probe.record("/", "GET", 200, 2798.7)
             self.assertEqual(output.getvalue().strip(),
-                             "HTTP GET http://frontend.pfa.svc.cluster.local/ status=200 ms=2798.7")
+                             "HTTP GET http://edge-router.pfa.svc.cluster.local:8080/ status=200 ms=2798.7")
             self.assertEqual(probe.TIMINGS, [2798.7])
             self.assertIn("GET /", probe.COVERED)
             self.assertFalse(probe.FAILURES)
@@ -357,7 +357,7 @@ class ClusterTestTests(unittest.TestCase):
             self.assertFalse(probe.FAILURES)
             probe.record("/api/command/delete/123?userId=secret", "DELETE", 200, 201)
             self.assertEqual(len(probe.FAILURES), 1)
-            self.assertIn("http://frontend.pfa.svc.cluster.local/api/command/delete/123?userId=secret",
+            self.assertIn("http://edge-router.pfa.svc.cluster.local:8080/api/command/delete/123?userId=secret",
                           output.getvalue())
 
     def test_bad_totals_and_pages_fail(self):
@@ -367,19 +367,19 @@ class ClusterTestTests(unittest.TestCase):
             probe.verify_read("entries", dict(content=[], numberOfElements=1, totalElements=1))
 
     def test_public_target_and_dns_and_network_policy(self):
-        self.assertEqual(probe.TARGET, "http://frontend.pfa.svc.cluster.local.")
+        self.assertEqual(probe.TARGET, "http://edge-router.pfa.svc.cluster.local.:8080")
         self.assertEqual(probe.PUBLIC_TARGET, "https://verginjose.cloud")
         self.assertEqual(probe.PUBLIC_BUDGET_MS, 1500)
         self.assertEqual(probe.budget("/api/query/groups/1/expenses"), 200)
         self.assertEqual(probe._parse_target("https://verginjose.cloud"), ("https", "verginjose.cloud", 443))
-        self.assertEqual(probe._parse_target("http://frontend.pfa.svc.cluster.local."),
-                         ("http", "frontend.pfa.svc.cluster.local.", 80))
+        self.assertEqual(probe._parse_target("http://edge-router.pfa.svc.cluster.local.:8080"),
+                         ("http", "edge-router.pfa.svc.cluster.local.", 8080))
 
         docs = list(yaml.safe_load_all((K8S / "apps/cluster-test.yaml").read_text()))
         netpol, = [d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "cluster-test-client"]
         self.assertEqual(netpol["spec"]["egress"], [
-            {"to": [{"podSelector": {"matchLabels": {"app": "frontend"}}}],
-             "ports": [{"protocol": "TCP", "port": 80}]},
+            {"to": [{"podSelector": {"matchLabels": {"app": "edge-router"}}}],
+             "ports": [{"protocol": "TCP", "port": 8080}]},
             {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}],
              "ports": [{"protocol": "TCP", "port": 443}]},
         ])
@@ -392,7 +392,7 @@ class ClusterTestTests(unittest.TestCase):
         canary_pod = metric["provider"]["job"]["spec"]["template"]["spec"]
         self.assertEqual(canary_pod["dnsConfig"], {"options": [{"name": "ndots", "value": "1"}]})
         env = {item["name"]: item for item in canary_pod["containers"][0]["env"]}
-        self.assertEqual(env["TARGET_URL"]["value"], "http://frontend.pfa.svc.cluster.local.")
+        self.assertEqual(env["TARGET_URL"]["value"], "http://edge-router.pfa.svc.cluster.local.:8080")
 
     def test_client_keep_alive_pool_retry_and_stream_isolation(self):
         class FakeResponse:

@@ -3,7 +3,6 @@ import sys
 
 SPEC = {
   "apps": {
-    "frontend": [80, "/"],
     "edge-router": [9090, "/ping"],
     "auth-service": [9090, "/actuator/health/readiness"],
     "command-service": [8081, "/actuator/health/readiness"],
@@ -20,12 +19,13 @@ SPEC = {
   },
   "auxiliary": ["prometheus", "postgres-exporter", "cloudflared", "laptop-metrics"],
   "targets": ["auth-service", "command-service", "query-service", "edge-router", "ocr-service", "prometheus", "postgres-health", "rabbitmq", "laptop"],
-  "frontend_checks": ["/", "/api/auth/health", "/api/query/health", "/api/query/analytics/health"]
+  "frontend_checks": ["/", "/api/auth/health", "/api/query/health", "/api/query/analytics/health"],
+  "api_checks": ["/api/auth/health", "/api/query/health", "/api/query/analytics/health"]
 }
 APPS = tuple(SPEC['apps'])
 STORAGE = tuple(SPEC['storage'])
 SERVICES = (*APPS, *(s for s in STORAGE if s != 'paddle-model-cache'), *SPEC['auxiliary'])
-CHECKS = [f'3001{path}' for path in SPEC['frontend_checks']]
+CHECKS = [f'8080{path}' for path in SPEC['api_checks']]
 CHECKS += [f'{port}{path}' for service, (port, path) in SPEC['apps'].items()
            if service in ('command-service', 'query-service', 'ocr-service')]
 

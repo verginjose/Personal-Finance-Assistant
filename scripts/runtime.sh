@@ -135,7 +135,7 @@ case $1 in
     for file in /run/varavu/postgres-tls/{tls.crt,tls.key,ca.crt} /run/varavu/metrics/{prometheus.yml,token,postgres-password}; do
       [[ -s $file && -f $file ]] || fail "Missing $file"
     done
-    "${dc[@]}" up -d --no-build --wait --wait-timeout 240 frontend auth-service command-service query-service ocr-service edge-router prometheus laptop-metrics
+    "${dc[@]}" up -d --no-build --wait --wait-timeout 240 auth-service command-service query-service ocr-service edge-router prometheus laptop-metrics
     checks=$(python3 -IB scripts/runtime_spec.py checks)
     while read -r endpoint; do
       curl -fsS --max-time 5 --retry 12 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$endpoint" >/dev/null

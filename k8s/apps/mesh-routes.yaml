@@ -12,22 +12,14 @@ spec:
   # authorities to the corresponding outbound listeners.
   hosts:
     - verginjose.cloud
+    - api.verginjose.cloud
     - finance.local
-    # The rollout web probe forwards the preview URL authority through nginx.
-    - frontend-preview.pfa.svc.cluster.local
     - "127.0.0.1"
     - edge-router.pfa.svc.cluster.local
     - auth-service.pfa.svc.cluster.local
     - command-service.pfa.svc.cluster.local
     - query-service.pfa.svc.cluster.local
   http:
-    - match:
-        - port: 8080
-          sourceLabels: {app: frontend}
-      route:
-        - destination:
-            host: edge-router.pfa.svc.cluster.local
-            port: {number: 8080}
     - name: auth-service
       match:
         - port: 8082

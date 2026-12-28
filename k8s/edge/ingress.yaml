@@ -6,7 +6,7 @@ metadata:
     argocd.argoproj.io/ignore-healthcheck: "true"
   namespace: pfa
   labels:
-    app: frontend
+    app: edge-router
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   # Uses the cluster's default IngressClass: Traefik on k3s, nginx if you
@@ -16,10 +16,10 @@ spec:
     - host: finance.local
       http:
         paths:
-          - path: /
+          - path: /api/
             pathType: Prefix
             backend:
               service:
-                name: frontend
+                name: edge-router
                 port:
-                  number: 80
+                  number: 8080

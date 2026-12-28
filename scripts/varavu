@@ -350,7 +350,7 @@ def show_backups():
 
 def show_urls():
     print('Public app:        https://verginjose.cloud')
-    print('Local frontend:    http://127.0.0.1:3001')
+    print('Local API:         http://127.0.0.1:8080')
     print('Local Prometheus:  http://127.0.0.1:9090')
     print('Portainer (local): https://127.0.0.1:9443')
     print('Portainer (tunnel):https://portainer.verginjose.cloud')
@@ -388,9 +388,15 @@ OCI_STOP_CMD = f"""sudo -n systemctl stop {OCI_TIMERS}
 sudo -n systemctl stop varavu-oci-test.service varavu-oci.service
 dc stop cloudflared
 dc stop"""
-OCI_START_CMD = f"""dc up -d --no-build --pull never --wait --wait-timeout 300 edge-router prometheus oci-host
+OCI_START_CMD = f"""if dc config --services | grep -Fxq frontend; then
+    dc up -d --no-build --pull never --wait --wait-timeout 300 frontend prometheus oci-host
+    origin=http://127.0.0.1:3001
+else
+    dc up -d --no-build --pull never --wait --wait-timeout 300 edge-router prometheus oci-host
+    origin=http://127.0.0.1:8080
+fi
 for path in /api/auth/health /api/query/health /api/query/analytics/health; do
-    curl --retry 5 --retry-connrefused --max-time 15 -fsS -o /dev/null "http://127.0.0.1:8080$path"
+    curl --retry 5 --retry-connrefused --max-time 15 -fsS -o /dev/null "$origin$path"
 done
 dc up -d --no-deps --pull never cloudflared
 sudo -n systemctl start {OCI_TIMERS}"""

@@ -37,7 +37,7 @@ class Engine(http.server.BaseHTTPRequestHandler):
         if '/containers/json' in self.path:
             return self.answer([{'Id': k * 64} for k in 'abc'])
         key = self.path.split('/')[-2][0]
-        service = {'a': 'frontend', 'b': 'redis', 'c': 'minio'}[key]
+        service = {'a': 'edge-router', 'b': 'redis', 'c': 'minio'}[key]
         state = {'Status': 'running'}
         if key != 'a':
             state['Health'] = {'Status': 'healthy' if key == 'b' else 'unhealthy'}
@@ -57,7 +57,7 @@ class InspectTest(unittest.TestCase):
                     samples = list(metrics.sample(metrics.inspect_rows(), Path(tmp)))
                 finally:
                     engine.shutdown()
-            for service, value in [('frontend', 1), ('redis', 1), ('minio', 0)]:
+            for service, value in [('edge-router', 1), ('redis', 1), ('minio', 0)]:
                 self.assertIn(f'varavu_container_up{{service="{service}"}} {value}', samples)
 
 

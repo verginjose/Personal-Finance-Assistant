@@ -39,6 +39,7 @@ The diagram shows the application-layer boundaries across clients and backend se
 7. [Command Query Responsibility Segregation (CQRS)](cqrs.md) — Why writes go to `command-service` on the primary while reads go to `query-service` on the replica, and when Query still talks to the primary.
 8. [Offline ledgers](offline-ledgers.md) — Android SQLCipher tables versus opt-in encrypted browser IndexedDB, local projection overlays, and consistent primary snapshots.
 9. [Conflicts and replay](conflicts-and-replay.md) — Idempotency keys, optimistic concurrency versions (`X-Entry-Version`, `X-Expense-Revision`), three-way field merge, and quarantine rules for failed operations.
+10. [Opt-in email recovery and Brevo egress](email-recovery.md) — Explicit `recovery_email_verified` enrollment, four atomic Redis Lua OTP/grant scripts, password-hash-bound reset grants, full session revocation, and the mTLS-protected `brevo-egress` proxy.
 
 ## Related repository documentation
 

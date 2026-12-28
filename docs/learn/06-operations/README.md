@@ -35,8 +35,10 @@ The diagram shows the checked-in continuous delivery loop defined across [.githu
 5. [Android builds, signing, and automated GitHub Releases](android-release.md) — How Capacitor APKs are versioned, verified, signed in the `android-release` environment, and published without overwriting releases.
 6. [Start, stop, backups, and disaster recovery](start-stop-and-recovery.md) — How `./start.sh`, `./stop.sh`, `k8s/finance-deployment.py`, scheduled `pg_dump` backups, and rootless Podman restore checks preserve data across shutdowns.
 7. [Dual-runtime K3s + Compose and the `varavu` CLI](dual-runtime-and-cli.md) — Mental model for running K3s and Docker Compose over shared `/srv/varavu` storage, encrypted systemd credentials, image digest sync, `runtime_spec.py` parity, and atomic updates/restores.
-8. [Laptop capacity, thermals, and NVMe care](capacity-and-nvme.md) — How host metrics (`laptop_metrics.py`), the `laptop-metrics` DaemonSet, `laptop_guard.py`, and the optional `k8s/home-safe` thermal guard protect CPU, GPU, RAM, and NVMe endurance.
-9. [Incident triage and operational runbooks](incident-runbooks.md) — Practical checklists for common failures (ImagePullBackOff, stuck Argo sync, read-only registry, RabbitMQ auth, canary aborts, host thermal trips) and pointers to existing repo runbooks.
+8. [Systemd credentials, sandboxing, and unit dependencies](systemd-creds-and-hardening.md) — Deep dive into `systemd-creds`, `LoadCredentialEncrypted=`, tmpfs `RuntimeDirectory=`, `DynamicUser=yes`, cgroup limits, and `Conflicts=` / `PartOf=` / `Requisite=` orchestration.
+9. [Single-source specs, config generators, and CI drift prevention](parity-and-generators.md) — How `runtime_spec.py`, `render.py --check`, `check-offline-capabilities.py`, and `test_postgres_init.py` enforce zero drift across K3s, Compose, Grafana Cloud, and offline clients.
+10. [Laptop capacity, thermals, and NVMe care](capacity-and-nvme.md) — How host metrics (`laptop_metrics.py`), the `laptop-metrics` DaemonSet, `laptop_guard.py`, and the optional `k8s/home-safe` thermal guard protect CPU, GPU, RAM, and NVMe endurance.
+11. [Incident triage and operational runbooks](incident-runbooks.md) — Practical checklists for common failures (ImagePullBackOff, stuck Argo sync, read-only registry, RabbitMQ auth, canary aborts, host thermal trips) and pointers to existing repo runbooks.
 
 ## Scope and evidence boundaries
 

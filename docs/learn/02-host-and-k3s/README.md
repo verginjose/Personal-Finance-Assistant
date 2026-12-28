@@ -55,8 +55,9 @@ Read these nine guides from the Linux host OS upward to container runtimes, sche
 5. [CNI chaining and Flannel](cni-and-flannel.md) — How K3s's Flannel CNI sets up `cni0`/`flannel.1` and how `istio-cni-node` chains onto it without privileged pod init containers.
 6. [Scheduling, requests, limits, and `home-safe`](scheduling-and-limits.md) — CPU/memory budgets across the 16-vCPU laptop, `GOMEMLIMIT`, OOMKill boundaries, and how `k8s/home-safe/` throttles concurrency and pool sizes.
 7. [Probes, lifecycle hooks, and Argo Rollouts](probes-and-rollouts.md) — Startup/readiness/liveness probes across Rust, Nginx, PostgreSQL, RabbitMQ (`postStart` + Erlang CLI CPU), and blue-green/canary rollouts with Prometheus `AnalysisTemplate` gates.
-8. [Volumes, `local-path` PVCs, and backups](volumes-and-storage.md) — Every PVC under `/var/lib/rancher/k3s/storage`, `fsGroupChangePolicy: OnRootMismatch`, `emptyDir` mounts for read-only root filesystems, and automated `pg_dump` + rootless Podman restore verification.
-9. [NVIDIA GPU runtime and OCR scheduling](gpu-runtime.md) — `nvidia-ctk` containerd v3 template pitfall, `nvidia-device-plugin`, `nvidia.com/gpu: 1` scheduling, `maxSurge: 0` GPU release during updates, and CPU/no-GPU fallback.
+8. [Volumes, `local-path` PVCs, and backups](volumes-and-storage.md) — Every PVC under `/var/lib/rancher/k3s/storage`, shared `/srv/varavu/` mounts, `fsGroupChangePolicy: OnRootMismatch`, `emptyDir` mounts for read-only root filesystems, and automated `pg_dump` + rootless Podman restore verification.
+9. [Linux bind mounts, SELinux confinement, `flock`, and `renameat2`](linux-storage-and-atomicity.md) — How kernel bind mounts (and why `findmnt` beats `Path.is_mount()`), custom SELinux container domains (`varavu_portainer.te`), advisory `flock` locks, and atomic `renameat2(RENAME_EXCHANGE)` swaps protect shared storage without disabling host security.
+10. [NVIDIA GPU runtime and OCR scheduling](gpu-runtime.md) — `nvidia-ctk` containerd v3 template pitfall, `nvidia-device-plugin`, `nvidia.com/gpu: 1` scheduling, `maxSurge: 0` GPU release during updates, and CPU/no-GPU fallback.
 
 ## Prerequisites and related runbooks
 

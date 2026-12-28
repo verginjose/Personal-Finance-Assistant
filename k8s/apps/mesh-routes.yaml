@@ -13,6 +13,8 @@ spec:
   hosts:
     - verginjose.cloud
     - finance.local
+    # The rollout web probe forwards the preview URL authority through nginx.
+    - frontend-preview.pfa.svc.cluster.local
     - "127.0.0.1"
     - edge-router.pfa.svc.cluster.local
     - auth-service.pfa.svc.cluster.local

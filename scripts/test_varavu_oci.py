@@ -239,3 +239,27 @@ class OciCLI(unittest.TestCase):
         self.assertIn('--check', cmd)
         self.assertIn('--oci-only', cmd)
 
+    def test_oci_deploy_check_expands_all_without_executing(self):
+        with patch.object(sys, 'argv', ['varavu', 'oci', 'deploy', 'all', '--check']):
+            cli['main']()
+        self.assertEqual(self.commands, [])
+
+    def test_oci_deploy_backend_frontend_ocr_grafana(self):
+        pipes = []
+        with patch.dict(cli, run_pipe=lambda l, r: pipes.append((l, r))), \
+                patch('shutil.which', side_effect=lambda name: '/usr/bin/podman' if name == 'podman' else None), \
+                patch.object(sys, 'argv', ['varavu', 'oci', 'deploy', 'command-service', 'frontend', 'ocr', 'grafana']):
+            cli['main']()
+        self.assertEqual(self.commands[0][:5], ('/usr/bin/podman', 'build', '--platform', 'linux/amd64', '-t'))
+        self.assertEqual(self.commands[0][5], 'varavu/command-service:dev')
+        self.assertEqual(pipes, [(['/usr/bin/podman', 'save', 'varavu/command-service:dev'],
+                                  [*cli['oci_ssh'](None), 'sudo -n docker load'])])
+        self.assertEqual(self.commands[1][0], 'ssh')
+        self.assertIn('dc up -d --no-build --pull never --wait --wait-timeout 300 command-service', self.commands[1][-1])
+        self.assertEqual(self.commands[2][0], 'bash')
+        self.assertTrue(self.commands[2][1].endswith('frontend/build-pages.sh'))
+        self.assertEqual(self.commands[3][:3], ('npx', 'wrangler', 'deploy'))
+        self.assertEqual(self.commands[4][:3], ('uvx', 'modal', 'deploy'))
+        self.assertTrue(self.commands[5][2].endswith('observability/grafana/cloud/sync_all.py'))
+        self.assertIn('--oci-only', self.commands[5])
+

@@ -215,6 +215,33 @@ Services and their in-network ports (see `docker-compose.yml` and
 | `prometheus` | 9090 | http://localhost:9090 |
 | `victorialogs` | 9428 | http://127.0.0.1:9428 |
 
+#### Switching an existing shared-storage host from K3s to Compose
+
+For hosts already using [encrypted systemd credentials](scripts/shared-runtime.md#credential-storage),
+update the installed scripts once from the repository root after pulling this change.
+If your host still uses plaintext credentials, these two commands alone cannot upgrade it.
+Skip this step on new installations. Do not rerun the storage migration.
+
+```bash
+sudo test -s /etc/varavu/live.json.cred &&
+  sudo install -m 644 scripts/prepare-runtime.py /opt/varavu-compose/scripts/prepare-runtime.py &&
+  sudo install -m 755 scripts/runtime.sh /opt/varavu-compose/scripts/runtime.sh
+```
+
+Wait for image promotion and rollout completion, then run the normal switch.
+
+```bash
+sudo /opt/varavu-compose/scripts/runtime.sh compose
+```
+
+While K3s is active, the switch reads the six application image digests from the
+Rollouts and edge-router Deployment. It copies changed or missing images from the
+local registry to Docker, validates the Compose configuration in private tmpfs,
+and atomically replaces the encrypted credential before pausing K3s. If refresh fails, fix the reported problem and retry the switch.
+The previous configuration stays in place. A build awaiting promotion is not
+selected. Starting Compose with K3s already stopped reuses the last local images.
+This refresh preserves existing secrets, infrastructure images and Compose settings.
+
 ### 3. Verify System Health
 ```bash
 curl http://localhost:8080/actuator/health          # API Gateway

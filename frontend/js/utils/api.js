@@ -5,7 +5,7 @@ import { reportBounds } from './ledger-time.js';
 
 import { createOfflineLedger } from './offline-ledger.js';
 import { createWebGroups, groupExpenseRequest } from './offline/web-groups.js';
-import { createWebLedger, downloadLedgerSnapshot } from './offline/web-ledger.js';
+import { createWebLedger, downloadLedgerSnapshot, ledgerRequest } from './offline/web-ledger.js';
 import { createOfflinePlanning } from './offline/planning.js';
 import { createNotificationReads } from './offline/notification-reads.js';
 import { createWebReadStore } from './offline/web-store.js';
@@ -1242,7 +1242,8 @@ async function writeThroughVault({ onlineWrite, writeUnlocked, queueWrite, keyPr
     ? await webOfflineConfigured().catch(() => false) : false;
   if (configured) {
     const key = fixedKey || (keyPrefix ? keyPrefix + crypto.randomUUID() : undefined);
-    if (navigator.onLine !== false && !skipOnline) {
+    const attempted = navigator.onLine !== false && !skipOnline;
+    if (attempted) {
       try {
         return await onlineWrite(key);
       } catch (error) {
@@ -1251,7 +1252,7 @@ async function writeThroughVault({ onlineWrite, writeUnlocked, queueWrite, keyPr
     }
     if (webOwner() !== account) throw new Error('The active account changed.');
     await unlockOfflineStorage(account);
-    return queueWrite(account, key);
+    return queueWrite(account, key, attempted);
   }
 
   try {
@@ -1551,7 +1552,10 @@ export const api = {
         key,
         writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'create', body, null,
           () => request('POST', path, { body, ...opts })),
-        queueWrite: (queued, key) => queueWebLedger(queued, 'create', body, null, { key, exact: true }),
+        queueWrite: (queued, key, attempted) => queueWebLedger(queued, 'create', body, null, {
+          key, exact: true,
+          request: attempted ? ledgerRequest(queued, { kind: 'create', key, body }) : undefined,
+        }),
         onlineWrite: key => request('POST', path, {
           body, ...opts,
           headers: { ...(opts?.headers || {}), ...(key ? { 'X-Idempotency-Key': key } : {}) },
@@ -1577,9 +1581,9 @@ export const api = {
         keyPrefix: 'varavu-offline:update:',
         key: opts?.headers?.['X-Idempotency-Key'],
         skipOnline,
-        writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'update', body, body,
+        writeUnlocked: unlocked => writeBrowserLedger(unlocked, 'update', body, null,
           () => request('PUT', path, { body, ...opts })),
-        queueWrite: (queued, key) => queueWebLedger(queued, 'update', body, body,
+        queueWrite: (queued, key) => queueWebLedger(queued, 'update', body, null,
           { key, version: skipOnline ? undefined : version, exact: !skipOnline }),
         onlineWrite: key => request('PUT', path, {
           body, ...opts,

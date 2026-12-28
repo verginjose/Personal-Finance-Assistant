@@ -187,3 +187,72 @@ it('imports a sealed server snapshot without dropping an offline draft or double
   await ledger.acceptDownload(owner, { snapshot: 'bad', entries: [{ id: 1, userId: 'other', amount: 999 }] }, 300);
   expect(state.snapshot).toBe('2');
 });
+
+function replayFixture(saved, send) {
+  vi.stubGlobal('navigator', { locks: { request: (_name, _opts, run) => run({}) } });
+  let state = { complete: true, entries: saved, pending: [], aliases: {}, nextId: -1 };
+  return () => createWebLedger({
+    store: async (_owner, _domain, apply) => {
+      if (!apply) return structuredClone(state);
+      const result = apply(structuredClone(state));
+      state = structuredClone(result.state);
+      return structuredClone(result.value);
+    },
+    transport: async (_owner, method, path, options) => path === '/query/ledger/snapshot'
+      ? { outboxProtocol: 1, snapshot: 's', content: saved } : send(method, path, options),
+    onChange() {},
+  });
+}
+
+it('merges from the cached row and reuses the revised request after response loss', async () => {
+  const base = { userId: 'u', id: 10, amount: 100, name: 'Lunch', description: 'Old',
+    subcategory: 'Cafe', updatedAt: 'v1', createdAt: '2026-12-01T00:00:00Z' };
+  const puts = [];
+  const open = replayFixture([base], (method, _path, options) => {
+    if (method === 'GET') return { ...base, name: 'Dinner', updatedAt: 'v2' };
+    puts.push(options);
+    if (puts.length === 1) throw Object.assign(new Error('Changed'), { status: 409, rejected: true });
+    if (puts.length === 2) throw new Error('Lost reply');
+    return { ...options.body, offlineAppliedVersion: 'v3' };
+  });
+  const ledger = open();
+  await ledger.enqueue('u', 'update', { ...base, amount: 120, description: 'New', subcategory: null }, null);
+  await expect(ledger.sync('u')).rejects.toThrow('Lost reply');
+  await open().sync('u');
+  expect(puts[1].body).toMatchObject({ amount: 120, name: 'Dinner', description: 'New', subcategory: null });
+  expect(puts[1].headers['X-Entry-Version']).toBe('v2');
+  expect(puts[2]).toEqual(puts[1]);
+  expect((await ledger.status('u')).pending).toBe(0);
+});
+
+it('retains a delete after an attempted create even before the first queue drain', async () => {
+  const body = { userId: 'u', name: 'Lunch', amount: 100 };
+  const key = 'varavu-offline:create:attempted';
+  const request = ledgerRequest('u', { kind: 'create', key, body });
+  const calls = [];
+  const open = replayFixture([], (method, path, options) => {
+    calls.push([method, path, options]);
+    return method === 'POST' ? { ...body, id: 456, offlineAppliedVersion: 'v1' }
+      : { message: 'Entry deleted successfully' };
+  });
+  const ledger = open();
+  const saved = await ledger.enqueue('u', 'create', body, null, { key, exact: true, request });
+  await ledger.enqueue('u', 'delete', saved);
+  expect((await ledger.status('u')).pending).toBe(2);
+  await open().sync('u');
+  expect(calls[0]).toEqual(request);
+  expect(calls[1].slice(0, 2)).toEqual(['DELETE', '/command/delete/456']);
+  expect((await ledger.status('u')).pending).toBe(0);
+});
+
+it('keeps an expired idempotency outcome for review without issuing a new delete', async () => {
+  const entry = { userId: 'u', id: 10, name: 'Lunch', updatedAt: 'v1' };
+  const send = vi.fn().mockRejectedValue(Object.assign(new Error('The original result has expired.'), {
+    status: 409, rejected: true,
+  }));
+  const ledger = replayFixture([entry], send)();
+  await ledger.enqueue('u', 'delete', entry);
+  await ledger.sync('u');
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(await ledger.status('u')).toMatchObject({ pending: 1, failure: { ambiguous: true } });
+});

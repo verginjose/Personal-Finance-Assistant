@@ -724,6 +724,13 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
     let resolvedAsDeleted = false;
     const isGroupOp = queued.kind.startsWith('group-');
 
+    // Keep the local operation identity stable across revised wire requests.
+    const persistRetry = request => local(async db => {
+      assertOwner(owner);
+      await db.write([sql("UPDATE ledger_operations SET request=? WHERE owner=? AND key=? AND state='attempted'",
+        JSON.stringify(request), owner, op.key)]);
+    });
+
     const sendAndVerify = async (currentOp, req) => {
       const res = await transport(owner, req.method, req.path, req.options);
       if (currentOp.kind === 'create'
@@ -802,11 +809,6 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
               }
               throw fetchError;
             }
-            if (!server) {
-              resolvedAsDeleted = true;
-              resolved = true;
-              break;
-            }
             const draft = storedEntry(op.body);
             if (op.kind === 'group-update' && groupExpenseMatches(draft, server)) {
               response = server;
@@ -837,6 +839,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
             const merged = mergeGroupExpense(base, draft, server);
             delete merged.revision;
             const retryReq = { method: 'PUT', path, options: { headers, body: { ...merged, id: op.target } } };
+            await persistRetry(retryReq);
             try {
               response = await sendAndVerify(op, retryReq);
               resolved = true;
@@ -847,7 +850,8 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
                 resolved = true;
                 break;
               }
-              if (!isConflictError(retryError)) throw retryError;
+              if (!retryError.rejected) throw retryError;
+              if (!isConflictError(retryError)) break;
             }
           } else {
             let server;
@@ -880,6 +884,7 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
               const merged = mergePersonalEntry(base, draft, server);
               retryReq = { method: 'PUT', path: '/command/update', options: { headers, body: { ...merged, id: op.target } } };
             }
+            await persistRetry(retryReq);
             try {
               response = await sendAndVerify(op, retryReq);
               resolved = true;
@@ -890,7 +895,8 @@ export function createOfflineLedger({ transport, currentOwner, onChange }) {
                 resolved = true;
                 break;
               }
-              if (!isConflictError(retryError)) throw retryError;
+              if (!retryError.rejected) throw retryError;
+              if (!isConflictError(retryError)) break;
             }
           }
         }

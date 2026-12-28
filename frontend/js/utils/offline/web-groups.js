@@ -249,11 +249,6 @@ export function createWebGroups({ store, transport, onChange }) {
               }
               throw fetchError;
             }
-            if (!server) {
-              resolvedAsDeleted = true;
-              resolved = true;
-              break;
-            }
             if (op.kind === 'update' && groupExpenseMatches(op.body, server)) {
               response = server;
               resolved = true;
@@ -282,6 +277,13 @@ export function createWebGroups({ store, transport, onChange }) {
               body: mergedBody,
               key: freshKey,
             });
+            // Persist the new wire key and body before a possibly ambiguous send.
+            await access(owner, state => {
+              const pending = state.pending.find(item => item.key === op.key);
+              if (!pending) throw new Error('Pending change no longer exists.');
+              pending.request = retryReq;
+              return { state };
+            });
             try {
               response = await attemptReplay(retryReq);
               resolved = true;
@@ -292,7 +294,8 @@ export function createWebGroups({ store, transport, onChange }) {
                 resolved = true;
                 break;
               }
-              if (!isConflictError(retryError)) throw retryError;
+              if (!retryError.rejected) throw retryError;
+              if (!isConflictError(retryError)) break;
             }
           }
           if (!resolved) {

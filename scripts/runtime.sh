@@ -25,6 +25,7 @@ case ${1:-} in
         /usr/bin/bash "$PWD/scripts/runtime.sh" refresh-images
       python3 -I k8s/finance-deployment.py pause
       /usr/local/bin/k3s-killall.sh
+      systemctl stop k3s-node-ip.service 2>/dev/null || true
     fi
     if [[ $1 == offline ]]; then exec systemctl stop varavu.service; fi
     exec systemctl start varavu.service ;;

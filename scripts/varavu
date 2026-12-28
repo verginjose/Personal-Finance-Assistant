@@ -54,7 +54,7 @@ def managed(root):
     for name in ('runtime_spec.py', 'prepare-runtime.py', 'container-metrics.py', 'runtime.sh',
                  'migrate-storage.sh', 'compose-loki.py'):
         yield root/'scripts'/name, APP/'scripts'/name
-    for name in ('k8s/finance-deployment.py', 'k8s/host/backup-postgres.sh',
+    for name in ('docker-compose.yml', 'k8s/finance-deployment.py', 'k8s/host/backup-postgres.sh',
                  'observability/prometheus/render-cloud.py'):
         yield root/name, APP/name
     for name in ('varavu.service', 'varavu-sampler.service', 'varavu-sampler.timer',
@@ -62,6 +62,8 @@ def managed(root):
                  'varavu-cluster-test.service', 'varavu-cluster-test.timer'):
         if (UNITS/name).exists():
             yield root/'scripts/systemd'/name, UNITS/name
+    if (UNITS/'k3s-node-ip.service').exists():
+        yield root/'k8s/host/k3s-node-ip.service', UNITS/'k3s-node-ip.service'
     yield root/'scripts/systemd/k3s-varavu.conf', UNITS/'k3s.service.d/varavu.conf'
     test = Path('/usr/local/lib/varavu-cluster-test')
     if (test/'runner.py').exists():

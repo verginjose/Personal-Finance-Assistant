@@ -1,5 +1,6 @@
 """Bounded OCI journey using the shared Cluster Test with a dedicated test user."""
 import contextlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -15,10 +16,19 @@ if not os.environ['SEED']:
 test = runpy.run_path(str(root/'check.py'))
 client = test['Client']('oci-primary')
 if sys.argv[1:] == ['--registration']:
-    # Piped only to the router's container-local synthetic registration listener.
-    if sys.stdout.isatty():
-        raise SystemExit('Refusing to print fixture credentials')
-    print(json.dumps(dict(email=client.email, username=client.name, password=client.password)))
+    # The installer enters the router network namespace for this one request.
+    connection = http.client.HTTPConnection('127.0.0.1', 8085, timeout=30)
+    try:
+        body = json.dumps(dict(email=client.email, username=client.name, password=client.password))
+        connection.request('POST', '/api/auth/register', body, {'Content-Type': 'application/json'})
+        status = connection.getresponse().status
+        # A previous install may have registered the account before interruption.
+        # The installer requires a successful login before enabling the timer.
+        if status not in (201, 400):
+            raise SystemExit(f'Test registration HTTP {status}')
+    finally:
+        connection.close()
+        client.close()
     sys.exit()
 
 state = Path(os.environ['STATE_DIRECTORY'])/'result.json'

@@ -2,6 +2,8 @@
 
 # How does Varavu prove the live app works end-to-end across K3s, Compose, and the public internet?
 
+For the separate OCI VM, see [OCI monitoring](../06-operations/oci-compose.md#5-install-separate-oci-monitoring) and [Cluster Test and CPU thresholds](../06-operations/oci-compose.md#6-run-cluster-test-and-assess-cpu).
+
 A green `Ready` pod or `Up` Docker container only proves a process answered its local health probe—it does **not** prove Cloudflare Tunnel routing, Istio VirtualService host matching, Traefik ForwardAuth, PostgreSQL read-after-write consistency, Redis session rotation, or GPU OCR receipt parsing actually work together. Varavu layers **three independent synthetic probes** so broken user journeys are caught within minutes regardless of which runtime is active.
 
 ```mermaid

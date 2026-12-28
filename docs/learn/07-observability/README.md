@@ -2,6 +2,8 @@
 
 # Where should I look when something breaks in Varavu?
 
+For the separate OCI VM, see [OCI monitoring](../06-operations/oci-compose.md#5-install-separate-oci-monitoring) and [Cluster Test and CPU thresholds](../06-operations/oci-compose.md#6-run-cluster-test-and-assess-cpu).
+
 Start with a UTC time window, the affected screen or endpoint, and a synthetic action. Metrics tell you **how often and how fast** something happened (unified RAM-only Prometheus in `pfa`, which serves local Argo Rollouts canary gates and pushes filtered metrics to Grafana Cloud Prometheus via `remote_write`). Logs explain **why one request or worker failed** (Vector → Grafana Cloud Loki on K3s, or VictoriaLogs in Docker Compose, plus host `journalctl` / `kubectl logs`). Kubernetes events record **scheduling, probes, OOM kills, and container lifecycle**. PostgreSQL tables hold the **authoritative business state**, not an audit log substitute.
 
 ```mermaid
@@ -14,7 +16,7 @@ flowchart LR
   PG["PostgreSQL primary :5432"] -->|"TLS verify-full (3 stats)"| Prom
   Prom -->|"remote_write (~5,450 DPM)"| CloudProm["Grafana Cloud Prometheus (14d)"]
   Prom -->|"Local PromQL (5s istio-proxy)"| Rollouts["Argo Rollouts canary gates"]
-  CloudProm --> G["Grafana Cloud (5 dashboards + 55 alerts)"]
+  CloudProm --> G["Grafana Cloud (5 dashboards + 53 alerts)"]
   Loki --> G
   G -. "UI-managed policies" .-> CP["Telegram + PagerDuty"]
   K["Kubernetes events"] --> CLI["kubectl (short TTL)"]

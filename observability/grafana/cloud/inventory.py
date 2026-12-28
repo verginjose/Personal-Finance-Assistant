@@ -47,7 +47,6 @@ REQUIRED_CLOUD_UIDS = {
     "pfa-cloud-dpm-high",
     "pfa-cloud-remote-write-failing",
     "pfa-cloud-remote-write-lag",
-    "pfa-cloud-metrics-volume-low",
 }
 
 PROMQL_KEYWORDS = {

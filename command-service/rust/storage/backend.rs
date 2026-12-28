@@ -14,13 +14,17 @@ pub(crate) struct Storage {
     pub(super) secret: String,
     pub(super) receipts: String,
     pub(super) profiles: String,
-    pub(super) rabbit: tokio::sync::Mutex<(Connection, Channel)>,
+    pub(super) rabbit: Option<tokio::sync::Mutex<(Connection, Channel)>>,
     pub(super) uploads: std::sync::Arc<Semaphore>,
 }
 
 impl Storage {
     pub async fn new() -> Result<Self> {
-        let rabbit = Self::connect_rabbit().await?;
+        let rabbit = if env("OCR_ENABLED", "true") == "false" {
+            None
+        } else {
+            Some(tokio::sync::Mutex::new(Self::connect_rabbit().await?))
+        };
         let storage = Self {
             client: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(5))
@@ -33,7 +37,7 @@ impl Storage {
                 .unwrap_or_else(|_| required("MINIO_ROOT_PASSWORD")),
             receipts: env("MINIO_BUCKET", "receipts"),
             profiles: env("MINIO_PROFILE_BUCKET", "profiles"),
-            rabbit: tokio::sync::Mutex::new(rabbit),
+            rabbit,
             uploads: std::sync::Arc::new(Semaphore::new(2)),
         };
         for bucket in [&storage.receipts, &storage.profiles] {
@@ -83,7 +87,9 @@ impl Storage {
         if !response.status().is_success() {
             return Err(Error::internal("MinIO unavailable"));
         }
-        self.rabbit_channel().await?;
+        if self.rabbit.is_some() {
+            self.rabbit_channel().await?;
+        }
         Ok(())
     }
 }

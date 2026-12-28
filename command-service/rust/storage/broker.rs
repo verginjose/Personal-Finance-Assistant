@@ -23,11 +23,18 @@ pub fn confirmed_publish(confirmation: lapin::publisher_confirm::Confirmation) -
     }
 }
 
+pub(super) fn ocr_disabled() -> Error {
+    Error(StatusCode::SERVICE_UNAVAILABLE, "OCR is disabled".into())
+}
+
 impl Storage {
     // Complete the AMQP close handshake while Tokio can still drive socket I/O.
     pub(crate) async fn close_rabbit(&self) {
         let close = async {
-            let rabbit = self.rabbit.lock().await;
+            let Some(connection) = &self.rabbit else {
+                return;
+            };
+            let rabbit = connection.lock().await;
             if rabbit.0.status().connected()
                 && let Err(error) = rabbit.0.close(200, "Service shutdown").await
             {
@@ -118,7 +125,8 @@ impl Storage {
         Ok((connection, channel))
     }
     pub(super) async fn rabbit_channel(&self) -> Result<Channel> {
-        let mut rabbit = self.rabbit.lock().await;
+        let connection = self.rabbit.as_ref().ok_or_else(ocr_disabled)?;
+        let mut rabbit = connection.lock().await;
         if !rabbit.0.status().connected() || !rabbit.1.status().connected() {
             *rabbit = Self::connect_rabbit().await?;
         }

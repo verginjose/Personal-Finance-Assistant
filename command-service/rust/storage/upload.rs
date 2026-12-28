@@ -25,6 +25,9 @@ pub(super) async fn upload(
 ) -> Result<Response> {
     let user_id = super::access::upload_user(&headers, uri.path())?.to_string();
     let s = storage(&app);
+    if s.rabbit.is_none() && uri.path().starts_with("/api/bill/") {
+        return Err(super::broker::ocr_disabled());
+    }
     let permit = match s.uploads.clone().try_acquire_owned() {
         Ok(permit) => permit,
         Err(_) => return Ok(reject_busy_upload(multipart).await),

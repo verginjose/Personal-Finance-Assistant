@@ -255,13 +255,6 @@ def alerts(uid, org_id=1, active=False, loki_uid=None):
             "Check WAN connectivity, Prometheus WAL capacity and Grafana Cloud ingestion health.",
             no_data="Alerting",
         ),
-        cloud_rule(
-            "pfa-cloud-metrics-volume-low", "Prometheus sample delivery rate fell over 80%",
-            '0.2 * sum(rate(prometheus_remote_storage_samples_total{job="prometheus"}[1h] offset 5m)) '
-            '- (sum(rate(prometheus_remote_storage_samples_total{job="prometheus"}[5m])) or vector(0))',
-            0, "10m", "warning", "availability", "Metric delivery fell below 20% of the preceding hour",
-            "Compare Prometheus scrape targets, remote-write throughput and recent relabel changes.",
-        ),
     ]
     if loki_uid:
         sink = 'job="vector",component_id="grafana_cloud_loki"'
@@ -290,13 +283,6 @@ def alerts(uid, org_id=1, active=False, loki_uid=None):
                 'absent_over_time(vector_component_received_events_total{job="vector",component_id="grafana_cloud_loki"}[5m]) or on() vector(0)',
                 0, "2m", "warning", "availability", "Vector sink telemetry missing",
                 "Check the Vector internal metrics filter, exporter and Alloy vector scrape.",
-            ),
-            cloud_rule(
-                "pfa-cloud-logs-volume-low", "Application log rate fell over 80%",
-                '0.2 * sum(rate({namespace="pfa"}[1h] offset 5m)) '
-                '- (sum(rate({namespace="pfa"}[5m])) or vector(0))',
-                0, "10m", "warning", "availability", "PFA log delivery fell below 20% of the preceding hour",
-                "Check Kubernetes log collection, filters, traffic and Loki ingestion.", loki=True,
             ),
         ])
     yield {"title": "cloud-collector", "folderUid": FOLDER_UID, "interval": 60, "rules": rules}

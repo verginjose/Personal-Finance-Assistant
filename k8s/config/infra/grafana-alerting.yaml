@@ -167,7 +167,7 @@ data:
                   to: 0
                 datasourceUid: prometheus-ds
                 model:
-                  expr: max by (pod) (kube_pod_status_ready{job="workload-state",namespace="pfa",condition="true",pod=~"(frontend|edge-router|auth-service|query-service|command-service|ocr-service|prometheus)-[a-z0-9]+-[a-z0-9]+"} == 1) unless on(pod) up{job="istio-proxy"}
+                  expr: max by (pod) (kube_pod_status_ready{job="workload-state",namespace="pfa",condition="true",pod=~"(edge-router|auth-service|query-service|command-service|ocr-service|prometheus)-[a-z0-9]+-[a-z0-9]+"} == 1) unless on(pod) up{job="istio-proxy"}
                   instant: true
                   intervalMs: 15000
                   maxDataPoints: 43200
@@ -539,7 +539,7 @@ data:
                   expr: >-
                     (
                       (kube_deployment_spec_replicas{namespace="pfa",deployment=~"edge-router"} - (kube_deployment_status_replicas_ready{namespace="pfa",deployment=~"edge-router"} or 0 * kube_deployment_spec_replicas{namespace="pfa",deployment=~"edge-router"}))
-                      or label_replace(clamp_min(rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service|ocr-service"} - (rollout_info_replicas_available{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service|ocr-service"} or 0 * rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"frontend|auth-service|command-service|query-service|ocr-service"}), 0), "deployment", "$1", "name", "(.+)") or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="frontend"}), "deployment", "$1", "name", "(.+)")
+                      or label_replace(clamp_min(rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"auth-service|command-service|query-service|ocr-service"} - (rollout_info_replicas_available{job="argo-rollouts",namespace="pfa",name=~"auth-service|command-service|query-service|ocr-service"} or 0 * rollout_info_replicas_desired{job="argo-rollouts",namespace="pfa",name=~"auth-service|command-service|query-service|ocr-service"}), 0), "deployment", "$1", "name", "(.+)")
                       or absent(kube_deployment_spec_replicas{namespace="pfa",deployment="edge-router"})
                       or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="auth-service"}), "deployment", "$1", "name", "(.+)")
                       or label_replace(absent(rollout_info_replicas_desired{namespace="pfa",name="command-service"}), "deployment", "$1", "name", "(.+)")
@@ -1645,7 +1645,7 @@ data:
             for: 2m
             annotations:
               summary: "{{ if $labels.path }}GET {{ $labels.path }} failed{{ else }}Public probe data unavailable{{ end }}"
-              description: "{{ if $labels.path }}The public check for https://verginjose.cloud{{ $labels.path }} failed for 2 minutes. Expect HTTP 200 without redirects. Check the tunnel, the forwarded-hosts VirtualService and {{ if eq $labels.path \"/\" }}frontend{{ else }}edge-router and {{ if eq $labels.path \"/api/bill/health\" }}command-service{{ else }}query-service{{ end }}{{ end }} logs.{{ else }}Check the website probe and its timestamp on the laptop.{{ end }}"
+              description: "{{ if $labels.path }}The public check for https://verginjose.cloud{{ $labels.path }} failed for 2 minutes. Expect HTTP 200 without redirects. Check the tunnel, the forwarded-hosts VirtualService and {{ if eq $labels.path \"/\" }}Cloudflare Worker{{ else }}edge-router and {{ if eq $labels.path \"/api/bill/health\" }}command-service{{ else }}query-service{{ end }}{{ end }} logs.{{ else }}Check the website probe and its timestamp on the laptop.{{ end }}"
             labels:
               severity: critical
               category: availability

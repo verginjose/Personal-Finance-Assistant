@@ -6,7 +6,7 @@ from import_cloud import dashboards
 from runtime_rules import DS, FOLDERS, CPU, MEM, LIMIT, RESTARTS, CONTAINERS, FRESH, STAMP
 
 PROM = {'uid': DS, 'type': 'prometheus'}
-APPS = 'frontend|edge-router|auth-service|command-service|query-service|ocr-service'
+APPS = 'edge-router|auth-service|command-service|query-service|ocr-service'
 NAME = 'Varavu Compose · '
 NAV = [('Overview','overview'), ('System health','health'), ('Containers','containers'),
        ('Laptop','laptop'), ('Investigation','logs'), ('Metrics delivery','delivery')]

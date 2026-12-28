@@ -6,14 +6,14 @@ Use this guide to move a stopped Fedora Compose installation to Oracle Cloud Inf
 
 ## What runs where
 
-The browser reaches Cloudflare over HTTPS. The outbound tunnel connects to `http://frontend.pfa.svc.cluster.local:80`, a Docker network alias for Nginx. Nginx forwards API calls to Traefik, which routes them to Auth, Command and Query. The public site can run with the laptop powered off.
+The browser reaches Cloudflare over HTTPS. Cloudflare Workers Static Assets serves the static UI (`frontend/dist`) at `https://verginjose.cloud` and proxies `/api/*` to `https://api.verginjose.cloud/api/*`. The outbound tunnel connects `api.verginjose.cloud` to `http://edge-router.pfa.svc.cluster.local:8080` (Traefik), which routes API calls to Auth, Command and Query. The public site can run with the laptop powered off.
 
 | Layer | OCI setup | Operational consequence |
 |---|---|---|
 | Compute | One AMD64 `VM.Standard.E2.1.Micro`, Ubuntu 24.04 Minimal, 1 GB RAM, 50 GB boot volume, 2 GiB swap | Build Rust images on the laptop. The VM and disk are single points of failure. |
 | [Base Compose](../../../docker-compose.yml) + [OCI dev overlay](../../../compose.oci-dev.yml) | One PostgreSQL 15 primary, Redis, MinIO and five app services | Both Query pools point to `postgres-primary`. `OCR_ENABLED=false` skips RabbitMQ. OCR submissions return 503. |
 | [OCI live overlay](../../../compose.oci-live.yml) | Restored `pfa_oci` database, `varavu_oci_uploads` volume and fresh Redis cache | The initial `pfa_db` is separate. Users sign in again. Laptop and OCI writes do not synchronize. |
-| Profiles | `public` adds Cloudflare. `oci-monitoring` adds Prometheus and Node Exporter. | Expect 11 running containers. Two volume initialization jobs can exit successfully. Never enable the `disabled` profile or all profiles. |
+| Profiles | `public` adds Cloudflare. `oci-monitoring` adds Prometheus and Node Exporter. | Expect 10 running containers (static UI is served by Cloudflare Workers). Two volume initialization jobs can exit successfully. Never enable the `disabled` profile or all profiles. |
 | Monitoring | Grafana Cloud, Loki and two OCI systemd timers | The Grafana tenant and quotas are shared. OCI has a dedicated folder, metrics prefix and runtime label. |
 
 ## Daily operations
@@ -92,8 +92,8 @@ sudo journalctl -u varavu-oci-test.service -n 12 --no-pager
 To resume a previously configured and restored installation, use the existing images. Start the public tunnel last.
 
 ```bash
-dc up -d --no-build --pull never frontend prometheus oci-host
-curl -fsS http://127.0.0.1:3001/api/query/health
+dc up -d --no-build --pull never edge-router prometheus oci-host
+curl -fsS http://127.0.0.1:8080/api/query/health
 dc up -d --no-deps --pull never cloudflared
 sudo systemctl start varavu-oci.timer varavu-oci-test.timer
 ```
@@ -187,7 +187,6 @@ done
 sudo docker save varavu/auth-service:dev varavu/command-service:dev varavu/query-service:dev |
   gzip | ssh -i "$key" "$vm" 'sudo docker load'
 tar czf - docker-compose.yml compose.oci-dev.yml compose.oci-live.yml db-init \
-  frontend/{Dockerfile,nginx.conf,index.html,service-worker.js,manifest.webmanifest,robots.txt,css,js,assets,build-assets.sh} \
   edge-router/{Dockerfile,traefik.yaml,routes.yaml} |
   ssh -i "$key" "$vm" 'tar xzf - -C ~/varavu'
 ```
@@ -220,10 +219,10 @@ CLOUDFLARE_TUNNEL_TOKEN=""")
 PY
 )
 sudo docker compose config --services
-sudo docker compose build frontend edge-router
+sudo docker compose build edge-router
 sudo docker compose pull postgres-primary minio redis minio-init redis-init cloudflared
-sudo docker compose up -d --no-build --wait --wait-timeout 300 frontend
-curl -fsS http://127.0.0.1:3001/api/auth/health
+sudo docker compose up -d --no-build --wait --wait-timeout 300 edge-router
+curl -fsS http://127.0.0.1:8080/api/auth/health
 ```
 
 If startup is slow, inspect `sudo docker compose ps -a` and retry the health check. For a private browser preview, run `ssh -N -L 127.0.0.1:13001:127.0.0.1:3001 -i "$key" "$vm"` on the laptop and open `http://127.0.0.1:13001`. Leave Cloudflare stopped on OCI until the restore passes.
@@ -290,17 +289,17 @@ lines.append('COMPOSE_FILE=docker-compose.yml:compose.oci-dev.yml:compose.oci-li
 Path('.env').write_text('\n'.join(lines) + '\n' + Path('integrations/public.env').read_text())
 PY
 sudo docker compose config -q
-sudo docker compose stop frontend edge-router auth-service command-service query-service
-sudo docker compose up -d --no-build --pull never --wait --wait-timeout 300 frontend
+sudo docker compose stop edge-router auth-service command-service query-service
+sudo docker compose up -d --no-build --pull never --wait --wait-timeout 300 edge-router
 for svc in auth-service command-service query-service; do
   sudo docker exec "$svc" printenv DB_NAME | grep -x pfa_oci
 done
-for path in / /api/auth/health /api/query/health /api/query/analytics/health; do
-  curl --retry 5 --retry-connrefused -fsS -o /dev/null -w "$path %{http_code}\n" "http://127.0.0.1:3001$path"
+for path in /api/auth/health /api/query/health /api/query/analytics/health; do
+  curl --retry 5 --retry-connrefused -fsS -o /dev/null -w "$path %{http_code}\n" "http://127.0.0.1:8080$path"
 done
 ```
 
-In Cloudflare verify that the hostname targets `http://frontend.pfa.svc.cluster.local:80`. Ensure the old connector is offline. **Two origins with independent databases can accept conflicting writes.** Only then enable the public profile.
+In Cloudflare verify that `verginjose.cloud` is served by the Cloudflare Worker (`personal-finance-assistant`) and that `api.verginjose.cloud` targets `http://edge-router.pfa.svc.cluster.local:8080`. Ensure the old connector is offline. **Two origins with independent databases can accept conflicting writes.** Only then enable the public profile.
 
 ```bash
 sudo docker compose --profile public up -d --no-deps cloudflared
@@ -317,7 +316,7 @@ done
 
 ## 5. Install separate OCI monitoring
 
-**Laptop** — stage the sampler and Cluster Test in different directories. The OCI version of `runtime_spec.py` defines the 11 expected services.
+**Laptop** — stage the sampler and Cluster Test in different directories. The OCI version of `runtime_spec.py` defines the 10 expected services.
 
 ```bash
 ssh -i "$key" "$vm" 'mkdir -p ~/varavu/monitor ~/varavu/test'
@@ -370,7 +369,7 @@ Open [Varavu · OCI Hyderabad](https://peacefulpenguin2735.grafana.net/d/varavu-
 | Source | Query | Expected |
 |---|---|---|
 | Prometheus | `sum(oci_up{runtime="oci"})` | 6 healthy targets |
-| Prometheus | `sum(oci_varavu_container_up{runtime="oci"})` | 11 running and healthy |
+| Prometheus | `sum(oci_varavu_container_up{runtime="oci"})` | 10 running and healthy |
 | Prometheus | `time() - oci_varavu_container_sample_seconds{runtime="oci"}` | Under 180 seconds |
 | Prometheus | `oci_varavu_https_up{runtime="oci"}` | 1 for HTTP 200 |
 | Loki | `{runtime="oci"}` | Recent filtered messages or a collector heartbeat |
@@ -396,7 +395,7 @@ sudo journalctl -u varavu-oci-test.service -n 15 --no-pager
 sudo cat /var/lib/varavu-oci-test/result.json
 ```
 
-To run an extra check, use `sudo systemctl start varavu-oci-test.service`. The [OCI journey](../../../scripts/oci/journey.py) exercises the frontend, health endpoints, authentication, session refresh, synthetic ledger writes, deletion, reports and logout every 15 minutes. It skips GPU OCR and email. It records latency separately from functional failures. The public HTTPS probe checks the external path independently.
+To run an extra check, use `sudo systemctl start varavu-oci-test.service`. The [OCI journey](../../../scripts/oci/journey.py) exercises the local `edge-router` health endpoints, authentication, session refresh, synthetic ledger writes, deletion, reports and logout every 15 minutes. It skips GPU OCR and email. It records latency separately from functional failures. The public HTTPS probe checks the external path independently.
 
 Look for `success: 1` in the result and `oci_varavu_cluster_test_success{runtime="oci"}` in Grafana. Also check `time() - oci_varavu_cluster_test_last_success{runtime="oci"}`. A stale success can hide a stopped timer. If a run fails, inspect the journal and the reported stage before retrying.
 
@@ -409,6 +408,6 @@ In OCI Monitoring select the instance's `CpuUtilization` metric under `oci_compu
 ## Recovery and updates
 
 - **Update a backend** by rebuilding and transferring its tagged image as in step 2. On the VM run `sudo docker compose up -d --no-build --pull never --no-deps command-service` for a Command-only update. Repeat the HTTP checks and Cluster Test. The laptop's Argo CD pipeline does not deploy these images to OCI.
-- **A public 530 or 502** warrants checking the local frontend, the active connector, and the hostname alias. If the local API fails, inspect `sudo docker compose ps -a` and the relevant service logs. Avoid posting credentials or personal records.
+- **A public 530 or 502** warrants checking the Cloudflare Worker, the local `edge-router`, the active connector, and the `api.verginjose.cloud` hostname alias. If the local API fails, inspect `sudo docker compose ps -a` and the relevant service logs. Avoid posting credentials or personal records.
 - **Before rollback**, stop the OCI tunnel and quiesce writers. Back up the current `pfa_oci` database and the `varavu_oci_uploads` volume together. Reconcile changes made since the laptop export before restoring service elsewhere. Activate only one origin.
 - **Protect the data.** The original migration archives contain sensitive data and credentials. Retain only required copies under restricted access. The old laptop snapshot cannot recover newer OCI writes. This setup does not schedule off-host backups. Arrange encrypted backups on independent storage and test restoration before relying on the VM as the only copy.

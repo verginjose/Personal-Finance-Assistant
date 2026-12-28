@@ -1160,7 +1160,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus-ds"
               },
-              "expr": "sum((kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"edge-router\"} - (kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"edge-router\"} or 0 * kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"edge-router\"})) or label_replace(clamp_min(rollout_info_replicas_desired{job=\"argo-rollouts\",namespace=\"pfa\",name=~\"frontend|auth-service|command-service|query-service|ocr-service\"} - (rollout_info_replicas_available{job=\"argo-rollouts\",namespace=\"pfa\",name=~\"frontend|auth-service|command-service|query-service|ocr-service\"} or 0 * rollout_info_replicas_desired{job=\"argo-rollouts\",namespace=\"pfa\",name=~\"frontend|auth-service|command-service|query-service|ocr-service\"}), 0), \"deployment\", \"$1\", \"name\", \"(.+)\") or label_replace(absent(rollout_info_replicas_desired{namespace=\"pfa\",name=\"frontend\"}), \"deployment\", \"$1\", \"name\", \"(.+)\") or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"edge-router\"}) or label_replace(absent(rollout_info_replicas_desired{namespace=\"pfa\",name=\"auth-service\"}), \"deployment\", \"$1\", \"name\", \"(.+)\") or label_replace(absent(rollout_info_replicas_desired{namespace=\"pfa\",name=\"command-service\"}), \"deployment\", \"$1\", \"name\", \"(.+)\") or label_replace(absent(rollout_info_replicas_desired{namespace=\"pfa\",name=\"query-service\"}), \"deployment\", \"$1\", \"name\", \"(.+)\") or label_replace(absent(rollout_info_replicas_desired{namespace=\"pfa\",name=\"ocr-service\"}), \"deployment\", \"$1\", \"name\", \"(.+)\"))",
+              "expr": "sum((kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"edge-router\"} - (kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"edge-router\"} or 0 * kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"edge-router\"})) or label_replace(clamp_min(rollout_info_replicas_desired{job=\"argo-rollouts\",namespace=\"pfa\",name=~\"auth-service|command-service|query-service|ocr-service\"} - (rollout_info_replicas_available{job=\"argo-rollouts\",namespace=\"pfa\",name=~\"auth-service|command-service|query-service|ocr-service\"} or 0 * rollout_info_replicas_desired{job=\"argo-rollouts\",namespace=\"pfa\",name=~\"auth-service|command-service|query-service|ocr-service\"}), 0), \"deployment\", \"$1\", \"name\", \"(.+)\") or absent(kube_deployment_spec_replicas{namespace=\"pfa\",deployment=\"edge-router\"}) or label_replace(absent(rollout_info_replicas_desired{namespace=\"pfa\",name=\"auth-service\"}), \"deployment\", \"$1\", \"name\", \"(.+)\") or label_replace(absent(rollout_info_replicas_desired{namespace=\"pfa\",name=\"command-service\"}), \"deployment\", \"$1\", \"name\", \"(.+)\") or label_replace(absent(rollout_info_replicas_desired{namespace=\"pfa\",name=\"query-service\"}), \"deployment\", \"$1\", \"name\", \"(.+)\") or label_replace(absent(rollout_info_replicas_desired{namespace=\"pfa\",name=\"ocr-service\"}), \"deployment\", \"$1\", \"name\", \"(.+)\"))",
               "legendFormat": "",
               "instant": true,
               "range": false
@@ -2961,7 +2961,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus-ds"
               },
-              "expr": "kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"edge-router\"} or label_replace(rollout_info_replicas_available{job=\"argo-rollouts\",namespace=\"pfa\",name=~\"frontend|auth-service|command-service|query-service|ocr-service\"}, \"deployment\", \"$1\", \"name\", \"(.+)\")",
+              "expr": "kube_deployment_status_replicas_ready{namespace=\"pfa\",deployment=~\"edge-router\"} or label_replace(rollout_info_replicas_available{job=\"argo-rollouts\",namespace=\"pfa\",name=~\"auth-service|command-service|query-service|ocr-service\"}, \"deployment\", \"$1\", \"name\", \"(.+)\")",
               "legendFormat": "{{deployment}}",
               "instant": false,
               "range": true
@@ -2972,7 +2972,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus-ds"
               },
-              "expr": "kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"edge-router\"} or label_replace(rollout_info_replicas_desired{job=\"argo-rollouts\",namespace=\"pfa\",name=~\"frontend|auth-service|command-service|query-service|ocr-service\"}, \"deployment\", \"$1\", \"name\", \"(.+)\")",
+              "expr": "kube_deployment_spec_replicas{namespace=\"pfa\",deployment=~\"edge-router\"} or label_replace(rollout_info_replicas_desired{job=\"argo-rollouts\",namespace=\"pfa\",name=~\"auth-service|command-service|query-service|ocr-service\"}, \"deployment\", \"$1\", \"name\", \"(.+)\")",
               "legendFormat": "{{deployment}} desired",
               "instant": false,
               "range": true
@@ -4894,7 +4894,7 @@ data:
             "name": "app_group",
             "label": "Workload group",
             "type": "custom",
-            "query": "All : .*, pfa-apps : ^(auth-service|edge-router|command-service|query-service|frontend|ocr-service)-.*, ci : ^(ci-runner|cargo-proxy|registry-proxy|registry|buildkitd|buildkit-prune|registry-gc|mirror-base-images)-.*, infra : ^(postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs|prometheus|grafana|vector|cloudflared)-.*",
+            "query": "All : .*, pfa-apps : ^(auth-service|edge-router|command-service|query-service|ocr-service)-.*, ci : ^(ci-runner|cargo-proxy|registry-proxy|registry|buildkitd|buildkit-prune|registry-gc|mirror-base-images)-.*, infra : ^(postgres-primary|postgres-replica|redis|rabbitmq|minio|victorialogs|prometheus|grafana|vector|cloudflared)-.*",
             "options": [
               {
                 "selected": true,
@@ -4904,7 +4904,7 @@ data:
               {
                 "selected": false,
                 "text": "pfa-apps",
-                "value": "^(auth-service|edge-router|command-service|query-service|frontend|ocr-service)-.*"
+                "value": "^(auth-service|edge-router|command-service|query-service|ocr-service)-.*"
               },
               {
                 "selected": false,

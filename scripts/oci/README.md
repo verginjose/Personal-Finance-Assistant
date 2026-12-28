@@ -48,7 +48,7 @@ been configured. The laptop snapshot covers only pre-cutover data.
 
 ## Cluster Test
 
-The OCI timer runs a dedicated synthetic user through the frontend, health
+The OCI timer runs a dedicated synthetic user through the local `edge-router` health
 endpoints, login and refresh, ledger writes, cleanup, reports and logout every
 15 minutes. It skips OCR and email. Latency is recorded separately from
 functional failures. Check `systemctl list-timers varavu-oci-test.timer`

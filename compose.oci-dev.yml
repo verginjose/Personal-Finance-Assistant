@@ -4,7 +4,7 @@ services:
     profiles: [disabled]
   cloudflared:
     profiles: [public]
-    depends_on: [frontend]
+    depends_on: [edge-router]
   postgres-primary:
     restart: unless-stopped
     ports: !reset []
@@ -58,10 +58,11 @@ services:
     build: !reset null
     image: varavu/query-service:dev
   edge-router:
-    restart: unless-stopped
-    ports: !reset []
-  frontend:
     networks:
       finance-network:
-        aliases: [frontend.pfa, frontend.pfa.svc, frontend.pfa.svc.cluster.local]
+        aliases: [edge-router.pfa, edge-router.pfa.svc, edge-router.pfa.svc.cluster.local]
     restart: unless-stopped
+    ports: !override
+      - "127.0.0.1:8080:8080"
+  frontend:
+    profiles: [disabled]

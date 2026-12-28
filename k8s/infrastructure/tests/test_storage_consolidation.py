@@ -25,7 +25,7 @@ class StorageConsolidationTests(unittest.TestCase):
     def test_public_storage_urls_keep_authentication_and_long_timeouts(self):
         config = load('edge-router/routes.yaml')['http']
         router = config['routers']['storage']
-        self.assertEqual(router['middlewares'], ['sanitize', 'authenticate'])
+        self.assertEqual(router['middlewares'], ['mobile-cors', 'sanitize', 'authenticate'])
         self.assertIn('/api/bill/', router['rule'])
         self.assertIn('/api/storage/', router['rule'])
         backend = config['services'][router['service']]['loadBalancer']

@@ -9,7 +9,7 @@ import sys
 import time
 
 root = Path(__file__).resolve().parent
-os.environ['TARGET_URL'] = 'http://127.0.0.1:3001'
+os.environ['TARGET_URL'] = 'http://127.0.0.1:8080'
 os.environ['SEED'] = (Path(os.environ['CREDENTIALS_DIRECTORY'])/'seed').read_text().strip()
 if not os.environ['SEED']:
     raise SystemExit('Missing OCI test seed')
@@ -35,13 +35,12 @@ state = Path(os.environ['STATE_DIRECTORY'])/'result.json'
 previous = json.loads(state.read_text()) if state.exists() else {}
 result = {'success': 0, 'last_success': previous.get('last_success', 0)}
 start = time.monotonic()
-stage = 'frontend'
+stage = 'auth'
 try:
     # Keep authenticated bodies out of both journald and Loki. Record latency
     # separately from correctness on the burstable Micro instance.
     client.benchmark = True
     with open(os.devnull, 'w') as sink, contextlib.redirect_stdout(sink):
-        test['homepage'](client)
         for api in ('auth', 'query', 'query/analytics'):
             stage = api
             test['health'](client, api)

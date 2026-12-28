@@ -18,6 +18,54 @@ The browser reaches Cloudflare over HTTPS. The outbound tunnel connects to `http
 
 ## Daily operations
 
+### Manage OCI from the laptop
+
+Use the [SSH alias](#ssh-and-termius) below or set `OCI_DEV_HOST` to the VM address.
+The CLI uses strict host-key checking. Verify the fingerprint on first connection.
+Run these commands as the laptop user who owns the key. The Ubuntu VM runs
+Docker and systemd operations with noninteractive remote sudo.
+
+```bash
+varavu status                    # Fedora runtimes, timers, and OCI status
+varavu switch oci                # Stop Fedora, sync latest K3s images + DB/MinIO, start OCI
+varavu switch compose            # Stop OCI (if active), sync DB/MinIO to Fedora, start Compose
+varavu switch k3s                # Stop OCI (if active), sync DB/MinIO to Fedora, start K3s
+varavu oci                       # Containers and systemd timers
+varavu oci ps                    # Containers only
+varavu oci stats --sort mem      # Also accepts cpu and name
+varavu oci doctor                # HTTP checks, live containers, timers and scrape targets
+varavu oci sync-images           # Push changed K3s-deployed app images to OCI
+varavu oci logs command-service -n 40
+varavu oci logs monitor -f       # Follow the sampler journal
+varavu oci logs cluster-test     # Recent test runs
+varavu oci test                  # Start one synthetic journey
+varavu oci urls                  # Site, dashboard and CPU gauge
+varavu oci ssh                   # Interactive Ubuntu session
+```
+
+Use `--skip-data` or `--skip-images` with `varavu switch` when you only want to
+change the active runtime without syncing data or images. Switching from an
+already-stopped Fedora host to OCI never overwrites OCI data.
+
+To install or update the system-wide CLI and host scripts from this repository,
+run `sudo ./scripts/varavu update` (or `sudo ./scripts/varavu update --check` to
+preview). Use `varavu oci --host VM_ADDRESS status` (or `varavu switch oci --host VM_ADDRESS`)
+to override the `varavu-oci` SSH alias (e.g., Tailscale IP or public IP) for one call.
+
+**Changes to the public site** take effect immediately. To restart just one
+service run `varavu oci restart query-service`. For planned maintenance,
+`varavu oci stop` stops the timers, tunnel and cloud containers while preserving
+volumes. `varavu oci start` resumes installed images, checks the local application,
+then starts the public tunnel and timers. Neither command changes the OCI VM
+power state or the laptop runtime. Keep the laptop tunnel offline.
+
+`varavu oci backup` downloads a PostgreSQL custom-format dump of `pfa_oci` to
+`~/varavu-backups/oci-*.dump` on the laptop. Use `varavu oci backups` to list
+downloads. Each file is mode 0600 and contains sensitive financial data.
+Store it on encrypted storage. Back up MinIO separately and test restoration.
+
+### Direct VM access
+
 **Laptop** — use Bash from the repository root. Set the VM's current address in each new shell. The examples assume the SSH key used during setup. Verify the SSH host fingerprint through a trusted OCI console channel before accepting it.
 
 ```bash

@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess as sp
@@ -212,13 +213,110 @@ def restore(archive, names, activate):
     exchange(stage)
 
 
+def parse_cpu_m(text):
+    value = text.strip()
+    if value.endswith('%'):
+        return float(value[:-1]) * 10.0
+    if value.endswith('n'):
+        return float(value[:-1]) / 1e6
+    if value.endswith('m'):
+        return float(value[:-1])
+    return float(value) * 1000.0
+
+
+def parse_mem_mi(text):
+    token = text.strip().split('/')[0].strip()
+    match = re.fullmatch(r'([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]*)', token)
+    require(match is not None, f'Unexpected memory value: {text}')
+    num = float(match.group(1))
+    unit = match.group(2)
+    scale = {
+        '': 1 / (1024 ** 2), 'B': 1 / (1024 ** 2),
+        'Ki': 1 / 1024, 'KiB': 1 / 1024, 'K': 1000 / (1024 ** 2), 'kB': 1000 / (1024 ** 2),
+        'Mi': 1.0, 'MiB': 1.0, 'M': (1000 ** 2) / (1024 ** 2), 'MB': (1000 ** 2) / (1024 ** 2),
+        'Gi': 1024.0, 'GiB': 1024.0, 'G': (1000 ** 3) / (1024 ** 2), 'GB': (1000 ** 3) / (1024 ** 2),
+        'Ti': 1024.0 ** 2, 'TiB': 1024.0 ** 2, 'T': (1000 ** 4) / (1024 ** 2), 'TB': (1000 ** 4) / (1024 ** 2),
+    }
+    require(unit in scale, f'Unexpected memory unit: {unit}')
+    return num * scale[unit]
+
+
+def unit_mem_mi(*units):
+    total = 0.0
+    for line in output('systemctl', 'show', '-p', 'MemoryCurrent', '--value', *units).splitlines():
+        value = line.strip()
+        if value.isdigit() and int(value) < (1 << 63):
+            total += int(value) / (1024 ** 2)
+    return total
+
+
+def stats(sort_by='name'):
+    active = platform()
+    require(active != 'offline', 'Both runtimes are stopped.')
+    rows = []
+    platform_rows = []
+    if active == 'k3s':
+        raw = output('kubectl', '--request-timeout=15s', 'top', 'pods', '-A', '--no-headers')
+        for line in raw.splitlines():
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            ns, name, cpu, mem = parts[0], parts[1], parse_cpu_m(parts[2]), parse_mem_mi(parts[3])
+            if ns == 'pfa':
+                rows.append((name, cpu, mem))
+            else:
+                platform_rows.append((f'{ns}/{name}', cpu, mem))
+        service_mem = unit_mem_mi('k3s.service')
+        platform_label = 'Platform service (k3s.service)'
+        workload_label = f'Workloads (pfa, {len(rows)} pods)'
+    else:
+        ids = output('docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=varavu').split()
+        require(ids, 'No running Varavu containers')
+        raw = output('docker', 'stats', '--no-stream', '--format', '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}', *ids)
+        for line in raw.splitlines():
+            name, cpu, mem = line.split('\t')
+            rows.append((name, parse_cpu_m(cpu), parse_mem_mi(mem)))
+        service_mem = unit_mem_mi('docker.service', 'containerd.service')
+        platform_label = 'Platform (docker + containerd)'
+        workload_label = f'Workloads (varavu, {len(rows)} containers)'
+
+    key_fn = {
+        'cpu': lambda r: (-r[1], -r[2], r[0]),
+        'mem': lambda r: (-r[2], -r[1], r[0]),
+        'name': lambda r: (r[0],),
+    }[sort_by]
+    rows.sort(key=key_fn)
+
+    width = max([len(r[0]) for r in rows] + [len(workload_label), len(platform_label), 34]) + 2
+    print(f'Runtime: {active} (Varavu stack only; excludes host OS and desktop processes)')
+    print(f'{"NAME":<{width}} {"CPU":>8} {"MEMORY":>12}')
+    for name, cpu, mem in rows:
+        print(f'{name:<{width}} {round(cpu):>7}m {round(mem):>8} MiB')
+    print('-' * (width + 22))
+    wl_cpu = sum(r[1] for r in rows)
+    wl_mem = sum(r[2] for r in rows)
+    print(f'{workload_label:<{width}} {round(wl_cpu):>7}m {round(wl_mem):>8} MiB')
+    plat_pod_cpu = sum(r[1] for r in platform_rows)
+    plat_pod_mem = sum(r[2] for r in platform_rows)
+    if active == 'k3s':
+        pod_label = f'Platform pods (k3s, {len(platform_rows)} pods)'
+        print(f'{pod_label:<{width}} {round(plat_pod_cpu):>7}m {round(plat_pod_mem):>8} MiB')
+    print(f'{platform_label:<{width}} {"-":>8} {round(service_mem):>8} MiB')
+    total_cpu = wl_cpu + plat_pod_cpu
+    total_mem = wl_mem + plat_pod_mem + service_mem
+    print(f'{"Total Varavu stack":<{width}} {round(total_cpu):>7}m {round(total_mem):>8} MiB')
+
+
 def main():
     parser = argparse.ArgumentParser(prog='varavu', description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     for cmd, help_text in [('status','Show runtime and timer states'), ('doctor','Check live storage, images and routes'),
-                           ('parity','Compare deployment files in this checkout'), ('stats','Show workload usage'),
+                           ('parity','Compare deployment files in this checkout'),
                            ('stop','Stop the active stack, including the whole node on K3s')]:
         sub.add_parser(cmd, help=help_text)
+    st = sub.add_parser('stats', help='Show Varavu workload and platform usage (excludes host OS)')
+    st.add_argument('-s', '--sort', choices=['name', 'cpu', 'mem'], default='name',
+                    help='Sort workloads by name, cpu (desc), or mem (desc)')
     sub.add_parser('switch', help='Switch platforms').add_argument('target', choices=['k3s','compose'])
     sub.add_parser('update', help='Install managed files from this checkout').add_argument('--check', action='store_true')
     sub.add_parser('backup', help='Dump PostgreSQL, or archive stopped shared data').add_argument('--full', action='store_true')
@@ -271,12 +369,7 @@ def main():
             require(active != 'offline', 'Use backup --full when offline.')
             call(APP/'k8s/host/backup-postgres.sh', '--'+active)
     elif cmd == 'stats':
-        if platform() == 'k3s':
-            call(*KUBE, 'top', 'pods')
-        else:
-            ids = output('docker','ps','-q','--filter','label=com.docker.compose.project=varavu').split()
-            require(ids, 'No running Varavu containers')
-            call('docker','stats','--no-stream', *ids)
+        stats(args.sort)
     else:
         active = platform()
         if not args.service:

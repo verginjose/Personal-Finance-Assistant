@@ -54,7 +54,7 @@ sudo varavu switch compose             # stop K3s and start Docker Compose
 sudo varavu switch k3s                 # stop Docker Compose and start K3s
 sudo varavu stop                       # stop the active runtime (whole node on K3s)
 sudo varavu logs [service]             # recent stack or service logs
-sudo varavu stats                      # pod or container resource usage
+sudo varavu stats [--sort cpu|mem]     # Varavu workload + platform usage (excludes host OS)
 sudo varavu restart <service>          # restart one Compose service
 sudo varavu backup                     # online PostgreSQL dump for active runtime
 sudo varavu backup --full              # offline verified archive of /srv/varavu

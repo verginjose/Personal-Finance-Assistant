@@ -23,11 +23,30 @@ case ${1:-} in
     exec python3 -I k8s/finance-deployment.py resume ;;
 esac
 (( EUID == 0 )) || fail "Run service actions through systemd"
-export PFA_METRICS_DIR=/etc/varavu/metrics
-dc=(docker compose -p varavu --env-file /etc/varavu/compose.env -f docker-compose.yml -f compose.grafana-cloud.yml -f compose.shared.yml -f /etc/varavu/live.json --profile observability)
+# systemd owns the lifetime of this directory, including failed starts.
+if [[ ${1:-} == up || ${1:-} == preflight ]]; then
+  [[ ${RUNTIME_DIRECTORY:-} == /run/varavu && $(stat -c %u:%a /run/varavu) == 0:700 ]] || fail "Missing private runtime directory"
+  [[ $(findmnt -no FSTYPE -T /run/varavu) == tmpfs ]] || fail "Runtime credentials require tmpfs"
+  umask 077
+  install -d -m 755 /run/varavu/{metrics,pg-security,postgres-tls}
+  for file in compose.env live.json rabbitmq.conf metrics/{prometheus.yml,token,postgres-password} \
+      postgres-tls/{ca.crt,tls.crt,tls.key} pg-security/{passwd,pg_hba.conf,pg_ident.conf}; do
+    label=${file//\//.}
+    systemd-creds decrypt --name="$label" "/etc/varavu/$label.cred" - > "/run/varavu/$file"
+    [[ -s /run/varavu/$file ]] || fail "Empty credential $label"
+  done
+  chown 999:999 /run/varavu/postgres-tls/tls.key
+  # Only individual files or subdirectories are mounted into containers.
+  chmod 444 /run/varavu/{metrics/*,pg-security/*,postgres-tls/*.crt,rabbitmq.conf}
+fi
+export PFA_METRICS_DIR=/run/varavu/metrics
+dc=(docker compose -p varavu --env-file /run/varavu/compose.env -f docker-compose.yml -f compose.grafana-cloud.yml -f compose.shared.yml -f /run/varavu/live.json --profile observability)
 case ${1:-} in
-  config) exec "${dc[@]}" config -q ;;
-  pull) exec "${dc[@]}" pull postgres-primary postgres-replica redis redis-init minio minio-init rabbitmq cloudflared prometheus postgres-exporter ;;
+  preflight)
+    "${dc[@]}" config -q
+    "${dc[@]}" pull postgres-primary postgres-replica redis redis-init minio minio-init rabbitmq cloudflared prometheus postgres-exporter
+    ocr=$(python3 -I -c 'import json; print(json.load(open("/run/varavu/live.json"))["services"]["ocr-service"]["image"])')
+    exec docker run --rm --network none --gpus all --entrypoint nvidia-smi "$ocr" -L ;;
   down) exec "${dc[@]}" down --timeout 120 ;;
   up|bind|backup) ;;
   *) fail "Usage: $0 status|compose|stop|k3s|backup" ;;
@@ -72,7 +91,7 @@ case $1 in
     done
     [[ -f $root/postgres-replica/pgdata/standby.signal ]] || fail "Replica not in standby"
     [[ -d $root/rabbitmq/mnesia/rabbit@rabbitmq-0 ]] || fail "RabbitMQ identity mismatch"
-    for file in /etc/varavu/postgres-tls/{tls.crt,tls.key,ca.crt} /etc/varavu/metrics/{prometheus.yml,token,postgres-password}; do
+    for file in /run/varavu/postgres-tls/{tls.crt,tls.key,ca.crt} /run/varavu/metrics/{prometheus.yml,token,postgres-password}; do
       [[ -s $file && -f $file ]] || fail "Missing $file"
     done
     "${dc[@]}" up -d --no-build --wait --wait-timeout 240 frontend auth-service command-service query-service ocr-service edge-router prometheus

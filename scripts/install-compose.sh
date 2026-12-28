@@ -26,6 +26,10 @@ for dir in "$etc" "$app"; do
     [[ ! -L $dir && -f $dir/.varavu-preparation && $(stat -c %u "$dir") == 0 ]] || fail "Unexpected directory $dir"
   fi
 done
+for legacy in "$etc"/{compose.env,live.json,metrics,postgres-tls,pg-security,rabbitmq.conf}; do
+  [[ ! -e $legacy ]] || fail "Legacy plaintext inputs found. Secure them before retrying."
+done
+command -v systemd-creds >/dev/null || fail "systemd-creds required"
 systemctl is-active --quiet k3s || fail "Start K3s before migration"
 [[ -x /usr/local/bin/k3s-killall.sh ]] || fail "Missing K3s shutdown utility"
 [[ $(kubectl get nodes -o name | wc -l) == 1 ]] || fail "Expected one local node"
@@ -65,8 +69,9 @@ if ! docker info --format '{{json .Runtimes}}' | grep -q '"nvidia"'; then
   systemctl restart docker
 fi
 python3 -I scripts/prepare-runtime.py
-scripts/runtime.sh config
-scripts/runtime.sh pull
+systemd-run --wait --pipe --collect --working-directory="$app" \
+  -p RuntimeDirectory=varavu -p RuntimeDirectoryMode=0700 -p UMask=0077 \
+  "$app/scripts/runtime.sh" preflight
 # Match the data format before taking the original services offline.
 python3 -I - <<'PYTHON'
 import json, subprocess, yaml
@@ -76,8 +81,6 @@ for name in ('postgres-primary', 'postgres-replica', 'minio', 'redis', 'rabbitmq
     if sts['spec']['template']['spec']['containers'][0]['image'] != services[name]['image']:
         raise SystemExit('Image mismatch for ' + name)
 PYTHON
-ocr=$(python3 -I -c 'import json; print(json.load(open("/etc/varavu/live.json"))["services"]["ocr-service"]["image"])')
-docker run --rm --network none --gpus all --entrypoint nvidia-smi "$ocr" -L
 bytes=0
 while read -r name path; do
   size=$(du -sb "$path" | cut -f1)

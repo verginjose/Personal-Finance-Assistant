@@ -3,7 +3,7 @@
 From the repository root run `sudo ./scripts/install-compose.sh`.
 The optional `--prepare-only` flag stops before workload shutdown. Preparation
 installs missing packages with dnf, starts Docker, configures its NVIDIA runtime
-if needed, copies credentials to /etc/varavu (root only), imports the six live
+if needed, encrypts credentials under /etc/varavu, imports the six live
 app images through the mTLS registry and tests GPU access. It requires the local
 K3s cluster, NVIDIA Container Toolkit, a working registry and the existing
 Grafana Cloud secrets. Do not run the base Compose file against shared data.
@@ -18,6 +18,17 @@ before starting the public tunnel. The installer checks Prometheus targets.
 Check a login, receipt, transaction, public URL and remote Grafana samples
 afterwards and again after reboot. Kubernetes CronJobs stay paused. Monitor
 certificate expiry and arrange ongoing backups independently.
+
+## Credential storage
+
+The installer sends each input directly to systemd-creds on stdin. The host
+key supports unattended restarts on this machine. Preflight and varavu.service
+decrypt into a private tmpfs directory at /run/varavu. Systemd removes it when
+the unit stops. Preserve the host key separately for disaster recovery or
+regenerate credentials from K3s on a replacement host. Host root and Docker
+administrators remain trusted. Docker can persist container environment
+variables in its own metadata. Keep Docker storage and backups protected.
+The installer refuses legacy plaintext files in /etc/varavu.
 
 ## Operation and recovery
 

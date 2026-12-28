@@ -43,12 +43,28 @@ class Preparation(unittest.TestCase):
              patch.object(prepare.os, 'umask'), patch.object(prepare.sp, 'run') as run, \
              patch.object(prepare.sp, 'check_output', side_effect=['user:x:999:999:', 'config']):
             prepare.prepare()
-            self.assertEqual(run.call_count, 6)
-            config = json.loads((Path(d) / 'live.json').read_text())
+            calls = run.call_args_list
+            self.assertEqual(sum(c.args[0][0] == 'skopeo' for c in calls), 6)
+            sealed = {}
+            for call in calls:
+                args = call.args[0]
+                if args[0] != 'systemd-creds':
+                    continue
+                label = Path(args[-1]).stem
+                self.assertEqual(args[:-1], ['systemd-creds', 'encrypt', '--with-key=host',
+                                             '--name=' + label, '-'])
+                self.assertTrue(call.kwargs['check'])
+                sealed[label] = call.kwargs['input'].decode()
+            self.assertEqual(set(sealed), {
+                'compose.env', 'live.json', 'rabbitmq.conf', 'metrics.token',
+                'metrics.postgres-password', 'metrics.prometheus.yml',
+                'postgres-tls.tls.key', 'postgres-tls.ca.crt', 'postgres-tls.tls.crt',
+                'pg-security.pg_hba.conf', 'pg-security.pg_ident.conf', 'pg-security.passwd'})
+            self.assertEqual(list(Path(d).iterdir()), [])
+            config = json.loads(sealed['live.json'])
             self.assertEqual(set(config['services']), set(prepare.apps))
-            self.assertEqual((Path(d) / 'live.json').stat().st_mode & 0o777, 0o600)
-            self.assertIn('%24%23%40%3A', (Path(d) / 'compose.env').read_text())
-            self.assertIn('samenet', (Path(d) / 'pg-security/pg_hba.conf').read_text())
+            self.assertIn('%24%23%40%3A', sealed['compose.env'])
+            self.assertIn('samenet', sealed['pg-security.pg_hba.conf'])
             for service in ('auth-service', 'command-service', 'query-service'):
                 self.assertEqual(config['services'][service]['environment']['PGSSLMODE'], 'verify-full')
 

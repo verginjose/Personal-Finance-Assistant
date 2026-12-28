@@ -349,7 +349,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by(job,le)(rate(oci_http_server_requests_seconds_bucket{runtime=\"oci\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by(job,le)(rate(oci_http_server_requests_seconds_bucket{runtime=\"oci\"}[15m])))",
           "legendFormat": "{{job}}",
           "instant": false,
           "range": true
@@ -373,7 +373,8 @@
         "tooltip": {
           "mode": "multi"
         }
-      }
+      },
+      "description": "Rolling 15m p95 handler latency per backend service (covers the 15m Cluster Test cadence without idle gaps)."
     },
     {
       "id": 7,
@@ -655,48 +656,6 @@
         "tooltip": {
           "mode": "multi"
         }
-      }
-    },
-    {
-      "id": 13,
-      "title": "OCI service logs",
-      "type": "logs",
-      "datasource": {
-        "uid": "grafanacloud-logs",
-        "type": "loki"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 52,
-        "w": 24,
-        "h": 11
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "uid": "grafanacloud-logs",
-            "type": "loki"
-          },
-          "expr": "{runtime=\"oci\"}",
-          "legendFormat": "",
-          "queryType": "range",
-          "maxLines": 150
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "color": {
-            "mode": "palette-classic"
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "showTime": true,
-        "wrapLogMessage": true,
-        "sortOrder": "Descending"
       }
     },
     {
@@ -1181,7 +1140,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum by(service,le)(rate(oci_traefik_service_request_duration_seconds_bucket{runtime=\"oci\"}[5m])))",
+          "expr": "histogram_quantile(0.99, sum by(service,le)(rate(oci_traefik_service_request_duration_seconds_bucket{runtime=\"oci\"}[15m])))",
           "legendFormat": "{{service}}"
         }
       ],
@@ -1190,7 +1149,8 @@
           "unit": "s"
         },
         "overrides": []
-      }
+      },
+      "description": "Rolling 15m Traefik-to-service p99 latency."
     },
     {
       "id": 17,

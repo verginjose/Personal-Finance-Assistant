@@ -55,6 +55,7 @@ sudo varavu ps                         # list running Varavu pods or containers
 sudo varavu stats [--sort cpu|mem]     # Varavu workload + platform usage (excludes host OS)
 sudo varavu switch compose             # stop K3s and start Docker Compose
 sudo varavu switch k3s                 # stop Docker Compose and start K3s
+sudo varavu boot compose|k3s|off       # choose which runtime auto-starts on boot (or off)
 sudo varavu stop                       # stop the active runtime (whole node on K3s)
 sudo varavu logs [service] [-n N] [-f] # recent or live-streamed stack/service logs
 sudo varavu restart <service>          # restart one Compose service

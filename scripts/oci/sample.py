@@ -18,8 +18,10 @@ rows = [line for line in sample("\n".join(containers)) if "restarts_total" not i
 result = Path("/var/lib/varavu-oci-test/result.json")
 if result.exists():
     test = json.loads(result.read_text())
-    for key in ("success", "last_success", "last_run", "seconds", "requests", "max_ms"):
-        rows.append(f"varavu_cluster_test_{key} {test[key]}")
+    for key in ("success", "last_success", "last_run", "seconds", "requests", "max_ms",
+                "last_ocr", "ocr_success", "ocr_seconds"):
+        if key in test:
+            rows.append(f"varavu_cluster_test_{key} {test[key]}")
 disk = os.statvfs("/")
 rows.append(f"varavu_disk_available_bytes {disk.f_bavail * disk.f_frsize}")
 start = time.monotonic()

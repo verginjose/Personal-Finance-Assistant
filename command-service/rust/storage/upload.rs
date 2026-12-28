@@ -176,7 +176,9 @@ pub(super) async fn upload(
             )
         } else {
             let inline = if inline_ocr {
-                let raw = tokio::fs::read(file.path()).await.map_err(Error::internal)?;
+                let raw = tokio::fs::read(file.path())
+                    .await
+                    .map_err(Error::internal)?;
                 Some((base64_encode(&raw), kind))
             } else {
                 None

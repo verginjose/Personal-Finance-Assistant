@@ -177,7 +177,9 @@ impl Storage {
             }
             match req.send().await {
                 Ok(res) if res.status().is_success() => {}
-                Ok(res) => tracing::warn!(status = %res.status(), "Modal OCR wake returned non-2xx"),
+                Ok(res) => {
+                    tracing::warn!(status = %res.status(), "Modal OCR wake returned non-2xx")
+                }
                 Err(err) => tracing::warn!(error = %err, "Modal OCR wake request failed"),
             }
         });

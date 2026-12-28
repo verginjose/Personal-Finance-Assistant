@@ -379,8 +379,9 @@ OCI_IMAGE_TAGS = {
     'edge-router': 'varavu-edge-router:latest',
 }
 OCI_DATA_SERVICES = ('postgres-primary', 'minio')
+OCI_DATA_TIMERS = 'varavu-data-metrics.timer varavu-test-cleanup.timer'
 OCI_DATA_PROJECT = """set -eu
-dc() { sudo -n docker compose -f /opt/varavu-data/compose.json "$@"; }
+dc() { sudo -n docker compose -p varavu-data -f /opt/varavu-data/compose.json "$@"; }
 """
 OCI_DATA_START = 'dc up -d --no-build --pull never --wait --wait-timeout 120'
 OCI_TIMERS = 'varavu-oci.timer varavu-oci-test.timer'
@@ -520,9 +521,11 @@ def oci_summary(ssh, project, services):
 def oci_start(ssh):
     data = oci_data_ssh(ssh)
     if data != ssh:
-        call(*data, OCI_DATA_PROJECT + OCI_DATA_START)
+        call(*data, OCI_DATA_PROJECT + OCI_DATA_START + f"""
+sudo -n docker start oci-data-host >/dev/null 2>&1 || true
+sudo -n systemctl start {OCI_DATA_TIMERS} varavu-data-cpu-floor.service 2>/dev/null || true""")
         call(*ssh, 'sudo -n systemctl start varavu-link.service')
-    call(*ssh, OCI_PROJECT + OCI_START_CMD)
+    call(*ssh, OCI_PROJECT + OCI_START_CMD + '\nsudo -n systemctl start varavu-oci-cpu-floor.service 2>/dev/null || true')
 
 
 def oci_stop(ssh):
@@ -531,7 +534,10 @@ def oci_stop(ssh):
         call(*data, OCI_DATA_PROJECT + 'dc config -q')
     call(*ssh, OCI_PROJECT + OCI_STOP_CMD)
     if data != ssh:
-        call(*data, OCI_DATA_PROJECT + 'dc stop')
+        # Keep CPU floor services running so OCI VMs stay above the 20% idle floor.
+        call(*data, OCI_DATA_PROJECT + f"""sudo -n systemctl stop {OCI_DATA_TIMERS} 2>/dev/null || true
+sudo -n systemctl stop varavu-test-cleanup.service 2>/dev/null || true
+dc stop""")
 
 
 def pause_oci_writers(ssh):
@@ -545,7 +551,8 @@ def pause_oci_writers(ssh):
 sudo -n systemctl stop varavu-oci-test.service varavu-oci.service
 {writers}""")
     if data != ssh:
-        call(*data, OCI_DATA_PROJECT + 'dc stop minio')
+        call(*data, OCI_DATA_PROJECT + """sudo -n systemctl stop varavu-test-cleanup.timer varavu-test-cleanup.service 2>/dev/null || true
+dc stop minio""")
     project = OCI_PROJECT if data == ssh else OCI_DATA_PROJECT
     call(*data, project + OCI_DATA_START + ' postgres-primary')
     return data, project
@@ -854,11 +861,14 @@ def oci(args):
         if action in ('logs', 'restart') and args.service in OCI_DATA_SERVICES:
             ssh, project = data, OCI_DATA_PROJECT
         if action == 'doctor':
-            call(*data, OCI_DATA_PROJECT + """
+            call(*data, OCI_DATA_PROJECT + f"""
 for service in postgres-primary minio; do
-    test "$(sudo -n docker inspect -f '{{.State.Health.Status}}' "$service")" = healthy
+    test "$(sudo -n docker inspect -f '{{{{.State.Health.Status}}}}' "$service")" = healthy
+done
+for unit in {OCI_DATA_TIMERS} varavu-data-cpu-floor.service; do
+    systemctl is-active --quiet "$unit" || {{ echo "Inactive $unit"; exit 1; }}
 done""")
-            call(*ssh, 'systemctl is-active --quiet varavu-link.service')
+            call(*ssh, 'systemctl is-active --quiet varavu-link.service && systemctl is-active --quiet varavu-oci-cpu-floor.service')
     if action in ('status', 'ps'):
         command = "dc ps -a --format 'table {{.Service}}\t{{.Status}}\t{{.Ports}}'"
         if data != ssh:

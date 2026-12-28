@@ -440,6 +440,34 @@ def oci_parser(sub):
     commands.add_parser('restart', help='Restart one OCI container').add_argument('service', choices=OCI_SERVICES)
 
 
+def grafana_parser(sub):
+    parser = sub.add_parser('grafana', help='Sync repo dashboards and alerts to Grafana Cloud')
+    commands = parser.add_subparsers(dest='action')
+    sync_cmd = commands.add_parser('sync', help='Push repo dashboards and runtime-gated alerts to Grafana Cloud (default)')
+    sync_cmd.add_argument('--check', action='store_true', help='Preview changes without writing')
+    sync_cmd.add_argument('--dashboards-only', action='store_true', help='Sync dashboards only')
+    sync_cmd.add_argument('--alerts-only', action='store_true', help='Sync alert rules only')
+    sync_cmd.add_argument('--oci-only', action='store_true', help='Sync OCI dashboard and alerts only')
+    sync_cmd.add_argument('--url', default=os.getenv('GRAFANA_CLOUD_URL', 'https://peacefulpenguin2735.grafana.net'))
+
+
+def grafana(args):
+    source = Path(__file__).resolve()
+    root = source.parents[1] if source.parent.name == 'scripts' else Path.cwd()
+    script = root/'observability/grafana/cloud/sync_all.py'
+    require(script.is_file(), 'Run varavu grafana from the repository root.')
+    cmd = [sys.executable, '-B', str(script), '--url', args.url]
+    if args.check:
+        cmd.append('--check')
+    if args.dashboards_only:
+        cmd.append('--dashboards-only')
+    if args.alerts_only:
+        cmd.append('--alerts-only')
+    if args.oci_only:
+        cmd.append('--oci-only')
+    call(*cmd)
+
+
 def oci_ssh(host):
     require(os.geteuid() != 0, 'Run varavu oci without sudo so SSH uses your own key and known hosts.')
     ssh = ['ssh', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=12',
@@ -754,10 +782,16 @@ def main():
     lg.add_argument('-f', '--follow', action='store_true', help='Stream new log lines live')
     sub.add_parser('restart', help='Restart a Compose service').add_argument('service')
     oci_parser(sub)
+    grafana_parser(sub)
     args = parser.parse_args()
     cmd = args.command
     if cmd == 'oci':
         return oci(args)
+    if cmd == 'grafana':
+        if not args.action:
+            args.check = args.dashboards_only = args.alerts_only = args.oci_only = False
+            args.url = os.getenv('GRAFANA_CLOUD_URL', 'https://peacefulpenguin2735.grafana.net')
+        return grafana(args)
     if cmd == 'urls':
         show_urls()
         return

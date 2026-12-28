@@ -164,3 +164,17 @@ class HostTools(unittest.TestCase):
             cli['show_urls']()
         self.assertIn('https://verginjose.cloud', ubuf.getvalue())
         self.assertIn('http://127.0.0.1:9090', ubuf.getvalue())
+
+    def test_boot_mode(self):
+        calls = []
+        with patch.dict(cli, call=lambda *args: calls.append(args)):
+            cli['boot_mode']('off')
+            cli['boot_mode']('compose')
+            cli['boot_mode']('k3s')
+        self.assertEqual(calls, [
+            ('systemctl', 'disable', 'k3s.service', 'varavu.service'),
+            ('systemctl', 'disable', 'k3s.service'),
+            ('systemctl', 'enable', 'varavu.service'),
+            ('systemctl', 'disable', 'varavu.service'),
+            ('systemctl', 'enable', 'k3s.service'),
+        ])

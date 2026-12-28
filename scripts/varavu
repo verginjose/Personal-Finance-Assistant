@@ -344,6 +344,18 @@ def show_urls():
     print('Portainer (tunnel):https://portainer.verginjose.cloud')
 
 
+def boot_mode(target):
+    if target == 'off':
+        call('systemctl', 'disable', 'k3s.service', 'varavu.service')
+    elif target == 'compose':
+        call('systemctl', 'disable', 'k3s.service')
+        call('systemctl', 'enable', 'varavu.service')
+    else:
+        call('systemctl', 'disable', 'varavu.service')
+        call('systemctl', 'enable', 'k3s.service')
+    print('Boot auto-start set to:', target)
+
+
 def main():
     parser = argparse.ArgumentParser(prog='varavu', description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -358,6 +370,7 @@ def main():
     st.add_argument('-s', '--sort', choices=['name', 'cpu', 'mem'], default='name',
                     help='Sort workloads by name, cpu (desc), or mem (desc)')
     sub.add_parser('switch', help='Switch platforms').add_argument('target', choices=['k3s','compose'])
+    sub.add_parser('boot', help='Set which runtime auto-starts on boot (or off)').add_argument('target', choices=['compose','k3s','off'])
     sub.add_parser('update', help='Install managed files from this checkout').add_argument('--check', action='store_true')
     sub.add_parser('backup', help='Dump PostgreSQL, or archive stopped shared data').add_argument('--full', action='store_true')
     rec = sub.add_parser('restore', help='Extract and verify a trusted full archive offline')
@@ -398,6 +411,10 @@ def main():
         return
     if cmd in ('switch','stop'):
         call(RUNTIME, args.target if cmd == 'switch' else 'offline')
+        return
+    if cmd == 'boot':
+        with lock('switch'):
+            boot_mode(args.target)
         return
     inventory = runpy.run_path(str(APP/'scripts/runtime_spec.py'))
     if cmd == 'doctor':

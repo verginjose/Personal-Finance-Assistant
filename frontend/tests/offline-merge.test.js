@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  groupExpenseMatches, hasGroupExpenseConflict, mergeGroupExpense, mergePersonalEntry, personalEntryMatches,
+  fetchGroupExpense, groupExpenseMatches, hasGroupExpenseConflict, mergeGroupExpense, mergePersonalEntry, personalEntryMatches,
 } from '../js/utils/offline/merge.js';
 import { createWebLedger } from '../js/utils/offline/web-ledger.js';
 import { createWebGroups, groupExpenseRequest } from '../js/utils/offline/web-groups.js';
@@ -166,8 +166,8 @@ describe('automatic conflict resolution without user prompts', () => {
     const serverLatest = { ...base, amount: 420, revision: 3 };
     let putCount = 0;
     const transport = vi.fn(async (_o, method, path, opts) => {
-      if (method === 'GET' && path === '/query/groups/5/expenses') {
-        return { content: [serverLatest], totalPages: 1, totalElements: 1 };
+      if (method === 'GET' && path === '/query/groups/5/expenses/30') {
+        return serverLatest;
       }
       if (method === 'PUT' && path === '/command/groups/5/expenses/30') {
         putCount++;
@@ -226,8 +226,8 @@ describe('automatic conflict resolution without user prompts', () => {
     const serverLatest = { ...base, amount: 700, revision: 8 };
     let deleteAttempts = 0;
     const transport = vi.fn(async (_o, method, path, opts) => {
-      if (method === 'GET' && path === '/query/groups/5/expenses') {
-        return { content: [serverLatest], totalPages: 1, totalElements: 1 };
+      if (method === 'GET' && path === '/query/groups/5/expenses/31') {
+        return serverLatest;
       }
       if (method === 'PUT' && path === '/command/groups/5/expenses/31') {
         expect(opts.headers['X-Expense-Revision']).toBe('7');
@@ -258,4 +258,59 @@ describe('automatic conflict resolution without user prompts', () => {
     expect(deleteAttempts).toBe(1);
     expect(deleteStatus.failure?.message).toContain('changed on the server');
   });
+});
+
+it('compares individual shares independent of display names and order', () => {
+  const server = { amount: 100, splitType: 'EXACT', splits: [
+    { userId: 'a', amount: 50 }, { userId: 'b', amount: 50 },
+  ] };
+  const draft = { amount: 100, splitType: 'EXACT', splitDetails: [
+    { userId: 'b', userName: 'B', value: 20 }, { userId: 'a', value: 80 },
+  ] };
+  expect(groupExpenseMatches(draft, server)).toBe(false);
+  expect(mergeGroupExpense(server, draft, { ...server, revision: 2 }).splitDetails).toEqual(draft.splitDetails);
+  const same = { ...draft, splitDetails: draft.splitDetails.map(s => ({ ...s, value: '50.00' })) };
+  expect(groupExpenseMatches(same, server)).toBe(true);
+  expect(groupExpenseMatches({ ...same, receiptUrl: '/new' }, server)).toBe(false);
+  expect(groupExpenseMatches({ ...same, expenseDate: '2026-12-28' }, server)).toBe(false);
+  const percentage = { ...server, splitType: 'PERCENTAGE' };
+  expect(groupExpenseMatches({ ...same, splitType: 'PERCENTAGE' }, percentage)).toBe(false);
+  expect(hasGroupExpenseConflict(percentage, same, percentage)).toBe(true);
+  const equal = { ...server, splitType: 'EQUAL' };
+  const subset = { amount: 100, splitType: 'EQUAL', participants: ['a'] };
+  expect(groupExpenseMatches(subset, equal)).toBe(false);
+  const merged = mergeGroupExpense(equal, subset, equal);
+  expect(merged.participants).toEqual(['a']);
+  expect(merged.splitDetails).toBeUndefined();
+});
+
+it('looks up an old expense directly and never interprets malformed data as deletion', async () => {
+  const transport = vi.fn().mockResolvedValue({ id: 251, revision: 0 });
+  expect(await fetchGroupExpense(transport, owner, 5, 251)).toEqual({ id: 251, revision: 0 });
+  expect(transport).toHaveBeenCalledWith(owner, 'GET', '/query/groups/5/expenses/251',
+    { params: { userId: owner, consistency: 'primary' } });
+  transport.mockResolvedValue({ content: [] });
+  await expect(fetchGroupExpense(transport, owner, 5, 251)).rejects.toThrow('Could not verify');
+});
+
+it('persists the revised group request before attempting delivery', async () => {
+  const store = memoryStore();
+  const base = { id: 30, description: 'Cab', amount: 300, splitType: 'EQUAL', revision: 1 };
+  const puts = [];
+  const transport = async (_owner, method, _path, options) => {
+    if (method === 'GET') return { ...base, amount: 420, revision: 2 };
+    puts.push(options);
+    if (puts.length === 1) throw reject('Changed', 409);
+    if (puts.length === 2) throw new Error('Lost reply');
+    return { ...options.body, revision: 3 };
+  };
+  const open = () => createWebGroups({ store, transport, onChange() {} });
+  const groups = open();
+  await groups.read(owner, 5, '/query/groups/5/expenses?page=0', { page: 0 },
+    async () => ({ content: [base], totalElements: 1 }), async () => null, true);
+  await groups.enqueue(owner, 'update', 5, { ...base, description: 'Taxi' }, 'varavu-group:update:1');
+  await expect(groups.sync(owner)).rejects.toThrow('Lost reply');
+  await open().sync(owner);
+  expect(puts[1].headers['X-Expense-Revision']).toBe('2');
+  expect(puts[2]).toEqual(puts[1]);
 });

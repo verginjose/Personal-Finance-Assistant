@@ -9,7 +9,17 @@ case ${1:-} in
     if systemctl is-active --quiet k3s; then
       (( EUID == 0 )) || fail "Use sudo to pause K3s first"
       export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+      export HOME=/root
+      unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME
+      exec 8>/run/varavu-switch.lock
+      flock -n 8 || fail "Another switch is in progress"
+      systemctl start docker.service
       k8s/host/backup-postgres.sh --before-stop
+      # The registry is only reachable before pause. Fail here with K3s still serving.
+      systemd-run --wait --pipe --collect --working-directory="$PWD" \
+        -p RuntimeDirectory=varavu -p RuntimeDirectoryMode=0700 -p UMask=0077 \
+        --setenv=KUBECONFIG=/etc/rancher/k3s/k3s.yaml \
+        /usr/bin/bash "$PWD/scripts/runtime.sh" refresh-images
       python3 -I k8s/finance-deployment.py pause
       /usr/local/bin/k3s-killall.sh
     fi
@@ -24,7 +34,7 @@ case ${1:-} in
 esac
 (( EUID == 0 )) || fail "Run service actions through systemd"
 # systemd owns the lifetime of this directory, including failed starts.
-if [[ ${1:-} == up || ${1:-} == preflight ]]; then
+if [[ ${1:-} == up || ${1:-} == preflight || ${1:-} == refresh-images ]]; then
   [[ ${RUNTIME_DIRECTORY:-} == /run/varavu && $(stat -c %u:%a /run/varavu) == 0:700 ]] || fail "Missing private runtime directory"
   [[ $(findmnt -no FSTYPE -T /run/varavu) == tmpfs ]] || fail "Runtime credentials require tmpfs"
   umask 077
@@ -42,6 +52,8 @@ fi
 export PFA_METRICS_DIR=/run/varavu/metrics
 dc=(docker compose -p varavu --env-file /run/varavu/compose.env -f docker-compose.yml -f compose.grafana-cloud.yml -f compose.shared.yml -f /run/varavu/live.json --profile observability)
 case ${1:-} in
+  refresh-images) exec python3 -I scripts/prepare-runtime.py --refresh-images ;;
+  config) exec "${dc[@]}" config -q ;;
   preflight)
     "${dc[@]}" config -q
     "${dc[@]}" pull postgres-primary postgres-replica redis redis-init minio minio-init rabbitmq cloudflared prometheus postgres-exporter

@@ -1,6 +1,6 @@
 # Varavu
 
-**[Run Varavu on Fedora](scripts/shared-runtime.md)** · One CLI for K3s and Compose, updates, health checks and recovery
+**[Run Varavu on Fedora & OCI](scripts/shared-runtime.md)** · One CLI for K3s, Docker Compose, OCI Micro, and Grafana Cloud sync
 
 **[Understand Varavu](docs/learn/README.md)** · Complete illustrated guide to architecture, networking, K3s, data, async jobs, operations, observability, and end-to-end flows
 
@@ -26,9 +26,13 @@
 
 A comprehensive, production-ready personal finance platform built on a microservices architecture. Varavu (Tamil *varavu*, the credit side of a ledger) enables users to track income and expenses, manage split bills, define savings goals, automatically extract structured data from scanned receipts, and receive AI-generated financial insights. 
 
-A browser reaches the HTML and JavaScript frontend through Traefik, or through
-the Cloudflare Tunnel on the public instance. Traefik authenticates API requests
-with Auth and routes them to Command or Query.
+A browser loads the static HTML and JavaScript frontend directly from
+**Cloudflare Workers Static Assets** (`https://verginjose.cloud`, auto-deployed
+from `master`). The Worker proxies `/api/*` to `https://api.verginjose.cloud/api/*`,
+which enters whichever single backend runtime is active (**OCI Micro**, **Fedora
+Docker Compose**, or **Fedora K3s**) over **Cloudflare Tunnel** to Traefik
+(`edge-router:8080`). Traefik authenticates API requests with Auth and routes
+them to Command or Query.
 
 ---
 ## Architecture Overview
@@ -37,34 +41,30 @@ with Auth and routes them to Command or Query.
 flowchart LR
     Browser["Web Browser · Vanilla SPA + Offline Vault"]
     Android["Android App · Capacitor + SQLCipher"]
-    Cloudflare["Cloudflare · verginjose.cloud"]
-    Telegram["Telegram · Alert notifications"]
-    subgraph Cluster["Local k3s · Varavu (pfa + pfa-system)"]
-        Tunnel["Cloudflare Tunnel"]
-        Edge["Traefik edge router"]
-        Frontend["Nginx frontend"]
+    Cloudflare["Cloudflare Worker · verginjose.cloud<br/>Static UI (frontend/dist) + /api/* proxy"]
+    PagerDuty["PagerDuty / Telegram · Alerts"]
+    GrafanaCloud["Grafana Cloud Free<br/>Metrics · Logs · Dashboards · Alerts"]
+    subgraph Backend["Active Backend (OCI Micro OR Fedora Compose OR Fedora K3s)"]
+        Tunnel["Cloudflare Tunnel · api.verginjose.cloud"]
+        Edge["Traefik edge router · :8080"]
         Auth["Rust Auth · ForwardAuth"]
         Command["Rust Command · writes, outbox, uploads, SSE"]
         Query["Rust Query · reads, search, analytics"]
         Primary["PostgreSQL primary + verified backups"]
-        Replica["PostgreSQL streaming replica"]
+        Replica["PostgreSQL streaming replica (Fedora)"]
         Redis["Redis · sessions, WAL markers, cache"]
-        Broker["RabbitMQ · OCR jobs"]
+        Broker["RabbitMQ · OCR jobs (Fedora)"]
         Objects["MinIO · private receipts"]
-        OCR["Python OCR worker · GPU"]
-        Vector["Vector · pod logs"]
-        VictoriaLogs["VictoriaLogs · log store"]
-        HostMetrics["Host telemetry · laptop-metrics + SMART"]
-        Prometheus["Prometheus + kubelet cAdvisor"]
-        Grafana["Grafana · 5 dashboards + 44 alerts"]
-        GitOps["Argo CD + Argo Rollouts + Sealed Secrets"]
+        OCR["Python OCR worker · GPU (Fedora)"]
+        Prometheus["Prometheus (RAM-only) + host telemetry"]
+        Logs["Vector / Loki shipper"]
+        GitOps["Argo CD + Argo Rollouts + Sealed Secrets (K3s)"]
     end
     GitHub["GitHub Actions · CI builds, Android APK, uptime"]
     Browser --> Cloudflare
     Android --> Cloudflare
     GitHub -.->|"5m uptime probe"| Cloudflare
-    Cloudflare --> Tunnel --> Edge
-    Edge --> Frontend
+    Cloudflare -->|"/api/*"| Tunnel --> Edge
     Edge -->|"ForwardAuth"| Auth
     Edge -->|"Mutations, uploads, SSE"| Command
     Edge -->|"Ledger, groups, friends, analytics"| Query
@@ -81,16 +81,11 @@ flowchart LR
     OCR -->|"OCR result"| Command
     Command -.->|"SSE via edge"| Browser
     Command -.->|"SSE via edge"| Android
-    Command -.-> Vector
-    Query -.-> Vector
-    Vector --> VictoriaLogs --> Grafana
-    HostMetrics --> Prometheus
-    Prometheus -->|"Scrape metrics"| Command
-    Prometheus -->|"Scrape metrics"| Query
-    Prometheus --> Grafana
-    Grafana -.->|"Unified Alerting"| Telegram
+    Prometheus -->|"remote_write"| GrafanaCloud
+    Logs -->|"Loki push"| GrafanaCloud
+    GrafanaCloud -.->|"Unified Alerting"| PagerDuty
     GitHub -->|"Image promotion PR"| GitOps
-    GitOps -->|"Reconcile manifests"| Frontend
+    GitHub -->|"wrangler deploy"| Cloudflare
 ```
 
 ---

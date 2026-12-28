@@ -59,6 +59,7 @@ varavu switch oci                      # stop Fedora, sync latest images + data,
 varavu switch compose                  # sync from OCI (if active) or K3s, start Compose
 varavu switch k3s                      # sync from OCI (if active) or Compose, start K3s
 varavu oci sync-images                 # push latest K3s-deployed app images to OCI
+varavu grafana sync [--check]          # push repo dashboards & runtime-gated alerts to Grafana Cloud
 sudo varavu doctor                     # check live storage, images, targets and routes
 sudo varavu ps                         # list running Varavu pods or containers
 sudo varavu stats [--sort cpu|mem]     # Varavu workload + platform usage (excludes host OS)

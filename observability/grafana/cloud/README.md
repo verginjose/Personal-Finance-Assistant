@@ -73,6 +73,18 @@ manifests to Argo CD):
     with the Loki sink + 60s `loki_heartbeat` + `:9090` exporter, and updates
     Vector's NetworkPolicy for Loki egress and `:9090` scrapes from `prometheus`.
 
+### Sync repo dashboard & alert edits to Grafana Cloud
+
+Edit dashboard or alert queries once in the repo (`observability/grafana/dashboards/`,
+`observability/grafana/cloud/oci-dashboard.json`, or `observability/grafana/provisioning/alerting/rules.yml`),
+then push everything to Grafana Cloud with one CLI command (preserves all `runtime_rules.py` gates):
+
+```sh
+varavu grafana sync --check   # preview changes without writing
+varavu grafana sync           # push K3s + OCI dashboards and runtime-gated alerts
+varavu grafana sync --oci-only
+```
+
 ### Validate and verify rollout
 
 ```sh

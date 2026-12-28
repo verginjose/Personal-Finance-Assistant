@@ -35,6 +35,7 @@ varavu oci ps                    # Containers only
 varavu oci stats --sort mem      # Also accepts cpu and name
 varavu oci doctor                # HTTP checks, live containers, timers and scrape targets
 varavu oci sync-images           # Push changed K3s-deployed app images to OCI
+varavu grafana sync [--check]    # Push repo dashboards & runtime-gated alerts to Grafana Cloud
 varavu oci logs command-service -n 40
 varavu oci logs monitor -f       # Follow the sampler journal
 varavu oci logs cluster-test     # Recent test runs

@@ -179,3 +179,11 @@ class OciCLI(unittest.TestCase):
                 self.assertRaises(ValueError):
             cli['main']()
 
+    def test_grafana_sync_dispatches_to_sync_all(self):
+        with patch.object(sys, 'argv', ['varavu', 'grafana', 'sync', '--check', '--oci-only']):
+            cli['main']()
+        cmd, = self.commands
+        self.assertTrue(cmd[2].endswith('observability/grafana/cloud/sync_all.py'))
+        self.assertIn('--check', cmd)
+        self.assertIn('--oci-only', cmd)
+

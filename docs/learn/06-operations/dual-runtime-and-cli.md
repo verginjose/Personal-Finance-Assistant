@@ -53,7 +53,7 @@ When `varavu.service` starts:
 
 ## 3. Keeping container images in sync between K3s and Compose
 
-All six application images (`frontend`, `edge-router`, `auth-service`, `command-service`, `query-service`, `ocr-service`) are built by BuildKit inside K3s and promoted by SHA-256 digest in `k8s/apps/*.yaml`.
+All five backend application images (`edge-router`, `auth-service`, `command-service`, `query-service`, `ocr-service`) are built by BuildKit inside K3s and promoted by SHA-256 digest in `k8s/apps/*.yaml`. (The static frontend is deployed separately to Cloudflare Workers Static Assets via `wrangler.jsonc`.)
 
 When you run `sudo varavu switch compose` after a new build:
 1. [scripts/prepare-runtime.py](../../../scripts/prepare-runtime.py) reads the deployed image digests from K3s.
@@ -66,12 +66,13 @@ When you run `sudo varavu switch compose` after a new build:
 
 Dual-runtime setups usually break when Kubernetes manifests, Compose files, and Prometheus configs slowly drift apart. Varavu prevents this with two small Python files:
 
-- **[scripts/runtime_spec.py](../../../scripts/runtime_spec.py) (Single Source of Truth):** Lists the 6 apps and their readiness probes, the 6 shared storage mounts, the 9 shared Prometheus scrape jobs, and the public frontend health endpoints. Its `parity()` function runs in CI (`.github/workflows/native-validation.yml`) and before every `varavu update`, failing immediately if a K3s manifest, Compose mount, port mapping, or Prometheus scrape job disagrees.
-- **[scripts/varavu](../../../scripts/varavu) (Unified Host CLI):** Installed at `/usr/local/bin/varavu` (`#!/usr/bin/python3 -IB`). It wraps day-to-day operations into one consistent interface:
-  - `varavu status` / `varavu urls` / `sudo varavu doctor` / `sudo varavu ps` — inspect systemd states, endpoints, running pods/containers, live storage bindings, image digests, Prometheus `up == 1` targets, and public HTTPS routes.
+- **[scripts/runtime_spec.py](../../../scripts/runtime_spec.py) (Single Source of Truth):** Lists the 5 backend apps and their readiness probes, the 6 shared storage mounts, the 9 shared Prometheus scrape jobs, and the public API health endpoints. Its `parity()` function runs in CI (`.github/workflows/native-validation.yml`) and before every `varavu update`, failing immediately if a K3s manifest, Compose mount, port mapping, or Prometheus scrape job disagrees.
+- **[scripts/varavu](../../../scripts/varavu) (Unified Host CLI):** Installed at `/usr/local/bin/varavu` (`#!/usr/bin/python3 -IB`). It wraps day-to-day operations across Fedora (K3s/Compose), OCI, and Grafana Cloud into one consistent interface:
+  - `varavu status` / `varavu urls` / `sudo varavu doctor` / `sudo varavu ps` — inspect Fedora + OCI states, endpoints, running pods/containers, live storage bindings, image digests, Prometheus `up == 1` targets, and public HTTPS routes.
   - `sudo varavu stats [--sort cpu|mem]` — normalized Varavu workload + platform (`k3s.service` / `docker + containerd`) CPU and memory usage, excluding host OS and desktop processes.
   - `sudo varavu logs [service] [-n N] [-f]` / `sudo varavu restart <service>` — inspect or stream logs on either runtime, or restart one Compose service.
-  - `sudo varavu switch compose` / `sudo varavu switch k3s` / `sudo varavu stop` — safe platform transitions.
+  - `varavu switch oci|compose|k3s` / `sudo varavu stop` — safe runtime transitions (syncing latest K3s images and PostgreSQL + MinIO data between Fedora and OCI).
+  - `varavu grafana sync [--check] [--oci-only]` — push repo dashboard and alert query edits directly to Grafana Cloud while preserving runtime gates.
   - `sudo varavu update [--check]` — syntax-checks and atomically copies only changed managed files from the repo into `/opt/varavu-compose`, `/etc/systemd/system`, and `/usr/local/bin/varavu`, rolling back on any failure without restarting workloads.
   - `sudo varavu backups` / `sudo varavu backup [--full]` — list available backups, run online `pg_dump` for whichever runtime is active, or create a verified offline full archive of `/srv/varavu`.
   - `sudo varavu restore <archive> [--activate]` — verifies the archive offline in a sibling staging directory, checks `findmnt` to confirm nothing is mounted, and uses Linux `renameat2(..., RENAME_EXCHANGE)` to atomically swap `/srv/varavu` with the staged restore while preserving your previous data at the staging path.

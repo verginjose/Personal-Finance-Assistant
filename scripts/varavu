@@ -444,6 +444,11 @@ def oci_parser(sub):
     logs.add_argument('-n', '--lines', type=int, default=60)
     logs.add_argument('-f', '--follow', action='store_true')
     commands.add_parser('restart', help='Restart one OCI container').add_argument('service', choices=OCI_SERVICES)
+    deploy = commands.add_parser('deploy', help='Build and deploy local changes directly to cloud (OCI, Workers, Modal, Grafana)')
+    deploy.add_argument('targets', nargs='+',
+                        choices=('auth-service', 'command-service', 'query-service', 'backend',
+                                 'edge-router', 'frontend', 'ocr', 'grafana', 'all'))
+    deploy.add_argument('--check', action='store_true', help='Preview deploy steps without executing')
 
 
 def grafana_parser(sub):
@@ -738,13 +743,76 @@ df -h /
     print(host.strip())
 
 
+OCI_BUILD_SERVICES = ('auth-service', 'command-service', 'query-service')
+
+
+def repo_root():
+    source = Path(__file__).resolve()
+    root = source.parents[1] if source.parent.name == 'scripts' else Path.cwd()
+    require((root/'compose.oci-dev.yml').is_file(), 'Run varavu oci deploy from the repository root.')
+    return root
+
+
+def expand_deploy_targets(targets):
+    expanded = []
+    for target in targets:
+        items = (
+            (*OCI_BUILD_SERVICES, 'edge-router', 'frontend', 'ocr') if target == 'all'
+            else OCI_BUILD_SERVICES if target == 'backend'
+            else (target,)
+        )
+        for item in items:
+            if item not in expanded:
+                expanded.append(item)
+    return expanded
+
+
+def oci_deploy(ssh, targets, check=False):
+    root = repo_root()
+    plan = expand_deploy_targets(targets)
+    if check:
+        for item in plan:
+            print(f'[check] deploy {item}')
+        return
+    recreate = []
+    rust_targets = [item for item in plan if item in OCI_BUILD_SERVICES]
+    if rust_targets:
+        builder = shutil.which('podman') or shutil.which('docker')
+        require(builder is not None, 'Install podman or docker to build OCI images.')
+        for svc in rust_targets:
+            image = f'varavu/{svc}:dev'
+            print(f'Building {image} with {Path(builder).name}...', flush=True)
+            call(builder, 'build', '--platform', 'linux/amd64', '-t', image, str(root/svc))
+            print(f'Streaming {image} to {ssh[-1]}...', flush=True)
+            run_pipe([builder, 'save', image], [*ssh, 'sudo -n docker load'])
+            recreate.append(svc)
+    if 'edge-router' in plan:
+        print(f'Syncing edge-router config to {ssh[-1]}...', flush=True)
+        run_pipe(['tar', 'czf', '-', '-C', str(root/'edge-router'), '.'],
+                 [*ssh, 'tar xzf - -C "$HOME/varavu/edge-router" --no-same-owner'])
+        recreate.append('edge-router')
+    if recreate:
+        print('Recreating OCI services:', ' '.join(recreate), flush=True)
+        call(*ssh, OCI_PROJECT + 'dc up -d --no-build --pull never --wait --wait-timeout 300 ' +
+             ' '.join(shlex.quote(s) for s in recreate))
+    if 'frontend' in plan:
+        print('Building and deploying frontend to Cloudflare Workers...', flush=True)
+        call('bash', str(root/'frontend/build-pages.sh'))
+        call('npx', 'wrangler', 'deploy', '--config', str(root/'wrangler.jsonc'))
+    if 'ocr' in plan:
+        print('Deploying GPU OCR worker to Modal...', flush=True)
+        call('uvx', 'modal', 'deploy', str(root/'ocr-service/modal_app.py'))
+    if 'grafana' in plan:
+        print('Syncing OCI dashboards and alerts to Grafana Cloud...', flush=True)
+        call(sys.executable, '-B', str(root/'observability/grafana/cloud/sync_all.py'), '--oci-only')
+
+
 def oci(args):
     action = args.action or 'status'
     if action == 'urls':
         print('https://verginjose.cloud')
-        dashboard = 'https://peacefulpenguin2735.grafana.net/d/varavu-oci-overview'
-        print(dashboard)
-        print(dashboard + '?viewPanel=17')
+        print('https://peacefulpenguin2735.grafana.net/d/varavu-oci-overview')
+        print('https://peacefulpenguin2735.grafana.net/d/varavu-oci-data')
         return
     if action == 'backups':
         dumps = sorted((Path.home()/'varavu-backups').glob('oci-*.dump'), reverse=True)
@@ -762,6 +830,8 @@ def oci(args):
         return call(*ssh)
     if action == 'backup':
         return oci_backup(ssh)
+    if action == 'deploy':
+        return oci_deploy(ssh, args.targets, check=args.check)
     if action == 'sync-images':
         updated = oci_sync_images(ssh)
         if updated and oci_is_running(ssh):

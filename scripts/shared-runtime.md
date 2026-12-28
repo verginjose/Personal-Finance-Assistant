@@ -44,19 +44,26 @@ sudo ./scripts/varavu update           # install/update scripts, units and CLI
 Python files, installs only changed files atomically, rolls back on failure,
 and reloads systemd without restarting running workloads.
 
+For the independent VM, use [the OCI CLI commands](../docs/learn/06-operations/oci-compose.md#daily-operations)
+from your normal user account. Run `varavu switch oci|compose|k3s` without `sudo`
+so it can coordinate both Fedora (`sudo`) and OCI (`ssh varavu-oci`), syncing the
+latest K3s-deployed images and PostgreSQL + MinIO data across hosts.
+
 Daily commands:
 
 ```bash
-varavu status                          # runtime and systemd timer states
+varavu status                          # Fedora runtimes, timers, and OCI status
 varavu urls                            # public and local Varavu endpoints
 varavu parity                          # verify K3s, Compose and Prometheus parity
+varavu switch oci                      # stop Fedora, sync latest images + data, start OCI
+varavu switch compose                  # sync from OCI (if active) or K3s, start Compose
+varavu switch k3s                      # sync from OCI (if active) or Compose, start K3s
+varavu oci sync-images                 # push latest K3s-deployed app images to OCI
 sudo varavu doctor                     # check live storage, images, targets and routes
 sudo varavu ps                         # list running Varavu pods or containers
 sudo varavu stats [--sort cpu|mem]     # Varavu workload + platform usage (excludes host OS)
-sudo varavu switch compose             # stop K3s and start Docker Compose
-sudo varavu switch k3s                 # stop Docker Compose and start K3s
 sudo varavu boot compose|k3s|off       # choose which runtime auto-starts on boot (or off)
-sudo varavu stop                       # stop the active runtime (whole node on K3s)
+sudo varavu stop                       # stop the active Fedora runtime (whole node on K3s)
 sudo varavu logs [service] [-n N] [-f] # recent or live-streamed stack/service logs
 sudo varavu restart <service>          # restart one Compose service
 sudo varavu backups                    # list PostgreSQL dumps and offline archives

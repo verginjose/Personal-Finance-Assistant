@@ -4,13 +4,35 @@ cd "$(dirname "$0")/.."
 root=/srv/varavu
 fail() { echo "$*" >&2; exit 1; }
 case ${1:-} in
-  compose|offline|k3s|stop)
+  compose|offline|k3s|stop|live-images)
     (( EUID == 0 )) || fail "Run with sudo"
     exec 8>/run/varavu-switch.lock
     flock -n 8 || fail "Another switch is in progress" ;;
 esac
 case ${1:-} in
   status) systemctl show -p Id,ActiveState,UnitFileState k3s.service varavu.service; exit ;;
+  live-images)
+    if systemctl is-active --quiet k3s; then
+      export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+      export HOME=/root
+      unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME
+      systemctl start docker.service
+      systemd-run --wait --pipe --collect --working-directory="$PWD" \
+        -p RuntimeDirectory=varavu -p RuntimeDirectoryMode=0700 -p UMask=0077 \
+        --setenv=KUBECONFIG=/etc/rancher/k3s/k3s.yaml \
+        /usr/bin/bash "$PWD/scripts/runtime.sh" refresh-images >&2
+    fi
+    systemd-creds decrypt --name=live.json /etc/varavu/live.json.cred - | python3 -I -c '
+import json, subprocess, sys
+services = json.load(sys.stdin)["services"]
+out = {}
+for app in ("auth-service", "command-service", "query-service", "edge-router"):
+    ref = services[app]["image"]
+    img_id = subprocess.check_output(["docker", "image", "inspect", "-f", "{{.Id}}", ref], text=True).strip()
+    out[app] = {"ref": ref, "id": img_id}
+print(json.dumps(out))
+'
+    exit ;;
   compose|offline)
     if systemctl is-active --quiet k3s; then
       export KUBECONFIG=/etc/rancher/k3s/k3s.yaml

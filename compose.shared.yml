@@ -63,5 +63,9 @@ services:
       DATA_SOURCE_URI: postgres-primary:5432/${DB_NAME}?sslmode=verify-full&sslrootcert=/etc/postgres-ca.crt
     volumes:
       - /run/varavu/postgres-tls/ca.crt:/etc/postgres-ca.crt:ro,z
+  edge-router:
+    networks:
+      finance-network:
+        aliases: [edge-router.pfa, edge-router.pfa.svc, edge-router.pfa.svc.cluster.local]
   frontend:
     restart: on-failure

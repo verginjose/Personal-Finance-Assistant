@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-"""Manage one Fedora host running Varavu on K3s or Docker Compose."""
+"""Manage Varavu on Fedora (K3s or Compose) and OCI (remote Compose)."""
 import argparse
 from datetime import datetime, timezone
 import fcntl
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shlex
 import shutil
 import subprocess as sp
 import sys
@@ -52,7 +53,7 @@ def platform():
 def managed(root):
     # Explicit list. Keep installed Compose overrides, credentials and storage intact.
     for name in ('runtime_spec.py', 'prepare-runtime.py', 'container-metrics.py', 'runtime.sh',
-                 'migrate-storage.sh', 'compose-loki.py'):
+                 'migrate-storage.sh', 'compose-loki.py', 'oci-export.sh', 'oci-import.sh'):
         yield root/'scripts'/name, APP/'scripts'/name
     for name in ('docker-compose.yml', 'k8s/finance-deployment.py', 'k8s/host/backup-postgres.sh',
                  'observability/prometheus/render-cloud.py'):
@@ -253,6 +254,23 @@ def unit_mem_mi(*units):
     return total
 
 
+def sort_rows(rows, sort_by):
+    key_fn = {
+        'cpu': lambda r: (-r[1], -r[2], r[0]),
+        'mem': lambda r: (-r[2], -r[1], r[0]),
+        'name': lambda r: (r[0],),
+    }[sort_by]
+    rows.sort(key=key_fn)
+
+
+def print_workload_stats(rows, sort_by):
+    sort_rows(rows, sort_by)
+    print(f'{"OCI CONTAINER":<34} {"CPU":>9} {"MEMORY":>12}')
+    for name, cpu, memory in rows:
+        print(f'{name:<34} {cpu/10:>8.2f}% {memory:>8.1f} MiB')
+    print(f'{"Total containers":<34} {sum(r[1] for r in rows)/10:>8.2f}% {sum(r[2] for r in rows):>8.1f} MiB')
+
+
 def stats(sort_by='name'):
     active = platform()
     require(active != 'offline', 'Both runtimes are stopped.')
@@ -283,13 +301,7 @@ def stats(sort_by='name'):
         platform_label = 'Platform (docker + containerd)'
         workload_label = f'Workloads (varavu, {len(rows)} containers)'
 
-    key_fn = {
-        'cpu': lambda r: (-r[1], -r[2], r[0]),
-        'mem': lambda r: (-r[2], -r[1], r[0]),
-        'name': lambda r: (r[0],),
-    }[sort_by]
-    rows.sort(key=key_fn)
-
+    sort_rows(rows, sort_by)
     width = max([len(r[0]) for r in rows] + [len(workload_label), len(platform_label), 34]) + 2
     print(f'Runtime: {active} (Varavu stack only; excludes host OS and desktop processes)')
     print(f'{"NAME":<{width}} {"CPU":>8} {"MEMORY":>12}')
@@ -356,6 +368,353 @@ def boot_mode(target):
     print('Boot auto-start set to:', target)
 
 
+# Keep the installed single-file CLI usable without a checkout on the laptop.
+OCI_SERVICES = ('auth-service', 'command-service', 'query-service',
+                'edge-router', 'minio', 'redis', 'postgres-primary', 'prometheus',
+                'cloudflared', 'oci-host')
+OCI_IMAGE_TAGS = {
+    'auth-service': 'varavu/auth-service:dev',
+    'command-service': 'varavu/command-service:dev',
+    'query-service': 'varavu/query-service:dev',
+    'edge-router': 'varavu-edge-router:latest',
+}
+OCI_TIMERS = 'varavu-oci.timer varavu-oci-test.timer'
+OCI_PROJECT = """set -eu
+cd "$HOME/varavu"
+test -f compose.oci-live.yml && test -f .env || { echo 'Missing OCI live installation' >&2; exit 1; }
+dc() { sudo -n docker compose -p varavu -f docker-compose.yml -f compose.oci-dev.yml -f compose.oci-live.yml --profile public --profile oci-monitoring "$@"; }
+"""
+OCI_STOP_CMD = f"""sudo -n systemctl stop {OCI_TIMERS}
+sudo -n systemctl stop varavu-oci-test.service varavu-oci.service
+dc stop cloudflared
+dc stop"""
+OCI_START_CMD = f"""dc up -d --no-build --pull never --wait --wait-timeout 300 edge-router prometheus oci-host
+for path in /api/auth/health /api/query/health /api/query/analytics/health; do
+    curl --retry 5 --retry-connrefused --max-time 15 -fsS -o /dev/null "http://127.0.0.1:8080$path"
+done
+dc up -d --no-deps --pull never cloudflared
+sudo -n systemctl start {OCI_TIMERS}"""
+
+
+def local_script(name):
+    # /opt/varavu-compose is root-only (0700), so non-root callers cannot stat
+    # inside it; every caller invokes these helpers via sudo.
+    if Path(__file__).resolve() == CLI:
+        return APP/'scripts'/name
+    local = Path(__file__).resolve().parent/name
+    return local if local.is_file() else APP/'scripts'/name
+
+
+def oci_parser(sub):
+    parser = sub.add_parser('oci', help='Manage the OCI Compose deployment over SSH',
+                            description='Use your normal account and the varavu-oci SSH alias or OCI_DEV_HOST.')
+    parser.add_argument('--host', default=os.getenv('OCI_DEV_HOST'),
+                        help='VM address for ubuntu with ~/.ssh/varavu-oci-dev (default: OCI_DEV_HOST)')
+    commands = parser.add_subparsers(dest='action')
+    for name, description in (
+        ('status', 'Show services and timers (default)'),
+        ('ps', 'List OCI containers'),
+        ('ssh', 'Open the interactive VM shell'),
+        ('urls', 'Show public app, dashboard and CPU gauge'),
+        ('doctor', 'Check containers, timers, local routes, HTTPS and Prometheus targets'),
+        ('test', 'Run the OCI Cluster Test now using its synthetic account'),
+        ('start', 'Resume installed services and timers, starting the tunnel last'),
+        ('stop', 'Stop the OCI stack and timers, keeping all volumes'),
+        ('sync-images', 'Push latest K3s-deployed app images from Fedora to OCI'),
+        ('backups', 'List downloaded OCI PostgreSQL dumps'),
+        ('backup', 'Download a PostgreSQL dump to a private local file (excludes uploads)'),
+    ):
+        commands.add_parser(name, help=description)
+    stats_parser = commands.add_parser('stats', help='Show live container CPU and memory, VM and disk usage')
+    stats_parser.add_argument('-s', '--sort', choices=['name', 'cpu', 'mem'], default='name')
+    logs = commands.add_parser('logs', help='Read OCI service or timer logs')
+    logs.add_argument('service', nargs='?', choices=(*OCI_SERVICES, 'cluster-test', 'monitor'))
+    logs.add_argument('-n', '--lines', type=int, default=60)
+    logs.add_argument('-f', '--follow', action='store_true')
+    commands.add_parser('restart', help='Restart one OCI container').add_argument('service', choices=OCI_SERVICES)
+
+
+def oci_ssh(host):
+    require(os.geteuid() != 0, 'Run varavu oci without sudo so SSH uses your own key and known hosts.')
+    ssh = ['ssh', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=12',
+           '-o', 'ServerAliveInterval=30', '-o', 'IdentitiesOnly=yes']
+    if host:
+        require(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9.-]*', host), 'Expected a VM IP or DNS name')
+        return [*ssh, '-i', str(Path.home()/'.ssh/varavu-oci-dev'), 'ubuntu@'+host]
+    return [*ssh, 'varavu-oci']
+
+
+def oci_is_running(ssh):
+    running = output(*ssh, OCI_PROJECT + 'dc ps --services --status running')
+    return bool(running.strip())
+
+
+def run_pipe(left_cmd, right_cmd):
+    left = sp.Popen(left_cmd, stdout=sp.PIPE)
+    try:
+        right = sp.Popen(right_cmd, stdin=left.stdout)
+        left.stdout.close()
+        right_rc = right.wait()
+        left_rc = left.wait()
+    except BaseException:
+        left.kill()
+        left.wait()
+        raise
+    if left_rc != 0:
+        raise sp.CalledProcessError(left_rc, left_cmd)
+    if right_rc != 0:
+        raise sp.CalledProcessError(right_rc, right_cmd)
+
+
+def oci_sync_images(ssh):
+    require(os.geteuid() != 0, 'Run image sync without sudo so SSH uses your own key.')
+    local_images = json.loads(output('sudo', str(local_script('runtime.sh')), 'live-images'))
+    inspect_tags = ' '.join(shlex.quote(tag) for tag in OCI_IMAGE_TAGS.values())
+    remote_raw = output(*ssh, f"""set -eu
+for tag in {inspect_tags}; do
+    id=$(sudo -n docker image inspect -f '{{{{.Id}}}}' "$tag" 2>/dev/null || true)
+    printf '%s\t%s\n' "$tag" "$id"
+done""")
+    remote_ids = {}
+    for line in remote_raw.splitlines():
+        tag, _, img_id = line.partition('\t')
+        remote_ids[tag] = img_id.strip()
+
+    updated = []
+    for app, oci_tag in OCI_IMAGE_TAGS.items():
+        info = local_images[app]
+        local_ref, local_id = info['ref'], info['id']
+        if remote_ids.get(oci_tag) == local_id:
+            print(f'OCI image up to date: {app} ({oci_tag})')
+            continue
+        print(f'Syncing {app} -> {oci_tag} ({local_ref})...', flush=True)
+        remote_cmd = (f'gzip -dc | sudo -n docker load >/dev/null && '
+                      f'sudo -n docker tag {shlex.quote(local_ref)} {shlex.quote(oci_tag)}')
+        run_pipe(['bash', '-o', 'pipefail', '-c',
+                  f'sudo docker save {shlex.quote(local_ref)} | gzip -1'],
+                 [*ssh, remote_cmd])
+        updated.append(app)
+    return updated
+
+
+def sync_fedora_to_oci_data(ssh):
+    print('Stopping OCI writers and backing up current OCI database...', flush=True)
+    call(*ssh, OCI_PROJECT + f"""sudo -n systemctl stop {OCI_TIMERS}
+sudo -n systemctl stop varavu-oci-test.service varavu-oci.service
+dc stop cloudflared edge-router auth-service command-service query-service minio
+dc up -d --no-build --pull never --wait --wait-timeout 120 postgres-primary""")
+    oci_backup(ssh)
+    print('Streaming Fedora PostgreSQL and MinIO data to OCI...', flush=True)
+    remote_import = OCI_PROJECT + """
+umask 077
+tmp=$(mktemp -d "$HOME/varavu/.switch-in.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+cat >"$tmp/incoming.tar.gz"
+test -s "$tmp/incoming.tar.gz"
+mkdir -p "$tmp/imported"
+tar xzf "$tmp/incoming.tar.gz" --no-same-owner -C "$tmp/imported"
+(cd "$tmp/imported" && sha256sum -c database.sha256 >/dev/null && sha256sum --quiet -c minio.sha256)
+expected_users=$(tr -d '[:space:]' <"$tmp/imported/users.count")
+dc exec -T postgres-primary psql -X -U pfa_admin -d postgres -v ON_ERROR_STOP=1 \
+  -c "DROP DATABASE IF EXISTS pfa_oci_in;" \
+  -c "CREATE DATABASE pfa_oci_in TEMPLATE template0;"
+dc exec -T postgres-primary pg_restore -U pfa_admin -d pfa_oci_in \
+  --single-transaction --exit-on-error --no-owner --no-privileges <"$tmp/imported/database.dump"
+actual_users=$(dc exec -T postgres-primary psql -X -At -U pfa_admin -d pfa_oci_in -v ON_ERROR_STOP=1 \
+  -c 'SELECT count(*) FROM auth.users')
+test "$actual_users" = "$expected_users" || { echo "OCI user count mismatch: $actual_users != $expected_users" >&2; exit 1; }
+dc exec -T postgres-primary psql -X -U pfa_admin -d postgres -v ON_ERROR_STOP=1 \
+  -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'pfa_oci' AND pid <> pg_backend_pid();" \
+  -c "DROP DATABASE IF EXISTS pfa_oci_prev;" \
+  -c "ALTER DATABASE pfa_oci RENAME TO pfa_oci_prev;" \
+  -c "ALTER DATABASE pfa_oci_in RENAME TO pfa_oci;" \
+  -c "DROP DATABASE IF EXISTS pfa_oci_prev;"
+dest=$(sudo -n docker volume inspect -f '{{.Mountpoint}}' varavu_oci_uploads)
+test -n "$dest"
+sudo -n find "$dest" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+sudo -n cp -a "$tmp/imported/minio/." "$dest/"
+sudo -n chown -R 1000:1000 "$dest"
+echo "Restored Fedora database ($actual_users users) and MinIO onto OCI."
+"""
+    run_pipe(['sudo', '/usr/bin/bash', str(local_script('oci-export.sh'))],
+             [*ssh, remote_import])
+
+
+def sync_oci_to_fedora_data(ssh):
+    print('Stopping OCI writers and streaming OCI PostgreSQL + MinIO data to Fedora...', flush=True)
+    call(*ssh, OCI_PROJECT + f"""sudo -n systemctl stop {OCI_TIMERS}
+sudo -n systemctl stop varavu-oci-test.service varavu-oci.service
+dc stop cloudflared edge-router auth-service command-service query-service minio
+dc up -d --no-build --pull never --wait --wait-timeout 120 postgres-primary""")
+    remote_export = OCI_PROJECT + """
+umask 077
+tmp=$(mktemp -d /tmp/varavu-oci-out.XXXXXXXX)
+trap 'sudo -n rm -rf -- "$tmp"' EXIT
+dc exec -T postgres-primary pg_dump -Fc --no-acl -U pfa_admin -d pfa_oci >"$tmp/database.dump"
+dc exec -T postgres-primary psql -X -At -v ON_ERROR_STOP=1 -U pfa_admin -d pfa_oci \
+  -c 'SELECT count(*) FROM auth.users' >"$tmp/users.count"
+src=$(sudo -n docker volume inspect -f '{{.Mountpoint}}' varavu_oci_uploads)
+test -n "$src"
+mkdir -p "$tmp/minio"
+sudo -n cp -a "$src/." "$tmp/minio/"
+(cd "$tmp" && sha256sum database.dump >database.sha256 && sudo -n find minio -type f -print0 | sort -z | sudo -n xargs -0 -r sha256sum >minio.sha256)
+sudo -n tar czf - -C "$tmp" database.dump database.sha256 users.count minio.sha256 minio
+"""
+    run_pipe([*ssh, remote_export],
+             ['sudo', '/usr/bin/bash', str(local_script('oci-import.sh'))])
+    call(*ssh, OCI_PROJECT + 'dc stop')
+
+
+def switch_runtime(target, host=None, skip_data=False, skip_images=False):
+    if os.geteuid() == 0:
+        require(target != 'oci', 'Run varavu switch oci without sudo so SSH uses your own key.')
+        print('Note: running with sudo skips OCI checks. Run without sudo for OCI-aware switching.',
+              file=sys.stderr)
+        call(RUNTIME, target)
+        return
+
+    ssh = oci_ssh(host)
+    call('sudo', '-v')
+    local_active = platform()
+    runtime_sh = str(local_script('runtime.sh'))
+
+    if target == 'oci':
+        if local_active != 'offline':
+            print(f'Stopping Fedora {local_active} runtime (refreshing latest images if K3s)...', flush=True)
+            call('sudo', runtime_sh, 'offline')
+        if not skip_images:
+            oci_sync_images(ssh)
+        if local_active != 'offline' and not skip_data:
+            sync_fedora_to_oci_data(ssh)
+        print('Starting OCI stack...', flush=True)
+        call(*ssh, OCI_PROJECT + OCI_START_CMD)
+        print('Switched active runtime to: oci')
+        return
+
+    remote_active = oci_is_running(ssh)
+    if remote_active:
+        if local_active != 'offline':
+            call('sudo', runtime_sh, 'offline')
+        if not skip_data:
+            sync_oci_to_fedora_data(ssh)
+        else:
+            call(*ssh, OCI_PROJECT + OCI_STOP_CMD)
+    call('sudo', runtime_sh, target)
+    print(f'Switched active runtime to: {target}')
+
+
+def oci_backup(ssh):
+    directory = Path.home()/'varavu-backups'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    dest = directory/f'oci-{stamp}.dump'
+    command = 'dc exec -T postgres-primary pg_dump -Fc --no-acl -U pfa_admin -d pfa_oci'
+    with tempfile.NamedTemporaryFile(dir=directory) as tmp:
+        sp.run([*ssh, OCI_PROJECT + command], stdout=tmp, check=True)
+        tmp.seek(0)
+        require(tmp.read(5) == b'PGDMP', 'Expected a PostgreSQL custom-format dump')
+        os.link(tmp.name, dest)
+    print('PostgreSQL only (MinIO uploads excluded):', dest)
+
+
+def oci(args):
+    action = args.action or 'status'
+    if action == 'urls':
+        print('https://verginjose.cloud')
+        dashboard = 'https://peacefulpenguin2735.grafana.net/d/varavu-oci-overview'
+        print(dashboard)
+        print(dashboard + '?viewPanel=17')
+        return
+    if action == 'backups':
+        dumps = sorted((Path.home()/'varavu-backups').glob('oci-*.dump'), reverse=True)
+        for dump in dumps:
+            print(f'{dump} ({dump.stat().st_size:,} bytes)')
+        if not dumps:
+            print('No local OCI database dumps.')
+        return
+    ssh = oci_ssh(args.host)
+    if action == 'ssh':
+        return call(*ssh)
+    if action == 'backup':
+        return oci_backup(ssh)
+    if action == 'sync-images':
+        updated = oci_sync_images(ssh)
+        if updated and oci_is_running(ssh):
+            print('Recreating updated OCI containers...', flush=True)
+            call(*ssh, OCI_PROJECT + 'dc up -d --no-build --pull never --wait --wait-timeout 300 ' +
+                 ' '.join(shlex.quote(s) for s in updated))
+        return
+    if action == 'stats':
+        report = output(*ssh, OCI_PROJECT + """
+ids=$(dc ps --status running -q)
+test -n "$ids" || { echo 'OCI stack is stopped' >&2; exit 1; }
+sudo -n docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' $ids
+echo '--- VM ---'
+free -h
+df -h /
+""")
+        raw, _, host = report.partition('--- VM ---')
+        rows = []
+        for line in raw.splitlines():
+            name, cpu, mem = line.split('\t')
+            rows.append((name, parse_cpu_m(cpu), parse_mem_mi(mem)))
+        print_workload_stats(rows, args.sort)
+        print(host.strip())
+        return
+    if action in ('status', 'ps'):
+        command = "dc ps -a --format 'table {{.Service}}\t{{.Status}}\t{{.Ports}}'"
+        if action == 'status':
+            command += '\nsystemctl list-timers --all --no-pager ' + OCI_TIMERS
+    elif action == 'logs':
+        require(0 <= args.lines <= 10000, 'Use 0 to 10000 log lines')
+        units = {'cluster-test': 'varavu-oci-test.service', 'monitor': 'varavu-oci.service'}
+        follow = ['-f'] if args.follow else []
+        if args.service in units:
+            words = ['sudo', '-n', 'journalctl', *follow, '--no-pager', '-u', units[args.service], '-n', str(args.lines)]
+        else:
+            words = ['dc', 'logs', *follow, '--no-color', '--tail', str(args.lines)]
+            if args.service:
+                words.append(args.service)
+        command = shlex.join(words)
+    elif action == 'restart':
+        command = shlex.join(['dc', 'restart', '--timeout', '90', args.service])
+    elif action == 'test':
+        command = ('sudo -n systemctl start varavu-oci-test.service || '
+                   '{ sudo -n journalctl --no-pager -u varavu-oci-test.service -n 12; exit 1; }\n'
+                   'sudo -n cat /var/lib/varavu-oci-test/result.json; echo')
+    elif action == 'stop':
+        command = OCI_STOP_CMD
+    elif action == 'start':
+        command = OCI_START_CMD
+    elif action == 'doctor':
+        command = f"""dc config -q
+running=$(dc ps --services --status running)
+for service in {' '.join(OCI_SERVICES)}; do
+    echo "$running" | grep -Fxq "$service" || {{ echo "Missing $service" >&2; exit 1; }}
+done
+for timer in {OCI_TIMERS}; do systemctl is-active --quiet "$timer" || {{ echo "Inactive $timer"; exit 1; }}; done
+for path in /api/auth/health /api/query/health /api/query/analytics/health; do
+    code=$(curl --max-time 15 -sS -o /dev/null -w '%{{http_code}}' "http://127.0.0.1:8080$path")
+    echo "http://127.0.0.1:8080$path $code"
+    test "$code" = 200
+done
+for path in / /api/auth/health /api/query/health /api/query/analytics/health; do
+    code=$(curl --max-time 15 -sS -o /dev/null -w '%{{http_code}}' "https://verginjose.cloud$path")
+    echo "https://verginjose.cloud$path $code"
+    test "$code" = 200
+done
+curl -fsS --max-time 10 http://127.0.0.1:9090/api/v1/targets | python3 -c '
+import json,sys
+targets = json.load(sys.stdin)["data"]["activeTargets"]
+for target in targets:
+    print(target["labels"]["job"], target["health"])
+sys.exit(0 if len(targets) == 6 and all(t["health"] == "up" for t in targets) else 1)'
+"""
+    else:
+        raise ValueError('Unknown OCI command')
+    call(*ssh, OCI_PROJECT + command)
+
+
 def main():
     parser = argparse.ArgumentParser(prog='varavu', description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -369,7 +728,14 @@ def main():
     st = sub.add_parser('stats', help='Show Varavu workload and platform usage (excludes host OS)')
     st.add_argument('-s', '--sort', choices=['name', 'cpu', 'mem'], default='name',
                     help='Sort workloads by name, cpu (desc), or mem (desc)')
-    sub.add_parser('switch', help='Switch platforms').add_argument('target', choices=['k3s','compose'])
+    sw = sub.add_parser('switch', help='Switch active runtime between k3s, compose, and oci')
+    sw.add_argument('target', choices=['k3s', 'compose', 'oci'])
+    sw.add_argument('--host', default=os.getenv('OCI_DEV_HOST'),
+                    help='OCI VM address override (default: varavu-oci SSH alias or OCI_DEV_HOST)')
+    sw.add_argument('--skip-data', action='store_true',
+                    help='Skip PostgreSQL + MinIO sync when switching between Fedora and OCI')
+    sw.add_argument('--skip-images', action='store_true',
+                    help='Skip pushing latest K3s images when switching to OCI')
     sub.add_parser('boot', help='Set which runtime auto-starts on boot (or off)').add_argument('target', choices=['compose','k3s','off'])
     sub.add_parser('update', help='Install managed files from this checkout').add_argument('--check', action='store_true')
     sub.add_parser('backup', help='Dump PostgreSQL, or archive stopped shared data').add_argument('--full', action='store_true')
@@ -381,17 +747,32 @@ def main():
     lg.add_argument('-n', '--lines', type=int, default=60, help='Number of trailing log lines (default: 60)')
     lg.add_argument('-f', '--follow', action='store_true', help='Stream new log lines live')
     sub.add_parser('restart', help='Restart a Compose service').add_argument('service')
+    oci_parser(sub)
     args = parser.parse_args()
     cmd = args.command
+    if cmd == 'oci':
+        return oci(args)
     if cmd == 'urls':
         show_urls()
         return
+    if cmd == 'switch':
+        return switch_runtime(args.target, host=args.host,
+                              skip_data=args.skip_data, skip_images=args.skip_images)
     if cmd == 'status':
         call('systemctl', 'show', '-p', 'Id,ActiveState,UnitFileState', 'k3s', 'varavu')
         call('systemctl', 'list-timers', '--all', '--no-pager', 'varavu-*')
+        if os.geteuid() != 0:
+            try:
+                ssh = oci_ssh(os.getenv('OCI_DEV_HOST'))
+                running = output(*ssh, OCI_PROJECT + 'dc ps --services --status running')
+                services = running.splitlines() if running else []
+                print(f'OCI (varavu-oci): {"active" if services else "stopped"} ({len(services)}/{len(OCI_SERVICES)} containers)')
+            except (ValueError, OSError, sp.CalledProcessError) as exc:
+                print(f'OCI (varavu-oci): unreachable ({exc})')
         return
     if cmd in ('parity','update'):
-        root = Path.cwd() if Path(__file__) == CLI else Path(__file__).resolve().parents[1]
+        source = Path(__file__).resolve()
+        root = source.parents[1] if source.parent.name == 'scripts' else Path.cwd()
         require((root/'scripts/varavu').is_file(), 'Run from the trusted repository root.')
         runpy.run_path(str(root/'scripts/runtime_spec.py'))['parity'](root)
         if cmd == 'parity':
@@ -409,8 +790,8 @@ def main():
         with lock('switch'), lock('migration'):
             upgrade(managed(root), args.check)
         return
-    if cmd in ('switch','stop'):
-        call(RUNTIME, args.target if cmd == 'switch' else 'offline')
+    if cmd == 'stop':
+        call(RUNTIME, 'offline')
         return
     if cmd == 'boot':
         with lock('switch'):

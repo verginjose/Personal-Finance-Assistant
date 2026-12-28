@@ -1,0 +1,181 @@
+"""Exercise the OCI command boundary without starting or stopping services."""
+from contextlib import redirect_stdout, redirect_stderr
+import io
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+cli = runpy.run_path(str(HERE/'varavu'))['main'].__globals__
+
+
+class OciCLI(unittest.TestCase):
+    def setUp(self):
+        self.commands = []
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, HOME=str(self.home), OCI_DEV_HOST=''))
+        self.enterContext(patch.object(os, 'geteuid', return_value=1000))
+        self.enterContext(patch.dict(cli, call=lambda *a: self.commands.append(a)))
+        self.stdout = self.enterContext(redirect_stdout(io.StringIO()))
+        self.enterContext(redirect_stderr(io.StringIO()))
+
+    def invoke(self, *args):
+        with patch.object(sys, 'argv', ['varavu', 'oci', *args]):
+            cli['main']()
+
+    def test_ssh_and_status(self):
+        self.invoke()
+        cmd, = self.commands
+        self.assertEqual(cmd[0], 'ssh')
+        self.assertIn('StrictHostKeyChecking=yes', cmd)
+        self.assertEqual(cmd[-2], 'varavu-oci')
+        self.assertIn('dc ps', cmd[-1])
+        self.assertIn('list-timers', cmd[-1])
+        self.invoke('--host', 'vm.example.com', 'ssh')
+        self.assertEqual(self.commands[-1][-1], 'ubuntu@vm.example.com')
+
+    def test_validation_before_ssh(self):
+        for args in [('--host=-oProxyCommand=bad', 'ssh'), ('logs', '-n', '-1')]:
+            with self.assertRaises(ValueError):
+                self.invoke(*args)
+        for service in ['rabbitmq', 'frontend; whoami']:
+            with self.assertRaises(SystemExit):
+                self.invoke('restart', service)
+        with patch.object(os, 'geteuid', return_value=0), self.assertRaises(ValueError):
+            self.invoke('stop')
+        self.assertEqual(self.commands, [])
+
+    def test_remote_lifecycle(self):
+        self.assertEqual(cli['OCI_SERVICES'], runpy.run_path(str(HERE/'oci/runtime_spec.py'))['SERVICES'])
+        for action in ('start', 'stop', 'test', 'doctor'):
+            self.invoke(action)
+        self.invoke('restart', 'postgres-primary')
+        self.invoke('logs', 'cluster-test', '-f', '-n', '8')
+        self.invoke('logs', 'edge-router', '-n', '20')
+        for cmd in self.commands:
+            self.assertEqual(cmd[0], 'ssh')
+            self.assertIn('compose.oci-live.yml', cmd[-1])
+            self.assertNotIn('down -v', cmd[-1])
+        start, stop, test, doctor, restart, journal, logs = [c[-1] for c in self.commands]
+        self.assertLess(start.index('curl'), start.index('cloudflared'))
+        self.assertIn('dc stop cloudflared\ndc stop', stop)
+        self.assertIn('systemctl start varavu-oci-test.service', test)
+        self.assertIn('/api/v1/targets', doctor)
+        self.assertIn('dc restart --timeout 90 postgres-primary', restart)
+        self.assertIn('journalctl -f --no-pager -u varavu-oci-test.service -n 8', journal)
+        self.assertIn('dc logs --no-color --tail 20 edge-router', logs)
+
+    def test_stats(self):
+        raw = 'redis\t3%\t10MiB / 1GiB\nfrontend\t1%\t21MiB / 1GiB\n--- VM ---\nMem: 952Mi'
+        with patch.dict(cli, output=lambda *args: raw):
+            self.invoke('stats', '-s', 'cpu')
+        text = self.stdout.getvalue()
+        self.assertLess(text.index('redis'), text.index('frontend'))
+        self.assertIn('31.0 MiB', text)
+        self.assertIn('Mem: 952Mi', text)
+
+    def test_backup_fails_closed(self):
+        def good(args, stdout, check):
+            self.assertTrue(check)
+            self.assertIn('-d pfa_oci', args[-1])
+            stdout.write(b'PGDMPfixture')
+
+        with patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'ssh')):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.invoke('backup')
+        with patch.object(subprocess, 'run'), self.assertRaises(ValueError):
+            self.invoke('backup')
+        directory = self.home/'varavu-backups'
+        self.assertFalse(list(directory.iterdir()))
+        with patch.object(subprocess, 'run', good):
+            self.invoke('backup')
+        dump, = directory.iterdir()
+        self.assertEqual(dump.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(dump.read_bytes(), b'PGDMPfixture')
+
+    def test_oci_sync_images_skips_matching_and_streams_changed(self):
+        local_json = (
+            '{"auth-service":{"ref":"varavu/auth-service:aaa","id":"sha256:111"},'
+            '"command-service":{"ref":"varavu/command-service:bbb","id":"sha256:222"},'
+            '"query-service":{"ref":"varavu/query-service:ccc","id":"sha256:333"},'
+            '"edge-router":{"ref":"varavu/edge-router:eee","id":"sha256:555"}}'
+        )
+        remote_ids = '\n'.join([
+            'varavu/auth-service:dev\tsha256:111',
+            'varavu/command-service:dev\tsha256:old',
+            'varavu/query-service:dev\tsha256:333',
+            'varavu-edge-router:latest\t',
+        ])
+        pipes = []
+
+        def fake_output(*args):
+            if args[0] == 'sudo' and args[-1] == 'live-images':
+                return local_json
+            if args[0] == 'ssh' and 'docker image inspect' in args[-1]:
+                return remote_ids
+            if args[0] == 'ssh' and 'dc ps --services --status running' in args[-1]:
+                return 'edge-router\ncommand-service\n'
+            raise AssertionError(args)
+
+        with patch.dict(cli, output=fake_output, run_pipe=lambda l, r: pipes.append((l, r))):
+            self.invoke('sync-images')
+
+        self.assertEqual(len(pipes), 2)
+        self.assertIn('varavu/command-service:bbb', pipes[0][0][-1])
+        self.assertIn('varavu/command-service:dev', pipes[0][1][-1])
+        self.assertIn('varavu/edge-router:eee', pipes[1][0][-1])
+        self.assertIn('varavu-edge-router:latest', pipes[1][1][-1])
+        self.assertTrue(any('command-service edge-router' in c[-1] for c in self.commands))
+
+    def test_switch_k3s_to_oci_syncs_images_and_data(self):
+        events = []
+        with patch.dict(cli,
+                        platform=lambda: 'k3s',
+                        oci_sync_images=lambda ssh: events.append(('images', ssh[-1])),
+                        sync_fedora_to_oci_data=lambda ssh: events.append(('data_up', ssh[-1]))), \
+                patch.object(sys, 'argv', ['varavu', 'switch', 'oci']):
+            cli['main']()
+
+        self.assertEqual(self.commands[0], ('sudo', '-v'))
+        self.assertEqual(self.commands[1][0], 'sudo')
+        self.assertEqual(self.commands[1][-1], 'offline')
+        self.assertEqual(events, [('images', 'varavu-oci'), ('data_up', 'varavu-oci')])
+        self.assertEqual(self.commands[-1][0], 'ssh')
+        self.assertIn('cloudflared', self.commands[-1][-1])
+
+    def test_switch_offline_fedora_to_oci_never_overwrites_oci_data(self):
+        events = []
+        with patch.dict(cli,
+                        platform=lambda: 'offline',
+                        oci_sync_images=lambda ssh: events.append('images'),
+                        sync_fedora_to_oci_data=lambda ssh: events.append('data_up')), \
+                patch.object(sys, 'argv', ['varavu', 'switch', 'oci']):
+            cli['main']()
+
+        self.assertEqual(events, ['images'])
+
+    def test_switch_oci_to_compose_and_k3s_syncs_data_down(self):
+        for target in ('compose', 'k3s'):
+            self.commands.clear()
+            events = []
+            with patch.dict(cli,
+                            platform=lambda: 'offline',
+                            oci_is_running=lambda ssh: True,
+                            sync_oci_to_fedora_data=lambda ssh: events.append(('data_down', ssh[-1]))), \
+                    patch.object(sys, 'argv', ['varavu', 'switch', target]):
+                cli['main']()
+            self.assertEqual(events, [('data_down', 'varavu-oci')])
+            self.assertEqual(self.commands[-1][0], 'sudo')
+            self.assertEqual(self.commands[-1][-1], target)
+
+    def test_switch_oci_rejects_root(self):
+        with patch.object(os, 'geteuid', return_value=0), \
+                patch.object(sys, 'argv', ['varavu', 'switch', 'oci']), \
+                self.assertRaises(ValueError):
+            cli['main']()
+

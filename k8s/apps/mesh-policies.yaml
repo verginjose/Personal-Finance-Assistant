@@ -40,6 +40,9 @@ spec:
       app: edge-router
   mtls:
     mode: STRICT
+  portLevelMtls:
+    '8080':
+      mode: PERMISSIVE
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -56,10 +59,6 @@ spec:
     - operation:
         ports:
         - '8080'
-    from:
-    - source:
-        serviceAccounts:
-        - pfa/frontend
   - to:
     - operation:
         ports:

@@ -90,6 +90,9 @@ spec:
     - podSelector:
         matchLabels:
           app: frontend
+    - podSelector:
+        matchLabels:
+          app: cloudflared
     ports:
     - protocol: TCP
       port: 8080
@@ -751,6 +754,13 @@ spec:
     ports:
     - protocol: TCP
       port: 80
+  - to:
+    - podSelector:
+        matchLabels:
+          app: edge-router
+    ports:
+    - protocol: TCP
+      port: 8080
   - to:
     - namespaceSelector:
         matchLabels:

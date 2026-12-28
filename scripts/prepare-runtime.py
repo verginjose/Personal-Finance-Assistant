@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess as sp
 import sys
+import tempfile
 from urllib.parse import quote
 
 etc = Path('/etc/varavu')
@@ -36,6 +37,70 @@ def dotenv(values):
             raise ValueError(f'Invalid {key}')
         lines.append(key + '=' + json.dumps(value.replace('$', '$$'), ensure_ascii=False))
     return '\n'.join(lines) + '\n'
+
+
+def app_image(app, *, require_ready=False):
+    kind = 'deployment' if app == 'edge-router' else 'rollout'
+    obj = get(kind, app)
+    if require_ready:
+        status = obj.get('status', {})
+        replicas = obj['spec'].get('replicas', 1)
+        observed = str(status.get('observedGeneration')) == str(obj['metadata']['generation'])
+        ready = replicas > 0 and status.get('updatedReplicas') == replicas
+        if kind == 'rollout':
+            ready = ready and status.get('phase') == 'Healthy' and status.get('stableRS') and (
+                status.get('stableRS') == status.get('currentPodHash'))
+        else:
+            ready = ready and status.get('availableReplicas') == replicas and status.get('replicas') == replicas
+        if not observed or not ready:
+            raise RuntimeError(f'{app} has not finished deploying. Retry the switch when it is healthy.')
+    containers = obj['spec']['template']['spec']['containers']
+    image = next(c['image'] for c in containers if c['name'] == app)
+    if not re.fullmatch(r'127\.0\.0\.1:30500/finance/' + app + r':[\w.-]+@sha256:[a-f0-9]{64}', image):
+        raise ValueError(f'Unexpected image for {app}')
+    repo, digest = image.split('@')
+    return repo.rsplit(':', 1)[0] + '@' + digest, 'varavu/' + app + ':' + digest.split(':')[1]
+
+
+def copy_image(source, local):
+    # The registry goes offline with K3s. Copy by digest into the host Docker daemon.
+    sp.run(['skopeo', 'copy', '--src-cert-dir', '/etc/rancher/k3s/registry-certs',
+            'docker://' + source, 'docker-daemon:' + local], check=True)
+
+
+def deployed_images():
+    return {app: app_image(app, require_ready=True) for app in apps}
+
+
+def refresh_images():
+    live = etc / 'live.json'
+    config = json.loads(live.read_text())
+    services = config['services']
+    images = deployed_images()
+    for app, (source, local) in images.items():
+        service = services[app]
+        if service['image'] != local or sp.run(
+                ['docker', 'image', 'inspect', local], stdout=sp.DEVNULL, stderr=sp.DEVNULL).returncode:
+            print(f'Syncing {app} to {local}', flush=True)
+            copy_image(source, local)
+        service.update(image=local, pull_policy='never')
+
+    # Validate the complete set and the merged Compose model before replacing
+    # anything. The candidate contains secrets and must stay on the same filesystem.
+    sp.run(['docker', 'image', 'inspect', *(local for _, local in images.values())],
+           stdout=sp.DEVNULL, check=True)
+    with tempfile.NamedTemporaryFile(dir=etc, suffix='.json', mode='w', delete=False) as staged:
+        candidate = Path(staged.name)
+        try:
+            json.dump(config, staged)
+            staged.flush()
+            os.fsync(staged.fileno())
+            sp.run(['bash', 'scripts/runtime.sh', 'config', str(candidate)], check=True)
+            if deployed_images() != images:
+                raise RuntimeError('K3s images changed during refresh. Retry the switch.')
+            os.replace(candidate, live)
+        finally:
+            candidate.unlink(missing_ok=True)
 
 
 def prepare():
@@ -84,18 +149,8 @@ def prepare():
     values['PFA_RABBITMQ_URL'] = f'amqp://{user}:{password}@rabbitmq:5672/'
     services = {}
     for app in apps:
-        obj = get('deployment' if app == 'edge-router' else 'rollout', app)
-        containers = obj['spec']['template']['spec']['containers']
-        image = next(c['image'] for c in containers if c['name'] == app)
-        if not re.fullmatch(r'127\.0\.0\.1:30500/finance/' + app + r':[\w.-]+@sha256:[a-f0-9]{64}', image):
-            raise ValueError(f'Unexpected image for {app}')
-        # Read from the mTLS registry before pausing K3s. Keep local tags
-        # independent of the registry so reboot works while K3s is offline.
-        repo, digest = image.split('@')
-        image = 'varavu/' + app + ':' + digest.split(':')[1]
-        sp.run(['skopeo', 'copy', '--src-cert-dir', '/etc/rancher/k3s/registry-certs',
-                'docker://' + repo.rsplit(':', 1)[0] + '@' + digest,
-                'docker-daemon:' + image], check=True)
+        source, image = app_image(app)
+        copy_image(source, image)
         svc = services[app] = {'image': image, 'pull_policy': 'never'}
         if app == 'frontend':
             svc['networks'] = {'finance-network': {'aliases': [
@@ -117,4 +172,9 @@ def prepare():
 
 if __name__ == '__main__':
     os.umask(0o077)
-    prepare()
+    if sys.argv[1:] == ['--refresh-images']:
+        refresh_images()
+    elif len(sys.argv) == 1:
+        prepare()
+    else:
+        sys.exit('Usage: prepare-runtime.py [--refresh-images]')

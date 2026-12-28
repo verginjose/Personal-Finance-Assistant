@@ -9,7 +9,14 @@ case ${1:-} in
     if systemctl is-active --quiet k3s; then
       (( EUID == 0 )) || fail "Use sudo to pause K3s first"
       export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+      export HOME=/root
+      unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME
+      exec 8>/run/varavu-switch.lock
+      flock -n 8 || fail "Another switch is in progress"
+      systemctl start docker.service
       k8s/host/backup-postgres.sh --before-stop
+      # The registry is only reachable before pause. Fail here with K3s still serving.
+      python3 -I scripts/prepare-runtime.py --refresh-images
       python3 -I k8s/finance-deployment.py pause
       /usr/local/bin/k3s-killall.sh
     fi
@@ -24,7 +31,9 @@ case ${1:-} in
 esac
 (( EUID == 0 )) || fail "Run service actions through systemd"
 export PFA_METRICS_DIR=/etc/varavu/metrics
-dc=(docker compose -p varavu --env-file /etc/varavu/compose.env -f docker-compose.yml -f compose.grafana-cloud.yml -f compose.shared.yml -f /etc/varavu/live.json --profile observability)
+live=/etc/varavu/live.json
+if [[ ${1:-} == config && -n ${2:-} ]]; then live=$2; fi
+dc=(docker compose -p varavu --env-file /etc/varavu/compose.env -f docker-compose.yml -f compose.grafana-cloud.yml -f compose.shared.yml -f "$live" --profile observability)
 case ${1:-} in
   config) exec "${dc[@]}" config -q ;;
   pull) exec "${dc[@]}" pull postgres-primary postgres-replica redis redis-init minio minio-init rabbitmq cloudflared prometheus postgres-exporter ;;

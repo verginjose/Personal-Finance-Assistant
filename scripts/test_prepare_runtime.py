@@ -57,5 +57,82 @@ class Preparation(unittest.TestCase):
             prepare.dotenv({'DB_PASSWORD': 'bad\nvalue'})
 
 
+class ImageRefresh(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(prepare, 'etc', self.folder))
+        self.live = self.folder / 'live.json'
+        self.objects = {}
+        for app in prepare.apps:
+            obj = fixture('deployment' if app == 'edge-router' else 'rollout', app)
+            count = obj['spec']['replicas']
+            obj['metadata']['generation'] = 7
+            obj['status'] = dict(observedGeneration='7', phase='Healthy', replicas=count,
+                                 updatedReplicas=count, availableReplicas=count,
+                                 currentPodHash='active', stableRS='active')
+            self.objects[app] = obj
+        self.enterContext(patch.object(prepare, 'get', lambda kind, app: self.objects[app]))
+        self.images = prepare.deployed_images()
+        self.services = {name: dict(image=image, pull_policy='never', environment={'KEEP': 'unchanged'})
+                         for name, (_, image) in self.images.items()}
+        self.services['frontend']['image'] = 'varavu/frontend:previous'
+        self.original = json.dumps({'services': self.services})
+        self.live.write_text(self.original)
+        self.run = self.enterContext(patch.object(prepare.sp, 'run'))
+        self.run.return_value.returncode = 0
+
+    def test_only_changed_and_pruned_images_are_copied(self):
+        def command(args, **kwargs):
+            result = prepare.sp.CompletedProcess(args, 0)
+            if args == ['docker', 'image', 'inspect', self.images['auth-service'][1]]:
+                result.returncode = 1
+            if args[0] == 'bash':
+                self.assertEqual(self.live.read_text(), self.original)
+                staged = Path(args[-1])
+                self.assertEqual(staged.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(staged.read_text())['services']['frontend']['image'],
+                                 self.images['frontend'][1])
+            return result
+
+        self.run.side_effect = command
+        prepare.refresh_images()
+        copies = [call.args[0][-2:] for call in self.run.call_args_list if call.args[0][0] == 'skopeo']
+        self.assertEqual(copies, [['docker://' + self.images[name][0], 'docker-daemon:' + self.images[name][1]]
+                                  for name in ('frontend', 'auth-service')])
+        self.services['frontend']['image'] = self.images['frontend'][1]
+        self.assertEqual(json.loads(self.live.read_text())['services'], self.services)
+        self.assertEqual(self.live.stat().st_mode & 0o777, 0o600)
+
+    def test_copy_inspect_and_config_failures_leave_previous_config(self):
+        for fail in ['skopeo', 'docker', 'bash']:
+            def command(args, **kwargs):
+                if args[0] == fail and kwargs.get('check'):
+                    raise prepare.sp.CalledProcessError(1, args)
+                return prepare.sp.CompletedProcess(args, 0)
+
+            with self.subTest(fail=fail), self.assertRaises(prepare.sp.CalledProcessError):
+                self.run.side_effect = command
+                prepare.refresh_images()
+            self.assertEqual(self.live.read_text(), self.original)
+            self.assertEqual(list(self.folder.iterdir()), [self.live])
+
+    def test_unfinished_rollout_and_stale_deployment_stop_before_copy(self):
+        for name, status in [('frontend', {'phase': 'Progressing'}),
+                             ('command-service', {'stableRS': 'old'}),
+                             ('edge-router', {'observedGeneration': 6})]:
+            with self.subTest(name=name), patch.dict(self.objects[name]['status'], status):
+                with self.assertRaisesRegex(RuntimeError, name):
+                    prepare.refresh_images()
+                self.run.assert_not_called()
+
+    def test_deployment_change_during_copy_rejects_candidate(self):
+        changed = {**self.images, 'frontend': ('changed', 'changed')}
+        with patch.object(prepare, 'deployed_images', side_effect=[self.images, changed]):
+            with self.assertRaisesRegex(RuntimeError, 'changed during refresh'):
+                prepare.refresh_images()
+        self.assertEqual(self.live.read_text(), self.original)
+        self.assertEqual(list(self.folder.iterdir()), [self.live])
+
+
 if __name__ == '__main__':
     unittest.main()

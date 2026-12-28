@@ -64,4 +64,7 @@ class SyncAllTests(unittest.TestCase):
     def test_oci_only_skips_k3s_dashboards_and_rules(self):
         client = FakeClient(self._live_rules())
         actions = sync_all.sync(client, oci_only=True)
-        self.assertEqual(actions, [('dashboard', 'varavu-oci', 'varavu-oci-overview')])
+        self.assertEqual(actions, [
+            ('dashboard', 'varavu-oci', 'varavu-oci-overview'),
+            ('dashboard', 'varavu-oci', 'varavu-oci-logs'),
+        ])

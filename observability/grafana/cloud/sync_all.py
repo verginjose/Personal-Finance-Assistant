@@ -61,11 +61,12 @@ def sync(client, *, check=False, dashboards_only=False, alerts_only=False, oci_o
     actions = []
 
     if not alerts_only:
-        oci_dash = json.loads((HERE / 'oci-dashboard.json').read_text())
-        actions.append(('dashboard', 'varavu-oci', oci_dash.get('uid', 'varavu-oci-overview')))
-        if not check:
-            client.request('POST', '/api/dashboards/db',
-                           {'dashboard': oci_dash, 'folderUid': 'varavu-oci', 'overwrite': True})
+        for filename in ('oci-dashboard.json', 'oci-logs-dashboard.json'):
+            oci_dash = json.loads((HERE / filename).read_text())
+            actions.append(('dashboard', 'varavu-oci', oci_dash['uid']))
+            if not check:
+                client.request('POST', '/api/dashboards/db',
+                               {'dashboard': oci_dash, 'folderUid': 'varavu-oci', 'overwrite': True})
         if not oci_only:
             for dash in import_cloud.dashboards(METRICS_UID, None, LOKI_UID):
                 actions.append(('dashboard', 'varavu-k3s', dash['uid']))

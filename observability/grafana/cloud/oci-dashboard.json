@@ -1,11 +1,11 @@
 {
   "uid": "varavu-oci-overview",
-  "title": "Varavu · OCI Hyderabad",
+  "title": "Varavu \u00b7 OCI Hyderabad",
   "tags": [
     "varavu",
     "oci"
   ],
-  "description": "Single PostgreSQL primary • VM.Standard.E2.1.Micro • Hyderabad. Public health probe from the VM. Only OCI data.",
+  "description": "Single PostgreSQL primary \u2022 VM.Standard.E2.1.Micro \u2022 Hyderabad. Public health probe from the VM. Only OCI data.",
   "schemaVersion": 39,
   "timezone": "Asia/Kolkata",
   "time": {
@@ -93,7 +93,7 @@
     },
     {
       "id": 2,
-      "title": "Containers up · 10 expected",
+      "title": "Containers up \u00b7 10 expected",
       "type": "stat",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -330,7 +330,7 @@
     },
     {
       "id": 6,
-      "title": "Backend latency · p95",
+      "title": "Backend latency \u00b7 p95",
       "type": "timeseries",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -471,7 +471,7 @@
     },
     {
       "id": 9,
-      "title": "Container health · 1 is healthy",
+      "title": "Container health \u00b7 1 is healthy",
       "type": "timeseries",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -518,7 +518,7 @@
     },
     {
       "id": 10,
-      "title": "Prometheus targets · 1 is up",
+      "title": "Prometheus targets \u00b7 1 is up",
       "type": "timeseries",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -612,7 +612,7 @@
     },
     {
       "id": 12,
-      "title": "Public authentication health check · elapsed time",
+      "title": "Public authentication health check \u00b7 elapsed time",
       "type": "timeseries",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -667,7 +667,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 40,
+        "y": 52,
         "w": 24,
         "h": 11
       },
@@ -701,7 +701,7 @@
     },
     {
       "id": 14,
-      "title": "Cluster Test · latest",
+      "title": "Cluster Test \u00b7 latest",
       "type": "stat",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -778,7 +778,7 @@
     },
     {
       "id": 15,
-      "title": "Last successful test · age",
+      "title": "Last successful test \u00b7 age",
       "type": "stat",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -877,8 +877,324 @@
       }
     },
     {
+      "id": 18,
+      "title": "Oldest eligible outbox event",
+      "type": "stat",
+      "datasource": {
+        "uid": "grafanacloud-prom",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "grafanacloud-prom",
+            "type": "prometheus"
+          },
+          "expr": "max(oci_outbox_oldest_eligible_age_seconds{runtime=\"oci\"})",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 300,
+                "color": "yellow"
+              },
+              {
+                "value": 900,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 19,
+      "title": "Redis memory used",
+      "type": "stat",
+      "datasource": {
+        "uid": "grafanacloud-prom",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 40,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "grafanacloud-prom",
+            "type": "prometheus"
+          },
+          "expr": "max(oci_pfa_redis_used_bytes{runtime=\"oci\"})",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 50331648,
+                "color": "yellow"
+              },
+              {
+                "value": 60397977,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 20,
+      "title": "Redis evictions \u00b7 5m",
+      "type": "stat",
+      "datasource": {
+        "uid": "grafanacloud-prom",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 40,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "grafanacloud-prom",
+            "type": "prometheus"
+          },
+          "expr": "max(increase(oci_pfa_redis_evicted_keys_total{runtime=\"oci\"}[5m]))",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 21,
+      "title": "Cluster Test \u00b7 max latency",
+      "type": "stat",
+      "datasource": {
+        "uid": "grafanacloud-prom",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 40,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "grafanacloud-prom",
+            "type": "prometheus"
+          },
+          "expr": "max(oci_varavu_cluster_test_max_ms{runtime=\"oci\"})",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 1500,
+                "color": "yellow"
+              },
+              {
+                "value": 3000,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 22,
+      "title": "Container CPU \u00b7 % of one core",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "grafanacloud-prom",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "grafanacloud-prom",
+            "type": "prometheus"
+          },
+          "expr": "100 * rate(oci_varavu_container_cpu_seconds_total{runtime=\"oci\"}[3m])",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 23,
+      "title": "Traefik-to-service p99",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "grafanacloud-prom",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 44,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "uid": "grafanacloud-prom",
+            "type": "prometheus"
+          },
+          "expr": "histogram_quantile(0.99, sum by(service,le)(rate(oci_traefik_service_request_duration_seconds_bucket{runtime=\"oci\"}[5m])))",
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      }
+    },
+    {
       "id": 17,
-      "title": "CPU p95 · 20% threshold (guest estimate)",
+      "title": "CPU p95 \u00b7 20% threshold (guest estimate)",
       "type": "gauge",
       "datasource": {
         "uid": "grafanacloud-prom",

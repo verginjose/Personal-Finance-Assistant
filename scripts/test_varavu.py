@@ -147,3 +147,20 @@ class HostTools(unittest.TestCase):
         self.assertIn('Workloads (varavu, 2 containers)', out)
         self.assertIn('Platform (docker + containerd)', out)
         self.assertIn('29m      458 MiB', out)
+
+    def test_backups_and_urls(self):
+        bdir = self.root/'backups'
+        bdir.mkdir()
+        sample = bdir/'varavu-20261228.tar'
+        sample.write_bytes(b'x' * (2 * 1024 * 1024))
+        buf = io.StringIO()
+        with patch.dict(cli, BACKUPS=bdir), patch.dict('os.environ', {}, clear=False), patch('sys.stdout', buf):
+            cli['show_backups']()
+        self.assertIn('2.0 MiB', buf.getvalue())
+        self.assertIn('varavu-20261228.tar', buf.getvalue())
+
+        ubuf = io.StringIO()
+        with patch('sys.stdout', ubuf):
+            cli['show_urls']()
+        self.assertIn('https://verginjose.cloud', ubuf.getvalue())
+        self.assertIn('http://127.0.0.1:9090', ubuf.getvalue())

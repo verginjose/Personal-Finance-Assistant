@@ -48,14 +48,17 @@ Daily commands:
 
 ```bash
 varavu status                          # runtime and systemd timer states
+varavu urls                            # public and local Varavu endpoints
 varavu parity                          # verify K3s, Compose and Prometheus parity
 sudo varavu doctor                     # check live storage, images, targets and routes
+sudo varavu ps                         # list running Varavu pods or containers
+sudo varavu stats [--sort cpu|mem]     # Varavu workload + platform usage (excludes host OS)
 sudo varavu switch compose             # stop K3s and start Docker Compose
 sudo varavu switch k3s                 # stop Docker Compose and start K3s
 sudo varavu stop                       # stop the active runtime (whole node on K3s)
-sudo varavu logs [service]             # recent stack or service logs
-sudo varavu stats [--sort cpu|mem]     # Varavu workload + platform usage (excludes host OS)
+sudo varavu logs [service] [-n N] [-f] # recent or live-streamed stack/service logs
 sudo varavu restart <service>          # restart one Compose service
+sudo varavu backups                    # list PostgreSQL dumps and offline archives
 sudo varavu backup                     # online PostgreSQL dump for active runtime
 sudo varavu backup --full              # offline verified archive of /srv/varavu
 sudo varavu restore <archive>          # stage and verify an offline archive

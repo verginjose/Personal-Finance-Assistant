@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -IB
 """Manage one Fedora host running Varavu on K3s or Docker Compose."""
 import argparse
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -307,11 +308,48 @@ def stats(sort_by='name'):
     print(f'{"Total Varavu stack":<{width}} {round(total_cpu):>7}m {round(total_mem):>8} MiB')
 
 
+def show_backups():
+    sections = [('Offline full archives (/srv/varavu-backups)', BACKUPS, 'varavu-*.tar*')]
+    for label, folder in [('Root PostgreSQL dumps (/root/pfa-backups)', Path('/root/pfa-backups'))]:
+        sections.append((label, folder, 'pfa-*.sql'))
+    sudo_user = os.environ.get('SUDO_USER')
+    if sudo_user and sudo_user != 'root':
+        user_home = Path('/home')/sudo_user
+        sections.append((f'User PostgreSQL dumps ({user_home}/pfa-backups)', user_home/'pfa-backups', 'pfa-*.sql'))
+    found = False
+    for title, folder, pattern in sections:
+        if not folder.is_dir():
+            continue
+        entries = sorted(folder.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not entries:
+            continue
+        found = True
+        print(title)
+        for path in entries[:10]:
+            st = path.stat()
+            size_mi = st.st_size / (1024 ** 2)
+            stamp = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+            print(f'  {stamp}  {size_mi:8.1f} MiB  {path}')
+    if not found:
+        print('No backups found.')
+
+
+def show_urls():
+    print('Public app:        https://verginjose.cloud')
+    print('Local frontend:    http://127.0.0.1:3001')
+    print('Local Prometheus:  http://127.0.0.1:9090')
+    print('Portainer (local): https://127.0.0.1:9443')
+    print('Portainer (tunnel):https://portainer.verginjose.cloud')
+
+
 def main():
     parser = argparse.ArgumentParser(prog='varavu', description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     for cmd, help_text in [('status','Show runtime and timer states'), ('doctor','Check live storage, images and routes'),
                            ('parity','Compare deployment files in this checkout'),
+                           ('ps','List running Varavu pods or containers'),
+                           ('backups','List available PostgreSQL dumps and offline full archives'),
+                           ('urls','Show public and local Varavu endpoints'),
                            ('stop','Stop the active stack, including the whole node on K3s')]:
         sub.add_parser(cmd, help=help_text)
     st = sub.add_parser('stats', help='Show Varavu workload and platform usage (excludes host OS)')
@@ -323,10 +361,16 @@ def main():
     rec = sub.add_parser('restore', help='Extract and verify a trusted full archive offline')
     rec.add_argument('archive', type=Path)
     rec.add_argument('--activate', action='store_true', help='Exchange live and restored data, retaining the old copy')
-    sub.add_parser('logs', help='Recent stack or service logs').add_argument('service', nargs='?')
+    lg = sub.add_parser('logs', help='Recent or live stack/service logs')
+    lg.add_argument('service', nargs='?')
+    lg.add_argument('-n', '--lines', type=int, default=60, help='Number of trailing log lines (default: 60)')
+    lg.add_argument('-f', '--follow', action='store_true', help='Stream new log lines live')
     sub.add_parser('restart', help='Restart a Compose service').add_argument('service')
     args = parser.parse_args()
     cmd = args.command
+    if cmd == 'urls':
+        show_urls()
+        return
     if cmd == 'status':
         call('systemctl', 'show', '-p', 'Id,ActiveState,UnitFileState', 'k3s', 'varavu')
         call('systemctl', 'list-timers', '--all', '--no-pager', 'varavu-*')
@@ -370,22 +414,41 @@ def main():
             call(APP/'k8s/host/backup-postgres.sh', '--'+active)
     elif cmd == 'stats':
         stats(args.sort)
+    elif cmd == 'ps':
+        active = platform()
+        require(active != 'offline', 'Both runtimes are stopped.')
+        if active == 'k3s':
+            call(*KUBE, 'get', 'pods', '-o', 'wide')
+        else:
+            call('docker', 'ps', '-a', '--filter', 'label=com.docker.compose.project=varavu',
+                 '--format', 'table {{.Names}}\t{{.Status}}\t{{.Image}}')
+    elif cmd == 'backups':
+        show_backups()
     else:
         active = platform()
         if not args.service:
-            call('journalctl', '--no-pager', '-n', '60', '-u', 'k3s' if active == 'k3s' else 'varavu')
+            jcmd = ['journalctl', '--no-pager', '-n', str(args.lines), '-u', 'k3s' if active == 'k3s' else 'varavu']
+            if args.follow:
+                jcmd.append('-f')
+            call(*jcmd)
             return
         require(args.service in inventory['SERVICES'], 'Unknown Varavu service')
         if active == 'k3s':
             require(cmd == 'logs', 'Restart is available on Compose only.')
-            call(*KUBE,'logs','-l','app='+args.service,'--all-containers','--tail=60')
+            kcmd = [*KUBE, 'logs', '-l', 'app='+args.service, '--all-containers', f'--tail={args.lines}']
+            if args.follow:
+                kcmd.append('-f')
+            call(*kcmd)
         else:
             require(active == 'compose', 'Compose is stopped')
             ids = output('docker','ps','-aq','--filter','label=com.docker.compose.project=varavu',
                          '--filter','label=com.docker.compose.service='+args.service).split()
             require(len(ids) == 1, 'Expected one container for this service')
             if cmd == 'logs':
-                call('docker','logs','--tail','60',ids[0])
+                dcmd = ['docker', 'logs', '--tail', str(args.lines)]
+                if args.follow:
+                    dcmd.append('-f')
+                call(*dcmd, ids[0])
             else:
                 call('docker','restart','--timeout','90',ids[0])
 

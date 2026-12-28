@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 mode=${1:-}
 case "$mode" in
-    --if-overdue|--before-stop) directory="$HOME/pfa-backups" ;;
+    --if-overdue|--before-stop|--compose|--k3s) directory="$HOME/pfa-backups" ;;
     *) directory=${1:-"$HOME/pfa-backups"} ;;
 esac
 mkdir -p -- "$directory"
@@ -38,7 +38,13 @@ elif [[ $mode == --if-overdue ]]; then
 fi
 temporary=$(mktemp "$directory/.postgres-XXXXXXXX")
 trap 'rm -f -- "$temporary"' EXIT
-kubectl -n pfa exec postgres-primary-0 -c postgres -- sh -ec \
+if [[ $mode == --compose ]]; then
+    [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' postgres-primary) == varavu ]]
+    client=(docker exec postgres-primary)
+else
+    client=(kubectl -n pfa exec postgres-primary-0 -c postgres --)
+fi
+"${client[@]}" sh -ec \
     'pg_dump --no-password -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$temporary"
 tail -n 12 "$temporary" | grep -q '^-- PostgreSQL database dump complete'
 destination="$directory/pfa-$(date -u +%Y%m%dT%H%M%SZ)-${temporary##*.postgres-}.sql"

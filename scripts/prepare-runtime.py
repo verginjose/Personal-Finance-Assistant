@@ -4,12 +4,15 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess as sp
 import sys
+import tempfile
 from urllib.parse import quote
 
 etc = Path('/etc/varavu')
-apps = ('frontend', 'edge-router', 'auth-service', 'command-service', 'query-service', 'ocr-service')
+runtime = Path('/run/varavu')
+apps = runpy.run_path(str(Path(__file__).with_name('runtime_spec.py')))['APPS']
 
 
 def get(kind, name):
@@ -21,13 +24,13 @@ def secret(name):
             for k, v in get('secret', name)['data'].items()}
 
 
-def seal(name, value):
+def seal(name, value, *, directory=None):
     if not value:
         raise ValueError(f'Empty {name}')
     # Bind the ciphertext to its purpose. Plaintext only crosses stdin.
     label = name.replace('/', '.')
     sp.run(['systemd-creds', 'encrypt', '--with-key=host', '--name=' + label,
-            '-', str(etc / (label + '.cred'))], input=value.encode(), check=True)
+            '-', str((directory or etc) / (label + '.cred'))], input=value.encode(), check=True)
 
 
 def dotenv(values):
@@ -37,6 +40,76 @@ def dotenv(values):
             raise ValueError(f'Invalid {key}')
         lines.append(key + '=' + json.dumps(value.replace('$', '$$'), ensure_ascii=False))
     return '\n'.join(lines) + '\n'
+
+
+def app_image(app, *, require_ready=False):
+    kind = 'deployment' if app == 'edge-router' else 'rollout'
+    obj = get(kind, app)
+    if require_ready:
+        status = obj.get('status', {})
+        replicas = obj['spec'].get('replicas', 1)
+        observed = str(status.get('observedGeneration')) == str(obj['metadata']['generation'])
+        ready = replicas > 0 and status.get('updatedReplicas') == replicas
+        if kind == 'rollout':
+            ready = ready and status.get('phase') == 'Healthy' and status.get('stableRS') and (
+                status.get('stableRS') == status.get('currentPodHash'))
+        else:
+            ready = ready and status.get('availableReplicas') == replicas and status.get('replicas') == replicas
+        if not observed or not ready:
+            raise RuntimeError(f'{app} has not finished deploying. Retry the switch when it is healthy.')
+    containers = obj['spec']['template']['spec']['containers']
+    image = next(c['image'] for c in containers if c['name'] == app)
+    return image_refs(app, image)
+
+
+def image_refs(app, image):
+    if not re.fullmatch(r'127\.0\.0\.1:30500/finance/' + app + r':[\w.-]+@sha256:[a-f0-9]{64}', image):
+        raise ValueError(f'Unexpected image for {app}')
+    repo, digest = image.split('@')
+    return repo.rsplit(':', 1)[0] + '@' + digest, 'varavu/' + app + ':' + digest.split(':')[1]
+
+
+def copy_image(source, local):
+    # The registry goes offline with K3s. Copy by digest into the host Docker daemon.
+    sp.run(['skopeo', 'copy', '--src-cert-dir', '/etc/rancher/k3s/registry-certs',
+            'docker://' + source, 'docker-daemon:' + local], check=True)
+
+
+def deployed_images():
+    return {app: app_image(app, require_ready=True) for app in apps}
+
+
+def refresh_images():
+    if os.environ.get('RUNTIME_DIRECTORY') != str(runtime):
+        raise RuntimeError('Image refresh requires the systemd runtime directory')
+    live = runtime / 'live.json'
+    config = json.loads(live.read_text())
+    services = config['services']
+    images = deployed_images()
+    for app, (source, local) in images.items():
+        service = services[app]
+        if service['image'] != local or sp.run(
+                ['docker', 'image', 'inspect', local], stdout=sp.DEVNULL, stderr=sp.DEVNULL).returncode:
+            print(f'Syncing {app} to {local}', flush=True)
+            copy_image(source, local)
+        service.update(image=local, pull_policy='never')
+
+    # Only edit the transient copy decrypted by runtime.sh. A failed refresh
+    # leaves the persistent credential intact and systemd cleans up the tmpfs.
+    sp.run(['docker', 'image', 'inspect', *(local for _, local in images.values())],
+           stdout=sp.DEVNULL, check=True)
+    payload = json.dumps(config)
+    live.write_text(payload)
+    sp.run(['bash', 'scripts/runtime.sh', 'config'], check=True)
+    with tempfile.TemporaryDirectory(dir=etc) as directory:
+        candidate = Path(directory) / 'live.json.cred'
+        seal('live.json', payload, directory=candidate.parent)
+        if not candidate.stat().st_size:
+            raise RuntimeError('Empty encrypted Compose configuration')
+        candidate.chmod(0o600)
+        if deployed_images() != images:
+            raise RuntimeError('K3s images changed during refresh. Retry the switch.')
+        os.replace(candidate, etc / candidate.name)
 
 
 def prepare():
@@ -81,18 +154,8 @@ def prepare():
     values['PFA_RABBITMQ_URL'] = f'amqp://{user}:{password}@rabbitmq:5672/'
     services = {}
     for app in apps:
-        obj = get('deployment' if app == 'edge-router' else 'rollout', app)
-        containers = obj['spec']['template']['spec']['containers']
-        image = next(c['image'] for c in containers if c['name'] == app)
-        if not re.fullmatch(r'127\.0\.0\.1:30500/finance/' + app + r':[\w.-]+@sha256:[a-f0-9]{64}', image):
-            raise ValueError(f'Unexpected image for {app}')
-        # Read from the mTLS registry before pausing K3s. Keep local tags
-        # independent of the registry so reboot works while K3s is offline.
-        repo, digest = image.split('@')
-        image = 'varavu/' + app + ':' + digest.split(':')[1]
-        sp.run(['skopeo', 'copy', '--src-cert-dir', '/etc/rancher/k3s/registry-certs',
-                'docker://' + repo.rsplit(':', 1)[0] + '@' + digest,
-                'docker-daemon:' + image], check=True)
+        source, image = app_image(app)
+        copy_image(source, image)
         svc = services[app] = {'image': image, 'pull_policy': 'never'}
         if app == 'frontend':
             svc['networks'] = {'finance-network': {'aliases': [
@@ -114,4 +177,9 @@ def prepare():
 
 if __name__ == '__main__':
     os.umask(0o077)
-    prepare()
+    if sys.argv[1:] == ['--refresh-images']:
+        refresh_images()
+    elif len(sys.argv) == 1:
+        prepare()
+    else:
+        sys.exit('Usage: prepare-runtime.py [--refresh-images]')

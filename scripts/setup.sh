@@ -6,10 +6,12 @@ cd "$(dirname "$0")/.."
 case ${1:-} in
   -h|--help)
     echo 'Run ./scripts/setup.sh as your regular user after the Compose migration.'
+    echo 'Use --portainer-policy to install the dedicated Fedora SELinux module.'
+    echo 'Use --monitoring-only to leave Portainer untouched.'
     echo 'Use --refresh to recheck previously verified Grafana rules.'
     exit ;;
-  ''|--refresh) ;;
-  *) echo 'Usage: ./scripts/setup.sh [--refresh]' >&2; exit 2 ;;
+  ''|--refresh|--monitoring-only|--portainer-policy) ;;
+  *) echo 'Usage: ./scripts/setup.sh [--refresh|--monitoring-only|--portainer-policy]' >&2; exit 2 ;;
 esac
 if (( EUID == 0 )); then echo 'Run ./scripts/setup.sh without sudo. It requests sudo when needed.' >&2; exit 1; fi
 systemctl is-active --quiet varavu || { echo 'Start the existing Varavu Compose service first.' >&2; exit 1; }
@@ -39,11 +41,17 @@ else
   pending+=('monitoring' 'Grafana alerts')
 fi
 
+if [[ ${1:-} == --monitoring-only ]]; then
+  (( ${#pending[@]} == 0 )) || exit 1
+  exit 0
+fi
+policy=()
+if [[ ${1:-} == --portainer-policy ]]; then policy=(--install-policy); fi
 echo '[3/4] Portainer CE'
 admin_ready() {
   [[ $(curl --noproxy '*' -ksS --max-time 4 -o /dev/null -w '%{http_code}' https://127.0.0.1:9443/api/users/admin/check) == 204 ]]
 }
-if sudo ./scripts/portainer.sh install; then
+if sudo ./scripts/portainer.sh install "${policy[@]}"; then
   if ! admin_ready; then
     echo 'Open https://127.0.0.1:9443 on this laptop and create the administrator now.'
     read -rp 'Press Enter once initialized, or type skip to finish later. ' answer || answer=skip

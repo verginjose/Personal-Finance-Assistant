@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from import_cloud import alerts
-from runtime_rules import ACTIVE, DS, additions, migrate, plan
+from runtime_rules import ACTIVE, DEPENDENT, HEARTBEAT_RULE, DS, additions, migrate, plan
 
 spec = importlib.util.spec_from_file_location('metrics',Path(__file__).resolve().parents[3]/'scripts/container-metrics.py')
 metrics = importlib.util.module_from_spec(spec)
@@ -29,15 +29,49 @@ class RuntimeTests(unittest.TestCase):
         for r in additions(self.groups[-1]['rules'][0]):
             if r['uid'].startswith('varavu-compose-'):
                 self.assertIn(ACTIVE['compose'],r['data'][0]['model']['expr'])
-                self.assertEqual(r['labels']['category'],'pods')
-        self.assertEqual(migrate(self.rules['pfa-web-down'])['noDataState'],'Alerting')
+                if r['uid'] == 'varavu-compose-synthetic-overdue':
+                    self.assertEqual(r['labels']['category'], 'application')
+                    self.assertEqual(r['for'], '1m')
+                    self.assertEqual(r['data'][-1]['model']['conditions'][0]['evaluator']['params'], [2700])
+                else:
+                    self.assertEqual(r['labels']['category'],'pods')
+        for uid in DEPENDENT:
+            rule = migrate(self.rules[uid])
+            expr = rule['data'][0]['model']['expr']
+            self.assertIn(ACTIVE['shared'], expr)
+            self.assertEqual(rule['noDataState'], 'OK')
+            if self.rules[uid]['noDataState'] == 'Alerting':
+                self.assertIn('or on() vector(', expr)
+        self.assertEqual(migrate(self.rules[HEARTBEAT_RULE])['for'], '4m')
+
+    def test_upgrade_existing_v1(self):
+        class Client:
+            def request(client, method, path):
+                return list(self.rules.values())
+        for _, rule in plan(Client())[1]:
+            uid = rule['uid']
+            if uid in DEPENDENT:
+                rule = self.rules[uid]
+            if uid == HEARTBEAT_RULE:
+                rule['for'] = '2m0s'
+            rule['annotations']['varavu_switch'] = 'v1'
+            self.rules[uid] = rule
+        self.rules['pfa-laptop-collector']['isPaused'] = True
+        changes = plan(Client())[1]
+        self.assertEqual({r['uid'] for _,r in changes}, DEPENDENT | {HEARTBEAT_RULE})
+        for method, rule in changes:
+            self.assertEqual(method, 'PUT')
+            self.rules[rule['uid']] = rule
+        self.assertTrue(self.rules['pfa-laptop-collector']['isPaused'])
+        self.assertEqual(self.rules[HEARTBEAT_RULE]['for'], '4m')
+        self.assertEqual(plan(Client())[1], [])
 
     def test_idempotent(self):
         class Client:
             def request(client, method, path):
                 return list(self.rules.values())
         _, changes = plan(Client())
-        self.assertEqual(len(changes),62)
+        self.assertEqual(len(changes),63)
         for _,r in changes:
             self.rules[r['uid']] = r
         self.assertEqual(plan(Client())[1],[])

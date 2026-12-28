@@ -21,6 +21,12 @@ C, K = heartbeat('compose'), heartbeat('k3s')
 TOTAL = f'({C} + {K})'
 ACTIVE = {'compose': f'({C} == 1 unless on() {K} == 1)',
           'k3s': f'({K} == 1 unless on() {C} == 1)', 'shared': f'({TOTAL} == 1)'}
+# A reboot interrupts all telemetry. Report a sustained outage once, while
+# continuing to detect missing individual inputs when a runtime is reporting.
+HEARTBEAT_RULE = 'pfa-cloud-collector-missing'
+DEPENDENT = {'pfa-laptop-collector', 'pfa-laptop-nvme-stale', 'pfa-backup-overdue',
+             'pfa-web-down', 'pfa-laptop-power', 'pfa-laptop-cpu-load',
+             'pfa-cloud-remote-write-lag'}
 KUBE = {'pfa-target-down', 'pfa-istio-routing', 'pfa-istio-missing', 'pfa-synthetic-overdue',
         'pfa-log-errors-spike', 'pfa-cloud-logs-volume-low'}
 CONTAINERS = 'varavu_container_up{runtime="compose"}'
@@ -45,7 +51,7 @@ def gated(rule, runtime):
     rule = copy.deepcopy(rule)
     rule['folderUID'] = FOLDERS[runtime]
     rule['labels']['runtime'] = runtime
-    if runtime == 'shared' and rule['uid'].startswith(('pfa-laptop-', 'pfa-web-', 'pfa-backup-', 'pfa-cloud-')):
+    if runtime == 'shared' and rule['uid'] not in DEPENDENT and rule['uid'].startswith(('pfa-laptop-', 'pfa-web-', 'pfa-backup-', 'pfa-cloud-')):
         return rule
     query = rule['data'][0]
     gate = ACTIVE[runtime]
@@ -74,6 +80,11 @@ def gated(rule, runtime):
     return rule
 
 
+TEST_LABELS = '{runtime="compose",job="workload-state",namespace="pfa",cronjob="cluster-test"}'
+TEST_AGE = (f'time() - max(kube_cronjob_status_last_successful_time{TEST_LABELS} '
+            f'or kube_cronjob_created{TEST_LABELS})')
+
+
 def additions(template):
     down = ' or '.join(f'absent(up{{runtime="compose",job="{name}"}})' for name in
                        ('edge-router','auth-service','command-service','query-service','ocr-service',
@@ -84,6 +95,8 @@ def additions(template):
          f'(time() - max({STAMP})) or vector(999)', 100, '2m', 'critical'),
         ('compose-down', 'Compose container unavailable', f'(1 - {CONTAINERS}) and on() {FRESH}', 0, '2m', 'critical'),
         ('compose-target', 'Compose scrape unavailable', '(1 - up{runtime="compose"}) or '+down, 0, '2m', 'critical'),
+        ('compose-synthetic-overdue', 'Compose Cluster Test failed or overdue',
+         TEST_AGE, 2700, '1m', 'warning'),
         ('compose-restarts', 'Compose repeated restarts', RESTARTS, 2, '1m', 'warning'),
         ('compose-memory', 'Compose memory above 85% of limit', f'100 * {MEM} / ({LIMIT} > 0)', 85, '5m', 'warning'),
         ('compose-cpu', 'Compose sustained CPU above one core', CPU, 1, '5m', 'warning')]:
@@ -94,6 +107,10 @@ def additions(template):
         r['for'] = delay
         r['data'][0]['model']['expr'] = expr
         r['data'][-1]['model']['conditions'][0]['evaluator'] = {'type':'gt','params':[threshold]}
+        if key == 'compose-synthetic-overdue':
+            r['labels']['category'] = 'application'
+            r['annotations']['description'] = (
+                'No successful journey within 45 minutes. Check journalctl -u varavu-cluster-test.service.')
         if key == 'conflict':
             r['labels']['runtime'] = 'shared'
             yield r
@@ -129,7 +146,10 @@ def dashboards():
 
 def migrate(old):
     rule = copy.deepcopy(old)
-    if rule['uid'] == 'pfa-cloud-collector-missing':
+    if rule['uid'] == HEARTBEAT_RULE:
+        # Allow four minutes after the 100-second heartbeat freshness window.
+        if rule['for'] in ('2m', '2m0s', '120s'):
+            rule['for'] = '4m'
         rule['data'][0]['model']['expr'] = f'1 - {TOTAL}'
         rule['labels'].update(category='pods', runtime='shared')
         rule['annotations'].update(summary='Neither Compose nor K3s is reporting',
@@ -153,14 +173,18 @@ def plan(client):
         old = existing[uid]
         if old['folderUID'] not in (FOLDER_UID,FOLDERS[platform(old)]):
             raise ValueError('Unexpected folder for '+uid)
-        if old.get('annotations',{}).get('varavu_switch') == 'v1':
+        version = 'v2' if uid in DEPENDENT or uid == HEARTBEAT_RULE else 'v1'
+        previous = old.get('annotations',{}).get('varavu_switch')
+        if previous == version:
             continue
+        if previous not in (None, 'v1'):
+            raise ValueError('Unexpected migration version for '+uid)
         if old['data'][0]['datasourceUid'] != DS and uid not in ('pfa-cloud-loki-missing','pfa-cloud-logs-volume-low'):
             raise ValueError('Unexpected datasource for '+uid)
         if len(old['data']) != 2 or old['data'][0]['refId']!='A' or old['condition']!='C':
             raise ValueError('Unexpected query layout for '+uid)
         rule = migrate(old)
-        rule['annotations']['varavu_switch'] = 'v1'
+        rule['annotations']['varavu_switch'] = version
         changes.append(('PUT',rule))
     template = next(r for r in groups[-1]['rules'] if r['uid']=='pfa-cloud-collector-missing')
     template['orgID'] = existing[ids[0]].get('orgID') or client.request('GET','/api/org')['id']
@@ -224,6 +248,12 @@ def main():
     _, remaining=plan(client)
     for _,rule in changes:
         readback=client.request('GET','/api/v1/provisioning/alert-rules/'+rule['uid'])
+        if (readback['annotations'].get('varavu_switch') != rule['annotations'].get('varavu_switch')
+                or readback['data'][0]['model']['expr'] != rule['data'][0]['model']['expr']
+                or readback['noDataState'] != rule['noDataState']
+                or (rule['uid'] == HEARTBEAT_RULE and rule['for'] == '4m'
+                    and readback['for'] not in ('4m', '4m0s', '240s'))):
+            raise SystemExit('Unexpected runtime alert configuration: '+rule['uid'])
         if readback['folderUID']!=rule['folderUID'] or readback.get('isPaused',False)!=rule.get('isPaused',False):
             raise SystemExit('Unexpected folder or pause state: '+rule['uid'])
     if remaining:

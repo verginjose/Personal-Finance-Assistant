@@ -60,6 +60,16 @@ def render():
     panels['overview'].extend([
         panel(30,'Public routes · 1 is up','laptop_website_up{runtime="compose"}','short',0,20,12,'{{path}}'),
         panel(31,'Gateway traffic by response code','sum by (code) (rate(traefik_entrypoint_requests_total{runtime="compose"}[3m]))','reqps',12,20,12,'HTTP {{code}}')])
+    for pid in (15, 13, 14):
+        test = overview[pid]
+        test['gridPos']['y'] += 8
+        panels['overview'].append(test)
+    overview[15].update(title='Cluster Test schedule',
+                        description='Compose timer status from the host sampler. Times are in seconds.')
+    overview[15]['transformations'][1]['options']['excludeByName']['runtime'] = True
+    overview[13].update(title='Cluster Test · age since success or startup',
+                        description='Uses the Compose session start until the first successful journey.')
+    overview[14]['description'] = 'Within 45 minutes of a successful run or Compose startup.'
     h = source(src['pfa-health'])
     app = f'varavu_container_up{{runtime="compose",service=~"{APPS}"}}'
     infra = app.replace('service=~','service!~')

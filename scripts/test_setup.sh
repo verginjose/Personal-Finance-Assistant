@@ -32,4 +32,10 @@ grep -q 'Pending: Cloudflare' "$work/log"
 ./scripts/setup.sh --refresh <<<'' >"$work/log"
 [[ $(grep -c '^grafana$' "$CALLS") == 3 ]]
 if grep -q install-compose "$CALLS"; then exit 1; fi
-echo 'Setup failure, deferral, resume and refresh checks passed.'
+if grep -q -- '--install-policy' "$CALLS"; then exit 1; fi
+: > "$CALLS"
+./scripts/setup.sh --monitoring-only >"$work/log"
+if grep -q portainer "$CALLS"; then exit 1; fi
+./scripts/setup.sh --portainer-policy <<<'' >"$work/log"
+grep -q 'portainer.sh install --install-policy' "$CALLS"
+echo 'Setup failure, deferral, resume, refresh and policy opt-in checks passed.'

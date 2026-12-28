@@ -4,19 +4,32 @@ cd "$(dirname "$0")/.."
 root=/srv/varavu
 fail() { echo "$*" >&2; exit 1; }
 case ${1:-} in
+  compose|offline|k3s|stop)
+    (( EUID == 0 )) || fail "Run with sudo"
+    exec 8>/run/varavu-switch.lock
+    flock -n 8 || fail "Another switch is in progress" ;;
+esac
+case ${1:-} in
   status) systemctl show -p Id,ActiveState,UnitFileState k3s.service varavu.service; exit ;;
-  compose)
+  compose|offline)
     if systemctl is-active --quiet k3s; then
-      (( EUID == 0 )) || fail "Use sudo to pause K3s first"
       export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+      export HOME=/root
+      unset DOCKER_HOST DOCKER_CONTEXT COMPOSE_FILE COMPOSE_PROJECT_NAME
+      systemctl start docker.service
       k8s/host/backup-postgres.sh --before-stop
+      # The registry is only reachable before pause. Fail here with K3s still serving.
+      systemd-run --wait --pipe --collect --working-directory="$PWD" \
+        -p RuntimeDirectory=varavu -p RuntimeDirectoryMode=0700 -p UMask=0077 \
+        --setenv=KUBECONFIG=/etc/rancher/k3s/k3s.yaml \
+        /usr/bin/bash "$PWD/scripts/runtime.sh" refresh-images
       python3 -I k8s/finance-deployment.py pause
       /usr/local/bin/k3s-killall.sh
     fi
+    if [[ $1 == offline ]]; then exec systemctl stop varavu.service; fi
     exec systemctl start varavu.service ;;
   stop) exec systemctl stop varavu.service ;;
   k3s)
-    (( EUID == 0 )) || fail "Use sudo for K3s recovery"
     systemctl start k3s.service
     export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
     kubectl wait --for=condition=Ready nodes --all --timeout=180s
@@ -24,7 +37,7 @@ case ${1:-} in
 esac
 (( EUID == 0 )) || fail "Run service actions through systemd"
 # systemd owns the lifetime of this directory, including failed starts.
-if [[ ${1:-} == up || ${1:-} == preflight ]]; then
+if [[ ${1:-} == up || ${1:-} == preflight || ${1:-} == refresh-images ]]; then
   [[ ${RUNTIME_DIRECTORY:-} == /run/varavu && $(stat -c %u:%a /run/varavu) == 0:700 ]] || fail "Missing private runtime directory"
   [[ $(findmnt -no FSTYPE -T /run/varavu) == tmpfs ]] || fail "Runtime credentials require tmpfs"
   umask 077
@@ -42,6 +55,8 @@ fi
 export PFA_METRICS_DIR=/run/varavu/metrics
 dc=(docker compose -p varavu --env-file /run/varavu/compose.env -f docker-compose.yml -f compose.grafana-cloud.yml -f compose.shared.yml -f compose.monitoring.yml -f /run/varavu/live.json --profile observability)
 case ${1:-} in
+  refresh-images) exec python3 -I scripts/prepare-runtime.py --refresh-images ;;
+  config) exec "${dc[@]}" config -q ;;
   preflight)
     "${dc[@]}" config -q
     "${dc[@]}" pull laptop-metrics postgres-primary postgres-replica redis redis-init minio minio-init rabbitmq cloudflared prometheus postgres-exporter
@@ -50,7 +65,7 @@ case ${1:-} in
   monitor) exec "${dc[@]}" up -d --no-deps laptop-metrics ;;
   down) exec "${dc[@]}" down --timeout 120 ;;
   up|bind|backup) ;;
-  *) fail "Usage: $0 status|compose|stop|k3s|backup" ;;
+  *) fail "Usage: $0 status|compose|stop|offline|k3s|backup" ;;
 esac
 exec 9>/run/varavu-migration.lock
 flock -n 9 || fail "Storage busy"
@@ -63,9 +78,11 @@ fi
 running=$(docker ps -q --filter label=com.docker.compose.project=varavu)
 [[ -z $running ]] || fail "Stop Compose first"
 [[ -s $root/storage.map ]] || fail "Missing migration manifest"
-declare -A seen=()
+storage=$(python3 -IB scripts/runtime_spec.py storage)
+declare -A seen=() expected=()
+while read -r name; do expected[$name]=1; done <<< "$storage"
 while read -r name path; do
-  [[ $name =~ ^(postgres-primary|postgres-replica|redis|minio|rabbitmq|paddle-model-cache)$ && -d $root/$name ]] || fail "Invalid volume"
+  [[ $name =~ ^[a-z-]+$ && ${expected[$name]+present} && -d $root/$name ]] || fail "Invalid volume"
   [[ $path =~ ^/var/lib/rancher/k3s/storage/pvc-[a-f0-9-]+_pfa_[a-z0-9-]+$ && -d $path ]] || fail "Invalid PVC"
   claim=data-$name-0
   if [[ $name == paddle-model-cache ]]; then claim=$name; fi
@@ -77,7 +94,7 @@ while read -r name path; do
   fi
 
 done < "$root/storage.map"
-[[ ${#seen[@]} == 6 ]] || fail "Incomplete migration manifest"
+[[ ${#seen[@]} == ${#expected[@]} ]] || fail "Incomplete migration manifest"
 case $1 in
   backup)
     umask 077
@@ -96,9 +113,10 @@ case $1 in
       [[ -s $file && -f $file ]] || fail "Missing $file"
     done
     "${dc[@]}" up -d --no-build --wait --wait-timeout 240 frontend auth-service command-service query-service ocr-service edge-router prometheus laptop-metrics
-    for endpoint in 3001/ 3001/api/auth/health 8081/actuator/health/readiness 8084/actuator/health/readiness; do
+    checks=$(python3 -IB scripts/runtime_spec.py checks)
+    while read -r endpoint; do
       curl -fsS --max-time 5 --retry 12 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$endpoint" >/dev/null
-    done
+    done <<< "$checks"
     for attempt in {1..30}; do
       if "${dc[@]}" exec -T postgres-primary psql -U pfa_admin -d postgres -Atqc \
           "SELECT count(*) FROM pg_stat_replication WHERE state='streaming'" | grep -qx 1; then break; fi

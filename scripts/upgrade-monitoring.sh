@@ -9,6 +9,7 @@ cd /opt/varavu-compose
 (( EUID == 0 )) && systemctl is-active --quiet varavu && [[ -s /run/varavu/live.json ]] || {
   echo 'Start the encrypted Compose installation first and run with sudo.' >&2; exit 1;
 }
+"$src/scripts/varavu" update
 exec 9>/run/varavu-migration.lock
 flock -n 9
 test -s /run/varavu-laptop-metrics/host.prom
@@ -31,10 +32,7 @@ PY
 docker exec -i prometheus promtool check config --syntax-only /dev/stdin < "$tmp/next"
 systemd-creds encrypt --with-key=host --name=metrics.prometheus.yml "$tmp/next" "$tmp/encrypted"
 install -m644 "$src/compose.monitoring.yml" .
-install -m644 "$src/scripts/container-metrics.py" scripts/
-install -m755 "$src/scripts/runtime.sh" scripts/
-install -m644 "$src/k8s/finance-deployment.py" k8s/
-install -m644 "$src"/scripts/varavu-sampler.{service,timer} /etc/systemd/system/
+install -m644 "$src"/scripts/systemd/varavu-sampler.{service,timer} /etc/systemd/system/
 systemctl daemon-reload
 scripts/runtime.sh monitor
 systemctl enable --now varavu-sampler.timer

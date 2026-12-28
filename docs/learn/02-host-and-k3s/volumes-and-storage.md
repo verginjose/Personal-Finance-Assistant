@@ -57,6 +57,23 @@ One crucial property of `local-path` volumes is noted in [k8s/system/buildkit.ya
 
 All 12 PVCs are `ReadWriteOnce` (RWO) and node-bound. That is why Deployments mounting a PVC (`registry`, `prometheus`, `grafana`, `buildkitd`) use `strategy.type: Recreate` and `ocr-service` uses `maxSurge: 0, maxUnavailable: 1`: two pods must never fight over the same exclusive volume or lock file.
 
+## Shared host storage (`/srv/varavu/`) for dual-runtime K3s + Compose
+
+On a migrated Fedora host ([scripts/shared-runtime.md](../../../scripts/shared-runtime.md)), the **six application data volumes** are migrated once with checksum verification ([scripts/migrate-storage.sh](../../../scripts/migrate-storage.sh)) into `/srv/varavu/`, which becomes the authoritative storage for both K3s and Docker Compose:
+
+| K3s PVC (`pfa`) | Shared host directory | Container mount path |
+|---|---|---|
+| `data-postgres-primary-0` | `/srv/varavu/postgres-primary` | `/var/lib/postgresql/data` |
+| `data-postgres-replica-0` | `/srv/varavu/postgres-replica` | `/var/lib/postgresql/data` |
+| `data-redis-0` | `/srv/varavu/redis` | `/data` |
+| `data-rabbitmq-0` | `/srv/varavu/rabbitmq` | `/var/lib/rabbitmq` |
+| `data-minio-0` | `/srv/varavu/minio` | `/data` |
+| `paddle-model-cache` | `/srv/varavu/paddle-model-cache` | `/root/.paddleocr` |
+
+- **On Compose:** [compose.shared.yml](../../../compose.shared.yml) bind-mounts `/srv/varavu/<name>:<mount>:z` directly into each container.
+- **On K3s:** [k3s-varavu.conf](../../../scripts/systemd/k3s-varavu.conf) runs `ExecStartPre=/opt/varavu-compose/scripts/runtime.sh bind`, which reads `/srv/varavu/storage.map` and bind-mounts each `/srv/varavu/<name>` directory over its original `/var/lib/rancher/k3s/storage/pvc-...` path before `k3s.service` starts.
+- **Safety:** `k3s.service` and `varavu.service` declare `Conflicts=` in systemd and lock `/run/varavu-switch.lock`, so both runtimes never touch `/srv/varavu` at the same time. K3s-only PVCs (`registry-data`, `buildkit-cache`, `synthetic-receipts`, and retained observability PVCs) remain under `/var/lib/rancher/k3s/storage/`.
+
 ## Non-volume mounts: `emptyDir`, `ConfigMap`, `Secret`, and `hostPath`
 
 Because Varavu's workloads enforce `readOnlyRootFilesystem: true`, containers cannot write temp files, caches, or Unix sockets to their container layer. Look at the four ephemeral/config mount patterns used across the repo:

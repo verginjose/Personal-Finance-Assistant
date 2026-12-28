@@ -20,7 +20,26 @@ flowchart TB
 
 The diagram captures [k8s/stop.sh](../../../k8s/stop.sh), [k8s/start.sh](../../../k8s/start.sh), [k8s/finance-deployment.py](../../../k8s/finance-deployment.py), [k8s/host/stop-finance-host.sh](../../../k8s/host/stop-finance-host.sh), and [k8s/host/backup-postgres.sh](../../../k8s/host/backup-postgres.sh). Live PVC counts, systemd timer schedules, and backup file freshness must be verified on the host.
 
-## Routine stop vs. full host stop vs. destructive cleanup
+## Unified dual-runtime CLI (`varavu`)
+
+On a migrated Fedora host with shared `/srv/varavu` storage, [scripts/varavu](../../../scripts/varavu) (installed at `/usr/local/bin/varavu`) is the primary operator entry point for both K3s and Docker Compose:
+
+| Command | What it does |
+|---|---|
+| `varavu status` | Shows `k3s` and `varavu` systemd states plus all `varavu-*` timers |
+| `varavu parity` | Offline check (also in CI) comparing K3s manifests, Compose files, mounts, probes, and Prometheus scrape jobs via [runtime_spec.py](../../../scripts/runtime_spec.py) |
+| `sudo varavu doctor` | Verifies live `/srv/varavu/storage.map` bindings, deployed image digests, all 9 shared Prometheus targets (`up == 1`), and public HTTPS routes |
+| `sudo varavu switch compose` | Stops K3s (`k3s-killall.sh`), syncs any newly built registry images into Docker (`prepare-runtime.py`), and starts `varavu.service` |
+| `sudo varavu switch k3s` | Stops `varavu.service`, bind-mounts `/srv/varavu/*` over K3s PVCs (`runtime.sh bind`), and starts `k3s.service` |
+| `sudo varavu stop` | Stops whichever runtime is active (including `k3s-killall.sh` on K3s) |
+| `sudo varavu update [--check]` | Validates parity and syntax, atomically updates managed scripts/units/CLI under `/opt/varavu-compose`, `/etc/systemd/system`, and `/usr/local/bin/varavu` (with rollback on error, no workload restart) |
+| `sudo varavu backup [--full]` | Runs online `pg_dump` for the active runtime, or creates a verified offline tar archive of `/srv/varavu` when stopped |
+| `sudo varavu restore <archive> [--activate]` | Extracts, compares, and optionally atomically swaps (`/srv/varavu` ↔ staged copy via `renameat2`) an offline full backup |
+| `sudo varavu logs [service]` / `stats` / `restart <service>` | Inspects logs or resource usage on the active runtime, or restarts one Compose service |
+
+For optional web-based container management on Compose, [scripts/portainer.sh](../../../scripts/portainer.sh) and [compose.portainer.yml](../../../compose.portainer.yml) run Portainer CE locally with gated Cloudflare Tunnel attachment (see [scripts/portainer.md](../../../scripts/portainer.md)).
+
+## Routine K3s stop vs. full host stop vs. destructive cleanup
 
 | Command | What stops or is deleted | What is preserved |
 |---|---|---|
@@ -68,14 +87,17 @@ Follow [k8s/START-STOP.md](../../../k8s/START-STOP.md):
 Check script syntax locally:
 
 ```bash
-bash -n k8s/start.sh k8s/stop.sh k8s/host/stop-finance-host.sh k8s/host/backup-postgres.sh k8s/host/test-postgres-restore.sh
+bash -n k8s/start.sh k8s/stop.sh k8s/host/stop-finance-host.sh k8s/host/backup-postgres.sh k8s/host/test-postgres-restore.sh scripts/*.sh
+python3 -B scripts/varavu parity
+python3 -B -m unittest discover -s scripts -p 'test_*.py'
 python3 -I -m unittest discover -s k8s/host/tests -v
 ```
 
-On the Fedora host, check timers, latest backup timestamp, and K3s status without mutating anything:
+On the Fedora host, check runtimes, timers, latest backup timestamp, and live health without mutating anything:
 
 ```bash
+varavu status
+sudo varavu doctor
 systemctl --user list-timers 'varavu-*'
 ls -lht "$HOME/pfa-backups"/pfa-*.sql | head -n 5
-systemctl is-active k3s
 ```

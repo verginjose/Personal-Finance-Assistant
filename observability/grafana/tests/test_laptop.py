@@ -41,6 +41,32 @@ class LaptopTests(unittest.TestCase):
             self.assertIn('/d/' + self.dashboard['uid'],
                           [link['url'] for link in json.loads(rendered[name])['links'] if link['keepTime']])
 
+    def test_temperature_chart_preserves_short_peaks(self):
+        panels = {panel['id']: panel for panel in self.dashboard['panels']}
+        tile = panels[3]['targets'][0]
+        chart = panels[7]['targets'][0]
+        self.assertIn('group_left(label)', tile['expr'])
+        self.assertEqual(tile['legendFormat'], '{{label}}')
+        self.assertEqual(chart['interval'], self.job['scrape_interval'])
+        self.assertIn('max_over_time(node_hwmon_temp_celsius', chart['expr'])
+        self.assertIn('[$__interval]', chart['expr'])
+        self.assertIn('on(runtime, instance, chip, sensor)', chart['expr'])
+
+    def test_runtime_handover(self):
+        panels = {panel['id']: panel for panel in self.dashboard['panels']}
+        for panel in panels.values():
+            for target in panel.get('targets', []):
+                for labels in re.findall(r'\bon\(([^)]+)\)', target['expr']):
+                    self.assertIn('runtime', [label.strip() for label in labels.split(',')])
+        # Both exporters observe the same physical counter. Adding their
+        # separate increases can double count a gap between K3s sessions.
+        writes = panels[37]['targets']
+        self.assertEqual(len(writes), 2)
+        for target, window in zip(writes, ('1h', '24h')):
+            self.assertTrue(target['expr'].startswith(
+                'increase((max by (instance, device) (node_disk_written_bytes_total'))
+            self.assertIn(f'[{window}:15s]', target['expr'])
+
     def test_discovery_and_private_scrape_path(self):
         sd, = self.job['kubernetes_sd_configs']
         self.assertEqual(sd['role'], 'pod')

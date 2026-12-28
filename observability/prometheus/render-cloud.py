@@ -10,6 +10,20 @@ HERE = Path(__file__).resolve().parent
 CLOUD = HERE.parents[1] / "k8s/optional/grafana-cloud-cutover"
 
 
+def cluster_test_metrics(rules):
+    """Expose the same five workload-state series through the existing textfile scrape."""
+    names = "kube_cronjob_(created|status_last_successful_time|status_last_schedule_time|status_active|spec_suspend)"
+    keep = rules[0]
+    if keep.get("action") != "keep" or keep["source_labels"] != ["__name__"]:
+        raise ValueError("Unexpected laptop scrape filter")
+    if names not in keep["regex"]:
+        keep["regex"] += "|" + names
+    job = {"source_labels": ["__name__", "namespace", "cronjob"],
+           "regex": names + ";pfa;cluster-test", "target_label": "job", "replacement": "workload-state"}
+    if job not in rules:
+        rules.append(job)
+
+
 def render(url, user):
     endpoint = urlsplit(url)
     if (endpoint.scheme != "https" or not endpoint.hostname
@@ -35,6 +49,7 @@ def render(url, user):
     laptop = production["laptop"]
     rules = laptop["metric_relabel_configs"]
     rules[0]["regex"] += "|varavu_container_(up|sample_seconds|cpu_seconds_total|memory_bytes|limit_bytes|restarts_total)"
+    cluster_test_metrics(rules)
     jobs.append({"job_name": "laptop", "scrape_interval": "15s",
                  "static_configs": [{"targets": ["laptop-metrics:9100"], "labels": {"instance": "fedora"}}],
                  "metric_relabel_configs": rules})

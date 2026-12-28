@@ -17,9 +17,11 @@ services:
       - ./db-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}" ]
-      interval: 5s
+      start_period: 30s
+      start_interval: 5s
+      interval: 20s
       timeout: 3s
-      retries: 15
+      retries: 3
     networks:
       - finance-network
 
@@ -52,15 +54,20 @@ services:
         condition: service_healthy
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}" ]
-      interval: 5s
+      start_period: 30s
+      start_interval: 5s
+      interval: 20s
       timeout: 3s
-      retries: 15
+      retries: 3
     networks:
       - finance-network
 
   rabbitmq:
     image: ghcr.io/verginjose/pfa-rabbitmq@sha256:005a94bab924eb1c4736cc8a2c8abe03e3b0c04dab4394003e66cbea3cc20cd2
     container_name: rabbitmq
+    environment:
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+S 2:2 +SDcpu 2:2"
+      RABBITMQ_CTL_ERL_ARGS: "+S 1:1 +A 2"
     deploy:
       resources:
         limits:
@@ -69,8 +76,10 @@ services:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
     healthcheck:
-      test: rabbitmq-diagnostics -q ping
-      interval: 5s
+      # Match K3s AMQP readiness without starting another Erlang VM.
+      test: ["CMD", "/bin/bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/5672"]
+      interval: 15s
+      start_period: 30s
       timeout: 3s
       retries: 10
     networks:
@@ -110,9 +119,11 @@ services:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "mc alias set local http://127.0.0.1:9000 \"$$MINIO_ROOT_USER\" \"$$MINIO_ROOT_PASSWORD\" >/dev/null && mc ready local --quiet"]
-      interval: 5s
+      start_period: 30s
+      start_interval: 5s
+      interval: 20s
       timeout: 3s
-      retries: 10
+      retries: 3
     networks:
       - finance-network
 
@@ -138,9 +149,11 @@ services:
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
-      interval: 5s
+      start_period: 30s
+      start_interval: 5s
+      interval: 20s
       timeout: 3s
-      retries: 10
+      retries: 3
     networks:
       - finance-network
 

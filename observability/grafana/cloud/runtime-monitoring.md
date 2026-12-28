@@ -2,7 +2,7 @@
 
 Run `./scripts/setup.sh` for the combined monitoring, alert and Portainer setup. It can resume deferred steps. Run `./scripts/setup.sh --refresh` to recheck Grafana after a successful run.
 
-On the migrated Fedora laptop, run `./scripts/enable-monitoring.sh` as the
+On the migrated Fedora laptop, run `./scripts/setup.sh --monitoring-only` as the
 regular user from the repository root. It asks for sudo for the local portion.
 It then prompts privately for a Grafana service account token with permission
 to read the metrics datasource, read all three folders and provision rules
@@ -32,12 +32,17 @@ schedule database dumps or make the K3s backup timer work with Docker.
 The local Prometheus self-scrape is the runtime signal. Compose sets
 runtime=compose. K3s uses the original unlabeled series or runtime=k3s.
 Samples older than 100 seconds expire. During handover, both platform groups
-are suppressed until one runtime remains. A two-minute sustained gap or
-overlap triggers a critical alert using the existing pods routing category.
+are suppressed until one runtime remains. After the last heartbeat expires, a four-minute
+gap triggers the shared critical alert (about 5m40s from the last sample).
+Overlap still alerts after two minutes. Both use the existing pods routing
+category. During a gap, dependent host, website, backup and remote-write lag
+checks wait for one reporting runtime. Individual missing inputs still alert
+when one runtime is active. Run `python3 -B observability/grafana/cloud/runtime_rules.py --apply`
+from the repository root to upgrade existing v1 rules.
 A rule with no applicable data can appear Normal while its runtime is idle.
 No contact points or notification policies are rewritten.
 
-Use `sudo ./scripts/manage.sh` for the terminal menu. Switching to Compose
+Use the [Varavu CLI](../../../scripts/shared-runtime.md) to manage services. Switching to Compose
 stops the entire K3s node. Logs can include private operational data.
 
 To retire the new monitoring, restore the saved rules and remove only the

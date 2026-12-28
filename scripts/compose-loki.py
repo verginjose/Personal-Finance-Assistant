@@ -9,14 +9,13 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import time
 from urllib.parse import urlsplit
 
-SERVICES = set(('auth-service command-service query-service ocr-service frontend edge-router '
-                'postgres-primary postgres-replica rabbitmq redis minio cloudflared prometheus '
-                'postgres-exporter laptop-metrics').split())
+SERVICES = runpy.run_path(str(Path(__file__).with_name('runtime_spec.py')))['SERVICES']
 WINDOW = 300
 LIMIT = 200
 LEVEL = re.compile(r'\b(TRACE|DEBUG|INFO|WARN(?:ING)?|ERR(?:OR)?|CRITICAL|FATAL|PANIC)\b', re.I)

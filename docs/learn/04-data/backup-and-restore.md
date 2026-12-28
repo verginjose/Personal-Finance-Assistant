@@ -31,7 +31,8 @@ The diagram shows the automated host backup and weekly restore-verification pipe
 Look at the safety guards in [k8s/host/backup-postgres.sh](../../../k8s/host/backup-postgres.sh):
 
 1. **Private permissions & serialization**: Sets `umask 077` so financial dumps are readable only by the host user, and acquires an exclusive file lock (`flock -w 1800 9` on `$directory/.backup.lock`) so scheduled runs, `--if-overdue` startup runs, and `--before-stop` shutdown hooks never overlap.
-2. **Idempotent modes**:
+2. **Idempotent modes & dual-runtime support**:
+   - `--k3s` (default) dumps via `kubectl -n pfa exec postgres-primary-0 -c postgres`; `--compose` verifies the `com.docker.compose.project=varavu` label and dumps via `docker exec postgres-primary`. `sudo varavu backup` selects the active runtime automatically.
    - `--before-stop` skips cleanly if `statefulset/postgres-primary` is already stopped.
    - `--if-overdue` checks whether the latest `pfa-*.sql` file is newer than the most recent 12-hour boundary (`00:00` or `12:00`) and carries the completion trailer.
 3. **Temp-file + trailer verification + atomic publish**: Streams `pg_dump --no-password -U "$POSTGRES_USER" "$POSTGRES_DB"` from `postgres-primary-0` into a hidden temp file (`mktemp "$directory/.postgres-XXXXXXXX"` with an `EXIT` cleanup trap). Only if the last 12 lines contain `-- PostgreSQL database dump complete` does it `mv` the file to `~/pfa-backups/pfa-<YYYYMMDDTHHMMSSZ>-<rand>.sql`. Partial or interrupted dumps are never published as `pfa-*.sql`.
@@ -62,3 +63,11 @@ Look at the safety guards in [k8s/host/backup-postgres.sh](../../../k8s/host/bac
 | Off-machine / offsite copy | **Host-local only (`~/pfa-backups`)** | Protects against accidental drops or cluster PVC corruption, not laptop theft or total host drive failure unless synced offsite with encryption. |
 
 When restoring manually into a freshly provisioned primary cluster, stop `command-service`, `auth-service`, and `query-service` writes first, verify the cluster roles exist, restore the verified `.sql` dump with `psql -v ON_ERROR_STOP=1`, re-seed `postgres-replica` (delete its old PVC or data directory so `pg_basebackup` runs fresh against the restored timeline), and then resume application traffic and verify queries.
+
+## 5. Offline full-storage backups and atomic restore (`varavu`)
+
+For the dual-runtime shared storage directory (`/srv/varavu`, covering PostgreSQL primary/replica, Redis, RabbitMQ, MinIO receipts, PaddleOCR cache, and `storage.map`), [scripts/varavu](../../../scripts/varavu) provides offline full-archive backup and restore:
+
+- **Create & verify an offline archive:** Stop the active runtime (`sudo varavu stop`), then run `sudo varavu backup --full` (writes a private tar archive with `--numeric-owner --acls --xattrs --selinux` under `/srv/varavu-backups/` and immediately runs `tar --compare`).
+- **Stage & verify before touching live data:** `sudo varavu restore <archive>` confirms both runtimes and all containers are stopped, validates archive ownership and path safety, extracts + compares into a sibling staging directory, and verifies `storage.map` plus PostgreSQL/Redis/RabbitMQ/MinIO markers without modifying `/srv/varavu`.
+- **Atomic activation:** `sudo varavu restore <archive> --activate` checks `findmnt` to confirm no mounts remain under `/srv/varavu` or its mapped PVC paths, then calls Linux `renameat2(..., RENAME_EXCHANGE)` to atomically swap the live and restored directories while retaining the previous `/srv/varavu` copy at the staging path. Back up `/etc/varavu/*.cred` and the systemd host key separately.

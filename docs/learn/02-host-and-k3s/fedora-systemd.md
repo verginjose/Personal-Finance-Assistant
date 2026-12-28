@@ -48,6 +48,18 @@ Notice the strict privilege separation: `varavu-laptop-metrics.service` and `var
 | `varavu-restore-check.{timer,service}` | User (`systemctl --user`) | Sundays `12:30` (`Persistent=true`) | Streams the latest dump into an isolated `--network none` rootless Podman `postgres:15.20-alpine3.24` container with a `1g` tmpfs and verifies core table counts | [varavu-restore-check.timer](../../../k8s/host/varavu-restore-check.timer), [test-postgres-restore.sh](../../../k8s/host/test-postgres-restore.sh) |
 | `99-always-on.conf` | `systemd-logind` drop-in | Reloads `systemd-logind` | Sets `HandleLidSwitch`, `HandleLidSwitchExternalPower`, `HandleLidSwitchDocked`, and `IdleAction` to `ignore` | [fix-lid-suspend.sh](../../../k8s/host/fix-lid-suspend.sh) |
 
+## Dual-runtime Compose units (`scripts/systemd/`)
+
+When the host is migrated to the shared-storage dual-runtime setup (`sudo ./scripts/install-compose.sh`, kept up to date by `sudo varavu update`), five additional system units and one K3s drop-in coordinate K3s vs. Docker Compose:
+
+| Unit or drop-in | Scope | Schedule / lifecycle | What it does | Repo source |
+|---|---|---|---|---|
+| `varavu.service` | System (`root`) | Boot default after migration (`Conflicts=k3s.service`) | Decrypts `/etc/varavu/*.cred` into tmpfs `/run/varavu` via `systemd-creds`, starts the Docker Compose stack over `/srv/varavu`, verifies HTTP health & PG replication, then starts `cloudflared` | [varavu.service](../../../scripts/systemd/varavu.service) |
+| `k3s.service.d/varavu.conf` | System drop-in (`root`) | Attached to `k3s.service` (`Conflicts=varavu.service`) | Requires `/srv/varavu` and `/opt/varavu-compose`, and runs `ExecStartPre=/opt/varavu-compose/scripts/runtime.sh bind` so K3s PVCs mount the shared `/srv/varavu/*` directories | [k3s-varavu.conf](../../../scripts/systemd/k3s-varavu.conf) |
+| `varavu-sampler.{timer,service}` | System (`root`) | Every `30s` (`PartOf=varavu.service`) | Samples running Compose containers and `cluster-test` systemd timer state into `/run/varavu-laptop-metrics/` for Prometheus | [varavu-sampler.timer](../../../scripts/systemd/varavu-sampler.timer), [container-metrics.py](../../../scripts/container-metrics.py) |
+| `varavu-loki.{timer,service}` | System (`root`) | Every `30s` (`PartOf=varavu.service`) | Forwards filtered Compose container logs to Grafana Cloud Loki using encrypted systemd credentials | [varavu-loki.timer](../../../scripts/systemd/varavu-loki.timer), [compose-loki.py](../../../scripts/compose-loki.py) |
+| `varavu-cluster-test.{timer,service}` | System (unprivileged service) | `:00` & `:30` `Asia/Kolkata` (`PartOf=varavu.service`, `Requisite=varavu.service`) | Runs the same synthetic journeys and hourly OCR benchmark against Compose (`127.0.0.1:3001` + public HTTPS) and feeds `kube_cronjob_*` metrics | [varavu-cluster-test.timer](../../../scripts/systemd/varavu-cluster-test.timer), [cluster-test-runner.py](../../../scripts/cluster-test-runner.py) |
+
 ## Three Fedora-specific OS requirements
 
 1. **SELinux labels:**
@@ -87,8 +99,9 @@ sysctl fs.inotify.max_user_instances fs.inotify.max_user_watches
 # 3. Verify lid-close settings and zero suspend errors (read-only --check mode)
 bash k8s/host/fix-lid-suspend.sh --check
 
-# 4. Inspect active Varavu system and user units/timers
-systemctl list-units 'k3s*' 'varavu-*' --all --no-pager
+# 4. Inspect active Varavu runtimes, units, and timers
+varavu status
+systemctl list-units 'k3s*' 'varavu*' --all --no-pager
 systemctl --user list-timers 'varavu-*' --all --no-pager
 ```
 

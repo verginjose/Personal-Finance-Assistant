@@ -12,14 +12,20 @@ fail() { echo "$*" >&2; exit 1; }
 access_ready() {
   python3 -I - "$host" <<'PY'
 import http.client
+import socket
 import sys
 from urllib.parse import urlsplit
 
 host = sys.argv[1]
 for path in ('/', '/api/status'):
     conn = http.client.HTTPSConnection(host, timeout=10)
-    conn.request('GET', path)
-    resp = conn.getresponse()
+    try:
+        conn.request('GET', path)
+        resp = conn.getresponse()
+    except socket.gaierror:
+        raise SystemExit(f'DNS lookup failed for {host}. Check the published tunnel route and proxied DNS record, then retry sudo ./scripts/portainer.sh connect.') from None
+    except (OSError, http.client.HTTPException) as exc:
+        raise SystemExit(f'Cannot verify Cloudflare Access for {host}: {exc}') from None
     loc = urlsplit(resp.getheader('Location', ''))
     if not (resp.status in (302,303,307) and loc.scheme == 'https'
             and loc.hostname == 'josev.cloudflareaccess.com'
@@ -52,6 +58,18 @@ case ${1:-} in
     cd "$(dirname "$0")/.."
     [[ -S /var/run/docker.sock ]] || fail 'Docker socket unavailable'
     [[ ! -L $root ]] || fail 'Unexpected installation path'
+    if [[ ${2:-} == --install-policy ]]; then
+      [[ $(getenforce) == Enforcing ]] || fail 'Expected an enforcing Fedora host'
+      [[ $(stat -Lc %C /var/run/docker.sock) == *:container_var_run_t:* ]] || fail 'Unexpected socket type'
+      tmp=$(mktemp -d)
+      trap 'rm -f "$tmp/varavu_portainer.mod" "$tmp/varavu_portainer.pp"; rmdir "$tmp"' EXIT
+      checkmodule -M -m -o "$tmp/varavu_portainer.mod" scripts/varavu_portainer.te
+      semodule_package -o "$tmp/varavu_portainer.pp" -m "$tmp/varavu_portainer.mod"
+      semodule -i "$tmp/varavu_portainer.pp"
+    fi
+    modules=$(semodule -l)
+    grep -qE '^varavu_portainer([[:space:]]|$)' <<<"$modules" ||
+      fail 'Dedicated Portainer policy missing. Run ./scripts/setup.sh --portainer-policy to opt in.'
     install -d -m 0755 "$root"
     install -m 0644 compose.portainer.yml "$root/"
     install -m 0755 scripts/portainer.sh "$root/"
@@ -59,11 +77,14 @@ case ${1:-} in
     "${dc[@]}" up -d
     for i in {1..30}; do
       if local_ready 2>/dev/null; then
+        [[ $(docker inspect -f '{{.ProcessLabel}}' varavu-portainer) == *:varavu_portainer_t:* ]] ||
+          fail 'Unexpected Portainer process label'
         echo 'Local Portainer is ready at https://127.0.0.1:9443'
         exit 0
       fi
       sleep 1
     done
+    docker logs --tail 4 varavu-portainer 2>&1 | grep -E 'failed validating flags|invalid trusted origin' >&2 || true
     fail 'Check sudo docker logs --tail 30 varavu-portainer' ;;
   connect)
     connect

@@ -10,7 +10,7 @@ import signal
 import subprocess
 import threading
 
-SERVICES = {'auth-service', 'edge-router', 'command-service', 'query-service', 'frontend', 'ocr-service'}
+SERVICES = {'auth-service', 'edge-router', 'command-service', 'query-service', 'ocr-service'}
 
 
 def build_images(services, env, root, output, jobs=2, executable='buildctl'):

@@ -35,47 +35,6 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: frontend-ingress
-  namespace: pfa
-spec:
-  podSelector:
-    matchLabels:
-      app: frontend
-  policyTypes:
-  - Ingress
-  - Egress
-  ingress:
-  - from:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    - podSelector:
-        matchLabels:
-          app: cloudflared
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: argo-rollouts
-      podSelector:
-        matchLabels:
-          app.kubernetes.io/name: argo-rollouts
-    - podSelector:
-        matchLabels:
-          app: cluster-test
-    ports:
-    - protocol: TCP
-      port: 80
-  egress:
-  - to:
-    - podSelector:
-        matchLabels:
-          app: edge-router
-    ports:
-    - protocol: TCP
-      port: 8080
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: edge-router-ingress
   namespace: pfa
 spec:
@@ -87,12 +46,15 @@ spec:
   - Egress
   ingress:
   - from:
-    - podSelector:
+    - namespaceSelector:
         matchLabels:
-          app: frontend
+          kubernetes.io/metadata.name: kube-system
     - podSelector:
         matchLabels:
           app: cloudflared
+    - podSelector:
+        matchLabels:
+          app: cluster-test
     ports:
     - protocol: TCP
       port: 8080
@@ -747,13 +709,6 @@ spec:
   policyTypes:
   - Egress
   egress:
-  - to:
-    - podSelector:
-        matchLabels:
-          app: frontend
-    ports:
-    - protocol: TCP
-      port: 80
   - to:
     - podSelector:
         matchLabels:

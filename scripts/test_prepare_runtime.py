@@ -44,7 +44,7 @@ class Preparation(unittest.TestCase):
              patch.object(prepare.sp, 'check_output', side_effect=['user:x:999:999:', 'config']):
             prepare.prepare()
             calls = run.call_args_list
-            self.assertEqual(sum(c.args[0][0] == 'skopeo' for c in calls), 6)
+            self.assertEqual(sum(c.args[0][0] == 'skopeo' for c in calls), 5)
             sealed = {}
             for call in calls:
                 args = call.args[0]
@@ -96,7 +96,7 @@ class ImageRefresh(unittest.TestCase):
         self.images = prepare.deployed_images()
         self.services = {name: dict(image=image, pull_policy='never', environment={'KEEP': 'unchanged'})
                          for name, (_, image) in self.images.items()}
-        self.services['frontend']['image'] = 'varavu/frontend:previous'
+        self.services['query-service']['image'] = 'varavu/query-service:previous'
         self.original = json.dumps({'services': self.services})
         self.live.write_text(self.original)
         self.run = self.enterContext(patch.object(prepare.sp, 'run'))
@@ -122,16 +122,16 @@ class ImageRefresh(unittest.TestCase):
             if args[0] == 'bash':
                 self.assert_previous_credential()
                 self.assertEqual(args, ['bash', 'scripts/runtime.sh', 'config'])
-                self.assertEqual(json.loads(self.live.read_text())['services']['frontend']['image'],
-                                 self.images['frontend'][1])
+                self.assertEqual(json.loads(self.live.read_text())['services']['query-service']['image'],
+                                 self.images['query-service'][1])
             return result
 
         self.run.side_effect = command
         prepare.refresh_images()
         copies = [call.args[0][-2:] for call in self.run.call_args_list if call.args[0][0] == 'skopeo']
         self.assertEqual(copies, [['docker://' + self.images[name][0], 'docker-daemon:' + self.images[name][1]]
-                                  for name in ('frontend', 'auth-service')])
-        self.services['frontend']['image'] = self.images['frontend'][1]
+                                  for name in ('auth-service', 'query-service')])
+        self.services['query-service']['image'] = self.images['query-service'][1]
         self.assertEqual(json.loads(self.live.read_text())['services'], self.services)
         self.assertEqual(self.sealed.read_bytes(), b'new encrypted credential')
         self.assertEqual(list(self.folder.iterdir()), [self.sealed])
@@ -157,7 +157,7 @@ class ImageRefresh(unittest.TestCase):
         self.assert_previous_credential()
 
     def test_unfinished_rollout_and_stale_deployment_stop_before_copy(self):
-        for name, status in [('frontend', {'phase': 'Progressing'}),
+        for name, status in [('query-service', {'phase': 'Progressing'}),
                              ('command-service', {'stableRS': 'old'}),
                              ('edge-router', {'observedGeneration': 6})]:
             with self.subTest(name=name), patch.dict(self.objects[name]['status'], status):
@@ -166,7 +166,7 @@ class ImageRefresh(unittest.TestCase):
                 self.run.assert_not_called()
 
     def test_deployment_change_during_copy_rejects_candidate(self):
-        changed = {**self.images, 'frontend': ('changed', 'changed')}
+        changed = {**self.images, 'query-service': ('changed', 'changed')}
         with patch.object(prepare, 'deployed_images', side_effect=[self.images, changed]):
             with self.assertRaisesRegex(RuntimeError, 'changed during refresh'):
                 prepare.refresh_images()

@@ -91,7 +91,7 @@ spec:
                         valueFrom:
                           secretKeyRef: {name: synthetic-credentials, key: seed}
                       - name: TARGET_URL
-                        value: http://frontend.pfa.svc.cluster.local.
+                        value: http://edge-router.pfa.svc.cluster.local.:8080
                     resources:
                       requests: {cpu: 10m, memory: 20Mi}
                       limits: {cpu: 150m, memory: 48Mi}

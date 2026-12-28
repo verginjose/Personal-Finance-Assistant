@@ -131,7 +131,7 @@ class RuntimeTests(unittest.TestCase):
                 (scope/name).write_text(value)
             samples=list(metrics.sample(f'redis {cid} running healthy 2',Path(d)))
             self.assertIn('varavu_container_up{service="redis"} 1',samples)
-            self.assertIn('varavu_container_up{service="frontend"} 0',samples)
+            self.assertIn('varavu_container_up{service="edge-router"} 0',samples)
             self.assertIn('varavu_container_memory_bytes{service="redis"} 400',samples)
             self.assertIn('varavu_container_cpu_seconds_total{service="redis"} 3.0',samples)
             self.assertIn('varavu_container_up{service="redis"} 0',

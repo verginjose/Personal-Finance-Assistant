@@ -4,7 +4,6 @@ resources:
   - auth-service.yaml
   - command-service.yaml
   - edge-router.yaml
-  - frontend.yaml
   - network-policies.yaml
   - ocr-service.yaml
   - query-service.yaml

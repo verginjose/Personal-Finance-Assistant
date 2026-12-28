@@ -17,9 +17,9 @@ spec:
   egress:
     - to:
         - podSelector:
-            matchLabels: {app: frontend}
+            matchLabels: {app: edge-router}
       ports:
-        - {protocol: TCP, port: 80}
+        - {protocol: TCP, port: 8080}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

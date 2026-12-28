@@ -67,5 +67,3 @@ services:
     networks:
       finance-network:
         aliases: [edge-router.pfa, edge-router.pfa.svc, edge-router.pfa.svc.cluster.local]
-  frontend:
-    restart: on-failure

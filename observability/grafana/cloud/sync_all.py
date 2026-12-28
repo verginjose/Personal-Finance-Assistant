@@ -68,10 +68,10 @@ def sync(client, *, check=False, dashboards_only=False, alerts_only=False, oci_o
                            {'dashboard': oci_dash, 'folderUid': 'varavu-oci', 'overwrite': True})
         if not oci_only:
             for dash in import_cloud.dashboards(METRICS_UID, None, LOKI_UID):
-                actions.append(('dashboard', import_cloud.FOLDER_UID, dash['uid']))
+                actions.append(('dashboard', 'varavu-k3s', dash['uid']))
                 if not check:
                     client.request('POST', '/api/dashboards/db',
-                                   {'dashboard': dash, 'folderUid': import_cloud.FOLDER_UID, 'overwrite': True})
+                                   {'dashboard': dash, 'folderUid': 'varavu-k3s', 'overwrite': True})
 
     if not dashboards_only:
         existing = {r['uid']: r for r in client.request('GET', '/api/v1/provisioning/alert-rules')}

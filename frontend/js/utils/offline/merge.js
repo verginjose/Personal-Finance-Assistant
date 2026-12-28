@@ -3,7 +3,7 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 const PERSONAL_FIELDS = [
-  'name', 'amount', 'currency', 'type', 'category', 'note', 'createdAt',
+  'name', 'amount', 'currency', 'type', 'category', 'note', 'description', 'subcategory', 'createdAt',
   'transactionKind', 'recurring', 'recurringPeriod', 'originalTransactionId',
   'receiptUrl', 'userId',
 ];
@@ -13,7 +13,8 @@ const GROUP_FIELDS = [
   'expenseCategory', 'expenseDate', 'splitDetails', 'receiptUrl',
 ];
 
-export const isConflictError = (error) => error?.status === 409;
+export const isConflictError = (error) => error?.status === 409
+  && !/expired|operation key/i.test(error.message);
 export const isAlreadyDeletedError = (error) => error?.status === 404 || error?.status === 410;
 
 function normalizeScalar(field, value) {
@@ -27,6 +28,9 @@ function normalizeScalar(field, value) {
 }
 
 function sameValue(field, left, right) {
+  if (field === 'splitDetails' && Array.isArray(left) && Array.isArray(right)) {
+    return JSON.stringify(canonicalSplits(left)) === JSON.stringify(canonicalSplits(right));
+  }
   const a = normalizeScalar(field, left);
   const b = normalizeScalar(field, right);
   if (a === b) return true;
@@ -34,6 +38,23 @@ function sameValue(field, left, right) {
     return JSON.stringify(a) === JSON.stringify(b);
   }
   return false;
+}
+
+// Display names and response order are not part of an allocation.
+function canonicalSplits(rows) {
+  return rows.filter(row => row.value == null || Number(row.value) !== 0)
+    .map(({ userId, value }) => [String(userId), value == null ? null : Number(value)])
+    .sort(([a], [b]) => a.localeCompare(b));
+}
+
+function draftSplits(draft, base) {
+  if (draft?.splitType !== 'EQUAL') return draft?.splitDetails;
+  if (Array.isArray(draft.participants)) return draft.participants.map(userId => ({ userId }));
+  // A full equal-split edit with no selection includes all members.
+  if (draft.amount != null && Array.isArray(base?.splits)) {
+    return base.splits.map(({ userId }) => ({ userId }));
+  }
+  return undefined;
 }
 
 function serverSplitDetails(server) {
@@ -93,13 +114,15 @@ export function mergeGroupExpense(base, draft, server) {
 
   for (const field of GROUP_FIELDS) {
     if (field === 'splitDetails') {
-      const hasDraftSplits = Array.isArray(draft?.splitDetails);
-      const splitsUnchanged = hasDraftSplits && baseSplits
-        && !draftAmountChanged && !draftSplitTypeChanged
-        && sameValue('splitDetails', draft.splitDetails, baseSplits);
-      if (splitsUnchanged && latestSplits) merged.splitDetails = latestSplits;
-      else if (hasDraftSplits) merged.splitDetails = draft.splitDetails;
-      else if (latestSplits) merged.splitDetails = latestSplits;
+      const requested = draftSplits(draft, base);
+      const unchanged = requested && baseSplits && !draftAmountChanged && !draftSplitTypeChanged
+        && sameValue('splitDetails', requested, baseSplits);
+      const selected = unchanged ? latestSplits : requested || latestSplits;
+      if (merged.splitType === 'EQUAL') {
+        if (selected?.length) merged.participants = selected.map(s => s.userId);
+      } else if (selected) {
+        merged.splitDetails = selected;
+      }
       continue;
     }
     const hasDraft = draft && Object.hasOwn(draft, field) && draft[field] !== undefined;
@@ -118,7 +141,15 @@ export function mergeGroupExpense(base, draft, server) {
 
 export function groupExpenseMatches(draft, server) {
   if (!draft || !server) return false;
-  for (const field of ['description', 'amount', 'currency', 'paidBy', 'splitType', 'expenseCategory']) {
+  for (const field of GROUP_FIELDS) {
+    if (field === 'splitDetails') {
+      const requested = draftSplits(draft, server);
+      if (!requested) continue;
+      // Query returns monetary shares, not the original percentage weights.
+      if (draft.splitType === 'PERCENTAGE' && !server.splitDetails) return false;
+      if (!sameValue(field, requested, serverSplitDetails(server))) return false;
+      continue;
+    }
     if (!Object.hasOwn(draft, field) || draft[field] === undefined) continue;
     if (!sameValue(field, draft[field], server[field])) return false;
   }
@@ -132,6 +163,8 @@ export function groupExpenseMatches(draft, server) {
  */
 export function hasGroupExpenseConflict(base, draft, server) {
   if (!base || !draft || !server) return true;
+  if (server.splitType === 'PERCENTAGE' && !server.splitDetails) return true;
+  const requested = draftSplits(draft, base);
   const baseSplits = serverSplitDetails(base);
   const latestSplits = serverSplitDetails(server);
   const draftAmountChanged = Object.hasOwn(draft, 'amount') && draft.amount !== undefined
@@ -143,14 +176,14 @@ export function hasGroupExpenseConflict(base, draft, server) {
 
   for (const field of GROUP_FIELDS) {
     if (field === 'splitDetails') {
-      const hasDraftSplits = Array.isArray(draft.splitDetails);
+      const hasDraftSplits = Array.isArray(requested);
       const draftSplitsChanged = hasDraftSplits
         && (!baseSplits || draftAmountChanged || draftSplitTypeChanged
-          || !sameValue('splitDetails', draft.splitDetails, baseSplits));
+          || !sameValue('splitDetails', requested, baseSplits));
       const serverSplitsChanged = serverAmountChanged || serverSplitTypeChanged
         || (baseSplits && latestSplits && !sameValue('splitDetails', latestSplits, baseSplits));
       if (draftSplitsChanged && serverSplitsChanged
-          && (!latestSplits || !sameValue('splitDetails', draft.splitDetails, latestSplits))) {
+          && (!latestSplits || !sameValue('splitDetails', requested, latestSplits))) {
         return true;
       }
       continue;
@@ -166,14 +199,20 @@ export function hasGroupExpenseConflict(base, draft, server) {
 }
 
 export async function fetchGroupExpense(transport, owner, group, target) {
-  for (let page = 0; page < 5; page++) {
-    const res = await transport(owner, 'GET', `/query/groups/${group}/expenses`, {
-      params: { page, size: 50, consistency: 'primary' },
+  let expense;
+  try {
+    expense = await transport(owner, 'GET', `/query/groups/${group}/expenses/${target}`, {
+      params: { userId: owner, consistency: 'primary' },
     });
-    const list = Array.isArray(res?.content) ? res.content : [];
-    const found = list.find((item) => item.id === target);
-    if (found) return found;
-    if (page + 1 >= (res?.totalPages ?? 1) || !list.length) break;
+  } catch (error) {
+    // An unavailable route or missing group does not confirm deletion.
+    if (isAlreadyDeletedError(error) && !(error.rejected && error.message === 'Expense not found')) {
+      throw new Error('Could not verify the latest shared expense.', { cause: error });
+    }
+    throw error;
   }
-  return null;
+  if (expense?.id !== target || !Number.isSafeInteger(expense.revision) || expense.revision < 0) {
+    throw new Error('Could not verify the latest shared expense.');
+  }
+  return expense;
 }

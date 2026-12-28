@@ -143,8 +143,9 @@ export function createWebLedger({ store, transport, onChange }) {
         const key = suppliedKey || `varavu-offline:${kind}:${crypto.randomUUID()}`;
         const version = kind === 'create' ? 'none'
           : suppliedVersion !== undefined ? suppliedVersion
-            : Object.hasOwn(base || {}, 'updatedAt') && supplied > 0 ? versionOf(base) : versionOf(current);
-        const baseSnapshot = kind === 'update' ? (base || current || null) : undefined;
+            : Object.hasOwn(base || input, 'updatedAt') && supplied > 0 ? versionOf(base || input) : versionOf(current);
+        // The edit payload holds new values. Only the pre-edit row is a merge base.
+        const baseSnapshot = kind === 'update' ? (base || current) : undefined;
         state.pending.push({
           key, kind, target, body, version, name: current?.name ?? body?.name,
           ...(baseSnapshot ? { base: baseSnapshot } : {}),
@@ -252,6 +253,13 @@ export function createWebLedger({ store, transport, onChange }) {
                 key: freshKey,
                 version: versionOf(server),
               });
+              // Persist the new wire key and body before a possibly ambiguous send.
+              await access(owner, state => {
+                const pending = state.pending.find(item => item.key === op.key);
+                if (!pending) throw new Error('Pending change no longer exists.');
+                pending.request = retryReq;
+                return { state };
+              });
               try {
                 confirmed = await attemptReplay(retryReq);
                 resolved = true;
@@ -262,7 +270,8 @@ export function createWebLedger({ store, transport, onChange }) {
                   resolved = true;
                   break;
                 }
-                if (!isConflictError(retryError)) throw retryError;
+                if (!retryError.rejected) throw retryError;
+                if (!isConflictError(retryError)) break;
               }
             }
             if (!resolved) {

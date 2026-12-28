@@ -575,3 +575,31 @@ it('keeps a genuine cold offline cache miss distinguishable from access denial',
     throw Object.assign(new Error('Denied'), { status: 403 });
   })).rejects.toMatchObject({ status: 403 });
 });
+
+it('persists the conflict retry in SQLite before sending and replays it after restart', async () => {
+  const { ledger, transport, restart, setOwner } = setup();
+  const base = { ...testEntry, id: 10, updatedAt: version, createdAt: version };
+  const latest = { ...base, name: 'Tea', updatedAt: '2026-12-04T12:01:00Z' };
+  transport.mockResolvedValue(page(base));
+  ledger.kick();
+  await vi.waitFor(async () => expect((await ledger.status(user)).phase).toBe('ready'));
+  const puts = [];
+  transport.mockImplementation(async (_owner, method, path, opts) => {
+    if (method === 'GET') return path === '/query/entries/10' ? latest : page(latest);
+    puts.push(opts);
+    if (puts.length === 1) throw Object.assign(new Error('Changed'), { status: 409, rejected: true });
+    if (puts.length === 2) throw new Error('Lost reply');
+    return { ...opts.body, offlineAppliedVersion: latest.updatedAt };
+  });
+  await ledger.enqueue(user, 'update', { ...base, amount: 60, description: 'Milk' });
+  await vi.waitFor(() => expect(puts).toHaveLength(2));
+  setOwner(null);
+  const reopened = restart();
+  setOwner(user);
+  reopened.kick();
+  await vi.waitFor(async () => expect((await reopened.status(user)).pending).toBe(0));
+  expect(puts[1].body).toMatchObject({ amount: 60, name: 'Tea', description: 'Milk' });
+  expect(puts[2]).toEqual(puts[1]);
+  setOwner(null);
+  reopened.kick();
+});

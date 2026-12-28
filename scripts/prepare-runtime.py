@@ -10,6 +10,7 @@ import tempfile
 from urllib.parse import quote
 
 etc = Path('/etc/varavu')
+runtime = Path('/run/varavu')
 apps = ('frontend', 'edge-router', 'auth-service', 'command-service', 'query-service', 'ocr-service')
 
 
@@ -22,12 +23,13 @@ def secret(name):
             for k, v in get('secret', name)['data'].items()}
 
 
-def write(name, value, mode=0o600):
+def seal(name, value, *, directory=None):
     if not value:
         raise ValueError(f'Empty {name}')
-    path = etc / name
-    path.write_text(value)
-    path.chmod(mode)
+    # Bind the ciphertext to its purpose. Plaintext only crosses stdin.
+    label = name.replace('/', '.')
+    sp.run(['systemd-creds', 'encrypt', '--with-key=host', '--name=' + label,
+            '-', str((directory or etc) / (label + '.cred'))], input=value.encode(), check=True)
 
 
 def dotenv(values):
@@ -73,7 +75,9 @@ def deployed_images():
 
 
 def refresh_images():
-    live = etc / 'live.json'
+    if os.environ.get('RUNTIME_DIRECTORY') != str(runtime):
+        raise RuntimeError('Image refresh requires the systemd runtime directory')
+    live = runtime / 'live.json'
     config = json.loads(live.read_text())
     services = config['services']
     images = deployed_images()
@@ -85,52 +89,48 @@ def refresh_images():
             copy_image(source, local)
         service.update(image=local, pull_policy='never')
 
-    # Validate the complete set and the merged Compose model before replacing
-    # anything. The candidate contains secrets and must stay on the same filesystem.
+    # Only edit the transient copy decrypted by runtime.sh. A failed refresh
+    # leaves the persistent credential intact and systemd cleans up the tmpfs.
     sp.run(['docker', 'image', 'inspect', *(local for _, local in images.values())],
            stdout=sp.DEVNULL, check=True)
-    with tempfile.NamedTemporaryFile(dir=etc, suffix='.json', mode='w', delete=False) as staged:
-        candidate = Path(staged.name)
-        try:
-            json.dump(config, staged)
-            staged.flush()
-            os.fsync(staged.fileno())
-            sp.run(['bash', 'scripts/runtime.sh', 'config', str(candidate)], check=True)
-            if deployed_images() != images:
-                raise RuntimeError('K3s images changed during refresh. Retry the switch.')
-            os.replace(candidate, live)
-        finally:
-            candidate.unlink(missing_ok=True)
+    payload = json.dumps(config)
+    live.write_text(payload)
+    sp.run(['bash', 'scripts/runtime.sh', 'config'], check=True)
+    with tempfile.TemporaryDirectory(dir=etc) as directory:
+        candidate = Path(directory) / 'live.json.cred'
+        seal('live.json', payload, directory=candidate.parent)
+        if not candidate.stat().st_size:
+            raise RuntimeError('Empty encrypted Compose configuration')
+        candidate.chmod(0o600)
+        if deployed_images() != images:
+            raise RuntimeError('K3s images changed during refresh. Retry the switch.')
+        os.replace(candidate, etc / candidate.name)
 
 
 def prepare():
-    for folder in ('metrics', 'postgres-tls', 'pg-security'):
-        (etc / folder).mkdir(exist_ok=True)
-        (etc / folder).chmod(0o755)
     tls = secret('postgres-tls')
     for key in ('tls.crt', 'ca.crt', 'tls.key'):
-        write('postgres-tls/' + key, tls[key], 0o600 if key == 'tls.key' else 0o644)
-    os.chown(etc / 'postgres-tls/tls.key', 999, 999)
+        seal('postgres-tls/' + key, tls[key])
     pg = get('configmap', 'postgres-security')['data']
     # Allow only authenticated TLS clients on this private Docker network.
     hba = pg['pg_hba.conf']
     if '10.42.0.0/16' not in hba or 'trust' in hba:
         raise ValueError('Review changed pg_hba rules')
-    write('pg-security/pg_hba.conf', hba.replace('10.42.0.0/16', 'samenet'), 0o644)
-    write('pg-security/pg_ident.conf', pg['pg_ident.conf'], 0o644)
+    seal('pg-security/pg_hba.conf', hba.replace('10.42.0.0/16', 'samenet'))
+    seal('pg-security/pg_ident.conf', pg['pg_ident.conf'])
     passwd = sp.check_output(['kubectl', '-n', 'pfa', 'exec', 'postgres-primary-0',
                               '-c', 'postgres', '--', 'cat', '/etc/passwd'], text=True)
     if ':999:999:' not in passwd:
         raise ValueError('Unexpected PostgreSQL UID')
-    write('pg-security/passwd', passwd, 0o644)
+    seal('pg-security/passwd', passwd)
     metrics = secret('grafana-cloud-metrics')
-    write('metrics/token', metrics['token'], 0o444)
-    write('metrics/postgres-password', secret('postgres-grafana-secrets')['DB_PASSWORD'], 0o444)
+    seal('metrics/token', metrics['token'])
+    seal('metrics/postgres-password', secret('postgres-grafana-secrets')['DB_PASSWORD'])
     config = sp.check_output([sys.executable, '-I', 'observability/prometheus/render-cloud.py'],
                              env=dict(os.environ, GRAFANA_CLOUD_REMOTE_WRITE_URL=metrics['url'],
                                       GRAFANA_CLOUD_METRICS_USER=metrics['username']), text=True)
-    write('metrics/prometheus.yml', config, 0o444)
-    write('rabbitmq.conf', get('configmap', 'rabbitmq-config')['data']['rabbitmq.conf'], 0o644)
+    seal('metrics/prometheus.yml', config)
+    seal('rabbitmq.conf', get('configmap', 'rabbitmq-config')['data']['rabbitmq.conf'])
     values = dict(API_GATEWAY_PORT='8080', UPSERT_SERVICE_PORT='8081', ANALYTICS_SERVICE_PORT='8084')
     for name, keys in {
         'postgres-secrets': 'DB_NAME DB_USER DB_PASSWORD',
@@ -165,9 +165,9 @@ def prepare():
                     env[key] = data[key].replace('$', '$$')
             if not data['DB_USER'] or not data['DB_PASSWORD']:
                 raise ValueError(f'Missing DB credentials for {app}')
-            svc.update(environment=env, volumes=['/etc/varavu/postgres-tls/ca.crt:/etc/postgres-ca.crt:ro,z'])
-    write('compose.env', dotenv(values))
-    write('live.json', json.dumps({'services': services}))
+            svc.update(environment=env, volumes=['/run/varavu/postgres-tls/ca.crt:/etc/postgres-ca.crt:ro,z'])
+    seal('compose.env', dotenv(values))
+    seal('live.json', json.dumps({'services': services}))
 
 
 if __name__ == '__main__':

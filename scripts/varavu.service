@@ -9,6 +9,9 @@ RequiresMountsFor=/srv/varavu /opt/varavu-compose
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+RuntimeDirectory=varavu
+RuntimeDirectoryMode=0700
+UMask=0077
 ExecStart=/opt/varavu-compose/scripts/runtime.sh up
 ExecStopPost=/opt/varavu-compose/scripts/runtime.sh down
 TimeoutStartSec=720

@@ -43,12 +43,28 @@ class Preparation(unittest.TestCase):
              patch.object(prepare.os, 'umask'), patch.object(prepare.sp, 'run') as run, \
              patch.object(prepare.sp, 'check_output', side_effect=['user:x:999:999:', 'config']):
             prepare.prepare()
-            self.assertEqual(run.call_count, 6)
-            config = json.loads((Path(d) / 'live.json').read_text())
+            calls = run.call_args_list
+            self.assertEqual(sum(c.args[0][0] == 'skopeo' for c in calls), 6)
+            sealed = {}
+            for call in calls:
+                args = call.args[0]
+                if args[0] != 'systemd-creds':
+                    continue
+                label = Path(args[-1]).stem
+                self.assertEqual(args[:-1], ['systemd-creds', 'encrypt', '--with-key=host',
+                                             '--name=' + label, '-'])
+                self.assertTrue(call.kwargs['check'])
+                sealed[label] = call.kwargs['input'].decode()
+            self.assertEqual(set(sealed), {
+                'compose.env', 'live.json', 'rabbitmq.conf', 'metrics.token',
+                'metrics.postgres-password', 'metrics.prometheus.yml',
+                'postgres-tls.tls.key', 'postgres-tls.ca.crt', 'postgres-tls.tls.crt',
+                'pg-security.pg_hba.conf', 'pg-security.pg_ident.conf', 'pg-security.passwd'})
+            self.assertEqual(list(Path(d).iterdir()), [])
+            config = json.loads(sealed['live.json'])
             self.assertEqual(set(config['services']), set(prepare.apps))
-            self.assertEqual((Path(d) / 'live.json').stat().st_mode & 0o777, 0o600)
-            self.assertIn('%24%23%40%3A', (Path(d) / 'compose.env').read_text())
-            self.assertIn('samenet', (Path(d) / 'pg-security/pg_hba.conf').read_text())
+            self.assertIn('%24%23%40%3A', sealed['compose.env'])
+            self.assertIn('samenet', sealed['pg-security.pg_hba.conf'])
             for service in ('auth-service', 'command-service', 'query-service'):
                 self.assertEqual(config['services'][service]['environment']['PGSSLMODE'], 'verify-full')
 
@@ -61,7 +77,12 @@ class ImageRefresh(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(prepare, 'etc', self.folder))
-        self.live = self.folder / 'live.json'
+        runtime = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(prepare, 'runtime', runtime))
+        self.enterContext(patch.dict(prepare.os.environ, RUNTIME_DIRECTORY=str(runtime)))
+        self.live = runtime / 'live.json'
+        self.sealed = self.folder / 'live.json.cred'
+        self.sealed.write_bytes(b'previous encrypted credential')
         self.objects = {}
         for app in prepare.apps:
             obj = fixture('deployment' if app == 'edge-router' else 'rollout', app)
@@ -79,18 +100,29 @@ class ImageRefresh(unittest.TestCase):
         self.original = json.dumps({'services': self.services})
         self.live.write_text(self.original)
         self.run = self.enterContext(patch.object(prepare.sp, 'run'))
-        self.run.return_value.returncode = 0
+        self.run.side_effect = self.command
+
+    def command(self, args, **kwargs):
+        if args[0] == 'systemd-creds':
+            self.assertEqual(args[1:-1], ['encrypt', '--with-key=host', '--name=live.json', '-'])
+            self.assertEqual(kwargs['input'], self.live.read_bytes())
+            self.assertEqual(Path(args[-1]).parent.parent, self.folder)
+            Path(args[-1]).write_bytes(b'new encrypted credential')
+        return prepare.sp.CompletedProcess(args, 0)
+
+    def assert_previous_credential(self):
+        self.assertEqual(self.sealed.read_bytes(), b'previous encrypted credential')
+        self.assertEqual(list(self.folder.iterdir()), [self.sealed])
 
     def test_only_changed_and_pruned_images_are_copied(self):
         def command(args, **kwargs):
-            result = prepare.sp.CompletedProcess(args, 0)
+            result = self.command(args, **kwargs)
             if args == ['docker', 'image', 'inspect', self.images['auth-service'][1]]:
                 result.returncode = 1
             if args[0] == 'bash':
-                self.assertEqual(self.live.read_text(), self.original)
-                staged = Path(args[-1])
-                self.assertEqual(staged.stat().st_mode & 0o777, 0o600)
-                self.assertEqual(json.loads(staged.read_text())['services']['frontend']['image'],
+                self.assert_previous_credential()
+                self.assertEqual(args, ['bash', 'scripts/runtime.sh', 'config'])
+                self.assertEqual(json.loads(self.live.read_text())['services']['frontend']['image'],
                                  self.images['frontend'][1])
             return result
 
@@ -101,10 +133,12 @@ class ImageRefresh(unittest.TestCase):
                                   for name in ('frontend', 'auth-service')])
         self.services['frontend']['image'] = self.images['frontend'][1]
         self.assertEqual(json.loads(self.live.read_text())['services'], self.services)
-        self.assertEqual(self.live.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.sealed.read_bytes(), b'new encrypted credential')
+        self.assertEqual(list(self.folder.iterdir()), [self.sealed])
+        self.assertEqual(self.sealed.stat().st_mode & 0o777, 0o600)
 
     def test_copy_inspect_and_config_failures_leave_previous_config(self):
-        for fail in ['skopeo', 'docker', 'bash']:
+        for fail in ['skopeo', 'docker', 'bash', 'systemd-creds']:
             def command(args, **kwargs):
                 if args[0] == fail and kwargs.get('check'):
                     raise prepare.sp.CalledProcessError(1, args)
@@ -113,8 +147,14 @@ class ImageRefresh(unittest.TestCase):
             with self.subTest(fail=fail), self.assertRaises(prepare.sp.CalledProcessError):
                 self.run.side_effect = command
                 prepare.refresh_images()
-            self.assertEqual(self.live.read_text(), self.original)
-            self.assertEqual(list(self.folder.iterdir()), [self.live])
+            self.assert_previous_credential()
+
+    def test_refresh_requires_private_runtime(self):
+        with patch.dict(prepare.os.environ, RUNTIME_DIRECTORY='/tmp'):
+            with self.assertRaisesRegex(RuntimeError, 'systemd runtime'):
+                prepare.refresh_images()
+        self.run.assert_not_called()
+        self.assert_previous_credential()
 
     def test_unfinished_rollout_and_stale_deployment_stop_before_copy(self):
         for name, status in [('frontend', {'phase': 'Progressing'}),
@@ -130,8 +170,7 @@ class ImageRefresh(unittest.TestCase):
         with patch.object(prepare, 'deployed_images', side_effect=[self.images, changed]):
             with self.assertRaisesRegex(RuntimeError, 'changed during refresh'):
                 prepare.refresh_images()
-        self.assertEqual(self.live.read_text(), self.original)
-        self.assertEqual(list(self.folder.iterdir()), [self.live])
+        self.assert_previous_credential()
 
 
 if __name__ == '__main__':

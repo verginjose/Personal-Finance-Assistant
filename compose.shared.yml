@@ -10,22 +10,22 @@ services:
     <<: *pg
     volumes:
       - /srv/varavu/postgres-primary:/var/lib/postgresql/data:z
-      - /etc/varavu/postgres-tls:/etc/postgres-tls:ro,z
-      - /etc/varavu/pg-security:/etc/postgres-security:ro,z
-      - /etc/varavu/pg-security/passwd:/etc/passwd:ro,z
+      - /run/varavu/postgres-tls:/etc/postgres-tls:ro,z
+      - /run/varavu/pg-security:/etc/postgres-security:ro,z
+      - /run/varavu/pg-security/passwd:/etc/passwd:ro,z
   postgres-replica:
     <<: *pg
     volumes:
       - /srv/varavu/postgres-replica:/var/lib/postgresql/data:z
-      - /etc/varavu/postgres-tls:/etc/postgres-tls:ro,z
-      - /etc/varavu/pg-security:/etc/postgres-security:ro,z
-      - /etc/varavu/pg-security/passwd:/etc/passwd:ro,z
+      - /run/varavu/postgres-tls:/etc/postgres-tls:ro,z
+      - /run/varavu/pg-security:/etc/postgres-security:ro,z
+      - /run/varavu/pg-security/passwd:/etc/passwd:ro,z
   rabbitmq:
     restart: on-failure
     hostname: rabbitmq-0
     user: "100:101"
     volumes:
-      - /etc/varavu/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro,z
+      - /run/varavu/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro,z
       - /srv/varavu/rabbitmq:/var/lib/rabbitmq:z
   redis:
     restart: on-failure
@@ -62,6 +62,6 @@ services:
     environment:
       DATA_SOURCE_URI: postgres-primary:5432/${DB_NAME}?sslmode=verify-full&sslrootcert=/etc/postgres-ca.crt
     volumes:
-      - /etc/varavu/postgres-tls/ca.crt:/etc/postgres-ca.crt:ro,z
+      - /run/varavu/postgres-tls/ca.crt:/etc/postgres-ca.crt:ro,z
   frontend:
     restart: on-failure

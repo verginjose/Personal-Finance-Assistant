@@ -1,4 +1,4 @@
-[Understand Varavu](../README.md) / [Operations](README.md) / [Previous · Android release](android-release.md) / [Next · Capacity and NVMe](capacity-and-nvme.md)
+[Understand Varavu](../README.md) / [Operations](README.md) / [Previous · Android release](android-release.md) / [Next · Dual-runtime & CLI](dual-runtime-and-cli.md)
 
 # How do start, stop, scheduled backups, and restore checks keep data safe across laptop restarts?
 

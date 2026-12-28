@@ -30,21 +30,84 @@ administrators remain trusted. Docker can persist container environment
 variables in its own metadata. Keep Docker storage and backups protected.
 The installer refuses legacy plaintext files in /etc/varavu.
 
+## Unified CLI (`varavu`)
+
+Fresh installs place the CLI at `/usr/local/bin/varavu`. On an existing host,
+install or refresh managed host files from the repository root with:
+
+```bash
+sudo ./scripts/varavu update --check   # preview changes without writing
+sudo ./scripts/varavu update           # install/update scripts, units and CLI
+```
+
+`varavu update` validates runtime parity, syntax-checks all managed Bash and
+Python files, installs only changed files atomically, rolls back on failure,
+and reloads systemd without restarting running workloads.
+
+Daily commands:
+
+```bash
+varavu status                          # runtime and systemd timer states
+varavu parity                          # verify K3s, Compose and Prometheus parity
+sudo varavu doctor                     # check live storage, images, targets and routes
+sudo varavu switch compose             # stop K3s and start Docker Compose
+sudo varavu switch k3s                 # stop Docker Compose and start K3s
+sudo varavu stop                       # stop the active runtime (whole node on K3s)
+sudo varavu logs [service]             # recent stack or service logs
+sudo varavu stats                      # pod or container resource usage
+sudo varavu restart <service>          # restart one Compose service
+sudo varavu backup                     # online PostgreSQL dump for active runtime
+sudo varavu backup --full              # offline verified archive of /srv/varavu
+sudo varavu restore <archive>          # stage and verify an offline archive
+sudo varavu restore <archive> --activate  # atomic swap, retaining prior data
+```
+
 ## Operation and recovery
 
-- Check `sudo /opt/varavu-compose/scripts/runtime.sh status` and
-  `sudo journalctl -u varavu -b --no-pager`.
+- Check `varavu status` and `sudo varavu logs` (or `sudo journalctl -u varavu -b --no-pager`).
 - For preparation failures correct the reported problem and rerun. If staging
   fails, the installer attempts to resume the original K3s workloads. Do not
-  delete staging directories or overwrite any existing /srv/varavu.
+  delete staging directories or overwrite any existing `/srv/varavu`.
 - After the service is installed use `sudo systemctl restart varavu` to retry
-  Compose. Use `sudo /opt/varavu-compose/scripts/runtime.sh k3s` for K3s recovery.
-  Its pre-start hook mounts the current data over the original PVC directories.
-  Never bypass the hook, delete the PVCs, or restore older data over new writes.
-  The two services conflict in systemd. Docker must remain available for
-  ownership checks. Do not start an independent copy of the stack.
-- To switch back run `sudo /opt/varavu-compose/scripts/runtime.sh compose`. This also
-  stops the entire K3s node. Compose remains the boot default after installation.
-- With both services stopped, use
-  `sudo BACKUP_DIR=/path/on/another/disk /opt/varavu-compose/scripts/runtime.sh backup`
-  to create and compare a private offline archive. Back up credentials separately.
+  Compose. Use `sudo varavu switch k3s` for K3s recovery. Its pre-start hook
+  mounts the current data over the original PVC directories. Never bypass the
+  hook, delete the PVCs, or restore older data over new writes. The two
+  services conflict in systemd. Docker must remain available for ownership
+  checks. Do not start an independent copy of the stack.
+- To switch back run `sudo varavu switch compose`. This stops the entire K3s
+  node and synchronizes any newly built registry images into Docker before
+  starting Compose. Compose remains the boot default after installation.
+- For offline full backups, stop the stack with `sudo varavu stop` and run
+  `sudo varavu backup --full` (writes to `/srv/varavu-backups`), or pass
+  `BACKUP_DIR=/path/on/another/disk` to `/opt/varavu-compose/scripts/runtime.sh backup`.
+  Back up credentials under `/etc/varavu` and the systemd host key separately.
+- To recover from a trusted root-owned full archive, stop the active runtime
+  first (`sudo varavu stop`), verify with `sudo varavu restore <archive>`, and
+  swap atomically with `sudo varavu restore <archive> --activate`. The previous
+  `/srv/varavu` directory is preserved at the printed staging path.
+
+## Cluster Test on Compose
+
+For a previously migrated laptop, run `sudo ./scripts/enable-cluster-test.sh`
+from the repository **while K3s is running and Compose is stopped**. Fresh
+installations stage it automatically. The installer copies the test code and
+bundled synthetic receipts and encrypts the existing synthetic account seed
+with systemd-creds. Repeat after rotating that seed or changing the test.
+No database migration or switch occurs during setup.
+
+The next Compose start schedules the same two journeys at :00 and :30 IST
+with the hourly OCR benchmark. The unprivileged systemd job calls the
+loopback frontend on port 3001 and checks the public HTTPS endpoint. It writes
+and cleans up synthetic fixtures like the K3s job. The timer and any running
+test stop with varavu.service. A manual run with
+`sudo systemctl start varavu-cluster-test.service` also uses the test accounts.
+Avoid extra runs near a scheduled test because auth rate limits apply.
+
+Check `systemctl list-timers varavu-cluster-test.timer` and
+`sudo journalctl -u varavu-cluster-test.service -n 30`. The existing Compose
+sampler and laptop exporter publish the five kube_cronjob metrics with
+`job="workload-state"`, `namespace="pfa"`, `cronjob="cluster-test"` and the
+Cloud label `runtime="compose"`. Schedule and success timestamps appear after
+the first attempt and first success respectively. Creation time represents
+the current Compose session. The Compose Overview and warning use a 45-minute
+window from startup or last success. Test logs stay in the system journal.

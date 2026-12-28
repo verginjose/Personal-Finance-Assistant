@@ -1,0 +1,11 @@
+[Unit]
+Description=Sample Varavu Compose metrics while the stack is active
+PartOf=varavu.service
+
+[Timer]
+OnActiveSec=2s
+OnUnitActiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=varavu.service

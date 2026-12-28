@@ -2,7 +2,8 @@
 # Stage an offline copy. Original PVCs remain untouched.
 set -euo pipefail
 umask 077
-names=(postgres-primary postgres-replica redis rabbitmq minio paddle-model-cache)
+storage=$(python3 -IB "$(dirname "$0")/runtime_spec.py" storage)
+mapfile -t names <<< "$storage"
 base=/var/lib/rancher/k3s/storage
 dest=/srv/varavu
 fail() { echo "$*" >&2; exit 1; }

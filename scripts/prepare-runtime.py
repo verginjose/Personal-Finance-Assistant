@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess as sp
 import sys
 import tempfile
@@ -11,7 +12,7 @@ from urllib.parse import quote
 
 etc = Path('/etc/varavu')
 runtime = Path('/run/varavu')
-apps = ('frontend', 'edge-router', 'auth-service', 'command-service', 'query-service', 'ocr-service')
+apps = runpy.run_path(str(Path(__file__).with_name('runtime_spec.py')))['APPS']
 
 
 def get(kind, name):
@@ -58,6 +59,10 @@ def app_image(app, *, require_ready=False):
             raise RuntimeError(f'{app} has not finished deploying. Retry the switch when it is healthy.')
     containers = obj['spec']['template']['spec']['containers']
     image = next(c['image'] for c in containers if c['name'] == app)
+    return image_refs(app, image)
+
+
+def image_refs(app, image):
     if not re.fullmatch(r'127\.0\.0\.1:30500/finance/' + app + r':[\w.-]+@sha256:[a-f0-9]{64}', image):
         raise ValueError(f'Unexpected image for {app}')
     repo, digest = image.split('@')

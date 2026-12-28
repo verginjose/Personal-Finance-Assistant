@@ -1,0 +1,19 @@
+[Unit]
+Description=Send Varavu Compose logs to Grafana Cloud Loki
+After=docker.service varavu.service
+ConditionPathExists=/run/varavu/live.json
+
+[Service]
+Type=oneshot
+LoadCredentialEncrypted=compose-loki:/etc/varavu/compose-loki.cred
+StateDirectory=varavu-loki
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -IB /opt/varavu-compose/scripts/compose-loki.py send
+TimeoutStartSec=75
+MemoryMax=128M
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+LimitCORE=0

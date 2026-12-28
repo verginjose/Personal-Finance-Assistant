@@ -1,0 +1,11 @@
+[Unit]
+Description=Forward Docker logs while Varavu Compose is active
+PartOf=varavu.service
+
+[Timer]
+OnActiveSec=10s
+OnUnitActiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=varavu.service

@@ -36,7 +36,7 @@ Every workload uses the rollout strategy that matches its hardware and protocol 
 | `ocr-service` | `GET :8100/health` (`initialDelay: 30s`, `10s` x `30` = ~5.5 min) | `GET :8100/ready` (`15s`) | `GET :8100/health` (`30s`) | Long startup runway for PaddleOCR model load; `/ready` verifies RabbitMQ consumer; `terminationGracePeriodSeconds: 5` releases GPU promptly |
 | `postgres-primary` / `replica` | None | `exec: pg_isready` (`10s` / `15s` delay) | `exec: pg_isready` (`30s` / `40s` delay) | Local Unix socket check avoids TLS auth overhead |
 | `redis` | None | `exec: redis-cli ... ping` | `exec: redis-cli ... ping` | Authenticates with `$REDIS_PASSWORD` from `redis-secrets` |
-| `rabbitmq` | None | `exec: rabbitmq-diagnostics -q ping` (`10s`) | `exec: rabbitmq-diagnostics -q ping` (`30s`) | Plus `lifecycle.postStart` runs `ensure-service-user.sh` to reconcile user + queue max-length policies (`ocr-jobs` max 3, `overflow: reject-publish`) |
+| `rabbitmq` | None | TCP 5672 (`10s`) | TCP 5672 (`20s`) | Plus `lifecycle.postStart` runs `ensure-service-user.sh` to reconcile user + queue max-length policies (`ocr-jobs` max 3, `overflow: reject-publish`) |
 | `registry` | None | `tcpSocket: 5000` (`10s`) | `tcpSocket: 5000` (`20s`) | Must be TCP, not HTTP: `registry` requires mTLS client certs that kubelet probes do not present ([registry.yaml](../../../k8s/ci/registry.yaml)) |
 | `buildkitd` (`pfa-system`) | None | `exec: buildctl --tlscacert ... debug info` | None | Uses `debug info` (not `debug workers`, which reruns architecture probes under seccomp) |
 

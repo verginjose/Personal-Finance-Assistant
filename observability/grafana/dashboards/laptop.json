@@ -180,7 +180,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "topk(1, node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Core [0-9]+\"})",
+          "expr": "topk(1, node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(runtime, instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Core [0-9]+\"})",
           "legendFormat": "{{label}}",
           "instant": true,
           "range": false
@@ -233,7 +233,7 @@
     {
       "id": 3,
       "title": "Peak core in range",
-      "description": "Highest individual core sample in the selected window. Spikes between 15-second samples may be missed.",
+      "description": "Highest recorded core sample in the selected range. Shows one core if several share the peak.",
       "type": "stat",
       "gridPos": {
         "x": 8,
@@ -252,8 +252,8 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "max(max_over_time(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"}[$__range]) and on(instance, chip, sensor) max_over_time(node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Core [0-9]+\"}[$__range]))",
-          "legendFormat": "Peak",
+          "expr": "topk(1, max_over_time(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"}[$__range]) * on(runtime, instance, chip, sensor) group_left(label) max_over_time(node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Core [0-9]+\"}[$__range]))",
+          "legendFormat": "{{label}}",
           "instant": true,
           "range": false
         }
@@ -297,7 +297,7 @@
         },
         "colorMode": "value",
         "graphMode": "none",
-        "textMode": "value",
+        "textMode": "value_and_name",
         "orientation": "auto",
         "justifyMode": "center"
       }
@@ -397,7 +397,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "100 * (1 - node_memory_MemAvailable_bytes{job=\"laptop\",instance=\"$laptop\"} / node_memory_MemTotal_bytes{job=\"laptop\",instance=\"$laptop\"})",
+          "expr": "max without (runtime) (100 * (1 - node_memory_MemAvailable_bytes{job=\"laptop\",instance=\"$laptop\"} / node_memory_MemTotal_bytes{job=\"laptop\",instance=\"$laptop\"}))",
           "legendFormat": "RAM",
           "instant": true,
           "range": false
@@ -470,7 +470,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "node_memory_MemAvailable_bytes{job=\"laptop\",instance=\"$laptop\"}",
+          "expr": "max without (runtime) (node_memory_MemAvailable_bytes{job=\"laptop\",instance=\"$laptop\"})",
           "legendFormat": "Available",
           "instant": true,
           "range": false
@@ -515,7 +515,7 @@
     {
       "id": 7,
       "title": "CPU and GPU temperatures",
-      "description": "Hottest Intel core and package temperature. The optional Fedora helper adds the NVIDIA temperature while the GPU is active. Missing readings leave gaps.",
+      "description": "Hottest core shows the maximum sampled temperature in each chart interval. Package, GPU and average are point readings. A sleeping GPU has no samples.",
       "type": "timeseries",
       "gridPos": {
         "x": 0,
@@ -534,8 +534,9 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "max(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Core [0-9]+\"})",
-          "legendFormat": "Hottest core",
+          "expr": "max(max_over_time(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"}[$__interval]) and on(runtime, instance, chip, sensor) max_over_time(node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Core [0-9]+\"}[$__interval]))",
+          "interval": "15s",
+          "legendFormat": "Hottest core · interval peak",
           "instant": false,
           "range": true
         },
@@ -545,7 +546,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "max(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Package id [0-9]+\"})",
+          "expr": "max(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(runtime, instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Package id [0-9]+\"})",
           "legendFormat": "CPU package",
           "instant": false,
           "range": true
@@ -556,7 +557,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "laptop_gpu_temperature_celsius{job=\"laptop\",instance=\"$laptop\"} and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "expr": "max without (runtime) (laptop_gpu_temperature_celsius{job=\"laptop\",instance=\"$laptop\"} and on(runtime, instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
           "legendFormat": "NVIDIA GPU",
           "instant": false,
           "range": true
@@ -567,7 +568,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "avg(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Core [0-9]+\"})",
+          "expr": "avg(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(runtime, instance, chip, sensor) group_left(label) node_hwmon_sensor_label{job=\"laptop\",instance=\"$laptop\",label=~\"Core [0-9]+\"})",
           "legendFormat": "CPU cores avg",
           "instant": false,
           "range": true
@@ -631,7 +632,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"spd5118|jc42\"}",
+          "expr": "max without (runtime) (node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(runtime, instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"spd5118|jc42\"})",
           "legendFormat": "{{chip_name}} / {{chip}} / {{sensor}}",
           "instant": false,
           "range": true
@@ -642,7 +643,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "avg(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"spd5118|jc42\"})",
+          "expr": "avg(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\"} * on(runtime, instance, chip) group_left(chip_name) node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=~\"spd5118|jc42\"})",
           "legendFormat": "RAM avg",
           "instant": false,
           "range": true
@@ -769,7 +770,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"} * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+          "expr": "max without (runtime) (node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"} * on(runtime, instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"})",
           "legendFormat": "{{chip}} \u00b7 raw",
           "instant": false,
           "range": true
@@ -780,7 +781,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "quantile_over_time(0.5, node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[5m]) * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+          "expr": "max without (runtime) (quantile_over_time(0.5, node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[5m]) * on(runtime, instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"})",
           "legendFormat": "{{chip}} \u00b7 5m median",
           "instant": false,
           "range": true
@@ -791,7 +792,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "min_over_time(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[2m]) * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+          "expr": "max without (runtime) (min_over_time(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[2m]) * on(runtime, instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"})",
           "legendFormat": "{{chip}} \u00b7 2m minimum",
           "instant": false,
           "range": true
@@ -802,7 +803,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "avg_over_time(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[5m]) * on(instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"}",
+          "expr": "max without (runtime) (avg_over_time(node_hwmon_temp_celsius{job=\"laptop\",instance=\"$laptop\",sensor=\"temp1\"}[5m]) * on(runtime, instance,chip) group_left() node_hwmon_chip_names{job=\"laptop\",instance=\"$laptop\",chip_name=\"nvme\"})",
           "legendFormat": "{{chip}} \u00b7 5m avg",
           "instant": false,
           "range": true
@@ -866,7 +867,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "laptop_nvme_critical_warning{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "expr": "max without (runtime) (laptop_nvme_critical_warning{job=\"laptop\",instance=\"$laptop\"} and on(runtime, instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(runtime, instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
           "legendFormat": "{{chip}}",
           "instant": true,
           "range": false
@@ -934,7 +935,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "laptop_nvme_percent_used{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "expr": "max without (runtime) (laptop_nvme_percent_used{job=\"laptop\",instance=\"$laptop\"} and on(runtime, instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(runtime, instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
           "legendFormat": "{{chip}}",
           "instant": true,
           "range": false
@@ -1006,7 +1007,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "laptop_nvme_avail_spare{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "expr": "max without (runtime) (laptop_nvme_avail_spare{job=\"laptop\",instance=\"$laptop\"} and on(runtime, instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(runtime, instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
           "legendFormat": "{{chip}} spare",
           "instant": true,
           "range": false
@@ -1017,7 +1018,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "laptop_nvme_spare_thresh{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "expr": "max without (runtime) (laptop_nvme_spare_thresh{job=\"laptop\",instance=\"$laptop\"} and on(runtime, instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(runtime, instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
           "legendFormat": "{{chip}} threshold",
           "instant": true,
           "range": false
@@ -1081,7 +1082,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "laptop_nvme_media_errors{job=\"laptop\",instance=\"$laptop\"} and on(instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "expr": "max without (runtime) (laptop_nvme_media_errors{job=\"laptop\",instance=\"$laptop\"} and on(runtime, instance,chip) ((time() - laptop_nvme_updated_seconds{job=\"laptop\",instance=\"$laptop\"}) < 1800) and on(runtime, instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
           "legendFormat": "{{chip}}",
           "instant": true,
           "range": false
@@ -1149,7 +1150,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "(100 * (1 - laptop_fs_available_bytes{job=\"laptop\",instance=\"$laptop\"} / laptop_fs_size_bytes{job=\"laptop\",instance=\"$laptop\"})) and on(instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60)",
+          "expr": "max without (runtime) ((100 * (1 - laptop_fs_available_bytes{job=\"laptop\",instance=\"$laptop\"} / laptop_fs_size_bytes{job=\"laptop\",instance=\"$laptop\"})) and on(runtime, instance) (time() - laptop_sample_timestamp_seconds{job=\"laptop\",instance=\"$laptop\"} < 60))",
           "legendFormat": "{{path}}",
           "instant": false,
           "range": true
@@ -1213,7 +1214,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "node_power_supply_capacity{job=\"laptop\",instance=\"$laptop\",power_supply=~\"BAT.*\"}",
+          "expr": "max without (runtime) (node_power_supply_capacity{job=\"laptop\",instance=\"$laptop\",power_supply=~\"BAT.*\"})",
           "legendFormat": "{{power_supply}} charge",
           "instant": false,
           "range": true
@@ -1224,7 +1225,7 @@
             "type": "prometheus",
             "uid": "prometheus-ds"
           },
-          "expr": "100 * node_power_supply_online{job=\"laptop\",instance=\"$laptop\",power_supply=~\"AC.*|ADP.*\"}",
+          "expr": "max without (runtime) (100 * node_power_supply_online{job=\"laptop\",instance=\"$laptop\",power_supply=~\"AC.*|ADP.*\"})",
           "legendFormat": "{{power_supply}} plugged in",
           "instant": false,
           "range": true
@@ -1284,7 +1285,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "increase(node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}[1h])",
+          "expr": "increase((max by (instance, device) (node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}))[1h:15s])",
           "legendFormat": "{{device}} \u00b7 1h",
           "instant": false,
           "range": true,
@@ -1295,7 +1296,7 @@
         },
         {
           "refId": "B",
-          "expr": "increase(node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}[24h])",
+          "expr": "increase((max by (instance, device) (node_disk_written_bytes_total{job=\"laptop\",instance=\"$laptop\",device=~\"nvme[0-9]+n[0-9]+\"}))[24h:15s])",
           "legendFormat": "{{device}} \u00b7 24h",
           "instant": false,
           "range": true,

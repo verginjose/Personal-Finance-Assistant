@@ -2,21 +2,21 @@
 
 # Where should I look when something breaks in Varavu?
 
-Start with a UTC time window, the affected screen or endpoint, and a synthetic action. Metrics tell you **how often and how fast** something happened (Grafana Cloud Prometheus via Alloy, plus local RAM-only canary Prometheus for Argo Rollouts). Logs explain **why one request or worker failed** (Vector → Grafana Cloud Loki on K3s, or VictoriaLogs in Docker Compose, plus host `journalctl` / `kubectl logs`). Kubernetes events record **scheduling, probes, OOM kills, and container lifecycle**. PostgreSQL tables hold the **authoritative business state**, not an audit log substitute.
+Start with a UTC time window, the affected screen or endpoint, and a synthetic action. Metrics tell you **how often and how fast** something happened (unified RAM-only Prometheus in `pfa`, which serves local Argo Rollouts canary gates and pushes filtered metrics to Grafana Cloud Prometheus via `remote_write`). Logs explain **why one request or worker failed** (Vector → Grafana Cloud Loki on K3s, or VictoriaLogs in Docker Compose, plus host `journalctl` / `kubectl logs`). Kubernetes events record **scheduling, probes, OOM kills, and container lifecycle**. PostgreSQL tables hold the **authoritative business state**, not an audit log substitute.
 
 ```mermaid
 flowchart LR
   Host["Fedora host & kernel"] --> J["systemd journal"]
   Pods["Labeled K3s pods"] --> V["Vector (pfa-system, RAM)"]
-  V -->|"mask_pii + bounded labels"| Loki["Grafana Cloud Loki (14d)"]
-  V -->|"ERROR counter :9090"| Alloy["Grafana Alloy (pfa, RAM WAL)"]
-  Targets["App, Envoy, host & K8s exporters"] --> Alloy
-  PG["PostgreSQL primary"] -->|"TLS verify-full (3 stats)"| Alloy
-  Alloy -->|"remote_write (~5,450 DPM)"| CloudProm["Grafana Cloud Prometheus (14d)"]
-  CloudProm --> G["Grafana Cloud (5 dashboards + 49 alerts)"]
+  V -->|"mask_pii + bounded labels + 60s heartbeat"| Loki["Grafana Cloud Loki (14d)"]
+  V -->|"ERROR counter + Loki sink metrics :9090"| Prom["Unified Prometheus (pfa, RAM 2h)<br/>+ workload-state + postgres-exporter"]
+  Targets["App, Envoy, host & K8s exporters"] --> Prom
+  PG["PostgreSQL primary :5432"] -->|"TLS verify-full (3 stats)"| Prom
+  Prom -->|"remote_write (~5,450 DPM)"| CloudProm["Grafana Cloud Prometheus (14d)"]
+  Prom -->|"Local PromQL (5s istio-proxy)"| Rollouts["Argo Rollouts canary gates"]
+  CloudProm --> G["Grafana Cloud (5 dashboards + 55 alerts)"]
   Loki --> G
   G -. "UI-managed policies" .-> CP["Telegram + PagerDuty"]
-  Envoy["istio-proxy (5s canary) + Rollouts"] --> CPROM["Canary Prometheus (RAM 2h)"]
   K["Kubernetes events"] --> CLI["kubectl (short TTL)"]
 ```
 
@@ -33,7 +33,7 @@ The diagram maps the active K3s production telemetry path after the [Grafana Clo
 7. [Collector and log storage](collector-and-log-storage.md) — Vector transforms, noise filters, PII masking, buffering, VictoriaLogs, and historical ClickHouse.
 8. [Prometheus and exporters](prometheus-and-exporters.md) — scrape jobs, mTLS pod discovery, relabeling, allowlists, and PromQL basics.
 9. [Grafana and alerts](grafana-and-alerts.md) — five dashboards, data sources, four provisioned alert groups, and silent-alert checks.
-10. [Grafana Cloud Free & zero-disk-write cutover](grafana-cloud.md) — Alloy + Vector Loki pipeline, Free-tier DPM/series budget, Postgres TLS exporter, Kustomize patch overlays, Telegram/PagerDuty routing, and rollback.
+10. [Grafana Cloud Free & zero-disk-write cutover](grafana-cloud.md) — unified RAM-only Prometheus `remote_write` + Vector Loki pipeline, Free-tier DPM/series budget, `postgres-exporter` TLS sidecar, Kustomize patch overlays, `render.py` file map, Telegram/PagerDuty routing, and rollback.
 11. [Delivery and admin logs](delivery-and-admin-logs.md) — GitHub Actions, self-hosted runner, BuildKit, registry GC, Argo CD, Rollouts, and backups.
 12. [Request correlation](request-correlation.md) — tracing one synthetic request and async flow, what IDs propagate, and where correlation breaks.
 13. [Retention, privacy and cost](retention-privacy-and-cost.md) — retention windows, redaction limits, loss boundaries, SSD write amplification, and label cardinality.

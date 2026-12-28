@@ -40,7 +40,7 @@ All numbers below come directly from the checked-in manifests (`k8s/apps/`, `k8s
 | `postgres-primary` | 1 (StatefulSet) | `500m` / `6` | `1Gi` / `4Gi` | `shared_buffers=512MB`, `max_connections=200`, `synchronous_commit=off` |
 | `postgres-replica` | 1 (StatefulSet) | `250m` / `3` | `512Mi` / `3Gi` | `shared_buffers=512MB`, `max_connections=200` (must be >= primary) |
 | `redis` | 1 (StatefulSet) | `100m` / `500m` | `128Mi` / `256Mi` | Single AOF instance (`--appendonly yes`) |
-| `rabbitmq` | 1 (StatefulSet) | `100m` / `500m` | `512Mi` / `1Gi` | `vm_memory_high_watermark.relative = 0.7`, `paging_ratio = 0.5`, `RABBITMQ_CTL_ERL_ARGS="+S 1:1 +A 2"` |
+| `rabbitmq` | 1 (StatefulSet) | `50m` / `500m` | `256Mi` / `1Gi` | `vm_memory_high_watermark.relative = 0.7`, `paging_ratio = 0.5`, `RABBITMQ_CTL_ERL_ARGS="+S 1:1 +A 2"` |
 | `minio` | 1 (StatefulSet) | `100m` / `500m` | `128Mi` / `256Mi` | Chainguard MinIO serving `receipts` and `profiles` buckets |
 | `victorialogs` | 1 (StatefulSet) | `20m` / `500m` | `64Mi` / `256Mi` | `-memory.allowedPercent=60`, `-retentionPeriod=7d` |
 | `prometheus` | 1 (Deployment) | `100m` / `500m` | `256Mi` / `512Mi` | `GOMEMLIMIT=384MiB` (+ `workload-state` container `5m/100m`, `24Mi/96Mi`) |

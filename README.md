@@ -1,5 +1,7 @@
 # Varavu
 
+**[Run Varavu on Fedora](scripts/shared-runtime.md)** · One CLI for K3s and Compose, updates, health checks and recovery
+
 **[Understand Varavu](docs/learn/README.md)** · Complete illustrated guide to architecture, networking, K3s, data, async jobs, operations, observability, and end-to-end flows
 
 *Personal finance, kept straight.*

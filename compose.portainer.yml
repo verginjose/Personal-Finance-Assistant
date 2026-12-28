@@ -1,0 +1,27 @@
+# Separate from the application stack and its finance-network.
+services:
+  portainer:
+    image: portainer/portainer-ce:lts@sha256:5f54937b7cd8db38d917f529153ad77bdd79752fc6beef9b34b45c6ef305ab9f
+    container_name: varavu-portainer
+    restart: unless-stopped
+    security_opt:
+      - label=type:varavu_portainer_t
+    command: ["--http-enabled", "--trusted-origins", "https://portainer.verginjose.cloud", "-H", "unix:///var/run/docker.sock"]
+    ports:
+      - "127.0.0.1:9443:9443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - data:/data
+    networks:
+      - management
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+
+networks:
+  management:
+    name: varavu-portainer-mgmt
+volumes:
+  data:

@@ -1,0 +1,30 @@
+module varavu_portainer 1.0;
+
+require {
+    role system_r;
+    attribute domain;
+    attribute container_domain;
+    attribute svirt_sandbox_domain;
+    attribute sandbox_net_domain;
+    attribute mcs_constrained_type;
+    type container_var_run_t;
+    type container_runtime_t;
+    class sock_file { getattr write };
+    class unix_stream_socket { create connect connectto read write getattr getopt setopt shutdown ioctl };
+    class tcp_socket { create connect read write getattr getopt setopt shutdown ioctl bind listen accept };
+    class udp_socket { create connect read write getattr getopt setopt shutdown ioctl bind };
+    class key { create link read search setattr view write };
+}
+
+# Confined container domain with MCS categories, following Fedora's
+# /usr/share/udica/templates/base_container.cil and net_container.cil.
+type varavu_portainer_t, domain, container_domain, svirt_sandbox_domain, sandbox_net_domain, mcs_constrained_type;
+role system_r types varavu_portainer_t;
+allow container_runtime_t varavu_portainer_t:key { create link read search setattr view write };
+allow varavu_portainer_t self:tcp_socket { create connect read write getattr getopt setopt shutdown ioctl bind listen accept };
+allow varavu_portainer_t self:udp_socket { create connect read write getattr getopt setopt shutdown ioctl bind };
+allow varavu_portainer_t self:unix_stream_socket { create connect read write getattr getopt setopt shutdown ioctl };
+
+# Docker API. No changes to container_t or to the host socket label.
+allow varavu_portainer_t container_var_run_t:sock_file { getattr write };
+allow varavu_portainer_t container_runtime_t:unix_stream_socket connectto;

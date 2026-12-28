@@ -40,7 +40,7 @@ for dir in "$etc" "$app"; do
   touch "$dir/.varavu-preparation"
 done
 cd "$src"
-for file in docker-compose.yml compose.shared.yml compose.grafana-cloud.yml scripts/{runtime.sh,migrate-storage.sh,prepare-runtime.py,varavu.service,k3s-varavu.conf} k8s/{finance-deployment.py,host/backup-postgres.sh} k8s/optional/grafana-cloud-cutover/{canary-prometheus.yml,postgres-queries.yaml} observability/prometheus/{render-cloud.py,compose.yml}; do
+for file in docker-compose.yml compose.shared.yml compose.monitoring.yml compose.grafana-cloud.yml scripts/{runtime_spec.py,container-metrics.py,runtime.sh,migrate-storage.sh,prepare-runtime.py} scripts/systemd/{varavu-sampler.service,varavu-sampler.timer,varavu.service,k3s-varavu.conf} k8s/{finance-deployment.py,host/backup-postgres.sh} k8s/optional/grafana-cloud-cutover/{canary-prometheus.yml,postgres-queries.yaml} observability/prometheus/{render-cloud.py,compose.yml}; do
   mode=644
   if [[ $file == *.sh ]]; then mode=755; fi
   install -D -m "$mode" "$file" "$app/$file"
@@ -69,6 +69,7 @@ if ! docker info --format '{{json .Runtimes}}' | grep -q '"nvidia"'; then
   systemctl restart docker
 fi
 python3 -I scripts/prepare-runtime.py
+"$src/scripts/enable-cluster-test.sh"
 systemd-run --wait --pipe --collect --working-directory="$app" \
   -p RuntimeDirectory=varavu -p RuntimeDirectoryMode=0700 -p UMask=0077 \
   "$app/scripts/runtime.sh" preflight
@@ -117,9 +118,12 @@ systemctl disable k3s
 scripts/migrate-storage.sh stage "$etc/plan"
 install -d -m 700 /srv/varavu-backups
 BACKUP_DIR=/srv/varavu-backups scripts/runtime.sh backup
-install -m 644 scripts/varavu.service "$unit/varavu.service"
-install -D -m 644 scripts/k3s-varavu.conf "$drop"
+install -m 644 scripts/systemd/varavu.service "$unit/varavu.service"
+install -D -m 644 scripts/systemd/k3s-varavu.conf "$drop"
+install -m 644 scripts/systemd/varavu-sampler.{service,timer} "$unit/"
 systemctl daemon-reload
+install -Dm755 "$src/scripts/varavu" /usr/local/bin/varavu
+systemctl enable varavu-sampler.timer
 phase=shared
 systemctl enable docker
 systemctl start varavu
@@ -129,7 +133,8 @@ for attempt in {1..18}; do
 import json, sys
 targets = json.load(sys.stdin)["data"]["activeTargets"]
 healthy = {t["labels"]["job"] for t in targets if t["health"] == "up"}
-expected = {"auth-service","command-service","query-service","edge-router","ocr-service","prometheus","postgres-health","rabbitmq"}
+import runpy
+expected = set(runpy.run_path("scripts/runtime_spec.py")["SPEC"]["targets"])
 sys.exit(0 if expected <= healthy else 1)'; then break; fi
   if [[ $attempt == 18 ]]; then
     echo "Warning: check missing scrapes at http://127.0.0.1:9090/targets" >&2

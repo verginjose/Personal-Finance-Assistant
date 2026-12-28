@@ -1,0 +1,12 @@
+[Unit]
+Description=Schedule Varavu Cluster Test while Compose is active
+PartOf=varavu.service
+After=varavu.service
+Requisite=varavu.service
+
+[Timer]
+OnCalendar=*-*-* *:00,30:00 Asia/Kolkata
+AccuracySec=1s
+
+[Install]
+WantedBy=varavu.service

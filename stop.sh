@@ -9,7 +9,7 @@ if [[ "${1:-}" == finance ]]; then
 fi
 
 if [[ -f /etc/systemd/system/varavu.service && $# == 0 ]]; then
-  exec "${ROOT_DIR}/scripts/runtime.sh" stop
+  exec sudo /opt/varavu-compose/scripts/runtime.sh stop
 fi
 
 exec "${ROOT_DIR}/k8s/stop.sh" "$@"

@@ -347,9 +347,12 @@ class Grafana:
         folder = self.request("GET", folder_path, missing=True)
         if folder and folder["title"] != FOLDER_TITLE:
             raise ValueError("Existing folder UID belongs to another folder")
+        destinations = {}
         for dashboard in ds:
             prior = self.request("GET", "/api/dashboards/uid/" + dashboard["uid"], missing=True)
-            if prior and prior["meta"].get("folderUid") != FOLDER_UID:
+            current = prior["meta"].get("folderUid") if prior else FOLDER_UID
+            destinations[dashboard["uid"]] = current
+            if current != FOLDER_UID and not (dashboard["uid"] == "pfa-pods" and current == "varavu-k3s"):
                 raise ValueError(f"Dashboard UID collision: {dashboard['uid']}")
         for group in groups:
             path = f"/api/v1/provisioning/folder/{FOLDER_UID}/rule-groups/{group['title']}"
@@ -359,6 +362,8 @@ class Grafana:
                 raise ValueError(f"Refusing to overwrite unrelated rules in {group['title']}")
             for rule in group["rules"]:
                 previous = self.request("GET", "/api/v1/provisioning/alert-rules/" + rule["uid"], missing=True)
+                if previous and previous.get("annotations", {}).get("varavu_switch"):
+                    raise ValueError("Runtime-aware rules installed. Use runtime_rules.py instead of replacing their gates.")
                 if previous and (previous.get("folderUID") != FOLDER_UID or previous.get("ruleGroup") != group["title"]):
                     raise ValueError(f"Alert UID collision: {rule['uid']}")
                 if previous and not previous.get("isPaused", False) and rule.get("isPaused", False) and not allow_pause:
@@ -369,7 +374,7 @@ class Grafana:
             self.request("POST", "/api/folders", {"uid": FOLDER_UID, "title": FOLDER_TITLE})
         for dashboard in ds:
             self.request("POST", "/api/dashboards/db",
-                         {"dashboard": dashboard, "folderUid": FOLDER_UID, "overwrite": True})
+                         {"dashboard": dashboard, "folderUid": destinations[dashboard["uid"]], "overwrite": True})
             print("Imported dashboard", dashboard["uid"])
         for group in groups:
             self.request("PUT", f"/api/v1/provisioning/folder/{FOLDER_UID}/rule-groups/{group['title']}", group)

@@ -2,7 +2,7 @@
 
 # Understand Varavu
 
-How does a tap on a phone travel through Cloudflare, a Fedora laptop running K3s, Rust microservices, PostgreSQL replication, Redis, RabbitMQ, and back to a second device in milliseconds—and how do you prove what happened when something breaks?
+How does a tap on a phone travel through Cloudflare, a Fedora laptop running either K3s or Docker Compose over shared storage, Rust microservices, PostgreSQL replication, Redis, RabbitMQ, and back to a second device in milliseconds—and how do you prove what happened when something breaks?
 
 These guides explain every layer of Varavu from the repository source and manifests. Start at `00-start`, or jump straight to the layer you are learning or debugging.
 
@@ -40,7 +40,7 @@ The diagram shows the recommended learning order from network packets and Linux 
 | `03-app` | [03 · App](03-app/README.md) | 9 | Web startup, Android Capacitor & Java plugins, Rust Axum/Tokio, Auth & sessions, Authorization, Rate limits & Home-Safe, CQRS, Offline ledgers, Conflicts & replay |
 | `04-data` | [04 · Data](04-data/README.md) | 10 | PostgreSQL schema, transactions & locks, indexes & plans, WAL & checkpoints, replication & lag, [Read after write](04-data/read-after-write.md), Redis keys & TTL, cache invalidation, Redis persistence, backup & restore |
 | `05-async` | [05 · Async](05-async/README.md) | 8 | Transactional outbox, RabbitMQ routing, acks/retries/DLX, recurring jobs, MinIO receipt storage, GPU OCR worker, notification inbox, [SSE & reconnect](05-async/sse-and-reconnect.md) |
-| `06-operations` | [06 · Operations](06-operations/README.md) | 8 | BuildKit & local registry, GitHub Actions, Argo CD sync, Sealed Secrets & rotation, Android release, start/stop & recovery, capacity & NVMe health, incident runbooks |
+| `06-operations` | [06 · Operations](06-operations/README.md) | 9 | BuildKit & local registry, GitHub Actions, Argo CD sync, Sealed Secrets & rotation, Android release, start/stop & recovery, [Dual-runtime & `varavu` CLI](06-operations/dual-runtime-and-cli.md), capacity & NVMe health, incident runbooks |
 | `07-observability` | [07 · Observability](07-observability/README.md) | 14 | Signal map, host/kernel logs, K3s/container logs, network/proxy logs, app logs, DB/queue logs, Vector & VictoriaLogs, Prometheus & exporters, Grafana & alerts, [Grafana Cloud Free cutover](07-observability/grafana-cloud.md), delivery/admin logs, request correlation, retention/privacy/cost, 13 troubleshooting labs + layered **Logging Coverage Matrix** |
 | `08-flows` | [08 · End-to-End Flows](08-flows/README.md) | 18 | Complete [Route & job index](08-flows/route-and-job-index.md), 16 user/ops walkthroughs, and [Live sync validation](08-flows/live-sync-validation.md) |
 
@@ -48,7 +48,7 @@ The diagram shows the recommended learning order from network packets and Linux 
 
 These existing engineering documents stay authoritative for their deep-dive topics and are linked from the relevant guides:
 
-- Operations: [k8s/README.md](../../k8s/README.md), [k8s/SERVICES.md](../../k8s/SERVICES.md), [k8s/RUNBOOK.md](../../k8s/RUNBOOK.md), [k8s/START-STOP.md](../../k8s/START-STOP.md), [k8s/CHEATSHEET.md](../../k8s/CHEATSHEET.md)
+- Operations: [scripts/shared-runtime.md](../../scripts/shared-runtime.md), [scripts/portainer.md](../../scripts/portainer.md), [k8s/README.md](../../k8s/README.md), [k8s/SERVICES.md](../../k8s/SERVICES.md), [k8s/RUNBOOK.md](../../k8s/RUNBOOK.md), [k8s/START-STOP.md](../../k8s/START-STOP.md), [k8s/CHEATSHEET.md](../../k8s/CHEATSHEET.md)
 - Mesh & progressive delivery: [argocd/istio/README.md](../../argocd/istio/README.md), [argocd/rollouts/README.md](../../argocd/rollouts/README.md)
 - Offline & data contracts: [Offline capability matrix](../offline-capability-matrix.md), [Offline ledger reliability](../offline-ledger-reliability.md), [Transaction accounting](../transaction-accounting.md), [OCR RabbitMQ recovery](../ocr-rabbitmq-recovery.md)
 - Code & mobile: [Rust module layout](../rust-module-layout.md), [Rust code guide](../rust-code-guide.md), [frontend/README.md](../../frontend/README.md), [mobile/README.md](../../mobile/README.md), [observability/grafana/README.md](../../observability/grafana/README.md), [observability/grafana/cloud/README.md](../../observability/grafana/cloud/README.md)
@@ -60,7 +60,7 @@ Each guide distinguishes **checked-in defaults** from **local Compose**, **optio
 | Area | Status | Checked-in evidence | Unverified / environment-dependent |
 |---|---|---|---|
 | Application & API routes (90 public + internal) | Documented | `auth-service/rust/`, `command-service/rust/`, `query-service/rust/`, `ocr-service/app/`, `edge-router/routes.yaml`, `k8s/cluster-test/routes.txt` | Live production traffic rates and error ratios |
-| Database schema, WAL, replication & backups | Documented | `db-init/001`–`028`, `k8s/infrastructure/postgres-*.yaml`, `k8s/host/backup-postgres.sh`, `k8s/host/test-postgres-restore.sh` | Live replication lag bytes, checkpoint frequency, actual backup archive sizes |
+| Database schema, WAL, replication & backups | Documented | `db-init/001`–`029`, `k8s/infrastructure/postgres-*.yaml`, `k8s/host/backup-postgres.sh`, `k8s/host/test-postgres-restore.sh`, `scripts/varavu` | Live replication lag bytes, checkpoint frequency, actual backup archive sizes |
 | Live sync, notifications & conflicts | Documented | `command-service/rust/notifications/`, `frontend/js/utils/{live-sync,notifications-center}.js`, `frontend/browser/live-sync.mjs` | Installed Android APK on physical device, two-pod live Redis failover |
 | Networking, K3s host & Istio mesh | Documented | `k8s/apps/`, `k8s/host/`, `k8s/infrastructure/coredns-custom.yaml`, `argocd/istio/` | Cloudflare dashboard tunnel origins/Access rules, host Wi-Fi/NAT/conntrack counters, live pod IPs & cert expiry |
 | Optional components | Documented (labeled optional) | `k8s/optional/cloudflared.yaml`, `k8s/optional/ocr-local/`, `k8s/home-safe/` | Whether each optional manifest is applied in the active cluster |

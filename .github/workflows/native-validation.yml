@@ -6,7 +6,11 @@ on:
       - command-service/**
       - query-service/**
       - ocr-service/**
-      - scripts/test-audit-redis.py
+      - scripts/**
+      - compose*.yml
+      - k8s/infrastructure/**
+      - k8s/host/backup-postgres.sh
+      - k8s/optional/grafana-cloud-cutover/**
       - .github/workflows/native-validation.yml
       - requests/laptop_guard.py
       - requests/test_laptop_guard.py
@@ -17,21 +21,16 @@ on:
       - requests/test_ocr_capture.py
       - requests/test_home_thermal_guard.py
       - k8s/cluster-test/**
-      - k8s/infrastructure/tests/test_cluster_test.py
       - docker-compose.yml
       - docs/offline-capability-matrix.md
-      - scripts/check-offline-capabilities.py
       - db-init/**
       - edge-router/**
       - k8s/apps/**
       - k8s/system/vector.yaml
       - k8s/config/infra/postgres-init.yaml
-      - k8s/infrastructure/tests/test_storage_consolidation.py
-      - k8s/infrastructure/tests/test_postgres_init.py
       - k8s/config/infra/prometheus-config.yaml
       - k8s/config/infra/grafana-dashboards.yaml
       - k8s/config/infra/grafana-alerting.yaml
-      - k8s/infrastructure/grafana.yaml
       - observability/**
 permissions:
   contents: read
@@ -121,6 +120,13 @@ jobs:
           persist-credentials: false
       - run: python3 scripts/check-offline-capabilities.py
       - run: python3 -m pip install PyYAML
+      - name: Check Varavu runtime parity and operations
+        run: |
+          python3 -B scripts/varavu parity
+          python3 -B -m unittest discover -s scripts -p 'test_*.py'
+          python3 -B -m unittest discover -s observability/grafana/cloud
+          python3 -B -m unittest discover -s k8s/host/tests
+          bash scripts/test_setup.sh
       - run: bash -n requests/run_load_test.sh
       - run: python3 -m unittest discover -s k8s/infrastructure/tests -p test_storage_consolidation.py
       - run: python3 -m unittest discover -s k8s/infrastructure/tests -p test_postgres_init.py

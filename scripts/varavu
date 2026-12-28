@@ -1,0 +1,304 @@
+#!/usr/bin/python3 -IB
+"""Manage one Fedora host running Varavu on K3s or Docker Compose."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+
+APP = Path('/opt/varavu-compose')
+DATA = Path('/srv/varavu')
+UNITS = Path('/etc/systemd/system')
+CLI = Path('/usr/local/bin/varavu')
+RUNTIME = APP/'scripts/runtime.sh'
+BACKUPS = Path('/srv/varavu-backups')
+KUBE = ['kubectl', '--request-timeout=15s', '-n', 'pfa']
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def call(*args):
+    sp.run(args, check=True)
+
+
+def output(*args):
+    return sp.check_output(args, text=True).strip()
+
+
+def lock(name):
+    handle = open('/run/varavu-'+name+'.lock', 'a')
+    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return handle
+
+
+def platform():
+    states = output('systemctl', 'show', '-p', 'ActiveState', '--value', 'k3s', 'varavu').split()
+    require(len(states) == 2 and set(states) <= {'active', 'inactive'} and states.count('active') < 2,
+            'Conflicting, failed or transitioning runtimes. Check varavu status.')
+    return ('k3s', 'compose')[states.index('active')] if 'active' in states else 'offline'
+
+
+def managed(root):
+    # Explicit list. Keep installed Compose overrides, credentials and storage intact.
+    for name in ('runtime_spec.py', 'prepare-runtime.py', 'container-metrics.py', 'runtime.sh',
+                 'migrate-storage.sh', 'compose-loki.py'):
+        yield root/'scripts'/name, APP/'scripts'/name
+    for name in ('k8s/finance-deployment.py', 'k8s/host/backup-postgres.sh',
+                 'observability/prometheus/render-cloud.py'):
+        yield root/name, APP/name
+    for name in ('varavu.service', 'varavu-sampler.service', 'varavu-sampler.timer',
+                 'varavu-loki.service', 'varavu-loki.timer',
+                 'varavu-cluster-test.service', 'varavu-cluster-test.timer'):
+        if (UNITS/name).exists():
+            yield root/'scripts/systemd'/name, UNITS/name
+    yield root/'scripts/systemd/k3s-varavu.conf', UNITS/'k3s.service.d/varavu.conf'
+    test = Path('/usr/local/lib/varavu-cluster-test')
+    if (test/'runner.py').exists():
+        yield root/'scripts/cluster-test-runner.py', test/'runner.py'
+        for name in ('check.py', 'routes.txt', 'receipt.png'):
+            yield root/'k8s/cluster-test'/name, test/name
+    yield root/'scripts/varavu', CLI
+
+
+def publish(src, dest, mode):
+    with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
+        staging = Path(tmp.name)
+    try:
+        shutil.copyfile(src, staging)
+        staging.chmod(mode)
+        staging.replace(dest)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def upgrade(files, check):
+    changes = []
+    for src, dest in files:
+        require(src.is_file() and not src.is_symlink() and not dest.is_symlink(), f'Unexpected path {src}')
+        mode = 0o755 if src.suffix == '.sh' or dest == CLI else 0o644
+        if src.suffix == '.sh':
+            call('/usr/bin/bash', '-n', src)
+        if src.suffix == '.py' or dest == CLI:
+            compile(src.read_bytes(), str(src), 'exec')
+        if not dest.exists() or dest.read_bytes() != src.read_bytes() or dest.stat().st_mode & 0o777 != mode:
+            changes.append((src, dest, mode))
+            print('Update', dest)
+    if not changes:
+        print('Managed files are current.')
+        return
+    if check:
+        return
+    with tempfile.TemporaryDirectory(dir=APP) as folder:
+        previous = []
+        try:
+            for i, (src, dest, mode) in enumerate(changes):
+                old = Path(folder)/str(i)
+                if dest.exists():
+                    shutil.copy2(dest, old)
+                previous.append((dest, old))
+                publish(src, dest, mode)
+            call('systemctl', 'daemon-reload')
+        except BaseException:
+            for dest, old in reversed(previous):
+                if old.exists():
+                    publish(old, dest, old.stat().st_mode & 0o777)
+                else:
+                    dest.unlink(missing_ok=True)
+            call('systemctl', 'daemon-reload')
+            raise
+    print('Updated host tools. No workloads restarted.')
+
+
+def doctor(spec):
+    active = platform()
+    print('Runtime', active, flush=True)
+    require(active != 'offline', 'Both runtimes are stopped.')
+    storage = dict(line.split() for line in (DATA/'storage.map').read_text().splitlines())
+    require(set(storage) == set(spec['storage']), 'Unexpected storage map')
+    for name, path in storage.items():
+        require((DATA/name).is_dir(), f'Missing data directory {name}')
+        if active == 'k3s':
+            require((DATA/name).samefile(path), f'Wrong PVC binding for {name}')
+    if active == 'k3s':
+        desired = runpy.run_path(str(APP/'scripts/prepare-runtime.py'))['deployed_images']()
+        config = json.loads(output('systemd-creds', 'decrypt', '--name=live.json',
+                                   '/etc/varavu/live.json.cred', '-'))['services']
+        for name, (_, local) in desired.items():
+            if config[name]['image'] != local:
+                print('Image refresh pending on switch:', name)
+        data = output(*KUBE, 'get', '--raw',
+                      '/api/v1/namespaces/pfa/services/prometheus:9090/proxy/api/v1/query?query=up')
+    else:
+        config = json.loads(Path('/run/varavu/live.json').read_text())['services']
+        for name in spec['apps']:
+            actual = output('docker', 'inspect', '-f', '{{.Config.Image}} {{.State.Running}}', name)
+            require(actual == config[name]['image']+' true', f'Wrong or stopped image for {name}')
+        for name, dest in spec['storage'].items():
+            container = 'ocr-service' if name == 'paddle-model-cache' else name
+            mounts = json.loads(output('docker', 'inspect', '-f', '{{json .Mounts}}', container))
+            require(any(m['Destination'] == dest and m['Source'] == str(DATA/name) for m in mounts),
+                    f'Wrong Compose mount for {name}')
+        data = output('curl', '-fsS', '--max-time', '6', 'http://127.0.0.1:9090/api/v1/query?query=up')
+    targets = json.loads(data)['data']['result']
+    healthy = {r['metric']['job'] for r in targets if r['value'][1] == '1'}
+    missing = set(spec['targets']) - healthy
+    require(not missing, f'Missing or down targets {sorted(missing)}')
+    for path in spec['frontend_checks']:
+        url = 'https://verginjose.cloud'+path
+        result = output('curl', '-fsS', '--max-time', '8', '-o', '/dev/null', '-w', '%{http_code}', url)
+        require(result == '200', f'{url} returned {result}')
+    print('Storage, deployed images, shared Prometheus targets and public routes OK.')
+
+
+def check_archive(archive, names):
+    with tarfile.open(archive, 'r:') as tar:
+        for member in tar:
+            path = Path(member.name)
+            require(not path.is_absolute() and '..' not in path.parts and (member.isfile() or member.isdir())
+                    and (not path.parts or path.parts[0] in (*names, 'storage.map')),
+                    'Unexpected entry in backup')
+
+
+def exchange(stage):
+    require(platform() == 'offline', 'Storage is busy')
+    # Bind mounts can share a device ID, so Path.is_mount() alone is insufficient.
+    mounts = set(output('findmnt', '-rn', '-o', 'TARGET').splitlines())
+    require(not any(Path(path).is_relative_to(DATA) for path in mounts), 'Shared storage is still mounted')
+    for line in (DATA/'storage.map').read_text().splitlines():
+        name, path = line.split()
+        require(path not in mounts, 'PVC still mounted: '+name)
+    # Exchange directories atomically on the same Fedora filesystem.
+    import ctypes
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    if rename(-100, os.fsencode(stage), -100, os.fsencode(DATA), 2):
+        raise OSError(ctypes.get_errno(), 'Storage exchange failed')
+    print('Restored. Previous data retained at', stage)
+
+
+def restore(archive, names, activate):
+    # Restore only verified local offline archives. Never extract over a running dataset.
+    require(platform() == 'offline', 'Run varavu stop first.')
+    require(not output('docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=varavu'),
+            'Compose containers still running')
+    require(sp.run(['pgrep','-f','^/[^ ]*containerd-shim.*-namespace k8s.io'],
+                   stdout=sp.DEVNULL).returncode == 1, 'Kubernetes containers still running')
+    require(archive.is_file() and archive.stat().st_uid == os.geteuid() and not archive.stat().st_mode & 0o022,
+            'Use a trusted root-owned full backup.')
+    check_archive(archive, names)
+    stage = Path(tempfile.mkdtemp(prefix='.varavu-restore-', dir=DATA.parent))
+    print('Staging in', stage, flush=True)
+    for action in ('--extract', '--compare'):
+        call('tar', action, '--numeric-owner', '--acls', '--xattrs', '--selinux', '-f', archive, '-C', stage)
+    require((stage/'storage.map').read_bytes() == (DATA/'storage.map').read_bytes(),
+            'Backup belongs to a different storage map')
+    for name in names:
+        require((stage/name).is_dir(), 'Missing '+name)
+    for marker in ('postgres-primary/pgdata/PG_VERSION', 'postgres-replica/pgdata/PG_VERSION',
+                   'postgres-replica/pgdata/standby.signal', 'redis/appendonlydir',
+                   'rabbitmq/mnesia/rabbit@rabbitmq-0', 'minio/.minio.sys'):
+        require((stage/marker).exists(), 'Missing '+marker)
+    if not activate:
+        print('Verified restored copy. Current data unchanged.')
+        return
+    exchange(stage)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='varavu', description=__doc__)
+    sub = parser.add_subparsers(dest='command', required=True)
+    for cmd, help_text in [('status','Show runtime and timer states'), ('doctor','Check live storage, images and routes'),
+                           ('parity','Compare deployment files in this checkout'), ('stats','Show workload usage'),
+                           ('stop','Stop the active stack, including the whole node on K3s')]:
+        sub.add_parser(cmd, help=help_text)
+    sub.add_parser('switch', help='Switch platforms').add_argument('target', choices=['k3s','compose'])
+    sub.add_parser('update', help='Install managed files from this checkout').add_argument('--check', action='store_true')
+    sub.add_parser('backup', help='Dump PostgreSQL, or archive stopped shared data').add_argument('--full', action='store_true')
+    rec = sub.add_parser('restore', help='Extract and verify a trusted full archive offline')
+    rec.add_argument('archive', type=Path)
+    rec.add_argument('--activate', action='store_true', help='Exchange live and restored data, retaining the old copy')
+    sub.add_parser('logs', help='Recent stack or service logs').add_argument('service', nargs='?')
+    sub.add_parser('restart', help='Restart a Compose service').add_argument('service')
+    args = parser.parse_args()
+    cmd = args.command
+    if cmd == 'status':
+        call('systemctl', 'show', '-p', 'Id,ActiveState,UnitFileState', 'k3s', 'varavu')
+        call('systemctl', 'list-timers', '--all', '--no-pager', 'varavu-*')
+        return
+    if cmd in ('parity','update'):
+        root = Path.cwd() if Path(__file__) == CLI else Path(__file__).resolve().parents[1]
+        require((root/'scripts/varavu').is_file(), 'Run from the trusted repository root.')
+        runpy.run_path(str(root/'scripts/runtime_spec.py'))['parity'](root)
+        if cmd == 'parity':
+            return
+    require(os.geteuid() == 0, 'Run this command with sudo.')
+    os.umask(0o077)
+    os.environ.update(HOME='/root', KUBECONFIG='/etc/rancher/k3s/k3s.yaml',
+                      PATH='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin')
+    for key in ('DOCKER_HOST','DOCKER_CONTEXT','COMPOSE_FILE','COMPOSE_PROJECT_NAME','TAR_OPTIONS'):
+        os.environ.pop(key, None)
+    require(APP.is_dir() and not APP.is_symlink() and APP.stat().st_uid == 0 and not APP.stat().st_mode & 0o022,
+            'Expected a private, root-owned Compose installation.')
+    require(RUNTIME.is_file(), 'No migrated installation found. See scripts/shared-runtime.md')
+    if cmd == 'update':
+        with lock('switch'), lock('migration'):
+            upgrade(managed(root), args.check)
+        return
+    if cmd in ('switch','stop'):
+        call(RUNTIME, args.target if cmd == 'switch' else 'offline')
+        return
+    inventory = runpy.run_path(str(APP/'scripts/runtime_spec.py'))
+    if cmd == 'doctor':
+        doctor(inventory['SPEC'])
+    elif cmd == 'restore':
+        with lock('switch'), lock('migration'):
+            restore(args.archive.resolve(), inventory['STORAGE'], args.activate)
+    elif cmd == 'backup':
+        if args.full:
+            BACKUPS.mkdir(mode=0o700, exist_ok=True)
+            os.environ['BACKUP_DIR'] = str(BACKUPS)
+            call(RUNTIME, 'backup')
+        else:
+            active = platform()
+            require(active != 'offline', 'Use backup --full when offline.')
+            call(APP/'k8s/host/backup-postgres.sh', '--'+active)
+    elif cmd == 'stats':
+        if platform() == 'k3s':
+            call(*KUBE, 'top', 'pods')
+        else:
+            ids = output('docker','ps','-q','--filter','label=com.docker.compose.project=varavu').split()
+            require(ids, 'No running Varavu containers')
+            call('docker','stats','--no-stream', *ids)
+    else:
+        active = platform()
+        if not args.service:
+            call('journalctl', '--no-pager', '-n', '60', '-u', 'k3s' if active == 'k3s' else 'varavu')
+            return
+        require(args.service in inventory['SERVICES'], 'Unknown Varavu service')
+        if active == 'k3s':
+            require(cmd == 'logs', 'Restart is available on Compose only.')
+            call(*KUBE,'logs','-l','app='+args.service,'--all-containers','--tail=60')
+        else:
+            require(active == 'compose', 'Compose is stopped')
+            ids = output('docker','ps','-aq','--filter','label=com.docker.compose.project=varavu',
+                         '--filter','label=com.docker.compose.service='+args.service).split()
+            require(len(ids) == 1, 'Expected one container for this service')
+            if cmd == 'logs':
+                call('docker','logs','--tail','60',ids[0])
+            else:
+                call('docker','restart','--timeout','90',ids[0])
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, OSError, sp.CalledProcessError, tarfile.TarError) as error:
+        sys.exit(str(error))

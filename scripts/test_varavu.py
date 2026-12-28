@@ -99,3 +99,68 @@ class HostTools(unittest.TestCase):
             cli['restore'](path, spec['STORAGE'], True)
             self.assertFalse(current.exists())
             self.assertEqual(len(list(self.root.glob('.varavu-restore-*/redis/new'))),1)
+
+    def test_stats_sorts_and_includes_platform_without_host_os(self):
+        k3s_top = '\n'.join([
+            'pfa auth-service-1 3m 48Mi',
+            'pfa prometheus-1 12m 260Mi',
+            'pfa ocr-service-1 5m 227Mi',
+            'istio-system istiod-1 8m 120Mi',
+            'argocd argocd-server-1 6m 180Mi',
+        ])
+        def fake_k3s_output(*args):
+            if args[0] == 'kubectl':
+                return k3s_top
+            if args[0] == 'systemctl':
+                return str(512 * 1024 * 1024)
+            raise AssertionError(args)
+        buf = io.StringIO()
+        with patch.dict(cli, platform=lambda: 'k3s', output=fake_k3s_output), patch('sys.stdout', buf):
+            cli['stats']('mem')
+        out = buf.getvalue()
+        self.assertIn('Runtime: k3s (Varavu stack only; excludes host OS and desktop processes)', out)
+        self.assertLess(out.index('prometheus-1'), out.index('ocr-service-1'))
+        self.assertLess(out.index('ocr-service-1'), out.index('auth-service-1'))
+        self.assertIn('Workloads (pfa, 3 pods)', out)
+        self.assertIn('Platform pods (k3s, 2 pods)', out)
+        self.assertIn('Platform service (k3s.service)', out)
+        self.assertIn('34m     1347 MiB', out)
+
+        compose_raw = '\n'.join([
+            'varavu-redis\t0.40%\t18.5MiB / 31.1GiB',
+            'varavu-postgres\t2.50%\t190MiB / 31.1GiB',
+        ])
+        def fake_compose_output(*args):
+            if args[:2] == ('docker', 'ps'):
+                return 'id1\nid2'
+            if args[:2] == ('docker', 'stats'):
+                return compose_raw
+            if args[0] == 'systemctl':
+                return f'{150 * 1024 * 1024}\n{100 * 1024 * 1024}'
+            raise AssertionError(args)
+        buf = io.StringIO()
+        with patch.dict(cli, platform=lambda: 'compose', output=fake_compose_output), patch('sys.stdout', buf):
+            cli['stats']('cpu')
+        out = buf.getvalue()
+        self.assertIn('Runtime: compose (Varavu stack only; excludes host OS and desktop processes)', out)
+        self.assertLess(out.index('varavu-postgres'), out.index('varavu-redis'))
+        self.assertIn('Workloads (varavu, 2 containers)', out)
+        self.assertIn('Platform (docker + containerd)', out)
+        self.assertIn('29m      458 MiB', out)
+
+    def test_backups_and_urls(self):
+        bdir = self.root/'backups'
+        bdir.mkdir()
+        sample = bdir/'varavu-20261228.tar'
+        sample.write_bytes(b'x' * (2 * 1024 * 1024))
+        buf = io.StringIO()
+        with patch.dict(cli, BACKUPS=bdir), patch.dict('os.environ', {}, clear=False), patch('sys.stdout', buf):
+            cli['show_backups']()
+        self.assertIn('2.0 MiB', buf.getvalue())
+        self.assertIn('varavu-20261228.tar', buf.getvalue())
+
+        ubuf = io.StringIO()
+        with patch('sys.stdout', ubuf):
+            cli['show_urls']()
+        self.assertIn('https://verginjose.cloud', ubuf.getvalue())
+        self.assertIn('http://127.0.0.1:9090', ubuf.getvalue())

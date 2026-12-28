@@ -66,10 +66,12 @@ Dual-runtime setups usually break when Kubernetes manifests, Compose files, and 
 
 - **[scripts/runtime_spec.py](../../../scripts/runtime_spec.py) (Single Source of Truth):** Lists the 6 apps and their readiness probes, the 6 shared storage mounts, the 9 shared Prometheus scrape jobs, and the public frontend health endpoints. Its `parity()` function runs in CI (`.github/workflows/native-validation.yml`) and before every `varavu update`, failing immediately if a K3s manifest, Compose mount, port mapping, or Prometheus scrape job disagrees.
 - **[scripts/varavu](../../../scripts/varavu) (Unified Host CLI):** Installed at `/usr/local/bin/varavu` (`#!/usr/bin/python3 -IB`). It wraps day-to-day operations into one consistent interface:
-  - `varavu status` / `sudo varavu doctor` — inspect systemd states, live storage bindings, running image digests, Prometheus `up == 1` targets, and public HTTPS routes.
+  - `varavu status` / `varavu urls` / `sudo varavu doctor` / `sudo varavu ps` — inspect systemd states, endpoints, running pods/containers, live storage bindings, image digests, Prometheus `up == 1` targets, and public HTTPS routes.
+  - `sudo varavu stats [--sort cpu|mem]` — normalized Varavu workload + platform (`k3s.service` / `docker + containerd`) CPU and memory usage, excluding host OS and desktop processes.
+  - `sudo varavu logs [service] [-n N] [-f]` / `sudo varavu restart <service>` — inspect or stream logs on either runtime, or restart one Compose service.
   - `sudo varavu switch compose` / `sudo varavu switch k3s` / `sudo varavu stop` — safe platform transitions.
   - `sudo varavu update [--check]` — syntax-checks and atomically copies only changed managed files from the repo into `/opt/varavu-compose`, `/etc/systemd/system`, and `/usr/local/bin/varavu`, rolling back on any failure without restarting workloads.
-  - `sudo varavu backup [--full]` — online `pg_dump` for whichever runtime is active, or a verified offline full archive of `/srv/varavu`.
+  - `sudo varavu backups` / `sudo varavu backup [--full]` — list available backups, run online `pg_dump` for whichever runtime is active, or create a verified offline full archive of `/srv/varavu`.
   - `sudo varavu restore <archive> [--activate]` — verifies the archive offline in a sibling staging directory, checks `findmnt` to confirm nothing is mounted, and uses Linux `renameat2(..., RENAME_EXCHANGE)` to atomically swap `/srv/varavu` with the staged restore while preserving your previous data at the staging path.
 
 ---

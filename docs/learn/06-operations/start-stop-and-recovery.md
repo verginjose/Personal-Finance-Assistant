@@ -33,9 +33,10 @@ On a migrated Fedora host with shared `/srv/varavu` storage, [scripts/varavu](..
 | `sudo varavu switch k3s` | Stops `varavu.service`, bind-mounts `/srv/varavu/*` over K3s PVCs (`runtime.sh bind`), and starts `k3s.service` |
 | `sudo varavu stop` | Stops whichever runtime is active (including `k3s-killall.sh` on K3s) |
 | `sudo varavu update [--check]` | Validates parity and syntax, atomically updates managed scripts/units/CLI under `/opt/varavu-compose`, `/etc/systemd/system`, and `/usr/local/bin/varavu` (with rollback on error, no workload restart) |
-| `sudo varavu backup [--full]` | Runs online `pg_dump` for the active runtime, or creates a verified offline tar archive of `/srv/varavu` when stopped |
+| `sudo varavu backups` / `backup [--full]` | Lists available dumps/archives, runs online `pg_dump` for the active runtime, or creates a verified offline tar archive of `/srv/varavu` when stopped |
 | `sudo varavu restore <archive> [--activate]` | Extracts, compares, and optionally atomically swaps (`/srv/varavu` ↔ staged copy via `renameat2`) an offline full backup |
-| `sudo varavu logs [service]` / `stats` / `restart <service>` | Inspects logs or resource usage on the active runtime, or restarts one Compose service |
+| `sudo varavu ps` / `stats [--sort cpu\|mem]` | Lists running pods/containers, or shows sorted Varavu workload + platform CPU/memory usage (excluding host OS) |
+| `sudo varavu logs [service] [-n N] [-f]` / `restart <service>` / `varavu urls` | Streams/inspects logs on the active runtime, restarts one Compose service, or prints public and local URLs |
 
 For optional web-based container management on Compose, [scripts/portainer.sh](../../../scripts/portainer.sh) and [compose.portainer.yml](../../../compose.portainer.yml) run Portainer CE locally with gated Cloudflare Tunnel attachment (see [scripts/portainer.md](../../../scripts/portainer.md)).
 

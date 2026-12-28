@@ -74,7 +74,7 @@ def onboarding(test):
 
 def ocr_check(test, client):
     fixture = ('receipt.png', 'image/png', (root / 'receipt.png').read_bytes())
-    _, details = test['submit_and_wait'](
+    elapsed, details = test['submit_and_wait'](
         client,
         'process',
         fixture,
@@ -83,12 +83,15 @@ def ocr_check(test, client):
     )
     if float(details['amount']) != 10:
         raise RuntimeError(f"Unexpected OCR amount: {details.get('amount')}")
+    return round(elapsed, 2)
 
 
 def journey(slot, other):
     test = runpy.run_path(str(root/'check.py'))
     client = test['Client'](slot)
     stage = 'auth'
+    ocr_seconds = None
+    ocr_success = None
     try:
         # Keep authenticated bodies out of both journald and Loki. Record latency
         # separately from correctness on the burstable Micro instance.
@@ -110,7 +113,9 @@ def journey(slot, other):
                     test[stage](client)
                 if '--ocr' in sys.argv:
                     stage = 'ocr'
-                    ocr_check(test, client)
+                    ocr_success = 0
+                    ocr_seconds = ocr_check(test, client)
+                    ocr_success = 1
                 readers = '--reports' in sys.argv
                 stages = ('session', 'reports') if readers else (
                     'session', 'ledger', 'reports', 'bulk', 'planning', 'recurring', 'directory')
@@ -153,8 +158,13 @@ def journey(slot, other):
         success = 0
     finally:
         client.close()
-    return dict(success=success, requests=len(test['TIMINGS']),
-                max_ms=round(max(test['TIMINGS'], default=0), 1))
+    payload = dict(success=success, requests=len(test['TIMINGS']),
+                   max_ms=round(max(test['TIMINGS'], default=0), 1))
+    if ocr_success is not None:
+        payload['ocr_success'] = ocr_success
+    if ocr_seconds is not None:
+        payload['ocr_seconds'] = ocr_seconds
+    return payload
 
 
 # Run two rotating pairs per cycle (1 full read+write, 1 read+signup) to avoid
@@ -213,9 +223,18 @@ def main():
         last_ocr = previous.get('last_ocr', 0)
         ocr = (root / 'receipt.png').exists() and (now - last_ocr >= OCR_INTERVAL)
         result['last_ocr'] = now if ocr else last_ocr
+        if 'ocr_success' in previous:
+            result['ocr_success'] = previous['ocr_success']
+        if 'ocr_seconds' in previous:
+            result['ocr_seconds'] = previous['ocr_seconds']
         turn = previous.get('next_turn', 0)
         result['next_turn'] = (turn + 1) % (2 * len(pairs))
         runs = run_pairs(recovery, turn, ocr=ocr)
+        for r in runs:
+            if 'ocr_success' in r:
+                result['ocr_success'] = r['ocr_success']
+            if 'ocr_seconds' in r:
+                result['ocr_seconds'] = r['ocr_seconds']
         result.update(requests=sum(r['requests'] for r in runs),
                       max_ms=max(r['max_ms'] for r in runs), users=2 * len(runs))
         if all(r['success'] for r in runs):

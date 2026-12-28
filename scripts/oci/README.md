@@ -48,10 +48,25 @@ been configured. The laptop snapshot covers only pre-cutover data.
 
 ## Cluster Test
 
-The OCI timer runs a dedicated synthetic user through the local `edge-router` health
-endpoints, login and refresh, ledger writes, cleanup, reports and logout every
-15 minutes. It skips OCR and email. Latency is recorded separately from
-functional failures. Check `systemctl list-timers varavu-oci-test.timer`
+Every five minutes the app VM starts a disposable Python container in the
+router's network namespace. Two rotating pairs (four users) draw from twenty
+synthetic accounts spaced five seconds apart. Each run leads with the next
+pair, and the two accounts exchange roles after ten runs so every account leads
+once per twenty runs. Each login creates a fresh session. The first pair tests
+ledger and bulk changes, goals, budgets, recurring entries, directory search,
+friendships, group spending and settlement (plus recovery checks once per ten
+minutes and one end-to-end CloudAMQP + Modal GPU OCR receipt check once every
+six hours). The second pair registers one disposable UTC-timestamped account
+(`oci_<UTC>_<hex>`) via the local test listener, verifies `/api/auth/me`, logs
+out, and exercises dashboards and reports. All pairs exercise login, reports,
+inbox cleanup and logout. A failure in any pair fails the run. Both VMs run an
+adaptive `Nice=19` CPU floor (`cpu-floor.py`) to stay above Oracle's 20% CPU
+baseline without competing with live requests.
+The shared test module runs in separate Python processes to isolate sessions
+and results. The timer skips password
+rotation, persistent uploads and OCR. It reports latency separately from
+functional failures. The runner has 224 MiB of memory and 0.50 CPU. The single
+systemd service times out after 105 seconds and prevents overlapping runs. Check `systemctl list-timers varavu-oci-test.timer`
 and `sudo journalctl -u varavu-oci-test.service`. The OCI sampler exports
 the most recent result from the systemd state directory. To reinstall, stage
 `journey.py`, `sample.py`, both `varavu-oci-test.*` units, `install-test.sh`
@@ -61,3 +76,44 @@ Run `bash install-test.sh` from that directory. Keep the seed on the VM.
 The CPU panel estimates a seven-day percentile using available Linux
 guest samples. Check OCI Monitoring's CpuUtilization for the provider view.
 These functional checks do not guarantee a minimum CPU utilization.
+
+
+### Synthetic data retention
+
+Every 30 minutes the data VM starts a separate, disposable PostgreSQL client
+container. It uses the running PostgreSQL image and its loopback interface.
+The cleanup transaction selects only the 20 accounts derived from the app
+seed plus expired disposable `oci_<UTC>_<hex>` accounts whose email HMAC
+matches `/opt/varavu-data/cleanup-key`. It retains the 20 persistent accounts
+and friendships, the last two hours of test activity, and unprocessed outbox
+records. Transaction dates can be backdated, so eligibility uses the last
+update time. The journey skips uploads.
+
+From the laptop, refresh the allowlist and cleanup verification key after
+provisioning the test users. Only the synthetic email addresses and derived
+verification key cross the SSH pipe.
+
+```bash
+set -eo pipefail
+ssh varavu-oci 'sudo -n env CREDENTIALS_DIRECTORY=/etc/varavu-oci python3 -IB /opt/varavu-oci-test/journey.py --cleanup-users' |
+  ssh varavu-data 'sudo -n tee /opt/varavu-data/synthetic-users.next >/dev/null'
+ssh varavu-oci 'sudo -n env CREDENTIALS_DIRECTORY=/etc/varavu-oci python3 -IB /opt/varavu-oci-test/journey.py --cleanup-key' |
+  ssh varavu-data 'sudo -n tee /opt/varavu-data/cleanup-key.next >/dev/null'
+tar czf - -C scripts/oci cleanup.sh cleanup.sql varavu-test-cleanup.{service,timer} |
+  ssh varavu-data 'sudo -n tar xzf - -C /opt/varavu-data --no-same-owner'
+```
+
+On the data VM, verify the dry run ends in `ROLLBACK` before enabling the timer.
+
+```bash
+cd /opt/varavu-data
+chmod 600 synthetic-users.next cleanup-key.next
+mv synthetic-users.next synthetic-users
+mv cleanup-key.next cleanup-key
+chmod 700 cleanup.sh
+./cleanup.sh
+install -m644 varavu-test-cleanup.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now varavu-test-cleanup.timer
+journalctl -u varavu-test-cleanup.service -n 30 --no-pager
+```

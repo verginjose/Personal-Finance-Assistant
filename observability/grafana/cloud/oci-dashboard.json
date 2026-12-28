@@ -1,11 +1,11 @@
 {
   "uid": "varavu-oci-overview",
-  "title": "Varavu \u00b7 OCI Hyderabad",
+  "title": "Varavu · OCI App VM (varavu-oci)",
   "tags": [
     "varavu",
     "oci"
   ],
-  "description": "Single PostgreSQL primary \u2022 VM.Standard.E2.1.Micro \u2022 Hyderabad. Public health probe from the VM. Only OCI data.",
+  "description": "App VM (varavu-oci) · VM.Standard.E2.1.Micro · Hyderabad. Public health probe from the VM. Only OCI app-VM data.",
   "schemaVersion": 39,
   "timezone": "Asia/Kolkata",
   "time": {
@@ -35,7 +35,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "oci_varavu_https_up{runtime=\"oci\"} and on() (time()-oci_varavu_container_sample_seconds{runtime=\"oci\"}<180)",
+          "expr": "oci_varavu_https_up{runtime=\"oci\",job=\"oci-host\"} and on() (time()-oci_varavu_container_sample_seconds{runtime=\"oci\",job=\"oci-host\"}<180)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -93,7 +93,7 @@
     },
     {
       "id": 2,
-      "title": "Containers up \u00b7 10 expected",
+      "title": "Containers up · 8 expected",
       "type": "stat",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -112,7 +112,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "sum(oci_varavu_container_up{runtime=\"oci\"}) and on() (time()-oci_varavu_container_sample_seconds{runtime=\"oci\"}<180)",
+          "expr": "sum(oci_varavu_container_up{runtime=\"oci\",job=\"oci-host\"}) and on() (time()-oci_varavu_container_sample_seconds{runtime=\"oci\",job=\"oci-host\"}<180)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -132,7 +132,7 @@
                 "color": "red"
               },
               {
-                "value": 10,
+                "value": 8,
                 "color": "green"
               }
             ]
@@ -174,7 +174,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "oci_node_memory_MemAvailable_bytes{runtime=\"oci\"}",
+          "expr": "oci_node_memory_MemAvailable_bytes{runtime=\"oci\",job=\"oci-host\"}",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -240,7 +240,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "oci_varavu_disk_available_bytes{runtime=\"oci\"}",
+          "expr": "oci_varavu_disk_available_bytes{runtime=\"oci\",job=\"oci-host\"}",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -374,7 +374,7 @@
           "mode": "multi"
         }
       },
-      "description": "Rolling 15m p95 handler latency per backend service (covers the 15m Cluster Test cadence without idle gaps)."
+      "description": "Rolling 15m p95 handler latency per backend service (includes scheduled Cluster Test requests every two minutes)."
     },
     {
       "id": 7,
@@ -397,7 +397,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "oci_varavu_container_memory_bytes{runtime=\"oci\"}",
+          "expr": "oci_varavu_container_memory_bytes{runtime=\"oci\",job=\"oci-host\"}",
           "legendFormat": "{{service}}",
           "instant": false,
           "range": true
@@ -444,7 +444,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "100 * avg by(mode)(rate(oci_node_cpu_seconds_total{runtime=\"oci\",mode!=\"idle\"}[5m]))",
+          "expr": "100 * avg by(mode)(rate(oci_node_cpu_seconds_total{runtime=\"oci\",job=\"oci-host\",mode!=\"idle\"}[5m]))",
           "legendFormat": "{{mode}}",
           "instant": false,
           "range": true
@@ -491,7 +491,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "oci_varavu_container_up{runtime=\"oci\"}",
+          "expr": "oci_varavu_container_up{runtime=\"oci\",job=\"oci-host\"}",
           "legendFormat": "{{service}}",
           "instant": false,
           "range": true
@@ -585,7 +585,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "oci_node_memory_SwapTotal_bytes{runtime=\"oci\"} - oci_node_memory_SwapFree_bytes{runtime=\"oci\"}",
+          "expr": "oci_node_memory_SwapTotal_bytes{runtime=\"oci\",job=\"oci-host\"} - oci_node_memory_SwapFree_bytes{runtime=\"oci\",job=\"oci-host\"}",
           "legendFormat": "Used",
           "instant": false,
           "range": true
@@ -1108,7 +1108,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "100 * rate(oci_varavu_container_cpu_seconds_total{runtime=\"oci\"}[3m])",
+          "expr": "100 * rate(oci_varavu_container_cpu_seconds_total{runtime=\"oci\",job=\"oci-host\"}[3m])",
           "legendFormat": "{{service}}"
         }
       ],
@@ -1140,7 +1140,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "histogram_quantile(0.99, sum by(service,le)(rate(oci_traefik_service_request_duration_seconds_bucket{runtime=\"oci\"}[15m])))",
+          "expr": "histogram_quantile(0.99, sum by(service,le)(rate(oci_traefik_service_request_duration_seconds_bucket{runtime=\"oci\",service!=\"notifications@file\"}[15m])))",
           "legendFormat": "{{service}}"
         }
       ],
@@ -1173,7 +1173,7 @@
             "uid": "grafanacloud-prom",
             "type": "prometheus"
           },
-          "expr": "quantile_over_time(0.95, (100 * (1 - avg(rate(oci_node_cpu_seconds_total{runtime=\"oci\",mode=\"idle\"}[2m]))))[7d:1m]) and on() (max(oci_up{runtime=\"oci\",job=\"oci-host\"}) == 1)",
+          "expr": "quantile_over_time(0.95, (100 * (1 - avg(rate(oci_node_cpu_seconds_total{runtime=\"oci\",job=\"oci-host\",mode=\"idle\"}[2m]))))[7d:1m]) and on() (max(oci_up{runtime=\"oci\",job=\"oci-host\"}) == 1)",
           "legendFormat": "",
           "instant": true,
           "range": false
@@ -1218,6 +1218,54 @@
         "orientation": "auto"
       },
       "description": "Rolling 7 days of available Linux guest samples. Below 20% is one of two Micro idle criteria. Guest CPU includes steal time. Check OCI CpuUtilization and network usage before assessing reclamation."
+    },
+    {
+      "id": 24,
+      "title": "Total CPU % · 20% Floor",
+      "type": "timeseries",
+      "datasource": {
+        "uid": "grafanacloud-prom",
+        "type": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "legendFormat": "Total CPU %",
+          "expr": "100 * (1 - avg(rate(oci_node_cpu_seconds_total{runtime=\"oci\",job=\"oci-host\",mode=\"idle\"}[2m])))"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "red"
+              },
+              {
+                "value": 20,
+                "color": "green"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
     }
   ]
 }

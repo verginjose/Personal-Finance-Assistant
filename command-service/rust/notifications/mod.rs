@@ -11,6 +11,7 @@ mod ocr;
 
 pub(crate) use changes::record_change;
 pub(crate) use events::{BatchNotification, Events, send_batch, spawn_pubsub_listener};
+pub(crate) use ocr::deliver_ocr_result;
 
 pub fn routes() -> Router<App> {
     Router::new()

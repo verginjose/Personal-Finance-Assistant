@@ -10,11 +10,11 @@ The browser reaches Cloudflare over HTTPS. Cloudflare Workers Static Assets serv
 
 | Layer | OCI setup | Operational consequence |
 |---|---|---|
-| Compute | One AMD64 `VM.Standard.E2.1.Micro`, Ubuntu 24.04 Minimal, 1 GB RAM, 50 GB boot volume, 2 GiB swap | Build Rust images on the laptop. The VM and disk are single points of failure. |
-| [Base Compose](../../../docker-compose.yml) + [OCI dev overlay](../../../compose.oci-dev.yml) | One PostgreSQL 15 primary, Redis, MinIO and five app services | Both Query pools point to `postgres-primary`. `OCR_ENABLED=false` skips RabbitMQ. OCR submissions return 503. |
+| Compute | Two AMD64 `VM.Standard.E2.1.Micro` VMs (`varavu-oci` app VM + `varavu-data` PostgreSQL/MinIO VM), Ubuntu 24.04 Minimal, 1 GB RAM each | Build Rust images on the laptop. App VM reaches PostgreSQL (`5432`) and MinIO (`9000`) directly over the private OCI VCN (`10.73.1.220`, restricted to `10.73.1.231/32`). Both VMs run an adaptive `Nice=19` CPU floor (`cpu-floor.py`) to stay above Oracle's 20% CPU floor. |
+| [Base Compose](../../../docker-compose.yml) + [OCI dev overlay](../../../compose.oci-dev.yml) | PostgreSQL 15 primary + MinIO on `varavu-data`; Redis and app services on `varavu-oci` | Both Query pools point to `postgres-primary`. Local RabbitMQ is disabled; `RABBITMQ_URL` (CloudAMQP) + `OCR_MODAL_WAKE_URL` enable serverless GPU OCR on Modal, otherwise OCR submissions return 503. |
 | [OCI live overlay](../../../compose.oci-live.yml) | Restored `pfa_oci` database, `varavu_oci_uploads` volume and fresh Redis cache | The initial `pfa_db` is separate. Users sign in again. Laptop and OCI writes do not synchronize. |
-| Profiles | `public` adds Cloudflare. `oci-monitoring` adds Prometheus and Node Exporter. | Expect 10 running containers (static UI is served by Cloudflare Workers). Two volume initialization jobs can exit successfully. Never enable the `disabled` profile or all profiles. |
-| Monitoring | Grafana Cloud, Loki and two OCI systemd timers | The Grafana tenant and quotas are shared. OCI has a dedicated folder, metrics prefix and runtime label. |
+| Profiles | `public` adds Cloudflare. `oci-monitoring` adds Prometheus and Node Exporter. | Expect 8 containers on `varavu-oci` and 2 data containers + `oci-data-host` on `varavu-data` (static UI is served by Cloudflare Workers). Never enable the `disabled` profile or all profiles. |
+| Monitoring | Grafana Cloud (3 OCI dashboards: App VM, Data VM, Logs), Loki, Telegram alerts, and OCI systemd timers | The Grafana tenant and quotas are shared. `varavu-oci` Prometheus scrapes both `oci-host` and `oci-data-host` (over `varavu-link` port `9100`) with prefix `oci_` and label `runtime="oci"`. |
 
 ## Daily operations
 
@@ -41,7 +41,7 @@ varavu oci logs monitor -f       # Follow the sampler journal
 varavu oci logs cluster-test     # Recent test runs
 varavu oci test                  # Start one synthetic journey
 varavu oci urls                  # Site, dashboard and CPU gauge
-varavu oci ssh                   # Interactive Ubuntu session
+varavu oci ssh                   # Interactive Ubuntu session on app VM (or `varavu oci ssh data` for data VM)
 ```
 
 Use `--skip-data` or `--skip-images` with `varavu switch` when you only want to
@@ -64,6 +64,24 @@ power state or the laptop runtime. Keep the laptop tunnel offline.
 `~/varavu-backups/oci-*.dump` on the laptop. Use `varavu oci backups` to list
 downloads. Each file is mode 0600 and contains sensitive financial data.
 Store it on encrypted storage. Back up MinIO separately and test restoration.
+
+### Serverless GPU OCR with CloudAMQP + Modal (optional)
+
+OCI Micro has 1 GB RAM, so local RabbitMQ and PaddleOCR stay disabled. To keep
+Varavu's RabbitMQ event-driven architecture with zero RAM overhead on OCI, pair
+a free **CloudAMQP** broker (`amqps://...`) with [`ocr-service/modal_app.py`](../../../ocr-service/modal_app.py)
+on **Modal** (NVIDIA T4 GPU with GPU memory snapshots, scales to zero after 15 s).
+
+1. Create a free **Little Lemur** RabbitMQ instance at CloudAMQP (Mumbai/Singapore region) and copy its `amqps://...` URL.
+2. Create a Modal account, set a spend limit in Billing Settings, and authenticate from the laptop: `uvx modal setup`.
+3. Save the shared secret on Modal (matching `INTERNAL_API_TOKEN` in OCI `~/varavu/.env`):
+   `uvx modal secret create varavu-ocr-secret RABBITMQ_URL="amqps://..." INTERNAL_API_TOKEN="<token>"`
+4. Deploy the worker: `uvx modal deploy ocr-service/modal_app.py` and copy the printed `varavu-ocr-wake` URL.
+5. Add `RABBITMQ_URL=amqps://...` and `OCR_MODAL_WAKE_URL=https://<workspace>--varavu-ocr-wake.modal.run` to `~/varavu/.env` on OCI and recreate `command-service` (`sudo docker compose --profile public --profile oci-monitoring up -d --no-build --pull never command-service`).
+
+When both variables are set, `command-service` publishes jobs to `ocr-jobs` on
+CloudAMQP, wakes Modal's T4 worker to drain the queue, and consumes completed
+results from `ocr-results` to push live SSE notifications.
 
 ### Direct VM access
 
@@ -386,7 +404,7 @@ Verify `pods critical` for HTTPS failure (5 minutes) and container failure while
 
 ## 6. Run Cluster Test and assess CPU
 
-**VM** — install monitoring first. [The installer](../../../scripts/oci/install-test.sh) creates a private seed, registers an isolated `@example.invalid` account using Traefik's container-local test listener and runs the journey before enabling the timer.
+**VM** — install monitoring first. [The installer](../../../scripts/oci/install-test.sh) creates a private seed, registers twenty isolated `@example.invalid` accounts using Traefik's container-local test listener and runs the journey before enabling the timer.
 
 ```bash
 cd ~/varavu
@@ -396,7 +414,7 @@ sudo journalctl -u varavu-oci-test.service -n 15 --no-pager
 sudo cat /var/lib/varavu-oci-test/result.json
 ```
 
-To run an extra check, use `sudo systemctl start varavu-oci-test.service`. The [OCI journey](../../../scripts/oci/journey.py) exercises the local `edge-router` health endpoints, authentication, session refresh, synthetic ledger writes, deletion, reports and logout every 15 minutes. It skips GPU OCR and email. It records latency separately from functional failures. The public HTTPS probe checks the external path independently.
+To run an extra check, use `sudo systemctl start varavu-oci-test.service`. The [OCI journey](../../../scripts/oci/journey.py) runs in a short-lived container every two minutes. Twenty synthetic accounts run in ten pairs. Four pairs test ledger changes, planning, recurring items, bulk operations, directory search, friendships, group expenses and settlement. Six pairs read reports while writes are in progress. All pairs check login, reports, notifications and logout. One account runs the invalid-input recovery checks every ten minutes to respect the shared IP limit. All ten pairs must pass. The timer skips password rotation, file uploads, OCR and email. The public HTTPS probe checks the external path independently.
 
 Look for `success: 1` in the result and `oci_varavu_cluster_test_success{runtime="oci"}` in Grafana. Also check `time() - oci_varavu_cluster_test_last_success{runtime="oci"}`. A stale success can hide a stopped timer. If a run fails, inspect the journal and the reported stage before retrying.
 

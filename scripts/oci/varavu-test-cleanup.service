@@ -1,0 +1,16 @@
+[Unit]
+Description=Remove expired Varavu synthetic journey records
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/varavu-data/cleanup.sh true
+TimeoutStartSec=90
+Nice=15
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+Environment=DOCKER_CONFIG=/opt/varavu-data

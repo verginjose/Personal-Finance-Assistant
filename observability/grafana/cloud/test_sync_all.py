@@ -66,5 +66,6 @@ class SyncAllTests(unittest.TestCase):
         actions = sync_all.sync(client, oci_only=True)
         self.assertEqual(actions, [
             ('dashboard', 'varavu-oci', 'varavu-oci-overview'),
+            ('dashboard', 'varavu-oci', 'varavu-oci-data'),
             ('dashboard', 'varavu-oci', 'varavu-oci-logs'),
         ])

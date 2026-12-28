@@ -1,16 +1,18 @@
 //! RabbitMQ connection recovery and confirmed, durable OCR job publishing.
 
 use super::Storage;
-use crate::{Error, Result, env, required};
+use crate::{App, Error, Result, env, required};
 use axum::http::StatusCode;
+use futures_util::StreamExt;
 use lapin::{
     BasicProperties, Channel, Connection, ConnectionProperties, ExchangeKind,
     options::{
-        BasicPublishOptions, ConfirmSelectOptions, ExchangeDeclareOptions, QueueBindOptions,
-        QueueDeclareOptions,
+        BasicAckOptions, BasicConsumeOptions, BasicPublishOptions, ConfirmSelectOptions,
+        ExchangeDeclareOptions, QueueBindOptions, QueueDeclareOptions,
     },
     types::FieldTable,
 };
+use std::time::Duration;
 
 pub fn confirmed_publish(confirmation: lapin::publisher_confirm::Confirmation) -> Result<()> {
     match confirmation {
@@ -50,21 +52,27 @@ impl Storage {
     }
 
     pub(super) async fn connect_rabbit() -> Result<(Connection, Channel)> {
-        let mut url = url::Url::parse(&format!(
-            "amqp://{}:{}/%2f",
-            env("RABBITMQ_HOST", "rabbitmq"),
-            env("RABBITMQ_PORT", "5672")
-        ))
-        .map_err(Error::internal)?;
-        url.set_username(&required("RABBITMQ_USER"))
-            .map_err(|_| Error::internal("Invalid RabbitMQ user"))?;
-        url.set_password(Some(&required("RABBITMQ_PASSWORD")))
-            .map_err(|_| Error::internal("Invalid RabbitMQ password"))?;
+        let configured_url = env("RABBITMQ_URL", "");
+        let url_str = if !configured_url.trim().is_empty() {
+            configured_url.trim().to_string()
+        } else {
+            let mut url = url::Url::parse(&format!(
+                "amqp://{}:{}/%2f",
+                env("RABBITMQ_HOST", "rabbitmq"),
+                env("RABBITMQ_PORT", "5672")
+            ))
+            .map_err(Error::internal)?;
+            url.set_username(&required("RABBITMQ_USER"))
+                .map_err(|_| Error::internal("Invalid RabbitMQ user"))?;
+            url.set_password(Some(&required("RABBITMQ_PASSWORD")))
+                .map_err(|_| Error::internal("Invalid RabbitMQ password"))?;
+            url.into()
+        };
         // Use the service's Tokio runtime for AMQP socket readiness.
         let properties = ConnectionProperties::default()
             .with_executor(tokio_executor_trait::Tokio::current())
             .with_reactor(tokio_reactor_trait::Tokio);
-        let connection = Connection::connect(url.as_str(), properties)
+        let connection = Connection::connect(&url_str, properties)
             .await
             .map_err(Error::internal)?;
         let channel = connection.create_channel().await.map_err(Error::internal)?;
@@ -94,6 +102,7 @@ impl Storage {
             .map_err(Error::internal)?;
         for (queue, exchange, key) in [
             ("ocr-jobs", "finance-events", "ocr.job"),
+            ("ocr-results", "finance-events", "ocr.result"),
             ("ocr-jobs-dead", "finance-events-dlx", "ocr.job.dead"),
         ] {
             channel
@@ -154,4 +163,97 @@ impl Storage {
             .map_err(Error::internal)?;
         confirmed_publish(confirmation)
     }
+
+    pub(super) fn wake_modal(&self) {
+        let Some(url) = self.ocr_modal_wake_url.clone() else {
+            return;
+        };
+        let client = self.client.clone();
+        let token = self.internal_token.clone();
+        tokio::spawn(async move {
+            let mut req = client.post(&url).timeout(Duration::from_secs(10));
+            if !token.is_empty() {
+                req = req.header("x-internal-token", token);
+            }
+            match req.send().await {
+                Ok(res) if res.status().is_success() => {}
+                Ok(res) => tracing::warn!(status = %res.status(), "Modal OCR wake returned non-2xx"),
+                Err(err) => tracing::warn!(error = %err, "Modal OCR wake request failed"),
+            }
+        });
+    }
+}
+
+pub(crate) fn spawn_ocr_results_consumer(app: App) {
+    if app.storage.rabbit.is_none() || app.storage.ocr_modal_wake_url.is_none() {
+        return;
+    }
+    tokio::spawn(async move {
+        loop {
+            match Storage::connect_rabbit().await {
+                Ok((_conn, channel)) => {
+                    match channel
+                        .basic_consume(
+                            "ocr-results",
+                            "pfa-command-ocr-results",
+                            BasicConsumeOptions::default(),
+                            FieldTable::default(),
+                        )
+                        .await
+                    {
+                        Ok(mut consumer) => {
+                            tracing::info!("consuming OCR results from RabbitMQ queue ocr-results");
+                            while let Some(item) = consumer.next().await {
+                                match item {
+                                    Ok(delivery) => {
+                                        match serde_json::from_slice::<serde_json::Value>(
+                                            &delivery.data,
+                                        ) {
+                                            Ok(mut body) => {
+                                                let batch = body["isBatch"]
+                                                    .as_bool()
+                                                    .unwrap_or_else(|| {
+                                                        body["isBatch"]
+                                                            .as_str()
+                                                            .map(|s| s.eq_ignore_ascii_case("true"))
+                                                            .unwrap_or(false)
+                                                    });
+                                                if let Err(err) =
+                                                    crate::notifications::deliver_ocr_result(
+                                                        &app, &mut body, batch,
+                                                    )
+                                                    .await
+                                                {
+                                                    tracing::warn!(error = ?err, "failed to deliver ocr-results message");
+                                                }
+                                            }
+                                            Err(err) => {
+                                                tracing::warn!(error = %err, "invalid JSON on ocr-results queue");
+                                            }
+                                        }
+                                        if let Err(err) =
+                                            delivery.ack(BasicAckOptions::default()).await
+                                        {
+                                            tracing::warn!(error = %err, "failed to ack ocr-results delivery");
+                                        }
+                                    }
+                                    Err(err) => {
+                                        tracing::warn!(error = %err, "ocr-results consumer error");
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            tracing::warn!(error = %err, "failed to start ocr-results consumer");
+                        }
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = ?err, "failed to connect RabbitMQ for ocr-results");
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
 }

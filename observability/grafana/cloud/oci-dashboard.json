@@ -93,7 +93,7 @@
     },
     {
       "id": 2,
-      "title": "Containers up · 11 expected",
+      "title": "Containers up · 10 expected",
       "type": "stat",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -132,7 +132,7 @@
                 "color": "red"
               },
               {
-                "value": 11,
+                "value": 10,
                 "color": "green"
               }
             ]

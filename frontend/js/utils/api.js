@@ -838,14 +838,27 @@ export async function changeVaultPassword(owner, current, next) {
 }
 
 export async function signInWithVault(email, password, { offline = false, reset = false } = {}) {
+  const canOfflineUnlock = () =>
+    webOfflineAvailable() && webOwner() && email.toLowerCase() === Auth.getEmail()?.toLowerCase();
   if (offline) {
-    if (!webOfflineAvailable() || !webOwner() || email.toLowerCase() !== Auth.getEmail()?.toLowerCase())
+    if (!canOfflineUnlock())
       throw new Error('Sign in online first on this device.');
     // Never issue a token or create a session from the local password.
     return openWebOffline(password, true, true);
   }
   const owner = webOwner();
-  const data = await api.post('/auth/login', { email, password });
+  let data;
+  try {
+    data = await api.post('/auth/login', { email, password });
+  } catch (error) {
+    // On Linux/Firefox with local bridge interfaces up, navigator.onLine can
+    // stay true even when Wi-Fi is off. Fall back to the local vault instead
+    // of surfacing a raw NetworkError when unlocking the saved account.
+    if (error?.transient && !reset && canOfflineUnlock() && await webOfflineConfigured()) {
+      return openWebOffline(password, true, true);
+    }
+    throw error;
+  }
   if (!data?.token || !data.userId) throw new Error('Sign-in could not be verified.');
   if (reset && (!owner || owner !== webOwner() || String(data.userId) !== owner))
     throw new Error('The active account changed.');

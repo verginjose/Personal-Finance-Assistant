@@ -1,8 +1,12 @@
 [Understand Varavu](../README.md) / [Previous · SSE and reconnect](../05-async/sse-and-reconnect.md) / [Next · Build and registry](build-and-registry.md)
 
-# How is Varavu built, deployed, secured, and kept healthy on a single-node laptop cluster?
+# How do I operate each deployment?
 
-For the independent cloud deployment, start with [Varavu on OCI](oci-compose.md).
+Run `varavu status` before changing a running system. Use the [three architecture diagrams](../../../README.md#architecture-overview) to locate the process you want to inspect.
+
+- **OCI** runs the API on one VM and PostgreSQL and MinIO on another. Begin with [daily operations](oci-compose.md#daily-operations).
+- **Fedora Compose** runs single instances from local images. See [shared storage and systemd](dual-runtime-and-cli.md).
+- **Fedora K3s** runs the workloads described below. Start with [build and registry](build-and-registry.md).
 
 The laptop deployment runs as a GitOps-managed K3s cluster on a Fedora laptop with one NVIDIA GPU and local Non-Volatile Memory Express (NVMe) storage. Code changes are built inside the cluster by an on-demand rootless BuildKit pod, promoted through validated GitHub pull requests, reconciled by Argo CD and Argo Rollouts, protected by Sealed Secrets and mutual Transport Layer Security (mTLS), and backed up automatically to local SQL dumps.
 

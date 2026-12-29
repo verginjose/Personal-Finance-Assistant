@@ -13,7 +13,7 @@ flowchart LR
   F --> N["01 · Network"]
 ```
 
-Read these four guides in order before diving into a specific layer such as Kubernetes networking, PostgreSQL replication, or VictoriaLogs queries.
+Start with the [platform comparison](architecture.md) and run `varavu status` from the laptop if you have a configured installation. Follow the expense walkthrough using the database path for your deployment.
 
 ## Reading order
 

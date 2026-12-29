@@ -1,4 +1,4 @@
-[Understand Varavu](../README.md) / [Network](README.md) / [Previous · Ingress and Nginx](ingress-and-nginx.md) · [Next · Istio and Envoy sidecars](istio-envoy.md)
+[Understand Varavu](../README.md) / [Network](README.md) / [Previous · Ingress and local development](ingress-and-nginx.md) · [Next · Istio and Envoy sidecars](istio-envoy.md)
 
 # Why does Varavu run a second Traefik instance (`edge-router`) inside namespace `pfa`?
 
@@ -6,7 +6,7 @@ K3s already ships Traefik as its cluster Ingress controller in `kube-system`, so
 
 ```mermaid
 flowchart LR
-  Front["frontend Nginx (pfa/frontend)"] -->|"HTTP:8080 (Envoy STRICT mTLS)"| EP["edge-router :8080 (web entryPoint)"]
+  Front["Tunnel connector or local Ingress"] -->|"HTTP:8080"| EP["edge-router :8080 (web entryPoint)"]
   LocalTest["kubectl port-forward (127.0.0.1:8085)"] -->|"Pod loopback only"| EPL["edge-router 127.0.0.1:8085 (local-test)"]
 
   EP --> San["1. sanitize (strip spoofed X-User-* / CF-Connecting-IP)"]
@@ -32,7 +32,7 @@ Every API request enters `edge-router` through either `:8080` (`web`) or pod-loo
 | **Configuration source** | Kubernetes `Ingress` objects (`k8s/edge/`, `argocd/ingress.yaml`) | Static files baked into image: `traefik.yaml` + `routes.yaml` (`providers.file.watch: false`) |
 | **Ports** | Host `:80` / `:443` via `svclb-traefik` | `ClusterIP` `:8080` (`web`), `:9090` (`management`: `/ping`, `/metrics`), pod-only `127.0.0.1:8085` (`local-test`) |
 | **Istio mesh membership** | Outside mesh (uninjected) | Inside mesh (`sidecar.istio.io/inject: "true"`, ServiceAccount `pfa/edge-router`, `STRICT` mTLS) |
-| **Primary responsibility** | Hostname routing into `frontend`, `grafana`, `argocd-server` | API security boundary (`sanitize`, `ForwardAuth`), CQRS method splitting, circuit breakers, SSE flushing, ms-granularity Prometheus histograms |
+| **Primary responsibility** | Local hostname and path routing | API authentication, routing and middleware |
 
 ## EntryPoints, middleware chain, and routes
 
@@ -55,7 +55,7 @@ Every API request enters `edge-router` through either `:8080` (`web`) or pod-loo
 ## Worked example: `POST /api/command/transactions` vs `GET /api/command/transactions`
 
 - **`POST /api/command/transactions`:**
-  1. `frontend` proxies to `http://edge-router:8080/api/command/transactions`.
+  1. The Worker forwards the request through the API tunnel to `edge-router:8080`.
   2. `edge-router` matches router `writes` (`PathPrefix('/api/command/') && Method('POST')`).
   3. `sanitize` strips any caller-forged `X-User-Id`.
   4. `authenticate` calls `http://auth-service:8082/internal/verify` (over Envoy mTLS). Auth validates the JWT (JSON Web Token) / session in Redis and returns `200` with `X-User-Id` and `X-Session-Id`.
@@ -90,4 +90,4 @@ OK
 
 ---
 
-Previous: [Ingress and Nginx](ingress-and-nginx.md) · Next: [Istio and Envoy sidecars](istio-envoy.md)
+Previous: [Ingress and local development](ingress-and-nginx.md) · Next: [Istio and Envoy sidecars](istio-envoy.md)

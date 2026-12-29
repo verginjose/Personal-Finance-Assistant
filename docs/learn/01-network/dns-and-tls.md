@@ -6,17 +6,16 @@ Varavu does not have a single DNS (Domain Name System) resolver or a single TLS 
 
 ```mermaid
 flowchart TB
-  subgraph Public["Public trust domain (Cloudflare CA)"]
-    Browser["Browser / Android client"] -->|"DNS: verginjose.cloud -> CF Anycast"| CF["Cloudflare Edge (TLS 1.3 terminates)"]
-    CF -->|"QUIC/TCP 7844 (Tunnel TLS)"| CFD["cloudflared pod (pfa)"]
+subgraph Public["Cloudflare"]
+    Browser["Browser"] -->|"HTTPS"| Worker["Worker"]
+    Worker -->|"Static content"| Assets["Assets"]
+    Worker -->|"API over HTTPS"| CF["API hostname"]
+    CF -->|"Encrypted tunnel"| CFD["cloudflared pod"]
   end
-
-  subgraph Mesh["Application mesh trust domain (Istio SPIFFE CA)"]
-    CFD -->|"HTTP:80 (plaintext, PERMISSIVE)"| Front["frontend Nginx + Envoy"]
-    Front -->|"HTTP -> Envoy STRICT mTLS :8080"| Edge["edge-router + Envoy"]
-    Edge -->|"Envoy STRICT mTLS :8082/:8081/:8084"| Apps["auth / command / query + Envoy"]
+  subgraph Mesh["K3s application network"]
+    CFD -->|"HTTP :8080"| Edge["edge-router and Envoy"]
+    Edge -->|"Mesh mTLS"| Apps["Auth, Command and Query"]
   end
-
   subgraph DataPlane["Stateful & CI trust domains (private CAs)"]
     Apps -->|"PostgreSQL TLS verify-full :5432"| PG["postgres-primary / replica"]
     Apps -->|"Plaintext TCP (NetworkPolicy-scoped)"| State["Redis :6379 / RabbitMQ :5672 / MinIO :9000"]
@@ -24,7 +23,7 @@ flowchart TB
   end
 ```
 
-Each dashed box represents an independent Certificate Authority and trust anchor. Public browsers trust Cloudflare's public certificate; meshed application pods trust Istio's short-lived X.509 SPIFFE (Secure Production Identity Framework for Everyone) certificates; Rust services verify PostgreSQL's server hostname against the mounted `postgres-ca` ConfigMap; and host `containerd` plus CI proxies authenticate to the image registry using a dedicated private registry CA.
+The diagram groups connections by where their identities are verified. Clients validate the public certificate at Cloudflare. K3s workloads authenticate one another through the mesh, and PostgreSQL uses a separate CA.
 
 ## DNS resolution domains in Varavu
 
@@ -42,9 +41,9 @@ Each dashed box represents an independent Certificate Authority and trust anchor
 |---|---|---|---|---|
 | Browser -> Cloudflare | User browser / Android | Cloudflare edge `443` | Public HTTPS (TLS 1.2/1.3) | Browser verifies public cert for `verginjose.cloud` |
 | Cloudflare <-> `cloudflared` | `cloudflared` pod (outbound!) | Cloudflare tunnel endpoints `UDP/TCP 7844`, `TCP 443` | Tunnel-authenticated TLS / QUIC | Authenticated by `CLOUDFLARE_TUNNEL_TOKEN` from `cloudflared-secrets` |
-| `cloudflared` -> `frontend` | `cloudflared` pod | `frontend.pfa.svc.cluster.local:80` | Plaintext HTTP inside cluster | `frontend` `PeerAuthentication` sets port `80` to `PERMISSIVE` ([mesh-policies.yaml](../../../k8s/apps/mesh-policies.yaml)) |
-| `frontend` -> `edge-router` -> Rust services | Envoy sidecar (intercepted) | Ports `8080`, `8082`, `8081`, `8084`, `8100` | Istio `STRICT` mTLS | Mutual SPIFFE URI check (`spiffe://cluster.local/ns/pfa/sa/<sa>`) |
-| Rust services & replica -> PostgreSQL | `auth-service`, `command-service`, `query-service`, `postgres-replica` | `postgres-primary:5432` or `postgres-replica:5432` | PostgreSQL TLS 1.2+ (`ssl=on`, `PGSSLMODE=verify-full`) | Clients verify server cert hostname against `/etc/postgres-ca/ca.crt`; plaintext rejected by `pg_hba.conf` |
+| Connector to API gateway | `cloudflared` pod | `edge-router.pfa.svc.cluster.local:8080` | HTTP on the tunnel origin hop. The [gateway policy](../../../k8s/apps/mesh-policies.yaml) permits plaintext on this port. |
+| Gateway to Rust services | `edge-router` | Auth, Command and Query Services | Istio mutual TLS in the meshed K3s installation |
+
 | Prometheus -> meshed app metrics | `prometheus` container | Pod IPs on `9090`, `8081`, `8084`, `8100` | HTTPS with rotating Istio client cert | Certificate-only Envoy writes certs to `/etc/prom-certs`; server SAN check skipped for direct pod-IP scrapes ([argocd/istio/README.md](../../../argocd/istio/README.md)) |
 | Host `containerd` -> `registry` | Host `containerd` process | `127.0.0.1:30500` (NodePort -> `5000`) | Dedicated-CA mTLS | `/etc/rancher/k3s/registries.yaml` presents `registry-client` cert; registry server cert carries `127.0.0.1` SAN ([setup-registry.sh](../../../k8s/ci/setup-registry.sh)) |
 | `ci-runner` -> `buildkitd` | `ci-runner` pod (`pfa`) | `buildkitd.pfa-system.svc.cluster.local:1234` | Dedicated-CA mTLS | `buildkitd` requires client cert signed by CI CA ([buildkit.yaml](../../../k8s/system/buildkit.yaml)) |
@@ -56,9 +55,10 @@ Each dashed box represents an independent Certificate Authority and trust anchor
 
 1. **Public DNS:** The user's device resolves `verginjose.cloud` via its ISP or mobile DNS resolver and receives a Cloudflare edge IP (not your laptop's home IP).
 2. **Edge TLS:** The browser completes a TLS handshake with Cloudflare's nearest point of presence (PoP) and sends `GET /api/query/health` with `Host: verginjose.cloud`.
-3. **Tunnel to `frontend`:** Cloudflare multiplexes the HTTP request down the already-open outbound QUIC/TCP tunnel held by the `cloudflared` pod in namespace `pfa`. `cloudflared` dials `frontend:80` over plaintext HTTP.
-4. **Nginx to `edge-router`:** `frontend` Nginx matches `location ^~ /api/`, keeps `Host: verginjose.cloud`, and proxies to `http://edge-router:8080`. The `frontend` Envoy sidecar intercepts the socket, looks up `forwarded-hosts` in [mesh-routes.yaml](../../../k8s/apps/mesh-routes.yaml), and upgrades the hop to `STRICT` mTLS using identity `pfa/frontend`.
-5. **`edge-router` to `query-service`:** `edge-router`'s Envoy terminates mTLS, verifies the caller is `pfa/frontend`, and delivers HTTP to Traefik on `8080`. Traefik runs `ForwardAuth` against `auth-service:8082/internal/verify` (another `STRICT` mTLS hop as `pfa/edge-router`), strips `/api`, and forwards `GET /query/health` to `query-service:8084` over `STRICT` mTLS.
+3. **Worker:** It forwards the API request to `api.verginjose.cloud`, preserving the path and query string.
+4. **Tunnel:** The connector forwards the request to `edge-router:8080`. Compose resolves this through Docker DNS. K3s uses CoreDNS.
+5. **Service:** Traefik routes the health check to Query. For authenticated ledger reads, it also passes the request through Auth.
+
 6. **PostgreSQL check:** When `query-service` touches PostgreSQL, it resolves `postgres-replica` via CoreDNS and negotiates PostgreSQL TLS (`PGSSLMODE=verify-full`) directly—outside Istio—verifying the server certificate against `/etc/postgres-ca/ca.crt`.
 
 ## Realistic failure case: expired or mismatched PostgreSQL CA/certificate

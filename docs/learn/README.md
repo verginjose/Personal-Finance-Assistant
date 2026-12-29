@@ -2,7 +2,7 @@
 
 # Understand Varavu
 
-How does a tap on a phone travel through Cloudflare, a Fedora laptop running either K3s or Docker Compose over shared storage, Rust microservices, PostgreSQL replication, Redis, RabbitMQ, and back to a second device in milliseconds—and how do you prove what happened when something breaks?
+Where does a transaction go when you tap Save? Start with the [three deployment diagrams](../../README.md#architecture-overview), then [trace one write and its next read](00-start/architecture.md). The browser uses the same API on OCI, Fedora Compose and Fedora K3s. The database, queue and network paths depend on the active platform.
 
 These guides explain every layer of Varavu from the repository source and manifests. Start at `00-start`, or jump straight to the layer you are learning or debugging.
 

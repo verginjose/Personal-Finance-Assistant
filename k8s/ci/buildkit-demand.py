@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start/stop only pfa-system/buildkitd using a short-lived projected token."""
+"""Scale the K3s builder or leave the Compose-managed daemon running."""
 import argparse
 import json
 import os
@@ -27,6 +27,11 @@ def request(path, payload=None):
 
 
 def control(action):
+    if os.environ.get('PFA_CI_RUNTIME') == 'compose':
+        # The runner starts after the Compose builder and has no Kubernetes
+        # token or Docker socket. The workflow still uses mTLS for buildctl.
+        print('Compose owns the BuildKit lifecycle')
+        return
     request(DEPLOYMENT+'/scale', {'spec': {'replicas': 1 if action == 'start' else 0}})
     if action == 'stop':
         print('BuildKit stopped; persistent build cache retained')

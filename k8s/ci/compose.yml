@@ -1,0 +1,158 @@
+# Separate from the application project. Use scripts/compose-ci.py to hand
+# the local-path registry claim between K3s and Docker on the same machine.
+name: varavu-ci
+
+x-restricted: &restricted
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: "no"
+
+x-proxy: &proxy
+  <<: *restricted
+  user: "101:101"
+  image: ${NGINX_IMAGE:?prepare CI while K3s is running}
+  entrypoint: ["/usr/sbin/nginx", "-g", "daemon off;"]
+  read_only: true
+  tmpfs: ["/tmp:uid=101,gid=101,mode=0700"]
+  mem_limit: 192m
+
+services:
+  # Named caches start out owned by root. Only touch their top-level directories.
+  init-cache:
+    <<: *restricted
+    image: ${NGINX_IMAGE:?prepare CI while K3s is running}
+    user: "0:0"
+    network_mode: none
+    cap_add: [CHOWN]
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["chown 101:101 /cache && chown 1000:1000 /builder"]
+    volumes:
+      - cargo:/cache
+      - builder:/builder
+
+  registry:
+    <<: *restricted
+    image: ${REGISTRY_IMAGE:?missing registry digest}
+    user: "1000:1000"
+    command: ["/etc/registry/config.yml"]
+    ports: ["127.0.0.1:30500:5000"]
+    networks:
+      storage:
+        aliases: [registry.pfa.svc.cluster.local]
+      host-pull: {}
+    volumes:
+      - /etc/varavu-ci/registry/config:/etc/registry:ro,z
+      - /etc/varavu-ci/registry/tls:/tls:ro,z
+      - type: bind
+        source: ${REGISTRY_DATA:?existing K3s registry-data claim required}
+        target: /var/lib/registry
+        bind:
+          create_host_path: false
+          selinux: z
+
+  registry-proxy:
+    <<: *proxy
+    depends_on: [registry]
+    networks:
+      storage: {}
+      build:
+        aliases: [registry-proxy.pfa.svc.cluster.local]
+    volumes:
+      - /etc/varavu-ci/registry-proxy/nginx.conf:/etc/nginx/nginx.conf:ro,z
+      - /etc/varavu-ci/registry-proxy/tls:/proxy-tls:ro,z
+      - /etc/varavu-ci/registry-proxy/registry-client:/registry-client:ro,z
+
+  cargo-proxy:
+    <<: *proxy
+    depends_on:
+      init-cache:
+        condition: service_completed_successfully
+    networks:
+      build:
+        aliases: [cargo-proxy.pfa.svc.cluster.local]
+    volumes:
+      - /etc/varavu-ci/cargo-proxy/nginx.conf:/etc/nginx/nginx.conf:ro,z
+      - /etc/varavu-ci/cargo-proxy/tls:/proxy-tls:ro,z
+      - cargo:/cache
+
+  buildkitd:
+    image: ${BUILDKIT_IMAGE:?missing BuildKit digest}
+    user: "1000:1000"
+    depends_on:
+      init-cache:
+        condition: service_completed_successfully
+      registry-proxy:
+        condition: service_started
+      cargo-proxy:
+        condition: service_started
+    networks:
+      build: {}
+      control:
+        aliases: [buildkitd.pfa-system.svc.cluster.local]
+    security_opt:
+      - seccomp=/etc/varavu-ci/buildkitd/seccomp.json
+      # RootlessKit creates a user namespace on enforcing Fedora.
+      - label=disable
+    devices: ["/dev/fuse:/dev/fuse"]
+    command:
+      - --addr=tcp://0.0.0.0:1234
+      - --tlscacert=/tls/ca.crt
+      - --tlscert=/tls/server.crt
+      - --tlskey=/tls/server.key
+      - --config=/etc/buildkit/buildkitd.toml
+      - --oci-worker-no-process-sandbox
+      - --oci-worker-snapshotter=native
+    volumes:
+      - /etc/varavu-ci/buildkitd/tls:/tls:ro
+      - /etc/varavu-ci/buildkitd/buildkitd.toml:/etc/buildkit/buildkitd.toml:ro
+      - builder:/home/user/.local/share/buildkit
+    mem_limit: 8g
+    healthcheck:
+      test: [CMD, buildctl, --addr, "tcp://127.0.0.1:1234", --tlscacert, /tls/ca.crt,
+             --tlscert, /tls/client.crt, --tlskey, /tls/client.key, debug, info]
+      interval: 5s
+      timeout: 5s
+      retries: 18
+
+  ci-runner:
+    <<: *restricted
+    image: ${RUNNER_IMAGE:?missing runner digest}
+    user: "1001:121"
+    depends_on:
+      buildkitd:
+        condition: service_healthy
+    networks: [control]
+    environment:
+      PFA_CI_RUNTIME: compose
+      REPO_URL: ${REPO_URL:?missing runner repository}
+      HOME: /home/runner
+    tmpfs:
+      - /tmp:exec,uid=1001,gid=121,mode=1777
+      - /opt/buildctl:uid=1001,gid=121,mode=0750
+    volumes:
+      - /etc/varavu-ci/ci-runner/ci-tls:/certs:ro,z
+      - /run/varavu-ci/registration:/registration:ro,z
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        cd /home/runner
+        ./config.sh --unattended --replace --disableupdate \
+          --url "$$REPO_URL" --token "$$(cat /registration/token)" \
+          --name pfa-compose-fedora --labels pfa,compose --work /tmp/runner/work
+        exec ./run.sh
+    healthcheck:
+      test: [CMD-SHELL, "test -s /home/runner/.runner && test -s /home/runner/.credentials"]
+      interval: 2s
+      retries: 30
+    mem_limit: 1g
+
+networks:
+  host-pull: {}
+  storage:
+    internal: true
+  build: {}
+  control: {}
+
+volumes:
+  builder: {}
+  cargo: {}

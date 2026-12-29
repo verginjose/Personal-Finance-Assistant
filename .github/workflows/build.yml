@@ -1,4 +1,4 @@
-# Build changed services on the in-cluster self-hosted runner, push them to the
+# Build changed services on the active self-hosted runner, push them to the
 # in-cluster registry, and point the Deployment at the new immutable tag.
 #
 # Replaces the manual `./k8s/build-images.sh` + `docker save | k3s ctr images
@@ -37,9 +37,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # BuildKit runs inside the cluster, so it pushes through the Service DNS name
-  # (stable, independent of the node's LAN IP). kubelet/containerd run on the
-  # host and pull through the NodePort on loopback, also stable.
+  # Compose aliases match the cluster Service names. Both runtimes expose
+  # the same registry on host loopback for deployment by digest.
   #
   # buildkitd has no registry credential: it pushes and pulls through
   # registry-proxy, which enforces "push only into these six repositories,
@@ -66,12 +65,14 @@ jobs:
     # dispatch against an unreviewed branch could run its source on the
     # persistent in-cluster runner.
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/master'
-    runs-on: [self-hosted, linux, x64, pfa]
+    # Detect needs only Git and Python. An offline laptop must not block a
+    # push that doesn't select any images (e.g. dashboards and monitoring).
+    runs-on: ubuntu-latest
     outputs:
       services: ${{ steps.changed.outputs.services }}
     steps:
       # Pinned to a commit SHA, not a moving tag: a compromised upstream tag
-      # would otherwise execute with this runner's git and registry credentials.
+      # would otherwise execute with this job's token.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
         with:
           fetch-depth: 0

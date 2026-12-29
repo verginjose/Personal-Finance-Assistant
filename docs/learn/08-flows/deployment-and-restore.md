@@ -8,8 +8,8 @@ This guide connects Continuous Integration (CI), GitOps Continuous Delivery (CD)
 
 ```mermaid
 flowchart LR
-  Git["Push to master"] --> Detect["GH Actions detect (self-hosted runner)"]
-  Detect --> Build["buildkit-demand start -> build-services.py -> local registry"]
+  Git["Push to master"] --> Detect["GitHub-hosted change detection"]
+  Detect --> Build["K3s or Compose runner → BuildKit → shared registry"]
   Build --> Promote["open-promotion-pr.sh -> validate-promotion.py -> auto-merge"]
   Promote --> Merge["GitHub merges k8s/apps/*.yaml digest bump"]
   Merge --> Argo["Argo CD (pfa-apps) syncs Rollouts"]
@@ -22,7 +22,15 @@ Notice the strict separation of privileges: the CI runner has **no cluster deplo
 
 ## Phase 1: CI detection, on-demand BuildKit, and local registry push
 
-When a commit lands on `master` or `k8s/local-deployment` (ignoring `**.md` changes), [.github/workflows/build.yml](../../../.github/workflows/build.yml) runs under the serialized concurrency group `pfa-host-intensive` on `[self-hosted, linux, x64, pfa]`:
+GitHub checks the changed paths on Ubuntu. When the selected list is empty,
+the run finishes even if the laptop is offline. Builds and promotions need
+the laptop. The [Compose CI handoff](../../../k8s/ci/README.md#run-ci-with-k3s-paused)
+lets the same registry keep receiving images while K3s is paused. The scaling
+and registry cleanup steps below describe K3s. Compose runs its own BuildKit
+daemon for the lifetime of the CI project. A promotion can merge while Argo CD
+is offline, so check the promoted digest again when the cluster resumes.
+
+When a commit lands on `master` or `k8s/local-deployment` (ignoring `**.md` changes), [.github/workflows/build.yml](../../../.github/workflows/build.yml) uses the serialized concurrency group `pfa-host-intensive`. Jobs after detection target `[self-hosted, linux, x64, pfa]`:
 1. **`detect` job**: Diffs `github.event.before..after` across the six application services (`auth-service`, `edge-router`, `command-service`, `query-service`, `frontend`, `ocr-service`) — or selects all four core backend/edge services if `build.yml`, `build-services.py`, or `buildkit.yaml` changed — and runs `python3 -I -m unittest discover -s k8s/ci/tests -v`.
 2. **`build` job**:
    - Calls `python3 k8s/ci/buildkit-demand.py start` to wake `buildkitd.pfa-system.svc.cluster.local:1234`.

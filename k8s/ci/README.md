@@ -1,11 +1,14 @@
 # CI: build → registry → deploy
 
-Replaces the manual `./k8s/build-images.sh` + `docker save` + `sudo k3s ctr
-images import` loop with a self-hosted GitHub Actions runner inside the cluster.
+A GitHub-hosted job checks the changed paths. When images change, the
+`pfa` self-hosted runner builds them on the Fedora host in K3s or
+[Docker Compose](#run-ci-with-k3s-paused). The runner pushes images through a
+restricted proxy. GitHub promotes the digests through a pull request, and Argo CD
+applies them when K3s is running.
 
 ```
 git push
-  └─ GitHub Actions (ci-runner pod)
+  └─ GitHub Actions (hosted detection, then self-hosted image jobs)
        ├─ detect which service directories changed
        ├─ buildctl → buildkitd pod → push registry.pfa.svc:5000/finance/<svc>:<sha>
        └─ PennyPilot commits tags on ci/tag-bump-<run>-<attempt>
@@ -433,3 +436,90 @@ Rust Dockerfiles use one source COPY instead of three: the native snapshotter
 otherwise copies the large Rust filesystem for each COPY. Their dockerignore
 files keep targets and retired sources outside the build context while retaining
 the integration tests.
+
+
+## Run CI with K3s paused
+
+Use this optional stack on the **Fedora machine that owns the registry**.
+The laptop can build while the finance app runs on Fedora Compose or on OCI.
+It must stay powered on and connected to GitHub. No app traffic moves when
+you start the CI project.
+
+```mermaid
+flowchart LR
+  Push["GitHub push"] --> Detect["Hosted change detection"]
+  Detect -->|Image changes| Jobs["Jobs with the pfa label"]
+  Jobs --> Runner["Compose runner"]
+  Runner -->|mTLS| Builder["Rootless BuildKit"]
+  Builder --> Cargo["Cargo proxy"]
+  Builder --> Proxy["Registry proxy"]
+  Proxy -->|mTLS| Reg["Compose registry"]
+  Reg --> Data[("registry-data claim")]
+  K3s["K3s registry when Compose CI is stopped"] --> Data
+```
+
+The registry has **one writer at a time**. Both runtimes use the same
+local-path `registry-data` directory and the same mTLS address on
+`127.0.0.1:30500`. Compose has separate BuildKit and Cargo caches. Sharing
+BuildKit’s live database across container runtimes can corrupt its state.
+The [Compose project](compose.yml) keeps registry client credentials in the
+push proxy. The runner has no Docker socket, registry administration key or
+Kubernetes service account token. The builder stays up until the project stops.
+
+### Prepare while K3s is running
+
+Use the trusted deployment checkout on the single Fedora node with Docker
+Compose v2+, Skopeo, PyYAML, kubectl, rootful Docker and the existing mTLS
+[host registry setup](setup-registry.sh). Back up the registry and confirm
+the local-path claim is bound. Wait for active builds and registry maintenance
+to finish before switching.
+
+```bash
+kubectl -n pfa get pvc registry-data
+sudo python3 -I scripts/compose-ci.py prepare
+```
+
+[Preparation](../../scripts/compose-ci.py) reads the bound registry path,
+the pinned images and the mounted TLS secrets. It stages configuration in
+`/etc/varavu-ci` and imports the pinned proxy image into Docker while the
+registry is online. Repeat after a certificate rotation, an image change or a
+PVC replacement. The systemd drop-in blocks K3s startup while Docker owns the
+claim. Keep the prepared files on the host and out of backups shared with others.
+
+### Start when K3s is offline
+
+Use the [normal runtime switch](../../scripts/shared-runtime.md) if you need
+to change platforms. Check that K3s and its pods have stopped. Use a fresh
+repository **runner registration token** issued by the CI GitHub App or a
+repository administrator. Pass the token over stdin. Never pass a GitHub
+App private key, personal access token or kubeconfig to the container.
+
+```bash
+sudo -v
+gh api --method POST 'repos/{owner}/{repo}/actions/runners/registration-token' --jq .token |
+  sudo -n python3 -I scripts/compose-ci.py up
+sudo python3 -I scripts/compose-ci.py status
+gh api 'repos/{owner}/{repo}/actions/runners' --jq '.runners[] | [.name,.status,.busy]'
+gh run list -w build.yml --limit 10
+```
+
+Check for `pfa-compose-fedora` online. The runner takes queued jobs with
+the same labels as the K3s runner. A cancelled run needs a fresh dispatch if
+its image is still needed. Check the selected services and the original SHA
+before cancelling any queued job. A newer run may cover different services.
+Use a single-service manual build to verify the proxy push and promotion PR.
+Expect Argo CD to pick up the promoted digest after K3s returns.
+
+### Return the registry to K3s
+
+Wait for the runner to be idle and the promotion job to finish, then run:
+
+```bash
+sudo python3 -I scripts/compose-ci.py down
+```
+
+The command preserves the registry and cache volumes. It releases the K3s
+guard only after Compose stops successfully. Use the normal platform switch
+to resume K3s. If shutdown fails, inspect `status` and retry `down` before
+starting K3s. Do not delete the guard or run a second registry on the same
+claim. Registry retention and garbage collection resume with the K3s CronJobs.

@@ -19,6 +19,13 @@ Check a login, receipt, transaction, public URL and remote Grafana samples
 afterwards and again after reboot. Kubernetes CronJobs stay paused. Monitor
 certificate expiry and arrange ongoing backups independently.
 
+## CI while K3s is off
+
+The optional [Compose runner and shared registry](../k8s/ci/README.md#run-ci-with-k3s-paused)
+run separately from the app. Prepare them before pausing K3s. Stop Compose CI
+with `sudo python3 -I scripts/compose-ci.py down` before switching back to K3s.
+The registry uses its existing local-path claim and stays outside the app backup.
+
 ## Credential storage
 
 The installer sends each input directly to systemd-creds on stdin. The host

@@ -687,6 +687,9 @@ def switch_runtime(target, host=None, skip_data=False, skip_images=False):
     if data != ssh:
         call(*data, OCI_DATA_PROJECT + 'dc config -q')
     call('sudo', '-v')
+    if target == 'k3s':
+        # Check before stopping OCI or copying its data back to Fedora.
+        call('sudo', 'test', '!', '-e', '/run/varavu-ci/registry-in-use')
     local_active = platform()
     runtime_sh = str(local_script('runtime.sh'))
 

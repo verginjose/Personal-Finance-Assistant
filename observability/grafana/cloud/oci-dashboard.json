@@ -1266,6 +1266,102 @@
         },
         "overrides": []
       }
+    },
+    {
+      "id": 25,
+      "title": "OCR End-to-End · Latest",
+      "type": "stat",
+      "description": "End-to-end receipt upload -> CloudAMQP -> Modal T4 GPU -> SSE notification check (runs every 6h).",
+      "datasource": {
+        "uid": "grafanacloud-prom",
+        "type": "prometheus"
+      },
+      "gridPos": { "x": 0, "y": 60, "w": 8, "h": 5 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "oci_varavu_cluster_test_ocr_success{runtime=\"oci\",job=\"oci-host\"}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "text": "FAIL", "color": "red" }, "1": { "text": "PASS", "color": "green" } } }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "value": null, "color": "red" },
+              { "value": 1, "color": "green" }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 26,
+      "title": "OCR End-to-End · Duration",
+      "type": "stat",
+      "description": "End-to-end time from receipt upload to parsed OCR notification (CloudAMQP + Modal T4 GPU snapshot).",
+      "datasource": {
+        "uid": "grafanacloud-prom",
+        "type": "prometheus"
+      },
+      "gridPos": { "x": 8, "y": 60, "w": 8, "h": 5 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "oci_varavu_cluster_test_ocr_seconds{runtime=\"oci\",job=\"oci-host\"}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "value": null, "color": "green" },
+              { "value": 25, "color": "yellow" },
+              { "value": 45, "color": "red" }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 27,
+      "title": "OCR End-to-End · Last Run Age",
+      "type": "stat",
+      "description": "Time since last 6-hourly OCR end-to-end check.",
+      "datasource": {
+        "uid": "grafanacloud-prom",
+        "type": "prometheus"
+      },
+      "gridPos": { "x": 16, "y": 60, "w": 8, "h": 5 },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "time() - oci_varavu_cluster_test_last_ocr{runtime=\"oci\",job=\"oci-host\"}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "value": null, "color": "green" },
+              { "value": 25200, "color": "red" }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
     }
   ]
 }

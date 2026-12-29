@@ -379,8 +379,9 @@ OCI_IMAGE_TAGS = {
     'edge-router': 'varavu-edge-router:latest',
 }
 OCI_DATA_SERVICES = ('postgres-primary', 'minio')
+OCI_DATA_TIMERS = 'varavu-data-metrics.timer varavu-test-cleanup.timer'
 OCI_DATA_PROJECT = """set -eu
-dc() { sudo -n docker compose -f /opt/varavu-data/compose.json "$@"; }
+dc() { sudo -n docker compose -p varavu-data -f /opt/varavu-data/compose.json "$@"; }
 """
 OCI_DATA_START = 'dc up -d --no-build --pull never --wait --wait-timeout 120'
 OCI_TIMERS = 'varavu-oci.timer varavu-oci-test.timer'
@@ -444,6 +445,11 @@ def oci_parser(sub):
     logs.add_argument('-n', '--lines', type=int, default=60)
     logs.add_argument('-f', '--follow', action='store_true')
     commands.add_parser('restart', help='Restart one OCI container').add_argument('service', choices=OCI_SERVICES)
+    deploy = commands.add_parser('deploy', help='Build and deploy local changes directly to cloud (OCI, Workers, Modal, Grafana)')
+    deploy.add_argument('targets', nargs='+',
+                        choices=('auth-service', 'command-service', 'query-service', 'backend',
+                                 'edge-router', 'frontend', 'ocr', 'grafana', 'all'))
+    deploy.add_argument('--check', action='store_true', help='Preview deploy steps without executing')
 
 
 def grafana_parser(sub):
@@ -515,9 +521,11 @@ def oci_summary(ssh, project, services):
 def oci_start(ssh):
     data = oci_data_ssh(ssh)
     if data != ssh:
-        call(*data, OCI_DATA_PROJECT + OCI_DATA_START)
+        call(*data, OCI_DATA_PROJECT + OCI_DATA_START + f"""
+sudo -n docker start oci-data-host >/dev/null 2>&1 || true
+sudo -n systemctl start {OCI_DATA_TIMERS} varavu-data-cpu-floor.service 2>/dev/null || true""")
         call(*ssh, 'sudo -n systemctl start varavu-link.service')
-    call(*ssh, OCI_PROJECT + OCI_START_CMD)
+    call(*ssh, OCI_PROJECT + OCI_START_CMD + '\nsudo -n systemctl start varavu-oci-cpu-floor.service 2>/dev/null || true')
 
 
 def oci_stop(ssh):
@@ -526,7 +534,10 @@ def oci_stop(ssh):
         call(*data, OCI_DATA_PROJECT + 'dc config -q')
     call(*ssh, OCI_PROJECT + OCI_STOP_CMD)
     if data != ssh:
-        call(*data, OCI_DATA_PROJECT + 'dc stop')
+        # Keep CPU floor services running so OCI VMs stay above the 20% idle floor.
+        call(*data, OCI_DATA_PROJECT + f"""sudo -n systemctl stop {OCI_DATA_TIMERS} 2>/dev/null || true
+sudo -n systemctl stop varavu-test-cleanup.service 2>/dev/null || true
+dc stop""")
 
 
 def pause_oci_writers(ssh):
@@ -540,7 +551,8 @@ def pause_oci_writers(ssh):
 sudo -n systemctl stop varavu-oci-test.service varavu-oci.service
 {writers}""")
     if data != ssh:
-        call(*data, OCI_DATA_PROJECT + 'dc stop minio')
+        call(*data, OCI_DATA_PROJECT + """sudo -n systemctl stop varavu-test-cleanup.timer varavu-test-cleanup.service 2>/dev/null || true
+dc stop minio""")
     project = OCI_PROJECT if data == ssh else OCI_DATA_PROJECT
     call(*data, project + OCI_DATA_START + ' postgres-primary')
     return data, project
@@ -738,13 +750,76 @@ df -h /
     print(host.strip())
 
 
+OCI_BUILD_SERVICES = ('auth-service', 'command-service', 'query-service')
+
+
+def repo_root():
+    source = Path(__file__).resolve()
+    root = source.parents[1] if source.parent.name == 'scripts' else Path.cwd()
+    require((root/'compose.oci-dev.yml').is_file(), 'Run varavu oci deploy from the repository root.')
+    return root
+
+
+def expand_deploy_targets(targets):
+    expanded = []
+    for target in targets:
+        items = (
+            (*OCI_BUILD_SERVICES, 'edge-router', 'frontend', 'ocr') if target == 'all'
+            else OCI_BUILD_SERVICES if target == 'backend'
+            else (target,)
+        )
+        for item in items:
+            if item not in expanded:
+                expanded.append(item)
+    return expanded
+
+
+def oci_deploy(ssh, targets, check=False):
+    root = repo_root()
+    plan = expand_deploy_targets(targets)
+    if check:
+        for item in plan:
+            print(f'[check] deploy {item}')
+        return
+    recreate = []
+    rust_targets = [item for item in plan if item in OCI_BUILD_SERVICES]
+    if rust_targets:
+        builder = shutil.which('podman') or shutil.which('docker')
+        require(builder is not None, 'Install podman or docker to build OCI images.')
+        for svc in rust_targets:
+            image = f'varavu/{svc}:dev'
+            print(f'Building {image} with {Path(builder).name}...', flush=True)
+            call(builder, 'build', '--platform', 'linux/amd64', '-t', image, str(root/svc))
+            print(f'Streaming {image} to {ssh[-1]}...', flush=True)
+            run_pipe([builder, 'save', image], [*ssh, 'sudo -n docker load'])
+            recreate.append(svc)
+    if 'edge-router' in plan:
+        print(f'Syncing edge-router config to {ssh[-1]}...', flush=True)
+        run_pipe(['tar', 'czf', '-', '-C', str(root/'edge-router'), '.'],
+                 [*ssh, 'tar xzf - -C "$HOME/varavu/edge-router" --no-same-owner'])
+        recreate.append('edge-router')
+    if recreate:
+        print('Recreating OCI services:', ' '.join(recreate), flush=True)
+        call(*ssh, OCI_PROJECT + 'dc up -d --no-build --pull never --wait --wait-timeout 300 ' +
+             ' '.join(shlex.quote(s) for s in recreate))
+    if 'frontend' in plan:
+        print('Building and deploying frontend to Cloudflare Workers...', flush=True)
+        call('bash', str(root/'frontend/build-pages.sh'))
+        call('npx', 'wrangler', 'deploy', '--config', str(root/'wrangler.jsonc'))
+    if 'ocr' in plan:
+        print('Deploying GPU OCR worker to Modal...', flush=True)
+        call('uvx', 'modal', 'deploy', str(root/'ocr-service/modal_app.py'))
+    if 'grafana' in plan:
+        print('Syncing OCI dashboards and alerts to Grafana Cloud...', flush=True)
+        call(sys.executable, '-B', str(root/'observability/grafana/cloud/sync_all.py'), '--oci-only')
+
+
 def oci(args):
     action = args.action or 'status'
     if action == 'urls':
         print('https://verginjose.cloud')
-        dashboard = 'https://peacefulpenguin2735.grafana.net/d/varavu-oci-overview'
-        print(dashboard)
-        print(dashboard + '?viewPanel=17')
+        print('https://peacefulpenguin2735.grafana.net/d/varavu-oci-overview')
+        print('https://peacefulpenguin2735.grafana.net/d/varavu-oci-data')
         return
     if action == 'backups':
         dumps = sorted((Path.home()/'varavu-backups').glob('oci-*.dump'), reverse=True)
@@ -762,6 +837,8 @@ def oci(args):
         return call(*ssh)
     if action == 'backup':
         return oci_backup(ssh)
+    if action == 'deploy':
+        return oci_deploy(ssh, args.targets, check=args.check)
     if action == 'sync-images':
         updated = oci_sync_images(ssh)
         if updated and oci_is_running(ssh):
@@ -784,11 +861,14 @@ def oci(args):
         if action in ('logs', 'restart') and args.service in OCI_DATA_SERVICES:
             ssh, project = data, OCI_DATA_PROJECT
         if action == 'doctor':
-            call(*data, OCI_DATA_PROJECT + """
+            call(*data, OCI_DATA_PROJECT + f"""
 for service in postgres-primary minio; do
-    test "$(sudo -n docker inspect -f '{{.State.Health.Status}}' "$service")" = healthy
+    test "$(sudo -n docker inspect -f '{{{{.State.Health.Status}}}}' "$service")" = healthy
+done
+for unit in {OCI_DATA_TIMERS} varavu-data-cpu-floor.service; do
+    systemctl is-active --quiet "$unit" || {{ echo "Inactive $unit"; exit 1; }}
 done""")
-            call(*ssh, 'systemctl is-active --quiet varavu-link.service')
+            call(*ssh, 'systemctl is-active --quiet varavu-link.service && systemctl is-active --quiet varavu-oci-cpu-floor.service')
     if action in ('status', 'ps'):
         command = "dc ps -a --format 'table {{.Service}}\t{{.Status}}\t{{.Ports}}'"
         if data != ssh:

@@ -18,7 +18,8 @@ flowchart LR
   GHA -->|"Start on demand + mTLS 1234"| BK["buildkitd (pfa-system)\nreplicas 0 -> 1 -> 0"]
   BK -->|"HTTPS 5001\n(push 6 repos only)"| RProxy["registry-proxy"]
   RProxy -->|"mTLS 5000"| Reg["registry (NodePort 30500)"]
-  GHA -->|"Bot PR + auto-merge"| Git["GitHub master\n(k8s/apps/*.yaml)"]
+  GHA -->|"Digest artifact"| Select["varavu deploy RUN_ID"]
+  Select -->|"Bot PR + auto-merge"| Git["GitHub master\n(k8s/apps/*.yaml)"]
   Git -->|"Push webhook (HMAC)"| Argo["Argo CD (pfa-root)"]
   Argo -->|"Sync + Rollouts"| Cluster["K3s workloads (pfa / pfa-system)"]
   Cluster -->|"mTLS pull 127.0.0.1:30500"| Reg
@@ -60,7 +61,7 @@ The diagram shows the checked-in continuous delivery loop defined across [.githu
 
 1. You merge a change under `query-service/` to `master`.
 2. `.github/workflows/build.yml` runs on the in-cluster `ci-runner` pod, detects `["query-service"]`, scales `pfa-system/buildkitd` from `0` to `1`, builds the image using cached mirrored bases and `cargo-proxy`, pushes `finance/query-service:<12-char-sha>@sha256:...` through `registry-proxy`, prunes temporary BuildKit cache, and scales `buildkitd` back to `0`.
-3. The `promote` job opens `ci/tag-bump-<run>-<attempt>`, edits only `k8s/apps/query-service.yaml`, validates the diff with `validate-promotion.py`, and enables GitHub native auto-merge.
+3. Choose the successful run with `varavu runs build` and request `varavu deploy RUN_ID`. The `promote` job opens `ci/tag-bump-<run>-<attempt>`, edits only `k8s/apps/query-service.yaml`, validates the diff with `validate-promotion.py`, and enables GitHub native auto-merge.
 4. Once the required CodeQL checks pass, GitHub merges the PR into `master` and fires the HMAC-signed push webhook to Argo CD.
 5. `pfa-apps` syncs the new image digest; Argo Rollouts shifts 10% then 50% Istio traffic with Prometheus canary analysis before promoting the new ReplicaSet.
 

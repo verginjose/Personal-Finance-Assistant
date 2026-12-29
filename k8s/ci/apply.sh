@@ -127,7 +127,8 @@ CI stack is up.
 Backfill every image once, so all Deployments can move off the old
 containerd-imported tags:
 
-  gh workflow run build-and-deploy -f service=all
+  gh workflow run build.yml --ref master -f service=all
+  # Then select the successful run ID and attempt in Application images with operation=deploy.
 
 Then watch it:
 

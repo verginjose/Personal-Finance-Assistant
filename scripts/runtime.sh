@@ -56,7 +56,18 @@ print(json.dumps(out))
     systemctl start k3s.service
     export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
     kubectl wait --for=condition=Ready nodes --all --timeout=180s
-    exec python3 -I k8s/finance-deployment.py resume ;;
+    python3 -I k8s/finance-deployment.py resume
+    # Pod readiness alone also succeeds on a standby waiting for missing WAL.
+    for attempt in {1..60}; do
+      if kubectl -n pfa --request-timeout=5s exec postgres-primary-0 -c postgres -- \
+          psql -X -U pfa_admin -d postgres -Atqc \
+          "SELECT count(*) FROM pg_stat_replication WHERE state='streaming'" 2>/dev/null | grep -qx 1; then
+        echo "PostgreSQL standby streaming"
+        exit 0
+      fi
+      sleep 3
+    done
+    fail "K3s started but PostgreSQL replication is unhealthy. Run varavu debug k3s." ;;
 esac
 (( EUID == 0 )) || fail "Run service actions through systemd"
 # systemd owns the lifetime of this directory, including failed starts.

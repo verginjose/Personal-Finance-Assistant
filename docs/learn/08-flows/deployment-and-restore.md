@@ -2,15 +2,16 @@
 
 # How do code changes deploy to k3s and how are PostgreSQL backups verified?
 
-Pushing a change to `master` triggers [.github/workflows/build.yml](../../../.github/workflows/build.yml) on an in-cluster self-hosted GitHub Actions runner, which wakes an on-demand BuildKit daemon, builds only changed services, pushes immutable digest-pinned images to the local cluster registry, and opens a validated promotion Pull Request (PR) with GitHub native auto-merge enabled. Once required checks pass and GitHub merges the PR, Argo CD syncs `k8s/apps` and Argo Rollouts promotes Rust services through Istio weighted canaries (`10% -> 50% -> 100%`) and the frontend through blue-green preview checks, while host systemd timers back up PostgreSQL twice daily and test-restore the latest dump every Sunday inside an isolated `--network none` rootless Podman container.
+A push can build images without changing any deployment. After inspecting a successful master run, use [`varavu deploy RUN_ID`](../../../scripts/README.md) to promote its exact digests through a validated PR. Argo CD and the Fedora timer consume the merged references.
 
 This guide connects Continuous Integration (CI), GitOps Continuous Delivery (CD), and disaster-recovery verification across [.github/workflows/build.yml](../../../.github/workflows/build.yml), [argocd/apps/20-apps.yaml](../../../argocd/apps/20-apps.yaml), [k8s/apps/canary-analysis.yaml](../../../k8s/apps/canary-analysis.yaml), [backup-postgres.sh](../../../k8s/host/backup-postgres.sh), and [test-postgres-restore.sh](../../../k8s/host/test-postgres-restore.sh).
 
 ```mermaid
 flowchart LR
-  Git["Push to master"] --> Detect["GH Actions detect (self-hosted runner)"]
-  Detect --> Build["buildkit-demand start -> build-services.py -> local registry"]
-  Build --> Promote["open-promotion-pr.sh -> validate-promotion.py -> auto-merge"]
+  Git["Push to master"] --> Detect["GitHub-hosted change detection"]
+  Detect --> Build["K3s or Compose runner → BuildKit → shared registry"]
+  Build --> Select["varavu deploy RUN_ID"]
+  Select --> Promote["open-promotion-pr.sh -> validate-promotion.py -> auto-merge"]
   Promote --> Merge["GitHub merges k8s/apps/*.yaml digest bump"]
   Merge --> Argo["Argo CD (pfa-apps) syncs Rollouts"]
   Argo --> Canary["Argo Rollouts: Istio 10% -> analysis -> 50% -> analysis -> 100%"]
@@ -18,24 +19,33 @@ flowchart LR
   Backup --> Restore["varavu-restore-check.timer (Sun 12:30) -> rootless Podman restore"]
 ```
 
-Notice the strict separation of privileges: the CI runner has **no cluster deployment permissions** (it only builds images and opens a PR), while Argo CD never runs builds (it only reconciles signed/merged manifests from Git).
+Notice the strict separation of privileges: the CI runner has **no cluster deployment permissions** (it only builds images), while Argo CD never runs builds (it only reconciles signed/merged manifests from Git).
 
 ## Phase 1: CI detection, on-demand BuildKit, and local registry push
 
-When a commit lands on `master` or `k8s/local-deployment` (ignoring `**.md` changes), [.github/workflows/build.yml](../../../.github/workflows/build.yml) runs under the serialized concurrency group `pfa-host-intensive` on `[self-hosted, linux, x64, pfa]`:
-1. **`detect` job**: Diffs `github.event.before..after` across the six application services (`auth-service`, `edge-router`, `command-service`, `query-service`, `frontend`, `ocr-service`) — or selects all four core backend/edge services if `build.yml`, `build-services.py`, or `buildkit.yaml` changed — and runs `python3 -I -m unittest discover -s k8s/ci/tests -v`.
+GitHub checks the changed paths on Ubuntu. When the selected list is empty,
+the run finishes even if the laptop is offline. Builds need the laptop. GitHub hosts promotion. The [Compose CI handoff](../../../k8s/ci/README.md#run-ci-with-k3s-paused)
+lets the same registry keep receiving images while K3s is paused. The scaling
+and registry cleanup steps below describe K3s. Compose runs its own BuildKit
+daemon for the lifetime of the CI project. A promotion can merge while Argo CD
+is offline. The [Fedora deployment timer](../../../k8s/ci/README.md#automatic-deployment-after-merge)
+runs during manual CI sessions. It deploys changed images to the active Compose app and stages them for stopped Compose apps. Argo CD
+reconciles K3s when the cluster resumes.
+
+When a commit lands on `master` or `k8s/local-deployment` (ignoring `**.md` changes), [.github/workflows/build.yml](../../../.github/workflows/build.yml) uses the serialized concurrency group `pfa-host-intensive`. Jobs after detection target `[self-hosted, linux, x64, pfa]`:
+1. **`detect` job**: Diffs `github.event.before..after` across the five image-based application services (`auth-service`, `edge-router`, `command-service`, `query-service`, `ocr-service`) — or selects all four core backend/edge services if `build.yml`, `build-services.py`, or `buildkit.yaml` changed — and runs `python3 -I -m unittest discover -s k8s/ci/tests -v`.
 2. **`build` job**:
    - Calls `python3 k8s/ci/buildkit-demand.py start` to wake `buildkitd.pfa-system.svc.cluster.local:1234`.
    - Verifies the cached `buildctl` tarball in `/opt/buildctl` against pinned `BUILDCTL_SHA256` before extracting.
    - Runs `python3 k8s/ci/build-services.py --services "$SERVICES" --jobs 2`, compiling Rust crates via the internal pull-through `cargo-proxy.pfa.svc.cluster.local:8443` and pushing images through `registry-proxy.pfa.svc.cluster.local:5001` (which permits pushes only to the six `finance/*` repos and denies `DELETE`).
    - Uploads `image-digests/*.json` (`containerimage.digest` SHA-256 metadata) as a 3-day workflow artifact.
    - Reclaims BuildKit cache immediately (`buildctl prune` for `ocr-base` layers and `--keep-storage 61440`).
-3. **`stop-builder` job (`if: always()`)**: Runs `python3 k8s/ci/buildkit-demand.py stop` so idle BuildKit does not hold memory on the laptop host. (Because `build.yml` prunes before stopping, [buildkit-prune-cron.yaml](../../../k8s/ci/buildkit-prune-cron.yaml) is kept `suspend: true`.)
+3. **Build cleanup step**: Runs `python3 k8s/ci/buildkit-demand.py stop` so idle BuildKit does not hold memory on the laptop host. (Because `build.yml` prunes before stopping, [buildkit-prune-cron.yaml](../../../k8s/ci/buildkit-prune-cron.yaml) is kept `suspend: true`.)
 4. **Registry garbage collection**: Separately, the hourly Kubernetes CronJob [registry-gc-cron.yaml](../../../k8s/ci/registry-gc-cron.yaml) (`17 * * * *`) checks whether `Runner.Worker` is running in `deploy/ci-runner` (deferring if a build is active), trims each repository to the latest 2 tags (`registry-gc.sh --retention-only --keep=2`), dry-runs `registry garbage-collect`, and only if blobs are eligible switches `deploy/registry` to `REGISTRY_STORAGE_MAINTENANCE_READONLY={enabled: true}`, collects untagged blobs, and restores write access via an `EXIT` trap.
 
 ## Phase 2: Promotion PR, validation, and GitHub auto-merge
 
-The `promote` job (granted `contents: write` and `pull-requests: write` only for that job):
+The manual deploy operation in [Application images](../../../.github/workflows/build.yml) verifies the selected master run and attempt. Its `promote` job (granted `contents: write` and `pull-requests: write` only for that job):
 1. Downloads `image-digests/*.json` and rewrites `image:` in `k8s/apps/<svc>.yaml` to the loopback NodePort pull address with both 12-char commit tag and immutable digest:
    `127.0.0.1:30500/finance/<svc>:<TAG>@sha256:<digest>`
 2. Commits the manifest diff to branch `ci/tag-bump-<run_id>-<attempt>` and runs [open-promotion-pr.sh](../../../k8s/ci/open-promotion-pr.sh) to open (or reuse) the PR against `master`.

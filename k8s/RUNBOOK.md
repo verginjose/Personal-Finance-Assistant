@@ -96,11 +96,15 @@ port-forward, since Access blocks non-browser clients.
 
 ## Deploy / update
 
-**Normal path — push code, nothing else:**
+[Build and release guide](../scripts/README.md)
 
 ```bash
-git push            # CI builds changed services → pushes to registry → commits tag
-                    # → Argo CD (poll ≤3 min) applies k8s/apps on master
+varavu ci start
+varavu runs build
+# After selecting a successful master build
+varavu deploy RUN_ID --check
+varavu deploy RUN_ID
+varavu runs deploy
 ```
 
 The runner builds only the service directories whose files changed. The OCR
@@ -113,18 +117,7 @@ image (~10 GB) is only rebuilt when `ocr-service/**` changes.
 | `registry` | pfa | `registry:2`, NodePort 30500, 50 Gi PVC |
 | `argocd-*` | argocd | Watches `k8s/apps` on `master`, auto-syncs |
 
-Trigger a build for one service (or all) without changing code:
-
-```bash
-TOKEN=$(sed -n 's/^GITHUB_PAT=//p' .env)
-curl -s -X POST -H "Authorization: Bearer $TOKEN" \
-  -H 'Accept: application/vnd.github+json' \
-  https://api.github.com/repos/verginjose/Personal-Finance-Assistant/actions/workflows/build.yml/dispatches \
-  -d '{"ref":"master","inputs":{"service":"all"}}'
-```
-
-`service` is one of `api-gateway`, `command-service`, `query-service`,
-`auth-service`, `frontend`, `ocr-service`, or `all`.
+To request a build explicitly use `varavu build query-service` or `varavu build all`. This publishes images only.
 
 **Manual fallback (no CI) — offline rebuild of one service:**
 

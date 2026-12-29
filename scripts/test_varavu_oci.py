@@ -20,7 +20,8 @@ class OciCLI(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, HOME=str(self.home), OCI_DEV_HOST='', OCI_DATA_HOST=''))
         self.enterContext(patch.object(os, 'geteuid', return_value=1000))
-        self.enterContext(patch.dict(cli, call=lambda *a: self.commands.append(a)))
+        self.enterContext(patch.dict(cli, call=lambda *a: self.commands.append(a), ci_active=lambda: False,
+                                          remote_state=lambda ssh, data: False, platform=lambda: 'offline'))
         self.stdout = self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(redirect_stderr(io.StringIO()))
 
@@ -175,14 +176,14 @@ class OciCLI(unittest.TestCase):
             raise AssertionError(args)
 
         with patch.dict(cli, output=fake_output, run_pipe=lambda l, r: pipes.append((l, r))):
-            self.invoke('sync-images')
+            updated = cli['oci_sync_images'](cli['oci_ssh'](None))
 
         self.assertEqual(len(pipes), 2)
         self.assertIn('varavu/command-service:bbb', pipes[0][0][-1])
         self.assertIn('varavu/command-service:dev', pipes[0][1][-1])
         self.assertIn('varavu/edge-router:eee', pipes[1][0][-1])
         self.assertIn('varavu-edge-router:latest', pipes[1][1][-1])
-        self.assertTrue(any('command-service edge-router' in c[-1] for c in self.commands))
+        self.assertEqual(updated, ['command-service', 'edge-router'])
 
     def test_switch_k3s_to_oci_syncs_images_and_data(self):
         events = []
@@ -215,13 +216,15 @@ class OciCLI(unittest.TestCase):
         for target in ('compose', 'k3s'):
             self.commands.clear()
             events = []
-            with patch.dict(cli,
+            with patch.dict(cli, PORTAINER=HERE/'portainer.sh',
                             platform=lambda: 'offline',
-                            oci_is_running=lambda ssh: True,
+                            remote_state=lambda ssh, data: True,
                             sync_oci_to_fedora_data=lambda ssh: events.append(('data_down', ssh[-1]))), \
                     patch.object(sys, 'argv', ['varavu', 'switch', target]):
                 cli['main']()
             self.assertEqual(events, [('data_down', 'varavu-oci')])
+            if target == 'compose':
+                self.assertEqual(self.commands.pop(), ('sudo', str(HERE/'portainer.sh'), 'start'))
             self.assertEqual(self.commands[-1][0], 'sudo')
             self.assertEqual(self.commands[-1][-1], target)
 
@@ -239,27 +242,164 @@ class OciCLI(unittest.TestCase):
         self.assertIn('--check', cmd)
         self.assertIn('--oci-only', cmd)
 
-    def test_oci_deploy_check_expands_all_without_executing(self):
-        with patch.object(sys, 'argv', ['varavu', 'oci', 'deploy', 'all', '--check']):
-            cli['main']()
+    def test_no_ambiguous_deployment_aliases(self):
+        for args in [('oci','deploy','all'), ('oci','sync-images'), ('ci','build','all'),
+                     ('deploy','all'), ('build','latest'), ('ci','start','auth-service'),
+                     ('grafana',), ('grafana','sync','--alerts-only','--dashboards-only')]:
+            with self.subTest(args=args), patch.object(sys, 'argv', ['varavu', *args]), \
+                    self.assertRaises((ValueError, SystemExit)):
+                cli['main']()
         self.assertEqual(self.commands, [])
 
-    def test_oci_deploy_backend_frontend_ocr_grafana(self):
-        pipes = []
-        with patch.dict(cli, run_pipe=lambda l, r: pipes.append((l, r))), \
-                patch('shutil.which', side_effect=lambda name: '/usr/bin/podman' if name == 'podman' else None), \
-                patch.object(sys, 'argv', ['varavu', 'oci', 'deploy', 'command-service', 'frontend', 'ocr', 'grafana']):
+    def test_build_never_requests_deployment(self):
+        with patch.dict(cli, require_ci_session=lambda: None, output=lambda *a: 'Application images'), \
+                patch.object(sys, 'argv', ['varavu', 'build', 'auth-service']):
             cli['main']()
-        self.assertEqual(self.commands[0][:5], ('/usr/bin/podman', 'build', '--platform', 'linux/amd64', '-t'))
-        self.assertEqual(self.commands[0][5], 'varavu/command-service:dev')
-        self.assertEqual(pipes, [(['/usr/bin/podman', 'save', 'varavu/command-service:dev'],
-                                  [*cli['oci_ssh'](None), 'sudo -n docker load'])])
-        self.assertEqual(self.commands[1][0], 'ssh')
-        self.assertIn('dc up -d --no-build --pull never --wait --wait-timeout 300 command-service', self.commands[1][-1])
-        self.assertEqual(self.commands[2][0], 'bash')
-        self.assertTrue(self.commands[2][1].endswith('frontend/build-pages.sh'))
-        self.assertEqual(self.commands[3][:3], ('npx', 'wrangler', 'deploy'))
-        self.assertEqual(self.commands[4][:3], ('uvx', 'modal', 'deploy'))
-        self.assertTrue(self.commands[5][2].endswith('observability/grafana/cloud/sync_all.py'))
-        self.assertIn('--oci-only', self.commands[5])
+        cmd, = self.commands
+        self.assertIn('build.yml', cmd)
+        self.assertIn('operation=build', cmd)
+        self.assertIn('service=auth-service', cmd)
 
+    def test_blocks_old_combined_workflow(self):
+        with patch.dict(cli, require_ci_session=lambda: None, output=lambda *a: 'build-and-deploy'), \
+                self.assertRaisesRegex(ValueError, 'manual deployment'):
+            cli['build_images']('all')
+        self.assertFalse(self.commands)
+
+    def test_deployment_previews_and_reuses_specific_attempt(self):
+        import json
+        repo = dict(full_name=cli['REPOSITORY'])
+        run = dict(id=42, display_title='Build auth-service', run_attempt=2, head_sha='a'*40, path='.github/workflows/build.yml',
+                   repository=repo, head_repository=repo, event='push', status='completed',
+                   conclusion='success', head_branch='master')
+        def record(*args):
+            self.commands.append(args)
+            if 'download' in args:
+                (Path(args[-1])/'auth-service.json').write_text(json.dumps({'containerimage.digest':'sha256:'+'b'*64}))
+        with patch.dict(cli, require_ci_session=lambda: None, output=lambda *a: 'Application images' if a[-1]=='.name' else json.dumps(run), call=record), \
+                patch('subprocess.run') as inspect:
+            cli['deploy_images']('42', True)
+            inspect.assert_not_called()
+            self.assertEqual(len(self.commands), 1)
+            self.assertIn('image-digests-2', self.commands[0])
+            cli['deploy_images']('42', False)
+            inspect.assert_called_once()
+            self.assertIn('operation=deploy', self.commands[-1])
+            self.assertIn('build_id=42', self.commands[-1])
+            self.assertIn('attempt=2', self.commands[-1])
+            self.assertFalse(any('operation=build' in cmd for cmd in self.commands))
+            inspect.side_effect = subprocess.CalledProcessError(1,'skopeo')
+            with self.assertRaises(subprocess.CalledProcessError):
+                cli['deploy_images']('42', False)
+            self.assertEqual(sum('operation=deploy' in cmd for cmd in self.commands), 1)
+
+    def test_run_history_separates_operations(self):
+        import json
+        rows = [dict(displayTitle=title, databaseId=i, conclusion='success', status='completed',
+                     headSha='a'*40, createdAt='2026-01-01T00:00:00Z')
+                for i, title in enumerate(('Build all', 'Deploy build 42'))]
+        with patch.dict(cli, output=lambda *a: json.dumps(rows)):
+            for kind, expected, other in [('build','Build all','Deploy build 42'), ('deploy','Deploy build 42','Build all')]:
+                with redirect_stdout(io.StringIO()) as text:
+                    cli['list_runs'](kind)
+                self.assertIn(expected, text.getvalue())
+                self.assertNotIn(other, text.getvalue())
+
+    def test_web_build_and_modal_publish(self):
+        for group, action in [('web','build'), ('modal','publish')]:
+            with patch.object(sys, 'argv', ['varavu',group,action]):
+                cli['main']()
+        self.assertTrue(self.commands[0][-1].endswith('frontend/build-pages.sh'))
+        self.assertEqual(self.commands[1][:3], ('uvx','modal','deploy'))
+
+
+class RuntimeMatrix(unittest.TestCase):
+    def test_switch_matrix(self):
+        for source in ('offline', 'compose', 'k3s', 'oci'):
+            for target in ('compose', 'k3s', 'oci'):
+                local = 'offline' if source == 'oci' else source
+                with self.subTest(source=source, target=target):
+                    original, steps = cli['switch_plan'](local, source == 'oci', target)
+                    self.assertEqual(original, source)
+                    self.assertEqual(bool(steps), source != target)
+                    if steps:
+                        self.assertEqual(steps[-1], 'start '+target)
+                    expect_copy = source != 'offline' and ((source == 'oci') != (target == 'oci'))
+                    self.assertEqual('PostgreSQL' in str(steps), expect_copy)
+
+    def test_ambiguous_and_explicit_sources(self):
+        for local in ('compose', 'k3s'):
+            with self.assertRaisesRegex(ValueError, 'both active'):
+                cli['switch_plan'](local, True, 'oci')
+        for target, origin in [('k3s','oci'), ('compose','oci'), ('oci','fedora')]:
+            self.assertIn('PostgreSQL', str(cli['switch_plan']('offline', False, target, offline_source=origin)))
+            with self.assertRaises(ValueError):
+                cli['switch_plan']('offline', False, target, skip_data=True, offline_source=origin)
+        self.assertNotIn('copy', str(cli['switch_plan']('offline', True, 'k3s', skip_data=True)))
+
+    def test_split_oci_and_partial_startup(self):
+        remote = cli['remote_state']
+        with patch.dict(cli, output=lambda *cmd: 'oci-data-host'):
+            self.assertFalse(remote(['app'], ['data']))
+        with patch.dict(cli, output=lambda *cmd: 'postgres-primary minio' if cmd[0]=='data' else ''):
+            with self.assertRaisesRegex(ValueError, 'partially'):
+                remote(['app'], ['data'])
+        with patch.dict(cli, output=lambda *cmd: ' '.join(cli['OCI_SERVICES'])):
+            self.assertTrue(remote(['app'], ['data']))
+            self.assertTrue(remote(['app'], ['app']))
+
+    def test_preview_and_noop_leave_ci_untouched(self):
+        with patch.object(os, 'geteuid', return_value=1000), patch.dict(
+                cli, platform=lambda: 'compose', ci_active=lambda: True, remote_state=lambda *a: False,
+                call=lambda *a: self.fail('unexpected change'), oci_data_ssh=lambda ssh: ssh):
+            cli['switch_runtime']('k3s', check=True)
+            cli['switch_runtime']('compose')
+
+    def test_failed_ci_stop_precedes_any_migration(self):
+        calls = []
+        def busy(action):
+            self.assertEqual(action, 'stop')
+            raise ValueError('busy')
+        with patch.object(os, 'geteuid', return_value=1000), patch.dict(
+                cli, platform=lambda: 'offline', ci_active=lambda: True, remote_state=lambda *a: True,
+                call=lambda *a: calls.append(a), oci_data_ssh=lambda ssh: ssh,
+                ci_command=busy):
+            with self.assertRaisesRegex(ValueError, 'busy'):
+                cli['switch_runtime']('k3s')
+        self.assertEqual(calls, [('sudo', '-v')])
+
+    def test_lock_rejects_concurrent_switch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp):
+            with cli['operator_lock'](), self.assertRaisesRegex(ValueError, 'in progress'):
+                cli['operator_lock']()
+
+    def test_debug_json_failure_is_isolated(self):
+        import json
+        fake = subprocess.CompletedProcess([], 0, stdout='0', stderr='sensitive')
+        with patch('subprocess.run', return_value=fake), redirect_stdout(io.StringIO()) as stdout, \
+                patch.object(sys, 'argv', ['varavu', 'debug', 'k3s', '--json']), self.assertRaises(SystemExit):
+            cli['main']()
+        checks = json.loads(stdout.getvalue())['checks']
+        self.assertFalse(checks['k3s.streaming_standbys']['ok'])
+        self.assertTrue(checks['k3s.pods']['ok'])
+        self.assertNotIn('sensitive', stdout.getvalue())
+
+    def test_install_saves_shadowing_cli_and_is_repeatable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            local = root/'.local/bin/varavu'
+            local.parent.mkdir(parents=True)
+            local.write_text('old CLI')
+            installed = root/'installed'
+            installed.write_text('new CLI')
+            calls = []
+            with patch.dict(os.environ, HOME=folder), patch.object(os, 'geteuid', return_value=1000), \
+                    patch('subprocess.run', return_value=subprocess.CompletedProcess([], 1)), \
+                    patch.dict(cli, CLI=installed, PORTAINER=root/'portainer.sh', ci_active=lambda: False,
+                               call=lambda *a: calls.append(a)):
+                cli['install_cli']()
+                cli['install_cli']()
+            self.assertTrue(local.samefile(installed))
+            backup, = local.parent.glob('varavu.previous.*')
+            self.assertEqual(backup.read_text(), 'old CLI')
+            self.assertFalse(any('start' in cmd for cmd in calls))

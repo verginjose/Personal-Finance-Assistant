@@ -52,8 +52,22 @@ connect() {
   if ! linked; then docker network connect "$network" cloudflared; fi
   echo "Connected the existing tunnel to https://$host"
 }
-[[ $EUID == 0 ]] || fail 'Use sudo ./scripts/portainer.sh install|connect|status|disconnect|stop'
+[[ $EUID == 0 ]] || fail 'Use sudo ./scripts/portainer.sh install|start|pause|connect|status|disconnect|stop'
 case ${1:-} in
+  start)
+    [[ -f $root/compose.portainer.yml ]] || fail 'Install Portainer first. See scripts/portainer.md'
+    "${dc[@]}" up -d --no-recreate portainer
+    for i in {1..30}; do
+      if local_ready 2>/dev/null; then
+        echo 'Shared Docker dashboard: https://127.0.0.1:9443'
+        exit 0
+      fi
+      sleep 1
+    done
+    fail 'Portainer did not become ready. Check sudo docker logs varavu-portainer' ;;
+  pause)
+    # Preserve the management network, Access settings and persistent data.
+    "${dc[@]}" stop portainer ;;
   install)
     cd "$(dirname "$0")/.."
     [[ -S /var/run/docker.sock ]] || fail 'Docker socket unavailable'
@@ -106,5 +120,5 @@ case ${1:-} in
     if docker inspect cloudflared >/dev/null 2>&1 && linked; then docker network disconnect "$network" cloudflared; fi
     if [[ $1 == stop ]]; then "${dc[@]}" stop; fi ;;
   restart) "${dc[@]}" restart portainer ;;
-  *) fail 'Usage: sudo ./scripts/portainer.sh install|connect|status|disconnect|restart|stop' ;;
+  *) fail 'Usage: sudo ./scripts/portainer.sh install|start|pause|connect|status|disconnect|restart|stop' ;;
 esac

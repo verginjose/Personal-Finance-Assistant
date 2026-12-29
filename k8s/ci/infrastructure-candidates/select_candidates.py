@@ -91,9 +91,8 @@ def select(event, ref, component, changed):
     for name, cfg in COMPONENTS.items():
         if not cfg["branch"] or ref != "refs/heads/" + cfg["branch"]:
             continue
-        legacy = f".github/workflows/publish-{name}-candidate.yml"
         def matches(path):
-            if path in (WORKFLOW, legacy) or path.startswith(HELPERS):
+            if path == WORKFLOW or path.startswith(HELPERS):
                 return True
             context = cfg["context"] + "/"
             if name in ("registry-gc", "runner"):

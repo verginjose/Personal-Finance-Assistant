@@ -72,54 +72,13 @@ argocd/                        # app-of-apps (see README.md "What Argo manages")
 
 ## How delivery works (CI/CD architecture)
 
-Nothing on the laptop builds images for the cluster any more. A push to GitHub
-is the only input:
+1. A push to master or `k8s/local-deployment` triggers change detection. A developer can also run `varavu build query-service` to request a master build.
+2. The Fedora runner publishes selected images to the local registry and uploads the digest metadata. This ends the build.
+3. Run `varavu runs build` to choose a successful master build. Inspect it with `varavu deploy RUN_ID --check`.
+4. Run `varavu deploy RUN_ID` to submit a manifest-only PR for those digests. GitHub checks the proposed commit and enables auto-merge.
+5. Argo CD reconciles the merged manifests. The Fedora timer handles Compose during manual CI sessions.
 
-```
- your laptop                GitHub                    k3s node (this machine)
- ───────────                ──────                    ───────────────────────
- git push  ──────────────▶  build.yml  ──job──▶  ci-runner pod  (namespace pfa)
- (master or branch)             │                   │ buildctl over TCP
-                                │                   ▼
-                                │            buildkitd pod ──build+push──▶ registry pod
-                                │                                         :30500
-                                │                   │                        │
-                                ▼                   │                        │
-                            git history  ◀── tag-bump commit ───────────────┘
-                                │                (image: ...:<sha>)
-                                ▼
-                        Argo CD (namespace argocd)
-                        polls k8s/apps on master ≤3 min
-                                │  applies the manifests
-                                ▼
-                        Deployments roll out the new pods
-```
-
-One push, step by step:
-
-1. **GitHub queues `build.yml`.** It triggers on pushes to `master` or
-   `k8s/local-deployment`, ignoring changes that only touch `**.md` or
-   `k8s/ci/**`.
-2. **`detect`** diffs the whole push (`BEFORE..AFTER`, falling back to
-   `HEAD^` on a new branch) and keeps only services whose directory changed
-   (`query-service/**` → `query-service`). No matches → no build.
-3. **`build`** runs one service at a time (`max-parallel: 1`; OCR is ~10 GB and
-   the node cannot host two builds at once). It calls BuildKit directly:
-
-   ```bash
-   buildctl build --local context="./query-service" \
-     --output type=image,name=registry.pfa.svc.cluster.local:5000/finance/query-service:<sha>,push=true
-   ```
-
-4. **Tag bump.** The job rewrites the one `image:` line in
-   `k8s/apps/query-service.yaml` to the new immutable SHA tag, commits it as
-   `ci: query-service -> <sha> [skip ci]`, and pushes to the branch it built
-   (rebasing and retrying if the branch moved).
-5. **Argo CD** watches `k8s/apps` on **`master`**, polls every ≤3 min, and applies
-   the change. Kubernetes rolls only that Deployment.
-
-The runner has **no cluster permissions** — it only builds, pushes and commits.
-Argo CD is the only component that mutates workload manifests.
+See the [CLI reference](../scripts/README.md) and [CI internals](ci/README.md).
 
 ### What Argo manages
 
@@ -129,7 +88,7 @@ Argo uses an **app-of-apps** tree under `argocd/`:
 argocd/root.yaml              → points at argocd/apps
 argocd/apps/05-secrets.yaml   → k8s/sealed            (SealedSecrets)
 argocd/apps/10-infra.yaml     → k8s/optional/grafana-cloud-cutover (patches k8s/infrastructure) + k8s/config/infra
-argocd/apps/20-apps.yaml      → k8s/apps              (the six services)
+argocd/apps/20-apps.yaml      → k8s/apps              (the five services)
 argocd/apps/25-system.yaml    → k8s/optional/grafana-cloud-logs-cutover (patches k8s/system)
 argocd/apps/30-ci.yaml        → k8s/ci                (registry, BuildKit, runner)
 argocd/apps/40-edge.yaml      → k8s/edge              (ingress)
@@ -148,31 +107,11 @@ and `selfHeal: true`.
 - `optional/cloudflared.yaml` (opt-in);
 - `/etc/rancher/k3s/registries.yaml`, which is a host file, not a Kubernetes object.
 
-**Branch vs merge.** A push to `k8s/local-deployment` builds a real image and
-commits the tag bump on that branch, but Argo ignores it — so nothing deploys
-until the branch is merged into `master`. Merging carries the manifest change
-over, and Argo syncs it.
-
-**Escape hatch.** `detect` infers the build set from changed paths, so an image
-that needs rebuilding without a directory change (base-image bump, cache
-eviction) is never picked up. Build any selection explicitly:
-
-```bash
-TOKEN=$(sed -n 's/^GITHUB_PAT=//p' .env)
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Accept: application/vnd.github+json' \
-  https://api.github.com/repos/verginjose/Personal-Finance-Assistant/actions/workflows/build.yml/dispatches \
-  -d '{"ref":"master","inputs":{"service":"all"}}'
-```
-
-`service` is `all` or one of the six service names. Setup and deeper
-operations are in [`ci/README.md`](ci/README.md).
+Only the merged image references on master affect Argo CD. Builds from other branches cannot be promoted directly.
 
 ### What a push updates — and what it does not
 
-Only the six service directories (`auth-service/`, `edge-router/`,
-`command-service/`, `query-service/`, `frontend/`, `ocr-service/`) go through
-the build → tag-bump → Argo path. A commit that touches none of them still runs
-`detect`, finds `services=[]`, **skips the build, and restarts nothing**.
+Image builds cover Auth, Command, Query, Edge Router and local OCR. The web bundle is published separately to Cloudflare. A push that selects no images finishes after detection.
 
 Everything else lands by one of three routes:
 
@@ -233,7 +172,7 @@ Caveats:
 | `argocd-redis` | `redis` | Cache for the two above | argocd pods |
 | `argocd-dex-server`, `argocd-applicationset-controller`, `argocd-notifications-controller` | `argocd` | Scaled to zero (local login, explicit Applications, Grafana notifications) | — |
 
-**Application pods** — namespace `pfa`: the six services (`frontend`,
+**Application pods** — namespace `pfa`: the five services (
 `edge-router`, `auth-service`, `command-service`, `query-service`, `ocr-service`) and their
 dependencies (`postgres-primary/replica`, `redis`,
 `rabbitmq`, `minio`, `victorialogs`, `prometheus`, `grafana`) plus
@@ -254,7 +193,7 @@ you  git push
                                      │           push layers  ▼
                                      │                    registry (30500)
                                      │                        │
-                                     └── git push tag bump ───┘
+                                     └── varavu deploy RUN_ID ───┘
                                               │
                                               ▼
                                           GitHub master
@@ -330,16 +269,9 @@ tags stay in the registry and containerd until pruned. Termination sends
 SIGTERM with the grace period, and the pod leaves the Service endpoints before
 it dies.
 
-### Why builds run one at a time
+### Build concurrency
 
-`concurrency: group: build-and-deploy` allows one workflow run at a time, and
-the matrix uses `max-parallel: 1`. Two Rust builds plus the running stack would
-exceed the node's memory, and parallel jobs would race on the tag-bump commit
-(each job pushes a commit to the same branch). Jobs check out the branch tip,
-not the triggering SHA, so each build includes the previous tag bump; a
-rebase-retry loop covers pushes made by hand during a build. Only services whose
-directories changed are built (`HEAD^ HEAD` diff), so a frontend fix never
-rebuilds the 10 GiB OCR image.
+Normal builds share the `pfa-host-intensive` lock. BuildKit runs up to two services in parallel, with OCR scheduled separately. Deployment reads the artifact for one specific run and attempt.
 
 ## Start and access the cluster
 

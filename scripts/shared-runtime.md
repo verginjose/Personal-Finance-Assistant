@@ -19,6 +19,30 @@ Check a login, receipt, transaction, public URL and remote Grafana samples
 afterwards and again after reboot. Kubernetes CronJobs stay paused. Monitor
 certificate expiry and arrange ongoing backups independently.
 
+## Manual CI sessions
+
+On a prepared Fedora host with [Portainer](portainer.md) installed, run
+`./scripts/varavu install` as the normal operator. It asks for sudo,
+stops the previous CI session, updates managed host files and the CLI, then backs up a
+shadowing user CLI before linking it to the system version. It leaves CI off.
+
+The Compose app and CI share one Docker dashboard at https://127.0.0.1:9443.
+Use `varavu portainer start`, `status` or `stop` independently. The existing
+Portainer administrator has host-level Docker access. Both projects appear
+in the local environment. No OCI or Kubernetes agent is installed.
+Stopping Compose CI leaves Portainer running if the Fedora app is active.
+
+
+The optional [Compose runner and shared registry](../k8s/ci/README.md#run-ci-with-k3s-paused)
+run separately from the app. From the trusted checkout use `varavu ci prepare`
+once with K3s online. Use `varavu ci start`, `varavu ci status` and
+`varavu ci stop` to control each session. Start explicitly after a reboot.
+A platform switch stops the session before handing off registry ownership. Use
+`varavu build auth-service` for a build and `varavu deploy RUN_ID` for a
+separate release. See the [CLI reference](README.md). When K3s is online, the
+session reuses its CI services and starts only the image sync timer.
+The registry uses its existing local-path claim and stays outside the app backup.
+
 ## Credential storage
 
 The installer sends each input directly to systemd-creds on stdin. The host
@@ -49,7 +73,54 @@ from your normal user account. Run `varavu switch oci|compose|k3s` without `sudo
 so it can coordinate both Fedora (`sudo`) and OCI (`ssh varavu-oci`), syncing the
 latest K3s-deployed images and PostgreSQL + MinIO data across hosts.
 
-Daily commands:
+### Switching safely
+
+Preview with `varavu switch k3s --check` (or `compose` or `oci`). The preview
+contacts the configured VMs and leaves services and data untouched. An actual
+switch rechecks the source before stopping the app. A busy CI runner, an
+unreachable VM, a partially running OCI stack or conflicting writers can
+block the switch. Run the check again after resolving the reported condition.
+
+| Starting state | Destination | Data and services |
+|---|---|---|
+| Already active | Same platform | No change, including CI |
+| Fedora Compose or K3s | Other Fedora runtime | Reuse the shared directories |
+| Active Fedora | OCI | Stop Fedora, sync images and transfer PostgreSQL and MinIO |
+| Active OCI | Fedora | Pause writers, transfer PostgreSQL and MinIO, stop OCI |
+| All stopped | Any | Use destination data by default. No database or object transfer |
+
+When both sides are stopped and the latest data lives elsewhere, specify the
+source explicitly. Preview `varavu switch oci --data-from fedora --check`
+or `varavu switch compose --data-from oci --check`. Remove `--check` only
+after confirming the source. A transfer replaces destination data. After an
+interruption verify the authoritative copy before retrying. Never assume
+that the destination is current simply because the source is stopped.
+`--skip-data` deliberately uses existing destination data.
+
+K3s startup waits for a streaming PostgreSQL standby. If that check fails,
+the cluster can still be running. Inspect replication before trusting replica
+reads. The CLI leaves the data directories intact for recovery.
+
+### Debugging
+
+Run `sudo -v` once for Docker probes. Keep GitHub and SSH commands under your
+normal account. Use `--watch 5` to refresh every five seconds or `--json`
+for one JSON record per sample. A failed probe does not suppress other results.
+Inactive platforms can produce failed checks in the all-platform view.
+
+```bash
+varavu debug host                   # units, CPU, RAM, disks and public API checks
+varavu debug ci --watch 5           # containers, runner state, runs and Portainer
+varavu debug compose                # Docker usage and PostgreSQL streaming count
+varavu debug k3s                    # pods, warnings, replication and Argo CD
+varavu debug oci --json            # both VMs and CPU floor units
+varavu ci logs buildkitd -f
+varavu ci logs sync -n 100
+varavu logs auth-service -f
+varavu oci logs auth-service -f
+```
+
+### Daily commands
 
 ```bash
 varavu status                          # Fedora runtimes, timers, and OCI status
@@ -58,7 +129,7 @@ varavu parity                          # verify K3s, Compose and Prometheus pari
 varavu switch oci                      # stop Fedora, sync latest images + data, start OCI
 varavu switch compose                  # sync from OCI (if active) or K3s, start Compose
 varavu switch k3s                      # sync from OCI (if active) or Compose, start K3s
-varavu oci sync-images                 # push latest K3s-deployed app images to OCI
+varavu runs build                      # choose a successful build for varavu deploy
 varavu grafana sync [--check]          # push repo dashboards & runtime-gated alerts to Grafana Cloud
 sudo varavu doctor                     # check live storage, images, targets and routes
 sudo varavu ps                         # list running Varavu pods or containers

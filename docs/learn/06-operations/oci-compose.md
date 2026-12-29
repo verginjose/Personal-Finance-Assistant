@@ -34,8 +34,9 @@ varavu oci                       # Containers and systemd timers
 varavu oci ps                    # Containers only
 varavu oci stats --sort mem      # Also accepts cpu and name
 varavu oci doctor                # HTTP checks, live containers, timers and scrape targets
-varavu oci sync-images           # Push changed K3s-deployed app images to OCI
-varavu oci deploy command-service # Build with podman, push & recreate one service (also: backend, frontend, ocr, edge-router, grafana, all)
+varavu build command-service     # Build the master commit and publish its image
+varavu runs build                # Find a successful build ID
+varavu deploy RUN_ID             # Request promotion without rebuilding
 varavu grafana sync [--check]    # Push repo dashboards & runtime-gated alerts to Grafana Cloud
 varavu oci logs command-service -n 40
 varavu oci logs monitor -f       # Follow the sampler journal

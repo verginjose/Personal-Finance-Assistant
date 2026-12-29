@@ -1,21 +1,18 @@
 # CI: build → registry → deploy
 
-Replaces the manual `./k8s/build-images.sh` + `docker save` + `sudo k3s ctr
-images import` loop with a self-hosted GitHub Actions runner inside the cluster.
+[CLI guide](../../scripts/README.md) · One workflow has two independent operations. Pushes select build. Only a manual deploy can propose image changes.
 
-```
-git push
-  └─ GitHub Actions (ci-runner pod)
-       ├─ detect which service directories changed
-       ├─ buildctl → buildkitd pod → push registry.pfa.svc:5000/finance/<svc>:<sha>
-       └─ PennyPilot commits tags on ci/tag-bump-<run>-<attempt>
-            └─ github-actions[bot] opens a promotion pull request
-                 └─ validated bot PR merges after checks pass
-                      └─ Argo CD syncs k8s/apps → Deployment rolls out
+```text
+Push or varavu build SERVICE
+  └─ Hosted change detection → Fedora runner → BuildKit → registry + digest artifact
+
+varavu deploy RUN_ID
+  └─ Hosted validation of the selected build → promotion PR → required checks
+       └─ Merge to master → Argo CD and Fedora image sync
 ```
 
-The runner holds **no cluster permissions**: it builds and proposes image tags through PRs.
-Argo CD is the only thing that mutates the cluster.
+The Fedora runner has read-only repository permissions. The deployment job
+uses a separate GitHub-hosted runner and checks the original source commit.
 
 Both hops are **mutual TLS**:
 
@@ -115,15 +112,14 @@ GitHub merges it once the required checks pass. Ordinary source PRs are
 unchanged. No review token or separate approver identity is used; GitHub enforces
 the required checks (see "Branch protection for promotion" below).
 
-`build.yml` grants `contents: read` by default and grants `contents: write` plus
+`build.yml` defaults to `contents: read`. Manual deployment grants `contents: write` plus
 `pull-requests: write` only to `promote`, which pushes the proposal branch, opens
 the PR and enables auto-merge. Its short-lived `GITHUB_TOKEN` is revoked when the
 job ends, before the checks finish. The helper reuses an existing
 open PR when retried and fails the job with a setup hint if PR creation is denied.
-No GitHub CLI installation or extra runner credential is needed.
+The Fedora runner needs no deployment credentials.
 
-`runner.yaml` sets `CI_COMMITTER_NAME=PennyPilot` and the existing CI email for
-Git commit attribution. PR authorship remains `github-actions[bot]` because the
+The hosted promotion job uses PennyPilot for Git attribution. PR authorship remains `github-actions[bot]` because the
 PR is created with that token. The commit and PR title is
 `chore(deploy): promote built images to <sha>`.
 
@@ -135,16 +131,9 @@ PR is created with that token. The commit and PR title is
 
 ### 6. Backfill all images once
 
-The Deployments still point at `finance/<svc>:latest` (the containerd-imported
-images). Dispatch the build from protected `master` only; the workflow rejects
-manual dispatches from other refs before running build steps on the in-cluster
-runner. A `service=all` run builds and pushes every image, then rewrites the
-manifests:
-
-```bash
-gh workflow run build-and-deploy --ref master -f service=all
-gh run watch
-```
+For a new cluster, dispatch `gh workflow run build.yml --ref master -f service=all`.
+Once it succeeds, run **Application images** with `operation=deploy` on master with that build
+run ID and attempt. On a prepared host use the [CLI sequence](../../scripts/README.md).
 
 After that, normal pushes only rebuild the services whose directories changed —
 in particular the ~10 GB `ocr-service` image is only rebuilt when
@@ -152,12 +141,10 @@ in particular the ~10 GB `ocr-service` image is only rebuilt when
 
 ## Day to day
 
-```bash
-git push            # done
-```
-
-Deploys can also be triggered from the Actions tab (`workflow_dispatch`); select
-`master` as the branch because manual builds on other refs are rejected.
+A push builds changed services. Choose a successful master build from
+`varavu runs build`, preview it with `varavu deploy RUN_ID --check`, then
+use `varavu deploy RUN_ID` to submit the release. The Actions UI exposes
+the same two operations under **Application images**.
 
 ### Load testing
 
@@ -258,13 +245,8 @@ kubectl -n argocd patch cm argocd-cm --type merge -p '{"data":{
 kubectl -n argocd rollout restart statefulset/argocd-application-controller
 ```
 
-**Which branch deploys.** `targetRevision: master`. CI builds on a push to
-`master` or `k8s/local-deployment`, but it never pushes the tag bump to either
-branch: it pushes a `ci/tag-bump-<run-id>-<attempt>` branch and merges the validated bot PR
-(see the `promote` job in `.github/workflows/build.yml`). A push to
-`k8s/local-deployment` therefore builds an image but does not deploy it until
-merged into `master`. Change the field in `argocd/apps/*.yaml` if you want
-feature-branch deploys.
+**Which branch deploys.** Argo CD watches master. Only successful master builds
+can be promoted with `varavu deploy RUN_ID`. Branch builds publish images for testing.
 
 **Infrastructure is now managed by Argo** through `argocd/apps/10-infra.yaml`
 (`k8s/infrastructure` + `k8s/config/infra`). Secrets come from the committed
@@ -359,7 +341,7 @@ Deployment — if the runner ever needs `kubectl`, something is wrong with Argo.
 | `mirror-base-images.sh` | Seeds `base/*` in the registry with the Docker Hub base images |
 | `debug.sh` | Read-only health report for the whole chain |
 | `argocd/` | Argo CD install + the `pfa-apps` Application |
-| `.github/workflows/build.yml` | The pipeline |
+| `.github/workflows/build.yml` | Build and publish, or promote a selected build |
 
 
 ### Check promotion automation locally
@@ -382,7 +364,7 @@ once the required checks pass, so the job (and its short-lived token) exits
 immediately instead of polling. No review token or separate approver identity is
 used.
 
-`validate-promotion.py` checks that the commit contains only the six service
+`validate-promotion.py` checks that the commit contains only the five service
 image references (tagged with the successful build's source SHA) and the OCR
 probe path changes. `enable-promotion-automerge.sh` then validates that the PR is
 authored by `github-actions[bot]`, contains one generated commit, targets this
@@ -427,9 +409,107 @@ target caches. Cargo coordinates its shared registry cache with its own locks.
 OCR image builds run alone after other services because their CUDA/Python
 layers are much larger. Cache pruning runs only after every build finishes.
 All requested images must succeed before their digest artifact is uploaded
-and the existing promotion PR is opened.
+as a release candidate. Only `varavu deploy RUN_ID` requests promotion.
 
 Rust Dockerfiles use one source COPY instead of three: the native snapshotter
 otherwise copies the large Rust filesystem for each COPY. Their dockerignore
 files keep targets and retired sources outside the build context while retaining
 the integration tests.
+
+
+## Run CI with K3s paused
+
+Use this optional stack on the **Fedora machine that owns the registry**.
+The laptop can build while the finance app runs on Fedora Compose or on OCI.
+It must stay powered on and connected to GitHub. No app traffic moves when
+you start the CI project.
+
+```mermaid
+flowchart LR
+  Push["GitHub push"] --> Detect["Hosted change detection"]
+  Detect -->|Image changes| Jobs["Jobs with the pfa label"]
+  Jobs --> Runner["Compose runner"]
+  Runner -->|mTLS| Builder["Rootless BuildKit"]
+  Builder --> Cargo["Cargo proxy"]
+  Builder --> Proxy["Registry proxy"]
+  Proxy -->|mTLS| Reg["Compose registry"]
+  Reg --> Data[("registry-data claim")]
+  K3s["K3s registry when Compose CI is stopped"] --> Data
+```
+
+The registry has **one writer at a time**. Both runtimes use the same
+local-path `registry-data` directory and the same mTLS address on
+`127.0.0.1:30500`. Compose has separate BuildKit and Cargo caches. Sharing
+BuildKit’s live database across container runtimes can corrupt its state.
+The [Compose project](compose.yml) keeps registry client credentials in the
+push proxy. The runner has no Docker socket, registry administration key or
+Kubernetes service account token. The builder stays up until the project stops.
+
+### Prepare while K3s is running
+
+Use the trusted deployment checkout on the single Fedora node with Docker
+Compose v2+, Skopeo, PyYAML, kubectl, rootful Docker and the existing mTLS
+[host registry setup](setup-registry.sh). Back up the registry and confirm
+the local-path claim is bound. Wait for active builds and registry maintenance
+to finish before switching.
+
+```bash
+kubectl -n pfa get pvc registry-data
+varavu ci prepare
+```
+
+[Preparation](../../scripts/ci/compose-ci.py) reads the bound registry path,
+the pinned images and the mounted TLS secrets. It stages configuration in
+`/etc/varavu-ci` and imports the pinned proxy image into Docker while the
+registry is online. Repeat after a certificate rotation, an image change or a
+PVC replacement. The systemd drop-in blocks K3s startup while Docker owns the
+claim. Keep the prepared files on the host and out of backups shared with others.
+
+### Start and stop manually
+
+From the trusted checkout use `./scripts/varavu` directly or install the CLI
+with `./scripts/varavu install` on the prepared Portainer host. Run CI commands as the normal operator
+with sudo, GitHub CLI runner administration access and non-interactive SSH to
+the known host `varavu-oci`. A previous successful preparation remains valid.
+
+```bash
+varavu ci start
+varavu ci status
+varavu build auth-service   # optional manual dispatch on master
+gh run list -w build.yml --limit 10
+```
+
+Only `varavu ci start` starts the Compose CI session. Boot, runtime switches
+and build requests never start it. With K3s stopped the CLI obtains a
+short-lived registration token and starts the Compose registry, proxies,
+builder and runner. The runner can pick up queued GitHub jobs. With K3s
+running the CLI uses its existing registry and runner and starts only the
+image sync timer. The K3s controllers manage their own workloads.
+
+Wait for jobs, the promotion PR and image sync to finish. Use
+`varavu ci logs buildkitd -f` or `varavu ci logs sync` to follow progress.
+Run `varavu ci stop` to end the session. A platform switch also stops CI. The command stops the
+timer and any Compose CI stack while retaining the registry and caches.
+It leaves K3s workloads alone. After a reboot start a new session manually.
+If shutdown fails, inspect `varavu ci status` and retry the stop before
+starting K3s. Never remove the registry guard to force a switch.
+
+### Automatic deployment after merge
+
+The first start records the current master images as a baseline. Later
+sessions catch up on changed manifests. During a session the Fedora timer
+checks master about every two minutes. It reads the five manifests at a
+single commit. Unmerged PRs have no effect.
+
+* Fedora imports changed images by digest and updates its encrypted Compose
+  configuration. Running services are recreated and checked. Stopped services
+  stay stopped.
+* OCI receives the three backend images and router over SSH when changed.
+  The helper verifies Docker image IDs before switching tags. A stopped OCI
+  project only receives images. A running one recreates the changed services
+  and checks API health. Cloudflare Workers and Modal deploy separately.
+* Argo CD applies the merged manifests when K3s is online. A session never
+  starts a second registry, switches the active application or migrates data.
+
+The helper attempts rollback on rollout failure. It records the new baseline
+after success. Inspect `varavu ci status` for failures and pending retries.

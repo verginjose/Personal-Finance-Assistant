@@ -138,10 +138,7 @@ case $1 in
     tar --compare -f "$archive" -C "$root"
     echo "$archive" ;;
   up)
-    for db in postgres-primary postgres-replica; do
-      [[ -s $root/$db/pgdata/PG_VERSION ]] || fail "Missing $db"
-    done
-    [[ -f $root/postgres-replica/pgdata/standby.signal ]] || fail "Replica not in standby"
+    [[ -s $root/postgres-primary/pgdata/PG_VERSION ]] || fail "Missing postgres-primary"
     [[ -d $root/rabbitmq/mnesia/rabbit@rabbitmq-0 ]] || fail "RabbitMQ identity mismatch"
     for file in /run/varavu/postgres-tls/{tls.crt,tls.key,ca.crt} /run/varavu/metrics/{prometheus.yml,token,postgres-password}; do
       [[ -s $file && -f $file ]] || fail "Missing $file"
@@ -170,6 +167,58 @@ BEGIN
 END
 $$;
 SQL
+    resync_replica() {
+      local auto_file="$root/postgres-replica/pgdata/postgresql.auto.conf"
+      local conninfo=""
+      if [[ -s $auto_file ]]; then
+        conninfo=$(python3 -I - "$auto_file" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+m = re.search(r"primary_conninfo\s*=\s*'((?:''|[^'])*)'", text)
+if m:
+    print(m.group(1).replace("''", "'"))
+PY
+)
+      fi
+      if [[ -z $conninfo ]]; then
+        local pw
+        pw=$(python3 -I -c 'import secrets; print(secrets.token_hex(32))')
+        "${dc[@]}" exec -T postgres-primary psql -X -v ON_ERROR_STOP=1 -U pfa_admin -d postgres \
+          -c "ALTER ROLE pfa_replicator WITH PASSWORD '${pw}';" >/dev/null
+        conninfo="host=postgres-primary port=5432 user=pfa_replicator password=${pw} sslmode=verify-full sslrootcert=/etc/postgres-tls/ca.crt application_name=pfa-replica"
+      fi
+      local stage
+      stage=$(mktemp -d "$root/postgres-replica/.resync.XXXXXXXX")
+      if ! "${dc[@]}" exec -T -e "REPLICA_CONNINFO=$conninfo" postgres-primary \
+          sh -ec 'pg_basebackup -d "$REPLICA_CONNINFO" -Ft -X fetch -D -' \
+          | tar -xf - -C "$stage"; then
+        rm -rf -- "$stage"
+        fail "pg_basebackup failed while resyncing postgres-replica"
+      fi
+      [[ -s $stage/PG_VERSION ]] || { rm -rf -- "$stage"; fail "Incomplete pg_basebackup"; }
+      python3 -I - "$stage/postgresql.auto.conf" "$conninfo" <<'PY'
+import pathlib, sys
+p, conn = pathlib.Path(sys.argv[1]), sys.argv[2].replace("'", "''")
+p.write_text(f"primary_conninfo = '{conn}'\n")
+PY
+      touch "$stage/standby.signal"
+      chown -R 999:999 "$stage"
+      chmod 700 "$stage"
+      chmod 600 "$stage/postgresql.auto.conf"
+      if command -v chcon >/dev/null && command -v selinuxenabled >/dev/null && selinuxenabled; then
+        chcon -R --reference="$root/postgres-primary/pgdata" "$stage"
+      fi
+      mkdir -p "$root/postgres-replica/pgdata"
+      find "$root/postgres-replica/pgdata" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      mv "$stage"/* "$stage"/.[!.]* "$root/postgres-replica/pgdata/" 2>/dev/null || true
+      rmdir "$stage"
+      chown 999:999 "$root/postgres-replica/pgdata"
+      chmod 700 "$root/postgres-replica/pgdata"
+    }
+    if [[ ! -s $root/postgres-replica/pgdata/PG_VERSION || ! -f $root/postgres-replica/pgdata/standby.signal ]]; then
+      echo "PostgreSQL replica data missing; seeding standby from primary..." >&2
+      resync_replica
+    fi
     "${dc[@]}" up -d --no-build --wait --wait-timeout 240 auth-service command-service query-service ocr-service edge-router prometheus laptop-metrics
     checks=$(python3 -IB scripts/runtime_spec.py checks)
     while read -r endpoint; do
@@ -186,20 +235,7 @@ SQL
         echo "PostgreSQL replica not streaming; resyncing standby from primary..." >&2
         "${dc[@]}" logs --tail 20 postgres-replica >&2 || true
         "${dc[@]}" stop postgres-replica
-        auto_conf=$(mktemp /run/varavu/replica-auto.XXXXXXXX)
-        chmod 600 "$auto_conf"
-        cp -p "$root/postgres-replica/pgdata/postgresql.auto.conf" "$auto_conf"
-        find "$root/postgres-replica/pgdata" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-        "${dc[@]}" exec -T postgres-primary pg_basebackup -U pfa_admin -Ft -X fetch -D - \
-          | tar -xf - -C "$root/postgres-replica/pgdata"
-        cp -p "$auto_conf" "$root/postgres-replica/pgdata/postgresql.auto.conf"
-        rm -f "$auto_conf"
-        touch "$root/postgres-replica/pgdata/standby.signal"
-        chown -R 999:999 "$root/postgres-replica/pgdata"
-        chmod 700 "$root/postgres-replica/pgdata"
-        if command -v chcon >/dev/null && command -v selinuxenabled >/dev/null && selinuxenabled; then
-          chcon -R --reference="$root/postgres-primary/pgdata" "$root/postgres-replica/pgdata"
-        fi
+        resync_replica
         "${dc[@]}" start postgres-replica
         resynced=true
       fi

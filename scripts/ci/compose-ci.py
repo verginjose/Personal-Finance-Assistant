@@ -59,6 +59,17 @@ def store(path, contents, gid):
     path.chmod(0o440)
 
 
+def ensure_buildkit_dns(path):
+    # BuildKit strips loopback nameservers (Docker's 127.0.0.11) from RUN
+    # container resolv.conf and falls back to public DNS, breaking internal
+    # Compose aliases like cargo-proxy.pfa.svc.cluster.local.
+    if not path.is_file():
+        return
+    text = path.read_text()
+    if '[dns]' not in text:
+        store(path, (text.rstrip() + '\n\n[dns]\n  nameservers = ["127.0.0.11"]\n').encode(), 1000)
+
+
 def prepare():
     if OWNER.exists():
         raise SystemExit('Stop Compose CI before preparing the registry')
@@ -119,6 +130,7 @@ def prepare():
                     raise ValueError('Invalid credential filename')
                 store(directory/vol['name']/key, base64.b64decode(value, validate=True), gid)
     store(STATE/'buildkitd/seccomp.json', (ROOT/'k8s/system/seccomp/buildkitd.json').read_bytes(), 0)
+    ensure_buildkit_dns(STATE/'buildkitd/buildkitd.toml')
     store(STATE/'images.env', ''.join(f'{k}={v}\n' for k, v in images.items()).encode(), 0)
     subprocess.run([*COMPOSE, 'config', '-q'], check=True)
     GUARD.parent.mkdir(parents=True, exist_ok=True)
@@ -154,6 +166,7 @@ def up():
         if (shutil.which('chcon') and shutil.which('selinuxenabled')
                 and subprocess.run(['selinuxenabled']).returncode == 0):
             subprocess.run(['chcon', '-R', '-t', 'container_file_t', '-l', 's0', path], check=True)
+        ensure_buildkit_dns(STATE/'buildkitd/buildkitd.toml')
         store(registration, token, 121)
         subprocess.run([*COMPOSE, 'up', '-d', '--wait', '--wait-timeout', '120'], check=True)
         subprocess.run(['curl', '-fsS', '--retry', '4', '--retry-connrefused', '--max-time', '10',

@@ -189,7 +189,7 @@
       ],
       "options": {
         "showTime": true,
-        "showLabels": true,
+        "showLabels": false,
         "wrapLogMessage": true,
         "sortOrder": "Descending",
         "dedupStrategy": "none"
@@ -215,7 +215,7 @@
       ],
       "options": {
         "showTime": true,
-        "showLabels": true,
+        "showLabels": false,
         "wrapLogMessage": true,
         "sortOrder": "Descending",
         "dedupStrategy": "none"

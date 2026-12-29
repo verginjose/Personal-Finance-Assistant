@@ -55,8 +55,8 @@ pair, and the two accounts exchange roles after ten runs so every account leads
 once per twenty runs. Each login creates a fresh session. The first pair tests
 ledger and bulk changes, goals, budgets, recurring entries, directory search,
 friendships, group spending and settlement (plus recovery checks once per ten
-minutes and one end-to-end CloudAMQP + Modal GPU OCR receipt check once every
-six hours). The second pair registers one disposable UTC-timestamped account
+minutes and a five-receipt CloudAMQP + Modal GPU OCR batch per
+hour). The second pair registers one disposable UTC-timestamped account
 (`oci_<UTC>_<hex>`) via the local test listener, verifies `/api/auth/me`, logs
 out, and exercises dashboards and reports. All pairs exercise login, reports,
 inbox cleanup and logout. A failure in any pair fails the run. Both VMs run an
@@ -64,9 +64,14 @@ adaptive `Nice=19` CPU floor (`cpu-floor.py`) to stay above Oracle's 20% CPU
 baseline without competing with live requests.
 The shared test module runs in separate Python processes to isolate sessions
 and results. The timer skips password
-rotation, persistent uploads and OCR. It reports latency separately from
+rotation and persistent uploads. The hourly OCR probe submits the same synthetic
+receipt five times with two uploads in flight. As soon as one upload is accepted,
+the next starts without waiting for OCR. The probe then polls for all five receipt IDs.
+Each result must contain the expected amount within 180 seconds of batch start.
+Grafana shows the time to finish all five and the mean completion time.
+It reports latency separately from
 functional failures. The runner has 224 MiB of memory and 0.50 CPU. The single
-systemd service times out after 105 seconds and prevents overlapping runs. Check `systemctl list-timers varavu-oci-test.timer`
+systemd service times out after 240 seconds and prevents overlapping runs. Check `systemctl list-timers varavu-oci-test.timer`
 and `sudo journalctl -u varavu-oci-test.service`. The OCI sampler exports
 the most recent result from the systemd state directory. To reinstall, stage
 `journey.py`, `sample.py`, both `varavu-oci-test.*` units, `install-test.sh`

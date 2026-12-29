@@ -19,7 +19,7 @@ result = Path("/var/lib/varavu-oci-test/result.json")
 if result.exists():
     test = json.loads(result.read_text())
     for key in ("success", "last_success", "last_run", "seconds", "requests", "max_ms",
-                "last_ocr", "ocr_success", "ocr_seconds"):
+                "last_ocr", "ocr_success", "ocr_seconds", "ocr_mean_seconds"):
         if key in test:
             rows.append(f"varavu_cluster_test_{key} {test[key]}")
 disk = os.statvfs("/")

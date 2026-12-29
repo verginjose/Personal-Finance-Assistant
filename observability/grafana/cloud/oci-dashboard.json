@@ -1271,7 +1271,7 @@
       "id": 25,
       "title": "OCR End-to-End · Latest",
       "type": "stat",
-      "description": "End-to-end receipt upload -> CloudAMQP -> Modal T4 GPU -> SSE notification check (runs every 6h).",
+      "description": "Hourly OCR check with two uploads in flight. All five queued receipts must return the expected amount.",
       "datasource": {
         "uid": "grafanacloud-prom",
         "type": "prometheus"
@@ -1302,9 +1302,9 @@
     },
     {
       "id": 26,
-      "title": "OCR End-to-End · Duration",
+      "title": "OCR · Five-receipt batch",
       "type": "stat",
-      "description": "End-to-end time from receipt upload to parsed OCR notification (CloudAMQP + Modal T4 GPU snapshot).",
+      "description": "Time from batch start until all five receipts complete and the mean time to completion per receipt.",
       "datasource": {
         "uid": "grafanacloud-prom",
         "type": "prometheus"
@@ -1313,7 +1313,13 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "oci_varavu_cluster_test_ocr_seconds{runtime=\"oci\",job=\"oci-host\"}"
+          "expr": "oci_varavu_cluster_test_ocr_seconds{runtime=\"oci\",job=\"oci-host\"}",
+          "legendFormat": "All five"
+        },
+        {
+          "refId": "B",
+          "expr": "oci_varavu_cluster_test_ocr_mean_seconds{runtime=\"oci\",job=\"oci-host\"}",
+          "legendFormat": "Mean per image"
         }
       ],
       "fieldConfig": {
@@ -1336,7 +1342,7 @@
       "id": 27,
       "title": "OCR End-to-End · Last Run Age",
       "type": "stat",
-      "description": "Time since last 6-hourly OCR end-to-end check.",
+      "description": "Time since the last hourly OCR check. Turns red after 75 minutes.",
       "datasource": {
         "uid": "grafanacloud-prom",
         "type": "prometheus"
@@ -1355,7 +1361,7 @@
             "mode": "absolute",
             "steps": [
               { "value": null, "color": "green" },
-              { "value": 25200, "color": "red" }
+              { "value": 4500, "color": "red" }
             ]
           }
         },

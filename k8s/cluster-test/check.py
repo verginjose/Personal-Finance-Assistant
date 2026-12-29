@@ -388,7 +388,9 @@ def entry(c, income=False):
 
 def ledger(c):
     key = str(uuid.uuid4())
-    before = c.query("summary")
+    # OCI cleanup removes expired synthetic entries directly in PostgreSQL.
+    # Refresh the baseline before testing cached reads through each mutation.
+    before = c.query("summary?consistency=primary")
     check("summary baseline", verify_summary, c, before, 0)
     body = entry(c)
     eid = int(c.write("create", body, key=key)["id"])

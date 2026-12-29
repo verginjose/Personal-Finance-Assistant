@@ -187,8 +187,6 @@ jobs:
       - name: Build helper image
         run: |
           set -euo pipefail
-          docker pull chainguard/kubectl@sha256:c66e0a187daeb3e8fdc70f18e0415e139f460f0cfb6ae0266be4f8f9c9ec9c9e
-          docker image inspect chainguard/kubectl@sha256:c66e0a187daeb3e8fdc70f18e0415e139f460f0cfb6ae0266be4f8f9c9ec9c9e --format 'resolved kubectl source: {{index .RepoDigests 0}}'
           docker build --platform linux/amd64 --tag pfa/registry-gc-tools:candidate k8s/ci/registry-gc-tools
 
       - name: Smoke-check tools used by the CronJob

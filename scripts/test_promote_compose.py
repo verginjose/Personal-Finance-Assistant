@@ -114,11 +114,11 @@ class Promotion(unittest.TestCase):
             self.assertNotIn('dc up', cmd)
 
     def test_manual_build_does_not_start_stack(self):
-        command = p['cli']['ci_command']
+        command = p['cli']['build_images']
         with patch.dict(command.__globals__, call=Mock()), patch('os.geteuid', return_value=1000), \
                 patch('subprocess.run', return_value=Mock(returncode=3)):
             with self.assertRaisesRegex(ValueError, 'ci start'):
-                command('build', 'auth-service')
+                command('auth-service')
             command.__globals__['call'].assert_not_called()
 
     def test_session_lifecycle_with_fake_host_commands(self):

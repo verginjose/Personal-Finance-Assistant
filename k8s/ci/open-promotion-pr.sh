@@ -24,10 +24,10 @@ url="$(jq -r '.[0].html_url // empty' "$tmp/existing.json")"
 if [[ -z "$url" ]]; then
   {
     printf 'Promotes the successfully built service images to `%s`.\n\n' "$TAG"
-    printf 'Source commit: `%s`\n\n' "${GITHUB_SHA:-unknown}"
+    printf 'Source commit: `%s`\n\n' "${SOURCE_SHA:-${GITHUB_SHA:-unknown}}"
     printf 'Build run: %s/%s/actions/runs/%s\n\n' \
-      "${GITHUB_SERVER_URL:-https://github.com}" "$GITHUB_REPOSITORY" "${GITHUB_RUN_ID:-unknown}"
-    printf 'The promotion job validates this bot PR and enables auto-merge; GitHub merges it once the required checks pass. Argo CD then deploys the images.\n'
+      "${GITHUB_SERVER_URL:-https://github.com}" "$GITHUB_REPOSITORY" "${BUILD_ID:-${GITHUB_RUN_ID:-unknown}}"
+    printf 'The deployment job validates this bot PR and enables auto-merge; GitHub merges it once the required checks pass. Argo CD then deploys the images.\n'
   } > "$tmp/body.md"
   jq -n --arg title "chore(deploy): promote built images to ${TAG}" \
     --arg head "$BRANCH" --arg base "$GITHUB_REF_NAME" \

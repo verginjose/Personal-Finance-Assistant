@@ -1,24 +1,18 @@
 # CI: build → registry → deploy
 
-A GitHub-hosted job checks the changed paths. When images change, the
-`pfa` self-hosted runner builds them on the Fedora host in K3s or
-[Docker Compose](#run-ci-with-k3s-paused). The runner pushes images through a
-restricted proxy. GitHub promotes the digests through a pull request, and Argo CD
-applies them when K3s is running.
+[CLI guide](../../scripts/README.md) · One workflow has two independent operations. Pushes select build. Only a manual deploy can propose image changes.
 
-```
-git push
-  └─ GitHub Actions (hosted detection, then self-hosted image jobs)
-       ├─ detect which service directories changed
-       ├─ buildctl → buildkitd pod → push registry.pfa.svc:5000/finance/<svc>:<sha>
-       └─ PennyPilot commits tags on ci/tag-bump-<run>-<attempt>
-            └─ github-actions[bot] opens a promotion pull request
-                 └─ validated bot PR merges after checks pass
-                      └─ Argo CD syncs k8s/apps → Deployment rolls out
+```text
+Push or varavu build SERVICE
+  └─ Hosted change detection → Fedora runner → BuildKit → registry + digest artifact
+
+varavu deploy RUN_ID
+  └─ Hosted validation of the selected build → promotion PR → required checks
+       └─ Merge to master → Argo CD and Fedora image sync
 ```
 
-The runner holds **no cluster permissions**: it builds and proposes image tags through PRs.
-Argo CD is the only thing that mutates the cluster.
+The Fedora runner has read-only repository permissions. The deployment job
+uses a separate GitHub-hosted runner and checks the original source commit.
 
 Both hops are **mutual TLS**:
 
@@ -118,15 +112,14 @@ GitHub merges it once the required checks pass. Ordinary source PRs are
 unchanged. No review token or separate approver identity is used; GitHub enforces
 the required checks (see "Branch protection for promotion" below).
 
-`build.yml` grants `contents: read` by default and grants `contents: write` plus
+`build.yml` defaults to `contents: read`. Manual deployment grants `contents: write` plus
 `pull-requests: write` only to `promote`, which pushes the proposal branch, opens
 the PR and enables auto-merge. Its short-lived `GITHUB_TOKEN` is revoked when the
 job ends, before the checks finish. The helper reuses an existing
 open PR when retried and fails the job with a setup hint if PR creation is denied.
-No GitHub CLI installation or extra runner credential is needed.
+The Fedora runner needs no deployment credentials.
 
-`runner.yaml` sets `CI_COMMITTER_NAME=PennyPilot` and the existing CI email for
-Git commit attribution. PR authorship remains `github-actions[bot]` because the
+The hosted promotion job uses PennyPilot for Git attribution. PR authorship remains `github-actions[bot]` because the
 PR is created with that token. The commit and PR title is
 `chore(deploy): promote built images to <sha>`.
 
@@ -138,16 +131,9 @@ PR is created with that token. The commit and PR title is
 
 ### 6. Backfill all images once
 
-The Deployments still point at `finance/<svc>:latest` (the containerd-imported
-images). Dispatch the build from protected `master` only; the workflow rejects
-manual dispatches from other refs before running build steps on the in-cluster
-runner. A `service=all` run builds and pushes every image, then rewrites the
-manifests:
-
-```bash
-gh workflow run build-and-deploy --ref master -f service=all
-gh run watch
-```
+For a new cluster, dispatch `gh workflow run build.yml --ref master -f service=all`.
+Once it succeeds, run **Application images** with `operation=deploy` on master with that build
+run ID and attempt. On a prepared host use the [CLI sequence](../../scripts/README.md).
 
 After that, normal pushes only rebuild the services whose directories changed —
 in particular the ~10 GB `ocr-service` image is only rebuilt when
@@ -155,12 +141,10 @@ in particular the ~10 GB `ocr-service` image is only rebuilt when
 
 ## Day to day
 
-```bash
-git push            # done
-```
-
-Deploys can also be triggered from the Actions tab (`workflow_dispatch`); select
-`master` as the branch because manual builds on other refs are rejected.
+A push builds changed services. Choose a successful master build from
+`varavu runs build`, preview it with `varavu deploy RUN_ID --check`, then
+use `varavu deploy RUN_ID` to submit the release. The Actions UI exposes
+the same two operations under **Application images**.
 
 ### Load testing
 
@@ -261,13 +245,8 @@ kubectl -n argocd patch cm argocd-cm --type merge -p '{"data":{
 kubectl -n argocd rollout restart statefulset/argocd-application-controller
 ```
 
-**Which branch deploys.** `targetRevision: master`. CI builds on a push to
-`master` or `k8s/local-deployment`, but it never pushes the tag bump to either
-branch: it pushes a `ci/tag-bump-<run-id>-<attempt>` branch and merges the validated bot PR
-(see the `promote` job in `.github/workflows/build.yml`). A push to
-`k8s/local-deployment` therefore builds an image but does not deploy it until
-merged into `master`. Change the field in `argocd/apps/*.yaml` if you want
-feature-branch deploys.
+**Which branch deploys.** Argo CD watches master. Only successful master builds
+can be promoted with `varavu deploy RUN_ID`. Branch builds publish images for testing.
 
 **Infrastructure is now managed by Argo** through `argocd/apps/10-infra.yaml`
 (`k8s/infrastructure` + `k8s/config/infra`). Secrets come from the committed
@@ -362,7 +341,7 @@ Deployment — if the runner ever needs `kubectl`, something is wrong with Argo.
 | `mirror-base-images.sh` | Seeds `base/*` in the registry with the Docker Hub base images |
 | `debug.sh` | Read-only health report for the whole chain |
 | `argocd/` | Argo CD install + the `pfa-apps` Application |
-| `.github/workflows/build.yml` | The pipeline |
+| `.github/workflows/build.yml` | Build and publish, or promote a selected build |
 
 
 ### Check promotion automation locally
@@ -385,7 +364,7 @@ once the required checks pass, so the job (and its short-lived token) exits
 immediately instead of polling. No review token or separate approver identity is
 used.
 
-`validate-promotion.py` checks that the commit contains only the six service
+`validate-promotion.py` checks that the commit contains only the five service
 image references (tagged with the successful build's source SHA) and the OCR
 probe path changes. `enable-promotion-automerge.sh` then validates that the PR is
 authored by `github-actions[bot]`, contains one generated commit, targets this
@@ -430,7 +409,7 @@ target caches. Cargo coordinates its shared registry cache with its own locks.
 OCR image builds run alone after other services because their CUDA/Python
 layers are much larger. Cache pruning runs only after every build finishes.
 All requested images must succeed before their digest artifact is uploaded
-and the existing promotion PR is opened.
+as a release candidate. Only `varavu deploy RUN_ID` requests promotion.
 
 Rust Dockerfiles use one source COPY instead of three: the native snapshotter
 otherwise copies the large Rust filesystem for each COPY. Their dockerignore
@@ -496,7 +475,7 @@ the known host `varavu-oci`. A previous successful preparation remains valid.
 ```bash
 varavu ci start
 varavu ci status
-varavu ci build auth-service   # optional manual dispatch on master
+varavu build auth-service   # optional manual dispatch on master
 gh run list -w build.yml --limit 10
 ```
 

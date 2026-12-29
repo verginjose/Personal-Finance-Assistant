@@ -147,6 +147,10 @@ Argo CD reconciles Git changes. Argo Rollouts uses local Prometheus metrics to e
 
 ### Operate the three platforms
 
+[Varavu CLI reference](scripts/README.md) · Build images with `varavu build SERVICE`.
+Choose a successful run with `varavu runs build`. Only `varavu deploy RUN_ID`
+requests a release of that batch.
+
 On an existing shared-storage Fedora installation, run `./scripts/varavu install`
 as your usual user. It requests sudo when needed and stops any previous CI
 session. Use [the CLI guide](scripts/shared-runtime.md#switching-safely) for
@@ -496,11 +500,11 @@ git add k8s/sealed      # commit the regenerated files if you keep this cluster
 # 7. register the repository and hand over to the Argo CD root
 ./argocd/apply.sh
 
-# 8. first image build (the manifests pin images in the in-cluster registry)
-gh workflow run build-and-deploy -f service=all
-#    no gh? GitHub → Actions → build-and-deploy → Run workflow → service: all
-#    The runner from step 7 registers within a minute. Until the build finishes
-#    the service pods sit in ImagePullBackOff and then start on their own.
+# 8. Build, then explicitly promote a successful master run.
+gh workflow run build.yml --ref master -f service=all
+gh run watch
+# Use the build run ID and attempt shown by GitHub in Application images with operation=deploy.
+# On a prepared Fedora host see scripts/README.md for varavu deploy.
 
 # 9. verify
 ./k8s/ci/debug.sh

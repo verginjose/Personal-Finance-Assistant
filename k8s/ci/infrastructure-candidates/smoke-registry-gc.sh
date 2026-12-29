@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 : "${CANDIDATE_IMAGE:?}"
-set -euo pipefail
-docker logout ghcr.io
-docker pull "$CANDIDATE_IMAGE"
-docker run --rm --pull=always --entrypoint /bin/sh "$CANDIDATE_IMAGE" -eu -c '
+case ${1:-} in
+  --local) pull=never ;;
+  "") docker logout ghcr.io; pull=always ;;
+  *) exit 2 ;;
+esac
+docker run --rm --pull="$pull" --entrypoint /bin/sh "$CANDIDATE_IMAGE" -eu -c '
   version="$(kubectl version --client=true --output=json | jq -r .clientVersion.gitVersion)"
   echo "kubectl ${version}"
   minor="$(printf "%s" "$version" | cut -d. -f1-2)"

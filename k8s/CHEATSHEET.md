@@ -175,20 +175,18 @@ kubectl -n argocd get application pfa-apps -o jsonpath='{.status.sync.status} {.
 kubectl -n argocd port-forward svc/argocd-server 8080:443   # https://localhost:8080
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
 
-# trigger a build for one service (ref must contain the workflow)
-TOKEN=$(sed -n 's/^GITHUB_PAT=//p' .env)
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Accept: application/vnd.github+json' \
-  https://api.github.com/repos/verginjose/Personal-Finance-Assistant/actions/workflows/build.yml/dispatches \
-  -d '{"ref":"master","inputs":{"service":"frontend"}}'
+# Build first. Select a successful master build when ready to deploy.
+varavu build query-service
+varavu runs build
+varavu deploy RUN_ID --check
+varavu deploy RUN_ID
 
 # registry housekeeping (tag retention + offline GC)
 ./k8s/ci/registry-gc.sh --dry-run
 ./k8s/ci/registry-gc.sh
 ```
 
-Delivery chain: `git push` → runner builds changed services with BuildKit →
-pushes to `registry.pfa.svc:5000/finance/<svc>:<sha>` → commits the tag bump →
-Argo CD syncs `k8s/apps` on `master`.
+See [the release guide](../scripts/README.md) for CI sessions and promotion checks.
 
 ## Part 2 — Cleanup (least → most destructive)
 

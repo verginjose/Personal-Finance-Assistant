@@ -37,8 +37,9 @@ The optional [Compose runner and shared registry](../k8s/ci/README.md#run-ci-wit
 run separately from the app. From the trusted checkout use `varavu ci prepare`
 once with K3s online. Use `varavu ci start`, `varavu ci status` and
 `varavu ci stop` to control each session. Start explicitly after a reboot.
-A platform switch stops the session before handing off registry ownership. An optional `varavu ci build auth-service`
-dispatches a master build during an active session. When K3s is online, the
+A platform switch stops the session before handing off registry ownership. Use
+`varavu build auth-service` for a build and `varavu deploy RUN_ID` for a
+separate release. See the [CLI reference](README.md). When K3s is online, the
 session reuses its CI services and starts only the image sync timer.
 The registry uses its existing local-path claim and stays outside the app backup.
 
@@ -128,7 +129,7 @@ varavu parity                          # verify K3s, Compose and Prometheus pari
 varavu switch oci                      # stop Fedora, sync latest images + data, start OCI
 varavu switch compose                  # sync from OCI (if active) or K3s, start Compose
 varavu switch k3s                      # sync from OCI (if active) or Compose, start K3s
-varavu oci sync-images                 # push latest K3s-deployed app images to OCI
+varavu runs build                      # choose a successful build for varavu deploy
 varavu grafana sync [--check]          # push repo dashboards & runtime-gated alerts to Grafana Cloud
 sudo varavu doctor                     # check live storage, images, targets and routes
 sudo varavu ps                         # list running Varavu pods or containers

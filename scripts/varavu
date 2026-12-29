@@ -435,7 +435,6 @@ def oci_parser(sub):
         ('test', 'Run the OCI Cluster Test now using its synthetic account'),
         ('start', 'Resume installed services and timers, starting the tunnel last'),
         ('stop', 'Stop the OCI stack and timers, keeping all volumes'),
-        ('sync-images', 'Push latest K3s-deployed app images from Fedora to OCI'),
         ('backups', 'List downloaded OCI PostgreSQL dumps'),
         ('backup', 'Download a PostgreSQL dump to a private local file (excludes uploads)'),
     ):
@@ -448,20 +447,16 @@ def oci_parser(sub):
     logs.add_argument('-n', '--lines', type=int, default=60)
     logs.add_argument('-f', '--follow', action='store_true')
     commands.add_parser('restart', help='Restart one OCI container').add_argument('service', choices=OCI_SERVICES)
-    deploy = commands.add_parser('deploy', help='Build and deploy local changes directly to cloud (OCI, Workers, Modal, Grafana)')
-    deploy.add_argument('targets', nargs='+',
-                        choices=('auth-service', 'command-service', 'query-service', 'backend',
-                                 'edge-router', 'frontend', 'ocr', 'grafana', 'all'))
-    deploy.add_argument('--check', action='store_true', help='Preview deploy steps without executing')
 
 
 def grafana_parser(sub):
     parser = sub.add_parser('grafana', help='Sync repo dashboards and alerts to Grafana Cloud')
-    commands = parser.add_subparsers(dest='action')
-    sync_cmd = commands.add_parser('sync', help='Push repo dashboards and runtime-gated alerts to Grafana Cloud (default)')
+    commands = parser.add_subparsers(dest='action', required=True)
+    sync_cmd = commands.add_parser('sync', help='Push repo dashboards and runtime-gated alerts to Grafana Cloud')
     sync_cmd.add_argument('--check', action='store_true', help='Preview changes without writing')
-    sync_cmd.add_argument('--dashboards-only', action='store_true', help='Sync dashboards only')
-    sync_cmd.add_argument('--alerts-only', action='store_true', help='Sync alert rules only')
+    scope = sync_cmd.add_mutually_exclusive_group()
+    scope.add_argument('--dashboards-only', action='store_true', help='Sync dashboards only')
+    scope.add_argument('--alerts-only', action='store_true', help='Sync alert rules only')
     sync_cmd.add_argument('--oci-only', action='store_true', help='Sync OCI dashboard and alerts only')
     sync_cmd.add_argument('--url', default=os.getenv('GRAFANA_CLOUD_URL', 'https://peacefulpenguin2735.grafana.net'))
 
@@ -559,11 +554,6 @@ dc stop minio""")
     project = OCI_PROJECT if data == ssh else OCI_DATA_PROJECT
     call(*data, project + OCI_DATA_START + ' postgres-primary')
     return data, project
-
-
-def oci_is_running(ssh):
-    running = output(*ssh, OCI_PROJECT + 'dc ps --services --status running')
-    return bool(running.strip())
 
 
 def run_pipe(left_cmd, right_cmd):
@@ -809,68 +799,11 @@ df -h /
     print(host.strip())
 
 
-OCI_BUILD_SERVICES = ('auth-service', 'command-service', 'query-service')
-
-
 def repo_root():
     source = Path(__file__).resolve()
     root = source.parents[1] if source.parent.name == 'scripts' else Path.cwd()
     require((root/'compose.oci-dev.yml').is_file(), 'Run this command from the trusted repository root.')
     return root
-
-
-def expand_deploy_targets(targets):
-    expanded = []
-    for target in targets:
-        items = (
-            (*OCI_BUILD_SERVICES, 'edge-router', 'frontend', 'ocr') if target == 'all'
-            else OCI_BUILD_SERVICES if target == 'backend'
-            else (target,)
-        )
-        for item in items:
-            if item not in expanded:
-                expanded.append(item)
-    return expanded
-
-
-def oci_deploy(ssh, targets, check=False):
-    root = repo_root()
-    plan = expand_deploy_targets(targets)
-    if check:
-        for item in plan:
-            print(f'[check] deploy {item}')
-        return
-    recreate = []
-    rust_targets = [item for item in plan if item in OCI_BUILD_SERVICES]
-    if rust_targets:
-        builder = shutil.which('podman') or shutil.which('docker')
-        require(builder is not None, 'Install podman or docker to build OCI images.')
-        for svc in rust_targets:
-            image = f'varavu/{svc}:dev'
-            print(f'Building {image} with {Path(builder).name}...', flush=True)
-            call(builder, 'build', '--platform', 'linux/amd64', '-t', image, str(root/svc))
-            print(f'Streaming {image} to {ssh[-1]}...', flush=True)
-            run_pipe([builder, 'save', image], [*ssh, 'sudo -n docker load'])
-            recreate.append(svc)
-    if 'edge-router' in plan:
-        print(f'Syncing edge-router config to {ssh[-1]}...', flush=True)
-        run_pipe(['tar', 'czf', '-', '-C', str(root/'edge-router'), '.'],
-                 [*ssh, 'tar xzf - -C "$HOME/varavu/edge-router" --no-same-owner'])
-        recreate.append('edge-router')
-    if recreate:
-        print('Recreating OCI services:', ' '.join(recreate), flush=True)
-        call(*ssh, OCI_PROJECT + 'dc up -d --no-build --pull never --wait --wait-timeout 300 ' +
-             ' '.join(shlex.quote(s) for s in recreate))
-    if 'frontend' in plan:
-        print('Building and deploying frontend to Cloudflare Workers...', flush=True)
-        call('bash', str(root/'frontend/build-pages.sh'))
-        call('npx', 'wrangler', 'deploy', '--config', str(root/'wrangler.jsonc'))
-    if 'ocr' in plan:
-        print('Deploying GPU OCR worker to Modal...', flush=True)
-        call('uvx', 'modal', 'deploy', str(root/'ocr-service/modal_app.py'))
-    if 'grafana' in plan:
-        print('Syncing OCI dashboards and alerts to Grafana Cloud...', flush=True)
-        call(sys.executable, '-B', str(root/'observability/grafana/cloud/sync_all.py'), '--oci-only')
 
 
 def oci(args):
@@ -896,15 +829,6 @@ def oci(args):
         return call(*ssh)
     if action == 'backup':
         return oci_backup(ssh)
-    if action == 'deploy':
-        return oci_deploy(ssh, args.targets, check=args.check)
-    if action == 'sync-images':
-        updated = oci_sync_images(ssh)
-        if updated and oci_is_running(ssh):
-            print('Recreating updated OCI containers...', flush=True)
-            call(*ssh, OCI_PROJECT + 'dc up -d --no-build --pull never --wait --wait-timeout 300 ' +
-                 ' '.join(shlex.quote(s) for s in updated))
-        return
     if action == 'stats':
         oci_stats(ssh, OCI_PROJECT, args.sort)
         if data != ssh:
@@ -1114,19 +1038,144 @@ def ci_active():
     return sp.run(['systemctl', 'is-active', '--quiet', 'varavu-promote.timer']).returncode == 0
 
 
-def ci_command(action, service=None):
+REPOSITORY = 'verginjose/Personal-Finance-Assistant'
+IMAGE_SERVICES = (*OCI_IMAGE_TAGS, 'ocr-service')
+
+
+def require_ci_session():
+    require(ci_active(), 'Run varavu ci start first.')
+    if platform() != 'k3s':
+        require(sp.run(['sudo', 'test', '-e', '/run/varavu-ci/registry-in-use']).returncode == 0,
+                'Compose CI is stopped. Run varavu ci stop then varavu ci start.')
+
+
+def dispatch_images(operation, **inputs):
+    # Refuse to dispatch the legacy workflow that promoted every build.
+    name = output('gh', 'api', f'repos/{REPOSITORY}/actions/workflows/build.yml', '--jq', '.name')
+    require(name == 'Application images', 'Merge the manual deployment workflow into master first.')
+    command = ['gh', 'workflow', 'run', 'build.yml', '--repo', REPOSITORY, '--ref', 'master']
+    for key, value in dict(operation=operation, **inputs).items():
+        command.extend(['-f', f'{key}={value}'])
+    call(*command)
+
+
+def build_images(service):
+    require_ci_session()
+    dispatch_images('build', service=service)
+    print('Build requested. Find its run ID with varavu runs build. No deployment requested.')
+
+
+def deploy_images(build_id, check):
+    require(re.fullmatch(r'[1-9][0-9]{0,18}', build_id), 'Use the numeric run ID from varavu runs build.')
+    if not check:
+        require_ci_session()
+    validator = runpy.run_path(str(repo_root()/'k8s/ci/image-workflow.py'))
+    run = json.loads(output('gh', 'api', f'repos/{REPOSITORY}/actions/runs/{build_id}'))
+    sha, attempt = validator['validate_run'](run, REPOSITORY, build_id)
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            call('gh', 'run', 'download', build_id, '--repo', REPOSITORY,
+                 '--name', f'image-digests-{attempt}', '--dir', folder)
+        except sp.CalledProcessError as error:
+            raise ValueError('Cannot download this build. Check GitHub access and select a recent run '
+                             'that published images.') from error
+        batch = validator['images'](Path(folder))
+    print(f'Build {build_id}, attempt {attempt}, master commit {sha}', flush=True)
+    for service, digest in sorted(batch.items()):
+        targets = 'K3s, Fedora Compose' + (', OCI' if service in OCI_IMAGE_TAGS else '')
+        print(f'{service}  {digest}  [{targets}]', flush=True)
+    if check:
+        print('Preview only. Deployment verifies registry availability before submitting the PR workflow.')
+        return
+    for service, digest in sorted(batch.items()):
+        # Retention may remove an older build before its GitHub artifact expires.
+        sp.run(['sudo', 'skopeo', 'inspect', '--raw', '--cert-dir', '/etc/rancher/k3s/registry-certs',
+                f'docker://127.0.0.1:30500/finance/{service}@{digest}'], stdout=sp.DEVNULL, check=True)
+    dispatch_images('deploy', build_id=build_id, attempt=attempt)
+    print('Deployment requested. Follow varavu runs deploy and varavu ci logs sync -f.')
+
+
+def list_runs(kind):
+    print(f'{"RUN ID":<15} {"RESULT":<14} {"COMMIT":<12}  {"CREATED (UTC)":<20}  TITLE')
+    rows = output('gh', 'run', 'list', '--repo', REPOSITORY, '--workflow', 'build.yml',
+                  '--branch', 'master', '--limit', '100',
+                  '--json', 'databaseId,displayTitle,status,conclusion,headSha,createdAt')
+    prefix = 'Deploy build ' if kind == 'deploy' else 'Build '
+    matches = [row for row in json.loads(rows) if row['displayTitle'].startswith(prefix)]
+    if not matches:
+        print(f'No {kind} runs in the last 100 master image runs.')
+    for row in matches[:15]:
+        result = row['conclusion'] or row['status']
+        print(f"{row['databaseId']:<15} {result:<14} {row['headSha'][:12]}  "
+              f"{row['createdAt']:<20}  {row['displayTitle']}")
+
+
+def ci_command(action):
     require(os.geteuid() != 0, 'Run varavu ci as your GitHub and SSH user.')
-    if action == 'build':
-        require(service in (*OCI_IMAGE_TAGS, 'ocr-service', 'all'), 'Select a backend, edge-router, ocr-service or all.')
-        require(ci_active(),
-                'Run varavu ci start first.')
-        if platform() != 'k3s':
-            require(sp.run(['sudo', 'test', '-e', '/run/varavu-ci/registry-in-use']).returncode == 0,
-                    'Compose CI is stopped. Run varavu ci stop then varavu ci start.')
-        return call('gh', 'workflow', 'run', 'build.yml', '--repo', 'verginjose/Personal-Finance-Assistant',
-                    '--ref', 'master', '-f', 'service='+service)
-    require(service is None, 'Only ci build takes a service.')
     call(str(repo_root()/'scripts/ci/activate-ci.sh'), action)
+
+
+def release_parser(sub):
+    build = sub.add_parser('build', help='Build registry images from master without deploying')
+    build.add_argument('service', choices=[*IMAGE_SERVICES, 'all'])
+    deploy = sub.add_parser('deploy', help='Promote a successful image build by GitHub run ID')
+    deploy.add_argument('build_id', metavar='RUN_ID', help='Numeric ID from varavu runs build')
+    deploy.add_argument('--check', action='store_true', help='Preview the artifact without requesting deployment')
+    sub.add_parser('runs', help='List GitHub run IDs and results').add_argument('kind', choices=['build','deploy'])
+    sub.add_parser('web', help='Build local web assets or publish the existing bundle to Cloudflare').add_argument(
+        'action', choices=['build', 'publish'])
+    sub.add_parser('modal', help='Publish the separate hosted OCR worker').add_argument('action', choices=['publish'])
+
+
+def ci_parser(sub):
+    ci = sub.add_parser('ci', help='Manage runner infrastructure and sync logs')
+    controls = ci.add_subparsers(dest='action', required=True)
+    for name, description in (
+        ('prepare', 'Stage registry configuration while K3s runs'),
+        ('start', 'Start a manual CI session'),
+        ('stop', 'End a manual CI session'),
+        ('status', 'Show CI and deployment timer status'),
+    ):
+        controls.add_parser(name, help=description)
+    logs = controls.add_parser('logs', help='Show Compose CI or deployment sync logs')
+    components = ['registry', 'registry-proxy', 'cargo-proxy', 'buildkitd', 'ci-runner', 'sync']
+    logs.add_argument('service', nargs='?', choices=components)
+    logs.add_argument('-n', '--lines', type=int, default=60)
+    logs.add_argument('-f', '--follow', action='store_true')
+
+
+def release(args):
+    cmd = args.command
+    require(os.geteuid() != 0, 'Run this command as your regular developer account.')
+    if cmd == 'runs':
+        return list_runs(args.kind)
+    with operator_lock():
+        if cmd == 'build':
+            return build_images(args.service)
+        if cmd == 'deploy':
+            return deploy_images(args.build_id, args.check)
+        root = repo_root()
+        if cmd == 'modal':
+            return call('uvx', 'modal', 'deploy', str(root/'ocr-service/modal_app.py'))
+        if args.action == 'build':
+            return call('bash', str(root/'frontend/build-pages.sh'))
+        require((root/'frontend/dist/index.html').is_file(), 'Run varavu web build before publishing.')
+        return call('npx', 'wrangler', 'deploy', '--config', str(root/'wrangler.jsonc'))
+
+
+def ci(args):
+    if args.action == 'logs':
+        require(0 < args.lines <= 10000, 'Choose 1 to 10000 lines.')
+        if args.service == 'sync':
+            return call('sudo', 'journalctl', '--no-pager', '-u', 'varavu-promote.service',
+                        '-n', str(args.lines), *(['-f'] if args.follow else []))
+        return call('sudo', 'docker', 'compose', '-p', 'varavu-ci', '--env-file', '/etc/varavu-ci/images.env',
+                    '-f', str(repo_root()/'k8s/ci/compose.yml'), 'logs', '--tail', str(args.lines),
+                    *(['-f'] if args.follow else []), *([args.service] if args.service else []))
+    if args.action == 'status':
+        return ci_command(args.action)
+    with operator_lock():
+        return ci_command(args.action)
 
 
 def main():
@@ -1146,11 +1195,8 @@ def main():
     sub.add_parser('install', help='Install this CLI and move existing CI to manual control')
     viewer = sub.add_parser('portainer', help='Control the shared local Docker viewer')
     viewer.add_argument('action', choices=['start', 'stop', 'status'])
-    ci = sub.add_parser('ci', help='Manually control CI from the trusted checkout')
-    ci.add_argument('action', choices=['prepare', 'start', 'stop', 'status', 'build', 'logs'])
-    ci.add_argument('service', nargs='?', help='Application to build or CI component for logs')
-    ci.add_argument('-n', '--lines', type=int, default=60)
-    ci.add_argument('-f', '--follow', action='store_true')
+    release_parser(sub)
+    ci_parser(sub)
     st = sub.add_parser('stats', help='Show Varavu workload and platform usage (excludes host OS)')
     st.add_argument('-s', '--sort', choices=['name', 'cpu', 'mem'], default='name',
                     help='Sort workloads by name, cpu (desc), or mem (desc)')
@@ -1187,31 +1233,16 @@ def main():
     if cmd == 'portainer':
         return call('sudo', str(PORTAINER),
                     'pause' if args.action == 'stop' else args.action)
+    if cmd in ('build', 'deploy', 'runs', 'web', 'modal'):
+        return release(args)
     if cmd == 'ci':
-        if args.action == 'logs':
-            require(args.service in (None, 'registry', 'registry-proxy', 'cargo-proxy', 'buildkitd', 'ci-runner', 'sync'),
-                    'Expected registry, registry-proxy, cargo-proxy, buildkitd, ci-runner or sync.')
-            require(0 < args.lines <= 10000, 'Choose 1 to 10000 lines.')
-            if args.service == 'sync':
-                return call('sudo', 'journalctl', '--no-pager', '-u', 'varavu-promote.service',
-                            '-n', str(args.lines), *(['-f'] if args.follow else []))
-            return call('sudo', 'docker', 'compose', '-p', 'varavu-ci', '--env-file', '/etc/varavu-ci/images.env',
-                        '-f', str(repo_root()/'k8s/ci/compose.yml'), 'logs', '--tail', str(args.lines),
-                        *(['-f'] if args.follow else []), *([args.service] if args.service else []))
-        require(not args.follow and args.lines == 60, '-f and -n apply only to ci logs.')
-        if args.action == 'status':
-            return ci_command(args.action, args.service)
-        with operator_lock():
-            return ci_command(args.action, args.service)
+        return ci(args)
     if cmd == 'oci':
-        if args.action in ('start', 'stop', 'restart', 'sync-images', 'deploy'):
+        if args.action in ('start', 'stop', 'restart'):
             with operator_lock():
                 return oci(args)
         return oci(args)
     if cmd == 'grafana':
-        if not args.action:
-            args.check = args.dashboards_only = args.alerts_only = args.oci_only = False
-            args.url = os.getenv('GRAFANA_CLOUD_URL', 'https://peacefulpenguin2735.grafana.net')
         return grafana(args)
     if cmd == 'urls':
         show_urls()

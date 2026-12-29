@@ -50,12 +50,12 @@ Two separate cleanup mechanisms keep the 40 GiB BuildKit PVC and 50 GiB registry
    - Runs `registry garbage-collect --dry-run --delete-untagged` inside `deploy/registry`. If 0 blobs/manifests are eligible, it exits without touching the registry.
    - Otherwise, sets `REGISTRY_STORAGE_MAINTENANCE_READONLY={enabled: true}` on `deploy/registry` (a field explicitly ignored by Argo CD in [30-ci.yaml](../../../argocd/apps/30-ci.yaml)), waits for rollout, runs live `registry garbage-collect --delete-untagged`, and restores `{enabled: false}` inside an `EXIT` trap.
 
-## Worked example: pushing `frontend` and `command-service` together
+## Worked example: pushing `query-service` and `command-service` together
 
-1. `detect` outputs `["command-service","frontend"]`.
+1. `detect` outputs `["command-service","query-service"]`.
 2. `buildkit-demand.py start` patches `pfa-system/deployments/buildkitd/scale` to `replicas: 1` using the runner's short-lived projected token (600-second expiry, RBAC restricted to `buildkitd` only via [buildkit-control.yaml](../../../k8s/ci/buildkit-control.yaml)).
-3. `build-services.py` starts two `buildctl` processes concurrently, pushing `registry-proxy.pfa.svc.cluster.local:5001/finance/command-service:<sha12>` and `.../finance/frontend:<sha12>`. `registry-proxy` validates the repository names and proxies them to `registry:5000` over mTLS.
-4. After both digest JSON files are verified and uploaded as `image-digest-batch`, the job prunes `ocr-base` layers and `stop-builder` scales `buildkitd` back to `0` (retaining its 40 GiB PVC cache).
+3. `build-services.py` starts two `buildctl` processes concurrently, pushing `registry-proxy.pfa.svc.cluster.local:5001/finance/command-service:<sha12>` and `.../finance/query-service:<sha12>`. `registry-proxy` validates the repository names and proxies them to `registry:5000` over mTLS.
+4. After both digest JSON files are verified and uploaded as `image-digests-<attempt>`, the job prunes `ocr-base` layers and the final cleanup step scales `buildkitd` back to `0` (retaining its 40 GiB PVC cache).
 
 ## Realistic failure case: interrupted `registry-gc` leaves the registry read-only
 

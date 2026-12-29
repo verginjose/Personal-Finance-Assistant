@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -148,13 +149,18 @@ def up():
         raise
     registration = RUN/'registration/token'
     try:
+        # Docker's Mount API ignores bind.selinux on long-syntax bind mounts,
+        # leaving K3s PVC files labeled container_var_lib_t (denied to container_t).
+        if (shutil.which('chcon') and shutil.which('selinuxenabled')
+                and subprocess.run(['selinuxenabled']).returncode == 0):
+            subprocess.run(['chcon', '-R', '-t', 'container_file_t', '-l', 's0', path], check=True)
         store(registration, token, 121)
         subprocess.run([*COMPOSE, 'up', '-d', '--wait', '--wait-timeout', '120'], check=True)
         subprocess.run(['curl', '-fsS', '--retry', '4', '--retry-connrefused', '--max-time', '10',
                         '--cacert', '/etc/rancher/k3s/registry-certs/ca.crt',
                         '--cert', '/etc/rancher/k3s/registry-certs/client.cert',
                         '--key', '/etc/rancher/k3s/registry-certs/client.key',
-                        'https://127.0.0.1:30500/v2/'], check=True)
+                        'https://127.0.0.1:30500/v2/_catalog'], check=True)
     except BaseException:
         # Release the guard only when the registry has actually stopped.
         down()

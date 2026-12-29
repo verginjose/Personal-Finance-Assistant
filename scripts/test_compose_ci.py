@@ -47,6 +47,7 @@ class ComposeCI(unittest.TestCase):
         self.assertIn('REGISTRY_DATA='+DATA, inventory)
         self.assertNotIn('token', inventory)
         self.assertIn('127.0.0.11', (self.root/'cargo-proxy/nginx.conf').read_text())
+        self.assertIn('nameservers = ["127.0.0.11"]', (self.root/'buildkitd/buildkitd.toml').read_text())
         self.assertIn('limit_except', (self.root/'registry-proxy/nginx.conf').read_text())
         stack = yaml.safe_load((ci['CI']/'compose.yml').read_text())
         services = stack['services']

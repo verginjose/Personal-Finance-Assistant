@@ -476,7 +476,7 @@ to finish before switching.
 
 ```bash
 kubectl -n pfa get pvc registry-data
-sudo python3 -I scripts/compose-ci.py prepare
+scripts/activate-ci.sh prepare
 ```
 
 [Preparation](../../scripts/compose-ci.py) reads the bound registry path,
@@ -495,10 +495,8 @@ repository administrator. Pass the token over stdin. Never pass a GitHub
 App private key, personal access token or kubeconfig to the container.
 
 ```bash
-sudo -v
-gh api --method POST 'repos/{owner}/{repo}/actions/runners/registration-token' --jq .token |
-  sudo -n python3 -I scripts/compose-ci.py up
-sudo python3 -I scripts/compose-ci.py status
+scripts/activate-ci.sh up
+scripts/activate-ci.sh status
 gh api 'repos/{owner}/{repo}/actions/runners' --jq '.runners[] | [.name,.status,.busy]'
 gh run list -w build.yml --limit 10
 ```
@@ -510,12 +508,45 @@ before cancelling any queued job. A newer run may cover different services.
 Use a single-service manual build to verify the proxy push and promotion PR.
 Expect Argo CD to pick up the promoted digest after K3s returns.
 
+### Automatic deployment after merge
+
+Run [the activation script](../../scripts/activate-ci.sh) as your normal Fedora
+operator with sudo, GitHub CLI runner administration access and non-interactive
+SSH to the known host `varavu-oci`. Use the same trusted checkout for all steps.
+Preparation installs a root-owned snapshot of the deployment helper. Repeat
+preparation when updating the helper. The first `up` records the current
+`master` images as a baseline before the runner starts. It leaves existing
+deployments intact. Subsequent starts preserve the baseline and catch up on
+merged image changes. To deploy an existing service again, dispatch a new
+build on master that changes its image reference.
+
+The Fedora systemd timer checks the public repository about every two minutes.
+It reads the five manifests at a single master commit and never executes
+downloaded code. A change to a pinned local image on master, including a
+revert, triggers deployment. Unmerged PRs have no effect.
+
+* When `varavu.service` is active, the helper refreshes changed Fedora services
+  including local OCR and persists the encrypted image configuration.
+* When Fedora is offline, the helper checks the four OCI app containers over
+  SSH. It transfers the changed backend and router images, verifies Docker
+  image IDs and recreates only those services. If OCI is stopped, the update
+  stays pending. Cloudflare Workers and Modal use separate release processes.
+* During a K3s handoff stop this timer using `down`. Argo CD handles K3s.
+  The timer requires the Fedora host and Compose registry to remain online.
+  It does not migrate data or synchronize inactive installations.
+
+The helper checks API health, attempts rollback on rollout failure and saves
+the new baseline only after success. Inspect `scripts/activate-ci.sh status`
+for failed retries. If a switch or deployment is running, wait for it to
+finish. The timer runs only for this session. After a reboot use `up` again.
+Avoid manual image sync from an older inactive Fedora installation over OCI.
+
 ### Return the registry to K3s
 
 Wait for the runner to be idle and the promotion job to finish, then run:
 
 ```bash
-sudo python3 -I scripts/compose-ci.py down
+scripts/activate-ci.sh down
 ```
 
 The command preserves the registry and cache volumes. It releases the K3s

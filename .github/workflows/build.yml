@@ -17,7 +17,7 @@ on:
         required: true
         default: all
         type: choice
-        options: [all, auth-service, edge-router, command-service, query-service, frontend, ocr-service]
+        options: [all, auth-service, edge-router, command-service, query-service, ocr-service]
       recover_stalled_run:
         description: "Only when an old run is stuck on a dead runner; builds one service outside its blocked lock"
         required: true
@@ -57,7 +57,7 @@ env:
   # asset id used as a download fallback. Bump all three together.
   BUILDCTL_SHA256: b248c2b91698aafef11818fe8b681dc5e341581f7d5676709ff45ca1f29b0408
   BUILDKIT_ASSET_ID: "769109644"
-  ALL_SERVICES: auth-service edge-router command-service query-service frontend ocr-service
+  ALL_SERVICES: auth-service edge-router command-service query-service ocr-service
 
 jobs:
   detect:

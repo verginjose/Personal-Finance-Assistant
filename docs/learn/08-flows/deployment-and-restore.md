@@ -28,10 +28,12 @@ the laptop. The [Compose CI handoff](../../../k8s/ci/README.md#run-ci-with-k3s-p
 lets the same registry keep receiving images while K3s is paused. The scaling
 and registry cleanup steps below describe K3s. Compose runs its own BuildKit
 daemon for the lifetime of the CI project. A promotion can merge while Argo CD
-is offline, so check the promoted digest again when the cluster resumes.
+is offline. The [Fedora deployment timer](../../../k8s/ci/README.md#automatic-deployment-after-merge)
+reads merged digests and updates the active Compose application. Argo CD
+reconciles K3s when the cluster resumes.
 
 When a commit lands on `master` or `k8s/local-deployment` (ignoring `**.md` changes), [.github/workflows/build.yml](../../../.github/workflows/build.yml) uses the serialized concurrency group `pfa-host-intensive`. Jobs after detection target `[self-hosted, linux, x64, pfa]`:
-1. **`detect` job**: Diffs `github.event.before..after` across the six application services (`auth-service`, `edge-router`, `command-service`, `query-service`, `frontend`, `ocr-service`) — or selects all four core backend/edge services if `build.yml`, `build-services.py`, or `buildkit.yaml` changed — and runs `python3 -I -m unittest discover -s k8s/ci/tests -v`.
+1. **`detect` job**: Diffs `github.event.before..after` across the five image-based application services (`auth-service`, `edge-router`, `command-service`, `query-service`, `ocr-service`) — or selects all four core backend/edge services if `build.yml`, `build-services.py`, or `buildkit.yaml` changed — and runs `python3 -I -m unittest discover -s k8s/ci/tests -v`.
 2. **`build` job**:
    - Calls `python3 k8s/ci/buildkit-demand.py start` to wake `buildkitd.pfa-system.svc.cluster.local:1234`.
    - Verifies the cached `buildctl` tarball in `/opt/buildctl` against pinned `BUILDCTL_SHA256` before extracting.

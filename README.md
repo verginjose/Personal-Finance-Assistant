@@ -30,7 +30,7 @@ The [Cloudflare Worker](frontend/worker.js) serves the web app at [verginjose.cl
 
 ## Architecture Overview
 
-Choose one backend at a time. [OCI](#oci--two-cloud-vms) keeps the site online with the laptop off. [Fedora Compose](#fedora--docker-compose) runs the services directly on the laptop. [Fedora K3s](#fedora--k3s) adds Kubernetes rollouts and mesh policies.
+Choose one backend at a time. [OCI](#oci--two-cloud-vms) keeps the site online with the laptop off. [Fedora Compose](#fedora--docker-compose) runs the services directly on the laptop. [Fedora K3s](#fedora--k3s) adds Kubernetes rollouts and mesh policies. Solid arrows show application and data flows. Dotted arrows show monitoring and deployment paths.
 
 ### OCI — two cloud VMs
 
@@ -57,6 +57,13 @@ flowchart LR
   MQ --> GPU["Modal GPU"]
   GPU -->|Results| MQ
   MQ -->|Completion| Cmd
+  subgraph Obs["OCI monitoring"]
+    Targets["API, router and VM exporters"] -.-> Prom["Prometheus"]
+    Logs["App VM container logs"] -.-> Ship["OCI log forwarder"]
+  end
+  Prom -.->|Remote write| Cloud["Grafana Cloud · metrics and Loki"]
+  Ship -.->|Logs| Cloud
+  Cloud -.-> View["Dashboards and alerts"]
 ```
 
 Both Query pools use the same primary across the private network. Command stores the receipt on the data VM in MinIO and wakes a Modal worker to drain the queue. [OCI operations and recovery](docs/learn/06-operations/oci-compose.md)
@@ -82,7 +89,14 @@ flowchart LR
     Auth --> Redis[(Redis)]
     Cmd --> Redis
     Q --> Redis
+    subgraph Obs["Compose monitoring"]
+      Targets["Services, laptop and PostgreSQL exporters"] -.-> Prom["Prometheus"]
+      Logs["Docker logs"] -.-> Ship["varavu-loki timer"]
+    end
   end
+  Prom -.->|Remote write| Cloud["Grafana Cloud · metrics and Loki"]
+  Ship -.->|Logs| Cloud
+  Cloud -.-> View["Dashboards and alerts"]
 ```
 
 The managed Compose stack runs one instance of each app service. Docker mounts the laptop’s shared data directories under `/srv/varavu`. [Compose setup and storage](scripts/shared-runtime.md)
@@ -93,13 +107,15 @@ The managed Compose stack runs one instance of each app service. Docker mounts t
 flowchart LR
   API["Cloudflare Tunnel"] --> Edge
   subgraph Node["Single Fedora node · k3s.service"]
-    Edge["Traefik edge-router"] -->|ForwardAuth| Auth["Auth pods"]
-    Edge --> Cmd["Command pods"]
-    Edge --> Q["Query pods"]
-    Auth --> P[(PostgreSQL primary)]
+    Edge["Traefik edge-router"] -->|ForwardAuth| Auth["Auth × 2"]
+    Edge --> Cmd["Command × 2"]
+    Edge --> Q["Query × 2"]
+    subgraph PG["PostgreSQL · 2 pods"]
+      P[("postgres-primary-0")] -->|WAL streaming| R[("postgres-replica-0")]
+    end
+    Auth --> P
     Cmd --> P
-    P -->|WAL| R[(Replica)]
-    Q --> R
+    Q -->|Replica reads| R
     Q -->|Fresh reads| P
     Cmd --> MQ["RabbitMQ"] --> GPU["OCR pod · laptop GPU"]
     GPU -->|Result| Cmd
@@ -108,12 +124,22 @@ flowchart LR
     Auth --> Cache[(Redis)]
     Cmd --> Cache
     Q --> Cache
+    subgraph Obs["K3s monitoring"]
+      Targets["Apps, Istio, node and database exporters"] -.-> Prom["Prometheus"]
+      Logs["Pod logs"] -.-> Vector["Vector DaemonSet"]
+    end
   end
+  Prom -.->|Remote write| Cloud["Grafana Cloud · metrics and Loki"]
+  Vector -.->|Logs| Cloud
+  Cloud -.-> View["Dashboards and alerts"]
   Git["GitHub master"] -.-> Argo["Argo CD and Rollouts"]
+  Prom -.->|Canary metrics| Argo
   Argo -.-> Cmd
 ```
 
-K3s uses Services to route traffic to pods. Argo CD reconciles the manifests and Argo Rollouts controls application updates. The replicas share one physical host. [K3s deployment](k8s/README.md)
+Auth, Command and Query each have two desired pods. PostgreSQL has **two pods total** on the same Fedora node. The [primary](k8s/infrastructure/postgres-primary.yaml) handles writes and fresh reads. The [standby](k8s/infrastructure/postgres-replica.yaml) receives write-ahead log (WAL) records and serves eligible reads. Each has its own persistent volume.
+
+Argo CD reconciles Git changes. Argo Rollouts uses local Prometheus metrics to evaluate canaries. [K3s deployment](k8s/README.md)
 
 **Before switching**, run `varavu status` as your laptop user. Fedora Compose and K3s take turns using the same storage. Moving between Fedora and OCI requires a database and object transfer. Keep just one writer active and verify a recent transaction and receipt after cutover. [Compare the three platforms](docs/learn/00-start/architecture.md)
 
@@ -184,10 +210,15 @@ All API traffic passes through **Traefik** (`edge-router:8080`).
 - **Receipt OCR.** Command stores the receipt in MinIO. The Fedora worker reads the object locally. On OCI, Command includes the receipt in the queued job so Modal can process it without access to the private VM. Command delivers the completion notification over SSE.
 
 ### 5. Telemetry & Observability Pipeline
-A robust, zero-disk-write observability stack monitors the K3s cluster using **Grafana Cloud Free** (14-day retention, 10k active series / 50 GB logs):
-- **Log Aggregation (Vector → Grafana Cloud Loki)**: Every microservice outputs structured JSON logs. A single RAM-only **Vector** DaemonSet (`pfa-system`) reads Kubernetes pod logs, parses and normalizes fields while redacting PII (`mask_pii`), ships bounded-label streams (`service`, `level`, `namespace`, `container`) to **Grafana Cloud Loki**, and exports `pfa_log_errors_total` on `:9090`. Local **VictoriaLogs** is scaled to `0` on K3s (PVC retained unmounted for rollback; still active in Docker Compose).
-- **Metrics Scraping (Grafana Alloy + RAM-only Canary Prometheus)**: **Grafana Alloy** (`pfa`, RAM-only WAL) scrapes backend services (`60s`), `laptop-metrics` (`15s`), gateway/mesh/infra targets (`30s`), kubelet **cAdvisor** (`60s`), and PostgreSQL aggregate health over verified TLS, pushing a Free-tier-filtered stream (~5,450 DPM steady state) to **Grafana Cloud Prometheus**. A tiny RAM-only local **Prometheus** (2h / 128 MB) scrapes `istio-proxy` (5s during canaries) and `argo-rollouts` strictly for local canary gates.
-- **Visualization & Alerting (Grafana Cloud)**: **Grafana Cloud** hosts all **five dashboards** (*Varavu — System health*, *Finance Assistant — Production Overview*, *Pods — App, CI & Infrastructure*, *Laptop — Temperature & resources*, and *Logs — Investigation* using LogQL) and **49 Grafana Unified Alerting rules** (44 production rules + Cloud collector heartbeat + 4 quota/remote-write warnings) routed to Telegram and PagerDuty. Local Grafana is scaled to `0` (PVC retained for rollback). External public-route uptime checks also run every 5 minutes via GitHub Actions. See [`observability/grafana/cloud/README.md`](observability/grafana/cloud/README.md), [`observability/grafana/README.md`](observability/grafana/README.md), and [Observability guides](docs/learn/07-observability/README.md).
+All three platforms send metrics to Grafana Cloud Prometheus and logs to Grafana Cloud Loki. Grafana Cloud hosts the dashboards and alert rules. The collectors depend on the active platform.
+
+| Platform | Metrics | Logs |
+|---|---|---|
+| [OCI](scripts/oci/README.md) | App VM Prometheus scrapes APIs, Traefik and host metrics. The data VM sampler collects container and disk statistics. | The OCI monitoring timer forwards filtered Docker logs. |
+| [Fedora Compose](scripts/shared-runtime.md) | Prometheus scrapes services, PostgreSQL and laptop metrics, including container counters from the host sampler. | The [Loki service](scripts/systemd/varavu-loki.service) forwards Docker logs. |
+| [Fedora K3s](k8s/optional/grafana-cloud-cutover/canary-prometheus.yml) | Prometheus scrapes workloads, Envoy, cAdvisor, PostgreSQL and Vector. It serves local canary queries and forwards selected series through remote write. | Vector reads pod logs, redacts sensitive fields and forwards them to Loki. |
+
+See the [Grafana Cloud setup](observability/grafana/cloud/README.md) and [observability guides](docs/learn/07-observability/README.md).
 
 ---
 

@@ -405,7 +405,7 @@ else
     origin=http://127.0.0.1:8080
 fi
 for path in /api/auth/health /api/query/health /api/query/analytics/health; do
-    curl --retry 5 --retry-connrefused --max-time 15 -fsS -o /dev/null "$origin$path"
+    curl --retry 10 --retry-all-errors --retry-delay 2 --max-time 15 -fsS -o /dev/null "$origin$path"
 done
 dc up -d --no-deps --pull never cloudflared
 sudo -n systemctl start {OCI_TIMERS}"""

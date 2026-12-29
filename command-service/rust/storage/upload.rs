@@ -133,7 +133,8 @@ pub(super) async fn upload(
         };
         let name = format!("{prefix}{}-{filename}", Uuid::new_v4());
         let bucket = if profile { &s.profiles } else { &s.receipts };
-        let (name, hash, upload_body, size, _permit) = if image {
+        let inline_ocr = bill && s.ocr_modal_wake_url.is_some();
+        let (name, hash, upload_body, size, inline_payload, _permit) = if image {
             let input = file.reopen().map_err(Error::internal)?;
             let (result, permit) = tokio::task::spawn_blocking(move || {
                 let normalized = if profile {
@@ -155,14 +156,33 @@ pub(super) async fn upload(
             }
             let size = bytes.len() as u64;
             let name = format!("{prefix}{}.{}", Uuid::new_v4(), extension);
+            let inline = if inline_ocr {
+                let ct = if extension == "png" {
+                    "image/png"
+                } else {
+                    "image/jpeg"
+                };
+                Some((base64_encode(&bytes), ct))
+            } else {
+                None
+            };
             (
                 name,
                 digest(&bytes),
                 reqwest::Body::from(bytes),
                 size,
+                inline,
                 permit,
             )
         } else {
+            let inline = if inline_ocr {
+                let raw = tokio::fs::read(file.path())
+                    .await
+                    .map_err(Error::internal)?;
+                Some((base64_encode(&raw), kind))
+            } else {
+                None
+            };
             let stream = tokio_util::io::ReaderStream::new(
                 tokio::fs::File::open(file.path())
                     .await
@@ -173,6 +193,7 @@ pub(super) async fn upload(
                 hex::encode(hasher.finalize()),
                 reqwest::Body::wrap_stream(stream),
                 size,
+                inline,
                 permit,
             )
         };
@@ -198,6 +219,10 @@ pub(super) async fn upload(
             let mut event = json!({"userId":user_id,"receiptId":receipt_id,"objectName":name,"bucket":bucket,"isBatch":if batch {"true"} else {"false"}});
             if let Some(c) = target_currency {
                 event["targetCurrency"] = json!(c);
+            }
+            if let Some((b64, ct)) = inline_payload {
+                event["fileBase64"] = json!(b64);
+                event["contentType"] = json!(ct);
             }
             if let Err(error) = s.publish(event).await {
                 if error.0 == StatusCode::TOO_MANY_REQUESTS {
@@ -228,9 +253,48 @@ pub(super) async fn upload(
                 }
                 return Err(error);
             }
+            s.wake_modal();
             return Ok((StatusCode::ACCEPTED,Json(json!({"message":if batch {"Batch statement accepted for processing"} else {"Receipt accepted for OCR processing"},"receiptId":receipt_id,"url":url}))).into_response());
         }
         return Ok(Json(json!({"url":url})).into_response());
     }
     Err(Error::bad("Missing file part"))
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base64_encode;
+
+    #[test]
+    fn base64_encodes_rfc4648_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
 }

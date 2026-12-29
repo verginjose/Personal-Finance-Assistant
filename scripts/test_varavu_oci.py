@@ -18,7 +18,7 @@ class OciCLI(unittest.TestCase):
     def setUp(self):
         self.commands = []
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.dict(os.environ, HOME=str(self.home), OCI_DEV_HOST=''))
+        self.enterContext(patch.dict(os.environ, HOME=str(self.home), OCI_DEV_HOST='', OCI_DATA_HOST=''))
         self.enterContext(patch.object(os, 'geteuid', return_value=1000))
         self.enterContext(patch.dict(cli, call=lambda *a: self.commands.append(a)))
         self.stdout = self.enterContext(redirect_stdout(io.StringIO()))
@@ -38,6 +38,58 @@ class OciCLI(unittest.TestCase):
         self.assertIn('list-timers', cmd[-1])
         self.invoke('--host', 'vm.example.com', 'ssh')
         self.assertEqual(self.commands[-1][-1], 'ubuntu@vm.example.com')
+
+    def configure_data_host(self):
+        config = self.home/'.ssh/config'
+        config.parent.mkdir()
+        config.write_text('Host varavu-data\n    HostName data.example.com\n')
+
+    def test_split_hosts(self):
+        self.configure_data_host()
+        self.invoke('ssh', 'app')
+        self.invoke('ssh', 'data')
+        self.assertEqual([cmd[-1] for cmd in self.commands], ['varavu-oci', 'varavu-data'])
+        self.commands.clear()
+        self.invoke('ps')
+        self.invoke('logs', 'minio')
+        self.invoke('restart', 'postgres-primary')
+        self.invoke('logs', 'edge-router')
+        self.assertEqual([cmd[-2] for cmd in self.commands],
+                         ['varavu-data', 'varavu-oci', 'varavu-data', 'varavu-data', 'varavu-oci'])
+        self.assertIn('/opt/varavu-data/compose.json', self.commands[2][-1])
+        self.assertIn('compose.oci-live.yml', self.commands[-1][-1])
+
+    def test_split_lifecycle(self):
+        self.configure_data_host()
+        self.invoke('start')
+        self.invoke('stop')
+        self.assertEqual([cmd[-2] for cmd in self.commands],
+                         ['varavu-data', 'varavu-oci', 'varavu-oci',
+                          'varavu-data', 'varavu-oci', 'varavu-data'])
+        self.assertIn('--wait', self.commands[0][-1])
+        self.assertIn('dc stop cloudflared', self.commands[-2][-1])
+
+    def test_split_backup_and_switch(self):
+        self.configure_data_host()
+        def dump(cmd, stdout, check):
+            self.assertEqual(cmd[-2], 'varavu-data')
+            self.assertIn('pg_dump', cmd[-1])
+            stdout.write(b'PGDMPfixture')
+
+        with patch.object(subprocess, 'run', dump):
+            self.invoke('backup')
+        with patch.dict(cli, run_pipe=lambda left, right: self.commands.append(left)):
+            cli['sync_oci_to_fedora_data'](cli['oci_ssh'](None))
+        self.assertNotIn('minio', self.commands[1][-1])
+        self.assertIn('dc stop minio', self.commands[2][-1])
+        export = next(cmd for cmd in self.commands if 'docker inspect' in cmd[-1])
+        self.assertEqual(export[-2], 'varavu-data')
+        self.assertIn('.minio.sys', export[-1])
+
+    def test_ssh_data_requires_config(self):
+        with self.assertRaises(ValueError):
+            self.invoke('ssh', 'data')
+        self.assertEqual(self.commands, [])
 
     def test_validation_before_ssh(self):
         for args in [('--host=-oProxyCommand=bad', 'ssh'), ('logs', '-n', '-1')]:

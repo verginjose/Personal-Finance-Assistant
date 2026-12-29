@@ -73,6 +73,7 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         events,
     };
     jobs::spawn_all(app.clone());
+    crate::storage::broker::spawn_ocr_results_consumer(app.clone());
     tokio::spawn(crate::dependency_metrics::collect(app.clone()));
 
     let (router, management) = crate::routes::routers(app);

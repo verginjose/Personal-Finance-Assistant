@@ -15,15 +15,27 @@ pub(crate) struct Storage {
     pub(super) receipts: String,
     pub(super) profiles: String,
     pub(super) rabbit: Option<tokio::sync::Mutex<(Connection, Channel)>>,
+    pub(super) ocr_modal_wake_url: Option<String>,
+    pub(super) internal_token: String,
     pub(super) uploads: std::sync::Arc<Semaphore>,
 }
 
 impl Storage {
     pub async fn new() -> Result<Self> {
-        let rabbit = if env("OCR_ENABLED", "true") == "false" {
+        let rabbit_url_configured = !env("RABBITMQ_URL", "").trim().is_empty();
+        let rabbit = if env("OCR_ENABLED", "true") == "false" && !rabbit_url_configured {
             None
         } else {
             Some(tokio::sync::Mutex::new(Self::connect_rabbit().await?))
+        };
+        let ocr_modal_wake_url = {
+            let raw = env("OCR_MODAL_WAKE_URL", "");
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
         };
         let storage = Self {
             client: reqwest::Client::builder()
@@ -38,6 +50,8 @@ impl Storage {
             receipts: env("MINIO_BUCKET", "receipts"),
             profiles: env("MINIO_PROFILE_BUCKET", "profiles"),
             rabbit,
+            ocr_modal_wake_url,
+            internal_token: env("INTERNAL_API_TOKEN", ""),
             uploads: std::sync::Arc::new(Semaphore::new(2)),
         };
         for bucket in [&storage.receipts, &storage.profiles] {

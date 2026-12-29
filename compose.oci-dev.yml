@@ -35,6 +35,8 @@ services:
         condition: service_healthy
     environment:
       OCR_ENABLED: "false"
+      RABBITMQ_URL: ${RABBITMQ_URL:-}
+      OCR_MODAL_WAKE_URL: ${OCR_MODAL_WAKE_URL:-}
       RABBITMQ_HOST: !reset null
       RABBITMQ_USER: !reset null
       RABBITMQ_PASSWORD: !reset null

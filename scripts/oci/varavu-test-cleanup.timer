@@ -1,0 +1,10 @@
+[Unit]
+Description=Clean up OCI synthetic records twice an hour
+
+[Timer]
+OnBootSec=15min
+OnUnitActiveSec=30min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

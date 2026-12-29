@@ -61,7 +61,7 @@ def sync(client, *, check=False, dashboards_only=False, alerts_only=False, oci_o
     actions = []
 
     if not alerts_only:
-        for filename in ('oci-dashboard.json', 'oci-logs-dashboard.json'):
+        for filename in ('oci-dashboard.json', 'oci-data-dashboard.json', 'oci-logs-dashboard.json'):
             oci_dash = json.loads((HERE / filename).read_text())
             actions.append(('dashboard', 'varavu-oci', oci_dash['uid']))
             if not check:

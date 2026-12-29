@@ -62,6 +62,10 @@ pub(super) async fn batch_ocr_complete(
     handle_ocr(&a, &mut body, true).await
 }
 
+pub(crate) async fn deliver_ocr_result(a: &App, body: &mut Value, batch: bool) -> Result<Response> {
+    handle_ocr(a, body, batch).await
+}
+
 async fn handle_ocr(a: &App, body: &mut Value, batch: bool) -> Result<Response> {
     let Some(user_str) = body["userId"].as_str() else {
         tracing::warn!("received OCR completion event with no userId");

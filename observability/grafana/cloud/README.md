@@ -76,12 +76,12 @@ manifests to Argo CD):
 ### Sync repo dashboard & alert edits to Grafana Cloud
 
 Dashboards are organized into three platform folders in Grafana Cloud:
-- **`Varavu - OCI`** (`varavu-oci`): OCI Micro dashboard (23 panels covering HTTPS, 10 containers, Outbox, Redis, Cluster Test, CPU p95 gauge, Traefik p99, logs) and the 3-runtime Active Runtime overview.
+- **`Varavu - OCI`** (`varavu-oci`): App VM dashboard (`varavu-oci-overview`, 8 containers, Outbox, Redis, Cluster Test, CPU p95 + Total CPU %, Traefik p99), Data VM dashboard (`varavu-oci-data`, PostgreSQL + MinIO, CPU p95 + Total CPU %), OCI Logs dashboard (`varavu-oci-logs`), and the 3-runtime Active Runtime overview.
 - **`Varavu - Docker Compose`** (`varavu-compose`): 6 Compose dashboards scoped to `runtime="compose"`.
 - **`Varavu - Kubernetes`** (`varavu-k3s`): 5 K3s dashboards (`Overview`, `System health`, `Pods`, `Laptop`, `Logs`).
 
 Edit dashboard or alert queries once in the repo (`observability/grafana/dashboards/`,
-`observability/grafana/cloud/oci-dashboard.json`, or `observability/grafana/provisioning/alerting/rules.yml`),
+`observability/grafana/cloud/oci-dashboard.json`, `observability/grafana/cloud/oci-data-dashboard.json`, or `observability/grafana/provisioning/alerting/rules.yml`),
 then push everything to Grafana Cloud with one CLI command (preserves all `runtime_rules.py` gates):
 
 ```sh
@@ -178,7 +178,7 @@ is explicitly passed. Revoke the temporary service account token when done.
 notification policy routed to `empty` so Grafana Cloud's auto-provisioned
 `knowledge-graph` (`Asserts*`) rules never page you, and attach nested policies
 matching `category =~ availability|http-5xx|http-4xx|logs|latency|pods|laptop`
-for Telegram (with *Continue matching* ON) and PagerDuty (`severity = critical`).
+for Telegram (`category =~ availability|http-5xx|http-4xx|logs|latency|pods|laptop`).
 
 ---
 

@@ -2,6 +2,9 @@
   "name": "personal-finance-assistant",
   "main": "frontend/worker.js",
   "compatibility_date": "2026-12-28",
+  "build": {
+    "command": "sh frontend/build-pages.sh"
+  },
   "assets": {
     "directory": "./frontend/dist",
     "binding": "ASSETS",

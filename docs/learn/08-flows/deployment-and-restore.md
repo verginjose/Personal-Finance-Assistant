@@ -29,7 +29,7 @@ lets the same registry keep receiving images while K3s is paused. The scaling
 and registry cleanup steps below describe K3s. Compose runs its own BuildKit
 daemon for the lifetime of the CI project. A promotion can merge while Argo CD
 is offline. The [Fedora deployment timer](../../../k8s/ci/README.md#automatic-deployment-after-merge)
-reads merged digests and updates the active Compose application. Argo CD
+runs during manual CI sessions. It deploys changed images to the active Compose app and stages them for stopped Compose apps. Argo CD
 reconciles K3s when the cluster resumes.
 
 When a commit lands on `master` or `k8s/local-deployment` (ignoring `**.md` changes), [.github/workflows/build.yml](../../../.github/workflows/build.yml) uses the serialized concurrency group `pfa-host-intensive`. Jobs after detection target `[self-hosted, linux, x64, pfa]`:

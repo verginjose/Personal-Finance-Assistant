@@ -78,7 +78,7 @@ container=$(docker run -d --network none --user "$pg_owner" \
   -v "$creds/passwd:/etc/passwd:ro,Z" \
   --entrypoint postgres "$image" \
   -D /var/lib/postgresql/data -c listen_addresses= -c ssl=off \
-  -c hba_file=/tmp/oci-import.conf -c unix_socket_directories=/tmp)
+  -c wal_keep_size=2GB -c hba_file=/tmp/oci-import.conf -c unix_socket_directories=/tmp)
 for i in {1..60}; do
   if [[ $(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || echo false) != true ]]; then
     docker logs "$container" >&2 || true

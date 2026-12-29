@@ -1,5 +1,11 @@
 # Portainer CE on the Fedora Docker host
 
+After `./scripts/varavu install`, use `varavu portainer start`,
+`varavu portainer status` and `varavu portainer stop`. The local Docker
+environment shows both `varavu` and `varavu-ci` projects. Stopping the UI
+through the CLI preserves its network settings. Use the explicit disconnect
+procedure below to withdraw remote access.
+
 For the combined monitoring, alerts and Portainer setup, run `./scripts/setup.sh --portainer-policy` as your regular Fedora user. The individual commands below are for standalone setup or recovery.
 
 Portainer runs separately from Varavu. Its Docker socket grants host-level

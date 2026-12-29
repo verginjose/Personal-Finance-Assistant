@@ -1,4 +1,4 @@
-# Separate from the application project. Use scripts/compose-ci.py to hand
+# Separate from the application project. Use scripts/ci/compose-ci.py to hand
 # the local-path registry claim between K3s and Docker on the same machine.
 name: varavu-ci
 

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import yaml
 
-ci = runpy.run_path(str(Path(__file__).with_name('compose-ci.py')))['up'].__globals__
+ci = runpy.run_path(str(Path(__file__).parent/'ci/compose-ci.py'))['up'].__globals__
 demand = runpy.run_path(str(ci['CI']/'buildkit-demand.py'))['control']
 PVC = 'pvc-1234abcd'
 DATA = '/var/lib/rancher/k3s/storage/' + PVC + '_pfa_registry-data'

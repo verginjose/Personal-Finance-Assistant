@@ -145,6 +145,25 @@ Argo CD reconciles Git changes. Argo Rollouts uses local Prometheus metrics to e
 
 ---
 
+### Operate the three platforms
+
+On an existing shared-storage Fedora installation, run `./scripts/varavu install`
+as your usual user. It requests sudo when needed and stops any previous CI
+session. Use [the CLI guide](scripts/shared-runtime.md#switching-safely) for
+data-source selection, switching, live diagnostics and recovery.
+
+```bash
+varavu switch k3s --check
+varavu debug host
+varavu ci start
+varavu ci status
+varavu ci stop
+```
+
+[Manual CI sessions](k8s/ci/README.md#start-and-stop-manually) reuse the
+active registry. [Portainer](scripts/portainer.md) shows Fedora application
+and CI containers together at https://127.0.0.1:9443.
+
 ## Key Features
 
 - **Income and expense tracking** lets you record, categorize, and search transactions by name or note. From Home, choose Personal or an active group when adding a transaction.

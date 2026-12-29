@@ -11,6 +11,8 @@ import tempfile
 import yaml
 
 HERE = Path(__file__).resolve().parent
+if HERE.name == 'ci':
+    HERE = HERE.parent
 cli = runpy.run_path(str(HERE/'varavu'))
 runtime = runpy.run_path(str(HERE/'prepare-runtime.py'))
 OWNER = Path('/run/varavu-ci/registry-in-use')
@@ -83,11 +85,23 @@ def fedora(refs):
             raise
 
 
-def oci(ssh, refs):
+def stage_fedora(refs):
+    # Preserve every other encrypted setting while the application is offline.
+    etc = runtime['etc']
+    target = etc/'live.json.cred'
+    config = json.loads(output('systemd-creds', 'decrypt', '--name=live.json', str(target), '-'))
+    for app, local in refs.items():
+        config['services'][app].update(image=local, pull_policy='never')
+    with tempfile.TemporaryDirectory(dir=etc) as tmp:
+        runtime['seal']('live.json', json.dumps(config), directory=Path(tmp))
+        (Path(tmp)/target.name).replace(target)
+
+
+def oci(ssh, refs, *, stage_only=False):
     project = cli['OCI_PROJECT']
     running = set(output(*ssh, project+'dc ps --services --status running').split())
-    if not set(TAGS) <= running:
-        raise RuntimeError('OCI application is paused or incomplete')
+    if running and (stage_only or not set(TAGS) <= running):
+        raise RuntimeError('OCI application is partially paused or conflicts with Fedora')
     # Stage immutable tags first. Only change live tags after all transfers succeed.
     ids = {}
     for app, local in refs.items():
@@ -96,6 +110,14 @@ def oci(ssh, refs):
             raise ValueError('Unexpected Docker image ID')
         ids[app] = image_id
         cli['run_pipe'](['docker', 'save', local], [*ssh, 'sudo -n docker load >/dev/null'])
+    if not running:
+        # Verify all imports before retagging. Never call Compose up on a paused VM.
+        commands = [project, 'test -z "$(dc ps --services --status running)"']
+        commands.extend(f'test "$(sudo -n docker image inspect -f "{{{{.Id}}}}" {refs[app]})" = "{value}"'
+                        for app, value in ids.items())
+        commands.extend(f'sudo -n docker tag {value} {TAGS[app]}' for app, value in ids.items())
+        call(*ssh, '\n'.join(commands))
+        return
     commands = [project, 'old=""']
     for app, image_id in ids.items():
         commands.extend([
@@ -120,17 +142,17 @@ def oci(ssh, refs):
 
 
 def reconcile(user):
-    if not OWNER.exists():
-        return
     platform = cli['platform']()
     if platform == 'k3s':
-        raise RuntimeError('Unexpected registry ownership')
+        if OWNER.exists():
+            raise RuntimeError('Unexpected registry ownership')
+    elif not OWNER.exists():
+        return
     desired = merged()
     previous = json.loads(BASELINE.read_text())
-    changed = {app: image for app, image in desired.items()
-               if previous[app] != image and (platform == 'compose' or app in TAGS)}
+    changed = {app: image for app, image in desired.items() if previous[app] != image}
     if changed:
-        print('Deploying', ', '.join(changed), 'to', platform if platform == 'compose' else 'OCI', flush=True)
+        print('Syncing merged images:', ', '.join(changed), flush=True)
         refs = {}
         for app, image in changed.items():
             source, local = runtime['image_refs'](app, image)
@@ -139,8 +161,12 @@ def reconcile(user):
         if platform == 'compose':
             fedora(refs)
         else:
+            stage_fedora(refs)
+        remote = {app: local for app, local in refs.items() if app in TAGS}
+        if remote:
             oci(['runuser', '-u', user, '--', 'ssh', '-o', 'BatchMode=yes', '-o',
-                 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=12', 'varavu-oci'], refs)
+                 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=12', 'varavu-oci'],
+                remote, stage_only=platform != 'offline')
     if previous != desired:
         temporary = BASELINE.with_suffix('.new')
         temporary.write_text(json.dumps(desired))

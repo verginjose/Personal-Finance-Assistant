@@ -476,81 +476,61 @@ to finish before switching.
 
 ```bash
 kubectl -n pfa get pvc registry-data
-scripts/activate-ci.sh prepare
+varavu ci prepare
 ```
 
-[Preparation](../../scripts/compose-ci.py) reads the bound registry path,
+[Preparation](../../scripts/ci/compose-ci.py) reads the bound registry path,
 the pinned images and the mounted TLS secrets. It stages configuration in
 `/etc/varavu-ci` and imports the pinned proxy image into Docker while the
 registry is online. Repeat after a certificate rotation, an image change or a
 PVC replacement. The systemd drop-in blocks K3s startup while Docker owns the
 claim. Keep the prepared files on the host and out of backups shared with others.
 
-### Start when K3s is offline
+### Start and stop manually
 
-Use the [normal runtime switch](../../scripts/shared-runtime.md) if you need
-to change platforms. Check that K3s and its pods have stopped. Use a fresh
-repository **runner registration token** issued by the CI GitHub App or a
-repository administrator. Pass the token over stdin. Never pass a GitHub
-App private key, personal access token or kubeconfig to the container.
+From the trusted checkout use `./scripts/varavu` directly or install the CLI
+with `./scripts/varavu install` on the prepared Portainer host. Run CI commands as the normal operator
+with sudo, GitHub CLI runner administration access and non-interactive SSH to
+the known host `varavu-oci`. A previous successful preparation remains valid.
 
 ```bash
-scripts/activate-ci.sh up
-scripts/activate-ci.sh status
-gh api 'repos/{owner}/{repo}/actions/runners' --jq '.runners[] | [.name,.status,.busy]'
+varavu ci start
+varavu ci status
+varavu ci build auth-service   # optional manual dispatch on master
 gh run list -w build.yml --limit 10
 ```
 
-Check for `pfa-compose-fedora` online. The runner takes queued jobs with
-the same labels as the K3s runner. A cancelled run needs a fresh dispatch if
-its image is still needed. Check the selected services and the original SHA
-before cancelling any queued job. A newer run may cover different services.
-Use a single-service manual build to verify the proxy push and promotion PR.
-Expect Argo CD to pick up the promoted digest after K3s returns.
+Only `varavu ci start` starts the Compose CI session. Boot, runtime switches
+and build requests never start it. With K3s stopped the CLI obtains a
+short-lived registration token and starts the Compose registry, proxies,
+builder and runner. The runner can pick up queued GitHub jobs. With K3s
+running the CLI uses its existing registry and runner and starts only the
+image sync timer. The K3s controllers manage their own workloads.
+
+Wait for jobs, the promotion PR and image sync to finish. Use
+`varavu ci logs buildkitd -f` or `varavu ci logs sync` to follow progress.
+Run `varavu ci stop` to end the session. A platform switch also stops CI. The command stops the
+timer and any Compose CI stack while retaining the registry and caches.
+It leaves K3s workloads alone. After a reboot start a new session manually.
+If shutdown fails, inspect `varavu ci status` and retry the stop before
+starting K3s. Never remove the registry guard to force a switch.
 
 ### Automatic deployment after merge
 
-Run [the activation script](../../scripts/activate-ci.sh) as your normal Fedora
-operator with sudo, GitHub CLI runner administration access and non-interactive
-SSH to the known host `varavu-oci`. Use the same trusted checkout for all steps.
-Preparation installs a root-owned snapshot of the deployment helper. Repeat
-preparation when updating the helper. The first `up` records the current
-`master` images as a baseline before the runner starts. It leaves existing
-deployments intact. Subsequent starts preserve the baseline and catch up on
-merged image changes. To deploy an existing service again, dispatch a new
-build on master that changes its image reference.
+The first start records the current master images as a baseline. Later
+sessions catch up on changed manifests. During a session the Fedora timer
+checks master about every two minutes. It reads the five manifests at a
+single commit. Unmerged PRs have no effect.
 
-The Fedora systemd timer checks the public repository about every two minutes.
-It reads the five manifests at a single master commit and never executes
-downloaded code. A change to a pinned local image on master, including a
-revert, triggers deployment. Unmerged PRs have no effect.
+* Fedora imports changed images by digest and updates its encrypted Compose
+  configuration. Running services are recreated and checked. Stopped services
+  stay stopped.
+* OCI receives the three backend images and router over SSH when changed.
+  The helper verifies Docker image IDs before switching tags. A stopped OCI
+  project only receives images. A running one recreates the changed services
+  and checks API health. Cloudflare Workers and Modal deploy separately.
+* Argo CD applies the merged manifests when K3s is online. A session never
+  starts a second registry, switches the active application or migrates data.
 
-* When `varavu.service` is active, the helper refreshes changed Fedora services
-  including local OCR and persists the encrypted image configuration.
-* When Fedora is offline, the helper checks the four OCI app containers over
-  SSH. It transfers the changed backend and router images, verifies Docker
-  image IDs and recreates only those services. If OCI is stopped, the update
-  stays pending. Cloudflare Workers and Modal use separate release processes.
-* During a K3s handoff stop this timer using `down`. Argo CD handles K3s.
-  The timer requires the Fedora host and Compose registry to remain online.
-  It does not migrate data or synchronize inactive installations.
-
-The helper checks API health, attempts rollback on rollout failure and saves
-the new baseline only after success. Inspect `scripts/activate-ci.sh status`
-for failed retries. If a switch or deployment is running, wait for it to
-finish. The timer runs only for this session. After a reboot use `up` again.
-Avoid manual image sync from an older inactive Fedora installation over OCI.
-
-### Return the registry to K3s
-
-Wait for the runner to be idle and the promotion job to finish, then run:
-
-```bash
-scripts/activate-ci.sh down
-```
-
-The command preserves the registry and cache volumes. It releases the K3s
-guard only after Compose stops successfully. Use the normal platform switch
-to resume K3s. If shutdown fails, inspect `status` and retry `down` before
-starting K3s. Do not delete the guard or run a second registry on the same
-claim. Registry retention and garbage collection resume with the K3s CronJobs.
+The helper attempts rollback on rollout failure. It records the new baseline
+after success. Inspect `varavu ci status` for failures and pending retries.

@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -IB
 """Manage Varavu on Fedora (K3s or Compose) and OCI (remote Compose)."""
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -14,11 +15,13 @@ import subprocess as sp
 import sys
 import tarfile
 import tempfile
+import time
 
 APP = Path('/opt/varavu-compose')
 DATA = Path('/srv/varavu')
 UNITS = Path('/etc/systemd/system')
 CLI = Path('/usr/local/bin/varavu')
+PORTAINER = Path('/opt/varavu-portainer/portainer.sh')
 RUNTIME = APP/'scripts/runtime.sh'
 BACKUPS = Path('/srv/varavu-backups')
 KUBE = ['kubectl', '--request-timeout=15s', '-n', 'pfa']
@@ -674,47 +677,100 @@ sudo -n tar czf - -C "$tmp" database.dump database.sha256 users.count minio.sha2
     oci_stop(ssh)
 
 
-def switch_runtime(target, host=None, skip_data=False, skip_images=False):
-    if os.geteuid() == 0:
-        require(target != 'oci', 'Run varavu switch oci without sudo so SSH uses your own key.')
-        print('Note: running with sudo skips OCI checks. Run without sudo for OCI-aware switching.',
-              file=sys.stderr)
-        call(RUNTIME, target)
-        return
+def remote_state(ssh, data):
+    # An exporter or a partially started data VM cannot establish which DB is current.
+    def services(host, project):
+        return set(output(*host, project+'dc config -q && dc ps --services --status running').split())
+    app = services(ssh, OCI_PROJECT)
+    store = app if data == ssh else services(data, OCI_DATA_PROJECT)
+    required = set(OCI_IMAGE_TAGS) | {'redis', 'cloudflared'}
+    if not required.intersection(app) and not set(OCI_DATA_SERVICES).intersection(store):
+        return False
+    missing = (required - app) | (set(OCI_DATA_SERVICES) - store)
+    require(not missing, f'OCI is partially running. Check varavu debug oci. Missing {sorted(missing)}')
+    return True
 
+
+def switch_plan(local, remote, target, skip_data=False, skip_images=False, offline_source=None):
+    require(not (local != 'offline' and remote),
+            'Fedora and OCI are both active. Verify the authoritative database before switching.')
+    source = 'oci' if remote else local
+    require(not offline_source or (source == 'offline' and not skip_data),
+            '--data-from is only for stopped platforms and cannot be combined with --skip-data.')
+    if source == target:
+        return source, []
+    actions = []
+    if source == 'offline' and (not offline_source or offline_source == ('oci' if target == 'oci' else 'fedora')):
+        actions.append('use existing '+('OCI' if target == 'oci' else 'Fedora')+' data (no transfer)')
+    if target == 'oci':
+        if local != 'offline':
+            actions.append('stop Fedora')
+        if not skip_images:
+            actions.append('sync images to OCI')
+        if (local != 'offline' or offline_source == 'fedora') and not skip_data:
+            actions.append('copy PostgreSQL and MinIO to OCI')
+    elif remote or offline_source == 'oci':
+        actions.append('stop OCI' if skip_data else 'copy PostgreSQL and MinIO to Fedora and stop OCI')
+    elif local != 'offline':
+        actions.append('stop '+local)
+    actions.append('start '+target)
+    return source, actions
+
+
+def switch_runtime(target, host=None, skip_data=False, skip_images=False, check=False, offline_source=None):
+    if os.geteuid() == 0:
+        require(target != 'oci' and not check and not skip_data and not skip_images and not host and not offline_source,
+                'Run varavu switch without sudo for SSH, preview and transfer options.')
+        print('Local recovery mode skips OCI checks. Verify OCI writers are stopped.', file=sys.stderr)
+        require(not ci_active(), 'Run varavu ci stop before a local recovery switch.')
+        if platform() != target:
+            call(RUNTIME, target)
+        return
+    require(target == 'oci' or not skip_images, '--skip-images applies only to OCI.')
     ssh = oci_ssh(host)
     data = oci_data_ssh(ssh)
-    if data != ssh:
-        call(*data, OCI_DATA_PROJECT + 'dc config -q')
+    local = platform()
+    remote = remote_state(ssh, data)
+    source, actions = switch_plan(local, remote, target, skip_data, skip_images, offline_source)
+    if not actions:
+        print(target, 'is already active. No changes.')
+        return
+    if ci_active():
+        actions.insert(0, 'stop CI session')
+    print(source, '->', target, '|', ' -> '.join(actions), flush=True)
+    if check:
+        return
     call('sudo', '-v')
+    if 'stop CI session' in actions:
+        ci_command('stop')
     if target == 'k3s':
-        # Check before stopping OCI or copying its data back to Fedora.
-        call('sudo', 'test', '!', '-e', '/run/varavu-ci/registry-in-use')
-    local_active = platform()
+        try:
+            call('sudo', 'test', '!', '-e', '/run/varavu-ci/registry-in-use')
+        except sp.CalledProcessError as error:
+            raise ValueError('Check sudo access and run varavu ci stop before switching to K3s.') from error
+    require(platform() == local and remote_state(ssh, data) == remote,
+            'Runtime changed during preflight. Repeat the switch preview.')
     runtime_sh = str(local_script('runtime.sh'))
-
     if target == 'oci':
-        if local_active != 'offline':
-            print(f'Stopping Fedora {local_active} runtime (refreshing latest images if K3s)...', flush=True)
+        if local != 'offline':
             call('sudo', runtime_sh, 'offline')
         if not skip_images:
             oci_sync_images(ssh)
-        if local_active != 'offline' and not skip_data:
+        if (local != 'offline' or offline_source == 'fedora') and not skip_data:
             sync_fedora_to_oci_data(ssh)
-        print('Starting OCI stack...', flush=True)
         oci_start(ssh)
-        print('Switched active runtime to: oci')
-        return
-
-    remote_active = oci_is_running(ssh)
-    if remote_active:
-        if local_active != 'offline':
-            call('sudo', runtime_sh, 'offline')
-        if not skip_data:
-            sync_oci_to_fedora_data(ssh)
-        else:
-            oci_stop(ssh)
-    call('sudo', runtime_sh, target)
+    else:
+        if remote or offline_source == 'oci':
+            if skip_data:
+                oci_stop(ssh)
+            else:
+                sync_oci_to_fedora_data(ssh)
+        call('sudo', runtime_sh, target)
+        if target == 'compose' and PORTAINER.is_file():
+            try:
+                call('sudo', str(PORTAINER), 'start')
+            except sp.CalledProcessError:
+                print('App started. Check varavu portainer status.', file=sys.stderr)
     print(f'Switched active runtime to: {target}')
 
 
@@ -759,7 +815,7 @@ OCI_BUILD_SERVICES = ('auth-service', 'command-service', 'query-service')
 def repo_root():
     source = Path(__file__).resolve()
     root = source.parents[1] if source.parent.name == 'scripts' else Path.cwd()
-    require((root/'compose.oci-dev.yml').is_file(), 'Run varavu oci deploy from the repository root.')
+    require((root/'compose.oci-dev.yml').is_file(), 'Run this command from the trusted repository root.')
     return root
 
 
@@ -857,6 +913,7 @@ def oci(args):
     if action == 'stop':
         return oci_stop(ssh)
     if action == 'start':
+        require(platform() == 'offline', 'Use varavu switch oci while Fedora is active.')
         return oci_start(ssh)
     project = OCI_PROJECT
     services = oci_app_services(ssh, data)
@@ -926,6 +983,152 @@ sys.exit(0 if len(targets) == {7 if data != ssh else 6} and all(t["health"] == "
     call(*ssh, project + command)
 
 
+def debug_commands(scope):
+    # No environment dumps, Secret objects, full container inspections or raw logs.
+    probes = {}
+    def add(group, name, *args):
+        if scope in ('all', group):
+            probes[group+'.'+name] = list(args)
+
+    add('host', 'units', 'systemctl', 'show', '-p', 'Id,ActiveState,SubState', 'varavu', 'k3s',
+        'docker', 'varavu-promote.timer', 'varavu-promote.service')
+    add('host', 'disk', 'df', '-h', '/', '/srv/varavu')
+    add('host', 'memory', 'free', '-h')
+    add('host', 'cpu', 'uptime')
+    for path in ('auth/health', 'query/health', 'query/analytics/health'):
+        add('host', path, 'curl', '-fsS', '--max-time', '8', '-o', '/dev/null',
+            '-w', 'HTTP %{http_code} in %{time_total}s', 'https://verginjose.cloud/api/'+path)
+    for name in ('compose', 'ci'):
+        project = 'varavu' if name == 'compose' else 'varavu-ci'
+        add(name, 'containers', 'sudo', '-n', 'docker', 'ps', '-a', '--filter',
+            'label=com.docker.compose.project='+project, '--format', '{{.Names}} {{.Status}} {{.Image}}')
+    add('compose', 'usage', 'sudo', '-n', 'docker', 'stats', '--no-stream',
+        '--format', '{{.Name}} {{.CPUPerc}} {{.MemUsage}}')
+    add('ci', 'runs', 'gh', 'run', 'list', '-R', 'verginjose/Personal-Finance-Assistant',
+        '-w', 'build.yml', '--limit', '5', '--json', 'databaseId,status,conclusion,headSha')
+    add('ci', 'runners', 'gh', 'api', 'repos/verginjose/Personal-Finance-Assistant/actions/runners',
+        '--jq', '.runners[] | [.name,.status,.busy]')
+    add('ci', 'portainer', 'curl', '-kfsS', '--max-time', '4', '-o', '/dev/null',
+        '-w', 'HTTP %{http_code}', 'https://127.0.0.1:9443/api/status')
+    add('k3s', 'pods', *KUBE, 'get', 'pods', '-o', 'wide')
+    add('k3s', 'argocd', 'kubectl', '-n', 'argocd', 'get', 'applications')
+    add('k3s', 'warnings', *KUBE, 'get', 'events', '--field-selector=type=Warning',
+        '--sort-by=.lastTimestamp', '-o', 'custom-columns=WHEN:.lastTimestamp,OBJECT:.involvedObject.name,REASON:.reason')
+    sql = "SELECT count(*) FROM pg_stat_replication WHERE state='streaming'"
+    for name, prefix in [('k3s', [*KUBE, 'exec', 'postgres-primary-0', '-c', 'postgres', '--']),
+                         ('compose', ['sudo', '-n', 'docker', 'exec', 'postgres-primary'])]:
+        add(name, 'streaming_standbys', *prefix, 'psql', '-X', '-U', 'pfa_admin', '-d', 'postgres', '-Atqc', sql)
+    if scope in ('all', 'oci'):
+        ssh = oci_ssh(os.getenv('OCI_DEV_HOST'))
+        data = oci_data_ssh(ssh)
+        for role, host, project in [('app', ssh, OCI_PROJECT), ('data', data, OCI_DATA_PROJECT)]:
+            if role == 'data' and data == ssh:
+                continue
+            floor = 'oci' if role == 'app' else 'data'
+            add('oci', role, *host[:-1], '-o', 'BatchMode=yes', host[-1], project+
+                'dc ps -a; df -h /; free -h; uptime; systemctl is-active varavu-'+floor+'-cpu-floor.service')
+    return probes
+
+
+def debug(args):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def probe(item):
+        name, cmd = item
+        try:
+            result = sp.run(cmd, text=True, capture_output=True, timeout=20)
+            value = result.stdout.strip()[-5000:]
+            ok = result.returncode == 0
+            if name.endswith('.streaming_standbys'):
+                ok = ok and value == '1'
+            if not ok and not value:
+                value = 'Unavailable (exit %s)' % result.returncode
+                if cmd[0] == 'sudo':
+                    value += '. Run sudo -v and retry.'
+            return name, dict(ok=ok, output=value)
+        except (OSError, sp.TimeoutExpired) as error:
+            return name, dict(ok=False, output=type(error).__name__)
+
+    require(args.watch is None or args.watch >= 2, 'Use --watch 2 or longer.')
+    try:
+        while True:
+            probes = debug_commands(args.scope)
+            with ThreadPoolExecutor(max_workers=5) as workers:
+                results = dict(workers.map(probe, probes.items()))
+            stamp = datetime.now(timezone.utc).isoformat(timespec='seconds')
+            if args.json:
+                print(json.dumps(dict(time=stamp, checks=results)), flush=True)
+            else:
+                print(stamp)
+                for name, result in results.items():
+                    print('[OK]' if result['ok'] else '[CHECK]', name, result['output'], flush=True)
+            if args.watch is None:
+                if any(not result['ok'] for result in results.values()):
+                    raise SystemExit(1)
+                return
+            time.sleep(args.watch)
+    except KeyboardInterrupt:
+        return
+
+
+def operator_lock():
+    # Coordinate the full SSH transfer as well as the shorter host-side locks.
+    state = Path.home()/'.local/state/varavu'
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle = (state/'operation.lock').open('a')
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError as error:
+        handle.close()
+        raise ValueError('Another CLI operation is in progress.') from error
+    return handle
+
+
+def install_cli():
+    require(os.geteuid() != 0, 'Run ./scripts/varavu install without sudo. It requests sudo as needed.')
+    root = repo_root()
+    source = root/'scripts'
+    runpy.run_path(str(source/'runtime_spec.py'))['parity'](root)
+    for script in ('ci/activate-ci.sh', 'portainer.sh'):
+        call('bash', '-n', str(source/script))
+    call('sudo', '-v')
+    if ci_active() or sp.run(['sudo', 'test', '-e', '/run/varavu-ci/registry-in-use']).returncode == 0:
+        print('Stopping previous CI session before installation.', flush=True)
+        ci_command('stop')
+    if PORTAINER.parent.is_dir():
+        call('sudo', 'install', '-m', '755', str(source/'portainer.sh'), str(PORTAINER))
+    call('sudo', str(source/'varavu'), 'update')
+    local = Path.home()/'.local/bin/varavu'
+    if local.is_file() and not local.samefile(CLI):
+        with tempfile.NamedTemporaryFile(dir=local.parent, prefix='varavu.previous.', delete=False) as backup:
+            shutil.copy2(local, backup.name)
+        print('Previous user CLI saved at', backup.name)
+        with tempfile.TemporaryDirectory(dir=local.parent) as folder:
+            link = Path(folder)/'varavu'
+            link.symlink_to(CLI)
+            link.replace(local)
+    print('Installed', CLI, '— CI remains stopped.')
+
+
+def ci_active():
+    return sp.run(['systemctl', 'is-active', '--quiet', 'varavu-promote.timer']).returncode == 0
+
+
+def ci_command(action, service=None):
+    require(os.geteuid() != 0, 'Run varavu ci as your GitHub and SSH user.')
+    if action == 'build':
+        require(service in (*OCI_IMAGE_TAGS, 'ocr-service', 'all'), 'Select a backend, edge-router, ocr-service or all.')
+        require(ci_active(),
+                'Run varavu ci start first.')
+        if platform() != 'k3s':
+            require(sp.run(['sudo', 'test', '-e', '/run/varavu-ci/registry-in-use']).returncode == 0,
+                    'Compose CI is stopped. Run varavu ci stop then varavu ci start.')
+        return call('gh', 'workflow', 'run', 'build.yml', '--repo', 'verginjose/Personal-Finance-Assistant',
+                    '--ref', 'master', '-f', 'service='+service)
+    require(service is None, 'Only ci build takes a service.')
+    call(str(repo_root()/'scripts/ci/activate-ci.sh'), action)
+
+
 def main():
     parser = argparse.ArgumentParser(prog='varavu', description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -936,11 +1139,25 @@ def main():
                            ('urls','Show public and local Varavu endpoints'),
                            ('stop','Stop the active stack, including the whole node on K3s')]:
         sub.add_parser(cmd, help=help_text)
+    diag = sub.add_parser('debug', help='Read-only checks, live refresh or JSON output')
+    diag.add_argument('scope', nargs='?', choices=['all', 'host', 'ci', 'compose', 'k3s', 'oci'], default='all')
+    diag.add_argument('--watch', type=int, nargs='?', const=5, metavar='SECONDS')
+    diag.add_argument('--json', action='store_true')
+    sub.add_parser('install', help='Install this CLI and move existing CI to manual control')
+    viewer = sub.add_parser('portainer', help='Control the shared local Docker viewer')
+    viewer.add_argument('action', choices=['start', 'stop', 'status'])
+    ci = sub.add_parser('ci', help='Manually control CI from the trusted checkout')
+    ci.add_argument('action', choices=['prepare', 'start', 'stop', 'status', 'build', 'logs'])
+    ci.add_argument('service', nargs='?', help='Application to build or CI component for logs')
+    ci.add_argument('-n', '--lines', type=int, default=60)
+    ci.add_argument('-f', '--follow', action='store_true')
     st = sub.add_parser('stats', help='Show Varavu workload and platform usage (excludes host OS)')
     st.add_argument('-s', '--sort', choices=['name', 'cpu', 'mem'], default='name',
                     help='Sort workloads by name, cpu (desc), or mem (desc)')
     sw = sub.add_parser('switch', help='Switch active runtime between k3s, compose, and oci')
     sw.add_argument('target', choices=['k3s', 'compose', 'oci'])
+    sw.add_argument('--data-from', choices=['fedora', 'oci'], help='Explicit source when both platforms are stopped')
+    sw.add_argument('--check', action='store_true', help='Preview the switch without changing services or data')
     sw.add_argument('--host', default=os.getenv('OCI_DEV_HOST'),
                     help='OCI VM address override (default: varavu-oci SSH alias or OCI_DEV_HOST)')
     sw.add_argument('--skip-data', action='store_true',
@@ -962,7 +1179,34 @@ def main():
     grafana_parser(sub)
     args = parser.parse_args()
     cmd = args.command
+    if cmd == 'debug':
+        return debug(args)
+    if cmd == 'install':
+        with operator_lock():
+            return install_cli()
+    if cmd == 'portainer':
+        return call('sudo', str(PORTAINER),
+                    'pause' if args.action == 'stop' else args.action)
+    if cmd == 'ci':
+        if args.action == 'logs':
+            require(args.service in (None, 'registry', 'registry-proxy', 'cargo-proxy', 'buildkitd', 'ci-runner', 'sync'),
+                    'Expected registry, registry-proxy, cargo-proxy, buildkitd, ci-runner or sync.')
+            require(0 < args.lines <= 10000, 'Choose 1 to 10000 lines.')
+            if args.service == 'sync':
+                return call('sudo', 'journalctl', '--no-pager', '-u', 'varavu-promote.service',
+                            '-n', str(args.lines), *(['-f'] if args.follow else []))
+            return call('sudo', 'docker', 'compose', '-p', 'varavu-ci', '--env-file', '/etc/varavu-ci/images.env',
+                        '-f', str(repo_root()/'k8s/ci/compose.yml'), 'logs', '--tail', str(args.lines),
+                        *(['-f'] if args.follow else []), *([args.service] if args.service else []))
+        require(not args.follow and args.lines == 60, '-f and -n apply only to ci logs.')
+        if args.action == 'status':
+            return ci_command(args.action, args.service)
+        with operator_lock():
+            return ci_command(args.action, args.service)
     if cmd == 'oci':
+        if args.action in ('start', 'stop', 'restart', 'sync-images', 'deploy'):
+            with operator_lock():
+                return oci(args)
         return oci(args)
     if cmd == 'grafana':
         if not args.action:
@@ -973,8 +1217,9 @@ def main():
         show_urls()
         return
     if cmd == 'switch':
-        return switch_runtime(args.target, host=args.host,
-                              skip_data=args.skip_data, skip_images=args.skip_images)
+        with (nullcontext() if args.check or os.geteuid() == 0 else operator_lock()):
+            return switch_runtime(args.target, host=args.host, skip_data=args.skip_data,
+                                  skip_images=args.skip_images, check=args.check, offline_source=args.data_from)
     if cmd == 'status':
         call('systemctl', 'show', '-p', 'Id,ActiveState,UnitFileState', 'k3s', 'varavu')
         call('systemctl', 'list-timers', '--all', '--no-pager', 'varavu-*')
@@ -995,6 +1240,8 @@ def main():
         runpy.run_path(str(root/'scripts/runtime_spec.py'))['parity'](root)
         if cmd == 'parity':
             return
+    if cmd in ('stop', 'doctor', 'ps', 'logs', 'stats', 'restart', 'backups') and os.geteuid() != 0:
+        return call('sudo', str(Path(__file__).resolve()), *sys.argv[1:])
     require(os.geteuid() == 0, 'Run this command with sudo.')
     os.umask(0o077)
     os.environ.update(HOME='/root', KUBECONFIG='/etc/rancher/k3s/k3s.yaml',
@@ -1009,6 +1256,7 @@ def main():
             upgrade(managed(root), args.check)
         return
     if cmd == 'stop':
+        require(platform() != 'k3s' or not ci_active(), 'Run varavu ci stop first.')
         call(RUNTIME, 'offline')
         return
     if cmd == 'boot':

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-p = runpy.run_path(str(Path(__file__).with_name('promote-compose.py')))['reconcile'].__globals__
+p = runpy.run_path(str(Path(__file__).parent/'ci/promote-compose.py'))['reconcile'].__globals__
 
 
 class Promotion(unittest.TestCase):
@@ -42,7 +42,7 @@ class Promotion(unittest.TestCase):
         self.change('auth-service')
         self.change('ocr-service')
         old = self.baseline.read_text()
-        with patch.dict(p, oci=Mock(side_effect=[RuntimeError(), None])):
+        with patch.dict(p, stage_fedora=Mock(), oci=Mock(side_effect=[RuntimeError(), None])):
             with self.assertRaises(RuntimeError):
                 p['reconcile']('operator')
             self.assertEqual(old, self.baseline.read_text())
@@ -52,7 +52,7 @@ class Promotion(unittest.TestCase):
             self.assertEqual(list(p['oci'].call_args.args[1]), ['auth-service'])
             self.assertEqual(json.loads(self.baseline.read_text()), self.desired)
 
-    def test_stopped_oci_does_not_start(self):
+    def test_partial_oci_does_not_start(self):
         with patch.dict(p, output=lambda *args: 'prometheus'):
             with self.assertRaisesRegex(RuntimeError, 'paused'):
                 p['oci'](['ssh'], {'auth-service': 'unused'})
@@ -94,3 +94,66 @@ class Promotion(unittest.TestCase):
         with self.assertRaises(ValueError):
             p['manifest']('auth-service', (p['HERE'].parent/'k8s/apps/auth-service.yaml')
                           .read_text().replace('127.0.0.1:30500', 'other.example'))
+
+    def test_k3s_uses_own_registry_and_stages_both(self):
+        self.owner.unlink()
+        self.change('command-service')
+        with patch.dict(p['cli'], platform=lambda: 'k3s'), patch.dict(
+                p, fedora=Mock(), stage_fedora=Mock(), oci=Mock()):
+            p['reconcile']('operator')
+            p['fedora'].assert_not_called()
+            p['stage_fedora'].assert_called_once()
+            self.assertTrue(p['oci'].call_args.kwargs['stage_only'])
+
+    def test_paused_oci_only_loads_and_tags(self):
+        with patch.dict(p, output=Mock(side_effect=['', 'sha256:'+'a'*64])):
+            p['oci'](['ssh'], {'auth-service': 'varavu/auth-service:'+'a'*64}, stage_only=True)
+            cmd = p['call'].call_args.args[-1]
+            subprocess.run(['sh', '-n'], input=cmd, text=True, check=True)
+            self.assertIn('docker tag', cmd)
+            self.assertNotIn('dc up', cmd)
+
+    def test_manual_build_does_not_start_stack(self):
+        command = p['cli']['ci_command']
+        with patch.dict(command.__globals__, call=Mock()), patch('os.geteuid', return_value=1000), \
+                patch('subprocess.run', return_value=Mock(returncode=3)):
+            with self.assertRaisesRegex(ValueError, 'ci start'):
+                command('build', 'auth-service')
+            command.__globals__['call'].assert_not_called()
+
+    def test_session_lifecycle_with_fake_host_commands(self):
+        import os
+        if os.geteuid() == 0:
+            self.skipTest('CLI requires an unprivileged operator')
+        fake = self.root/'tools'
+        fake.mkdir()
+        log = self.root/'log'
+        for name in ('systemctl', 'sudo', 'gh'):
+            path = fake/name
+            path.write_text("""#!/bin/bash
+echo "${0##*/} $*" >> "$LOG"
+case "${0##*/} $*" in
+  "systemctl is-active"*) exit 3 ;;
+  "systemctl show "*" k3s") echo "$MODE" ;;
+  "systemctl show "*) echo inactive ;;
+  "sudo tee "*) cat >/dev/null ;;
+  "sudo test -e "*) [[ "$MODE" == inactive ]] ;;
+  "gh api --method "*) echo fake-registration-token ;;
+  "sudo -n python3 "*) cat >/dev/null ;;
+esac
+""")
+            path.chmod(0o755)
+        for mode in ('active', 'inactive'):
+            log.write_text('')
+            for action in ('start', 'stop'):
+                subprocess.run([p['HERE']/'ci/activate-ci.sh', action], check=True,
+                               env=dict(os.environ, PATH=str(fake)+':'+os.environ['PATH'],
+                                        LOG=str(log), MODE=mode))
+            calls = log.read_text()
+            self.assertIn('systemctl start varavu-promote.timer', calls)
+            self.assertEqual('compose-ci.py up' in calls, mode == 'inactive')
+            self.assertEqual('compose-ci.py down' in calls, mode == 'inactive')
+            self.assertEqual('registration-token' in calls, mode == 'inactive')
+            self.assertEqual('portainer.sh start' in calls, mode == 'inactive')
+            self.assertEqual('portainer.sh pause' in calls, mode == 'inactive')
+            self.assertNotIn('systemctl enable', calls)

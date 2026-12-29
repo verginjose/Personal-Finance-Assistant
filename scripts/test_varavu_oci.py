@@ -20,7 +20,8 @@ class OciCLI(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, HOME=str(self.home), OCI_DEV_HOST='', OCI_DATA_HOST=''))
         self.enterContext(patch.object(os, 'geteuid', return_value=1000))
-        self.enterContext(patch.dict(cli, call=lambda *a: self.commands.append(a)))
+        self.enterContext(patch.dict(cli, call=lambda *a: self.commands.append(a), ci_active=lambda: False,
+                                          remote_state=lambda ssh, data: False, platform=lambda: 'offline'))
         self.stdout = self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(redirect_stderr(io.StringIO()))
 
@@ -215,13 +216,15 @@ class OciCLI(unittest.TestCase):
         for target in ('compose', 'k3s'):
             self.commands.clear()
             events = []
-            with patch.dict(cli,
+            with patch.dict(cli, PORTAINER=HERE/'portainer.sh',
                             platform=lambda: 'offline',
-                            oci_is_running=lambda ssh: True,
+                            remote_state=lambda ssh, data: True,
                             sync_oci_to_fedora_data=lambda ssh: events.append(('data_down', ssh[-1]))), \
                     patch.object(sys, 'argv', ['varavu', 'switch', target]):
                 cli['main']()
             self.assertEqual(events, [('data_down', 'varavu-oci')])
+            if target == 'compose':
+                self.assertEqual(self.commands.pop(), ('sudo', str(HERE/'portainer.sh'), 'start'))
             self.assertEqual(self.commands[-1][0], 'sudo')
             self.assertEqual(self.commands[-1][-1], target)
 
@@ -263,3 +266,95 @@ class OciCLI(unittest.TestCase):
         self.assertTrue(self.commands[5][2].endswith('observability/grafana/cloud/sync_all.py'))
         self.assertIn('--oci-only', self.commands[5])
 
+
+
+class RuntimeMatrix(unittest.TestCase):
+    def test_switch_matrix(self):
+        for source in ('offline', 'compose', 'k3s', 'oci'):
+            for target in ('compose', 'k3s', 'oci'):
+                local = 'offline' if source == 'oci' else source
+                with self.subTest(source=source, target=target):
+                    original, steps = cli['switch_plan'](local, source == 'oci', target)
+                    self.assertEqual(original, source)
+                    self.assertEqual(bool(steps), source != target)
+                    if steps:
+                        self.assertEqual(steps[-1], 'start '+target)
+                    expect_copy = source != 'offline' and ((source == 'oci') != (target == 'oci'))
+                    self.assertEqual('PostgreSQL' in str(steps), expect_copy)
+
+    def test_ambiguous_and_explicit_sources(self):
+        for local in ('compose', 'k3s'):
+            with self.assertRaisesRegex(ValueError, 'both active'):
+                cli['switch_plan'](local, True, 'oci')
+        for target, origin in [('k3s','oci'), ('compose','oci'), ('oci','fedora')]:
+            self.assertIn('PostgreSQL', str(cli['switch_plan']('offline', False, target, offline_source=origin)))
+            with self.assertRaises(ValueError):
+                cli['switch_plan']('offline', False, target, skip_data=True, offline_source=origin)
+        self.assertNotIn('copy', str(cli['switch_plan']('offline', True, 'k3s', skip_data=True)))
+
+    def test_split_oci_and_partial_startup(self):
+        remote = cli['remote_state']
+        with patch.dict(cli, output=lambda *cmd: 'oci-data-host'):
+            self.assertFalse(remote(['app'], ['data']))
+        with patch.dict(cli, output=lambda *cmd: 'postgres-primary minio' if cmd[0]=='data' else ''):
+            with self.assertRaisesRegex(ValueError, 'partially'):
+                remote(['app'], ['data'])
+        with patch.dict(cli, output=lambda *cmd: ' '.join(cli['OCI_SERVICES'])):
+            self.assertTrue(remote(['app'], ['data']))
+            self.assertTrue(remote(['app'], ['app']))
+
+    def test_preview_and_noop_leave_ci_untouched(self):
+        with patch.object(os, 'geteuid', return_value=1000), patch.dict(
+                cli, platform=lambda: 'compose', ci_active=lambda: True, remote_state=lambda *a: False,
+                call=lambda *a: self.fail('unexpected change'), oci_data_ssh=lambda ssh: ssh):
+            cli['switch_runtime']('k3s', check=True)
+            cli['switch_runtime']('compose')
+
+    def test_failed_ci_stop_precedes_any_migration(self):
+        calls = []
+        def busy(action):
+            self.assertEqual(action, 'stop')
+            raise ValueError('busy')
+        with patch.object(os, 'geteuid', return_value=1000), patch.dict(
+                cli, platform=lambda: 'offline', ci_active=lambda: True, remote_state=lambda *a: True,
+                call=lambda *a: calls.append(a), oci_data_ssh=lambda ssh: ssh,
+                ci_command=busy):
+            with self.assertRaisesRegex(ValueError, 'busy'):
+                cli['switch_runtime']('k3s')
+        self.assertEqual(calls, [('sudo', '-v')])
+
+    def test_lock_rejects_concurrent_switch(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp):
+            with cli['operator_lock'](), self.assertRaisesRegex(ValueError, 'in progress'):
+                cli['operator_lock']()
+
+    def test_debug_json_failure_is_isolated(self):
+        import json
+        fake = subprocess.CompletedProcess([], 0, stdout='0', stderr='sensitive')
+        with patch('subprocess.run', return_value=fake), redirect_stdout(io.StringIO()) as stdout, \
+                patch.object(sys, 'argv', ['varavu', 'debug', 'k3s', '--json']), self.assertRaises(SystemExit):
+            cli['main']()
+        checks = json.loads(stdout.getvalue())['checks']
+        self.assertFalse(checks['k3s.streaming_standbys']['ok'])
+        self.assertTrue(checks['k3s.pods']['ok'])
+        self.assertNotIn('sensitive', stdout.getvalue())
+
+    def test_install_saves_shadowing_cli_and_is_repeatable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            local = root/'.local/bin/varavu'
+            local.parent.mkdir(parents=True)
+            local.write_text('old CLI')
+            installed = root/'installed'
+            installed.write_text('new CLI')
+            calls = []
+            with patch.dict(os.environ, HOME=folder), patch.object(os, 'geteuid', return_value=1000), \
+                    patch('subprocess.run', return_value=subprocess.CompletedProcess([], 1)), \
+                    patch.dict(cli, CLI=installed, PORTAINER=root/'portainer.sh', ci_active=lambda: False,
+                               call=lambda *a: calls.append(a)):
+                cli['install_cli']()
+                cli['install_cli']()
+            self.assertTrue(local.samefile(installed))
+            backup, = local.parent.glob('varavu.previous.*')
+            self.assertEqual(backup.read_text(), 'old CLI')
+            self.assertFalse(any('start' in cmd for cmd in calls))

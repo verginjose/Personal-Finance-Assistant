@@ -12,7 +12,7 @@ import sys
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / 'k8s/ci'
 STATE = Path('/etc/varavu-ci')
 RUN = Path('/run/varavu-ci')

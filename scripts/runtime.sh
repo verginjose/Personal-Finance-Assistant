@@ -175,11 +175,45 @@ SQL
     while read -r endpoint; do
       curl -fsS --max-time 5 --retry 12 --retry-all-errors --retry-delay 2 "http://127.0.0.1:$endpoint" >/dev/null
     done <<< "$checks"
-    for attempt in {1..30}; do
-      if "${dc[@]}" exec -T postgres-primary psql -U pfa_admin -d postgres -Atqc \
-          "SELECT count(*) FROM pg_stat_replication WHERE state='streaming'" | grep -qx 1; then break; fi
-      [[ $attempt -lt 30 ]] || fail "PostgreSQL replica is not streaming"
+    streaming() {
+      "${dc[@]}" exec -T postgres-primary psql -U pfa_admin -d postgres -Atqc \
+        "SELECT count(*) FROM pg_stat_replication WHERE state='streaming'" | grep -qx 1
+    }
+    resynced=false
+    for attempt in {1..15}; do
+      if streaming; then break; fi
+      if [[ $attempt -eq 15 ]]; then
+        echo "PostgreSQL replica not streaming; resyncing standby from primary..." >&2
+        "${dc[@]}" logs --tail 20 postgres-replica >&2 || true
+        "${dc[@]}" stop postgres-replica
+        auto_conf=$(mktemp /run/varavu/replica-auto.XXXXXXXX)
+        chmod 600 "$auto_conf"
+        cp -p "$root/postgres-replica/pgdata/postgresql.auto.conf" "$auto_conf"
+        find "$root/postgres-replica/pgdata" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+        "${dc[@]}" exec -T postgres-primary pg_basebackup -U pfa_admin -Ft -X fetch -D - \
+          | tar -xf - -C "$root/postgres-replica/pgdata"
+        cp -p "$auto_conf" "$root/postgres-replica/pgdata/postgresql.auto.conf"
+        rm -f "$auto_conf"
+        touch "$root/postgres-replica/pgdata/standby.signal"
+        chown -R 999:999 "$root/postgres-replica/pgdata"
+        chmod 700 "$root/postgres-replica/pgdata"
+        if command -v chcon >/dev/null && command -v selinuxenabled >/dev/null && selinuxenabled; then
+          chcon -R --reference="$root/postgres-primary/pgdata" "$root/postgres-replica/pgdata"
+        fi
+        "${dc[@]}" start postgres-replica
+        resynced=true
+      fi
       sleep 2
     done
+    if [[ $resynced == true ]]; then
+      for attempt in {1..30}; do
+        if streaming; then break; fi
+        if [[ $attempt -eq 30 ]]; then
+          "${dc[@]}" logs --tail 25 postgres-replica >&2 || true
+          fail "PostgreSQL replica is not streaming after resync"
+        fi
+        sleep 2
+      done
+    fi
     "${dc[@]}" up -d --no-build --no-deps cloudflared ;;
 esac

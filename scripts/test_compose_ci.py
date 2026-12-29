@@ -97,6 +97,20 @@ class ComposeCI(unittest.TestCase):
         ci['down']()
         self.assertFalse(ci['OWNER'].exists())
 
+    def test_relabels_registry_storage_when_selinux_is_enabled(self):
+        ci['prepare']()
+        self.run.reset_mock()
+        def fake_run(cmd, **kwargs):
+            code = 1 if cmd[0] == 'pgrep' else 0
+            return subprocess.CompletedProcess(cmd, code)
+        self.run.side_effect = fake_run
+        with patch.dict(ci, output=lambda *cmd: 'inactive' if 'ActiveState' in cmd else str(ci['OWNER'])), \
+                patch('shutil.which', return_value='/usr/bin/tool'):
+            ci['up']()
+        cmds = [c.args[0] for c in self.run.call_args_list]
+        self.assertIn(['chcon', '-R', '-t', 'container_file_t', '-l', 's0', DATA], cmds)
+        self.assertTrue(any(cmd[0] == 'curl' and cmd[-1].endswith('/v2/_catalog') for cmd in cmds))
+
     def test_compose_does_not_scale_kubernetes(self):
         with patch.dict('os.environ', PFA_CI_RUNTIME='compose'), \
                 patch('urllib.request.urlopen') as request:

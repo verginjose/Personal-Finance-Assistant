@@ -14,7 +14,6 @@ RUN set -eux; \
     rm -rf vendor; \
     go get "golang.org/x/net@${X_NET_VERSION}"; \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
-      -mod=mod \
       -trimpath \
       -ldflags="-s -w -X k8s.io/component-base/version.gitVersion=${KUBECTL_VERSION} -X k8s.io/component-base/version.gitMajor=1 -X k8s.io/component-base/version.gitMinor=37" \
       -o /out/kubectl ./cmd/kubectl

@@ -26,69 +26,99 @@
 
 A comprehensive, production-ready personal finance platform built on a microservices architecture. Varavu (Tamil *varavu*, the credit side of a ledger) enables users to track income and expenses, manage split bills, define savings goals, automatically extract structured data from scanned receipts, and receive AI-generated financial insights. 
 
-A browser loads the static HTML and JavaScript frontend directly from
-**Cloudflare Workers Static Assets** (`https://verginjose.cloud`, auto-deployed
-from `master`). The Worker proxies `/api/*` to `https://api.verginjose.cloud/api/*`,
-which enters whichever single backend runtime is active (**OCI Micro**, **Fedora
-Docker Compose**, or **Fedora K3s**) over **Cloudflare Tunnel** to Traefik
-(`edge-router:8080`). Traefik authenticates API requests with Auth and routes
-them to Command or Query.
+The [Cloudflare Worker](frontend/worker.js) serves the web app at [verginjose.cloud](https://verginjose.cloud). It forwards `/api/*` to `api.verginjose.cloud` through the active deployment’s Cloudflare Tunnel. Android bundles the UI in the APK. Both clients use the same API.
 
----
 ## Architecture Overview
+
+Choose one backend at a time. [OCI](#oci--two-cloud-vms) keeps the site online with the laptop off. [Fedora Compose](#fedora--docker-compose) runs the services directly on the laptop. [Fedora K3s](#fedora--k3s) adds Kubernetes rollouts and mesh policies.
+
+### OCI — two cloud VMs
 
 ```mermaid
 flowchart LR
-    Browser["Web Browser · Vanilla SPA + Offline Vault"]
-    Android["Android App · Capacitor + SQLCipher"]
-    Cloudflare["Cloudflare Worker · verginjose.cloud<br/>Static UI (frontend/dist) + /api/* proxy"]
-    PagerDuty["PagerDuty / Telegram · Alerts"]
-    GrafanaCloud["Grafana Cloud Free<br/>Metrics · Logs · Dashboards · Alerts"]
-    subgraph Backend["Active Backend (OCI Micro OR Fedora Compose OR Fedora K3s)"]
-        Tunnel["Cloudflare Tunnel · api.verginjose.cloud"]
-        Edge["Traefik edge router · :8080"]
-        Auth["Rust Auth · ForwardAuth"]
-        Command["Rust Command · writes, outbox, uploads, SSE"]
-        Query["Rust Query · reads, search, analytics"]
-        Primary["PostgreSQL primary + verified backups"]
-        Replica["PostgreSQL streaming replica (Fedora)"]
-        Redis["Redis · sessions, WAL markers, cache"]
-        Broker["RabbitMQ · OCR jobs (Fedora)"]
-        Objects["MinIO · private receipts"]
-        OCR["Python OCR worker · GPU (Fedora)"]
-        Prometheus["Prometheus (RAM-only) + host telemetry"]
-        Logs["Vector / Loki shipper"]
-        GitOps["Argo CD + Argo Rollouts + Sealed Secrets (K3s)"]
-    end
-    GitHub["GitHub Actions · CI builds, Android APK, uptime"]
-    Browser --> Cloudflare
-    Android --> Cloudflare
-    GitHub -.->|"5m uptime probe"| Cloudflare
-    Cloudflare -->|"/api/*"| Tunnel --> Edge
-    Edge -->|"ForwardAuth"| Auth
-    Edge -->|"Mutations, uploads, SSE"| Command
-    Edge -->|"Ledger, groups, friends, analytics"| Query
-    Auth --> Primary
-    Auth --> Redis
-    Command --> Primary
-    Command --> Redis
-    Primary -->|"WAL replication"| Replica
-    Query --> Replica
-    Query --> Redis
-    Command --> Objects
-    Command -->|"OCR job"| Broker --> OCR
-    OCR --> Objects
-    OCR -->|"OCR result"| Command
-    Command -.->|"SSE via edge"| Browser
-    Command -.->|"SSE via edge"| Android
-    Prometheus -->|"remote_write"| GrafanaCloud
-    Logs -->|"Loki push"| GrafanaCloud
-    GrafanaCloud -.->|"Unified Alerting"| PagerDuty
-    GitHub -->|"Image promotion PR"| GitOps
-    GitHub -->|"wrangler deploy"| Cloudflare
+  API["Cloudflare Tunnel"] --> Edge
+  subgraph App["App VM · varavu-oci"]
+    Edge["Traefik :8080"] -->|ForwardAuth| Auth["Auth"]
+    Edge -->|Writes and streams| Cmd["Command"]
+    Edge -->|Reads| Q["Query"]
+    Auth --> Cache[(Redis)]
+    Cmd --> Cache
+    Q --> Cache
+  end
+  subgraph Data["Data VM · varavu-data"]
+    DB[(PostgreSQL primary)]
+    Files[(MinIO)]
+  end
+  Auth --> DB
+  Cmd --> DB
+  Q --> DB
+  Cmd --> Files
+  Cmd -->|Receipt jobs| MQ["CloudAMQP"]
+  MQ --> GPU["Modal GPU"]
+  GPU -->|Results| MQ
+  MQ -->|Completion| Cmd
 ```
 
+Both Query pools use the same primary across the private network. Command stores the receipt on the data VM in MinIO and wakes a Modal worker to drain the queue. [OCI operations and recovery](docs/learn/06-operations/oci-compose.md)
+
+### Fedora — Docker Compose
+
+```mermaid
+flowchart LR
+  API["Cloudflare Tunnel"] --> Edge
+  subgraph Host["Fedora · varavu.service"]
+    Edge["Traefik :8080"] -->|ForwardAuth| Auth["Auth"]
+    Edge --> Cmd["Command"]
+    Edge --> Q["Query"]
+    Auth --> P[(PostgreSQL primary)]
+    Cmd --> P
+    P -->|WAL| R[(Replica)]
+    Q --> R
+    Q -->|Fresh reads| P
+    Cmd --> Store[(MinIO)]
+    Cmd --> MQ["RabbitMQ"] --> GPU["Local OCR worker"]
+    GPU --> Store
+    GPU -->|Result| Cmd
+    Auth --> Redis[(Redis)]
+    Cmd --> Redis
+    Q --> Redis
+  end
+```
+
+The managed Compose stack runs one instance of each app service. Docker mounts the laptop’s shared data directories under `/srv/varavu`. [Compose setup and storage](scripts/shared-runtime.md)
+
+### Fedora — K3s
+
+```mermaid
+flowchart LR
+  API["Cloudflare Tunnel"] --> Edge
+  subgraph Node["Single Fedora node · k3s.service"]
+    Edge["Traefik edge-router"] -->|ForwardAuth| Auth["Auth pods"]
+    Edge --> Cmd["Command pods"]
+    Edge --> Q["Query pods"]
+    Auth --> P[(PostgreSQL primary)]
+    Cmd --> P
+    P -->|WAL| R[(Replica)]
+    Q --> R
+    Q -->|Fresh reads| P
+    Cmd --> MQ["RabbitMQ"] --> GPU["OCR pod · laptop GPU"]
+    GPU -->|Result| Cmd
+    Cmd --> Store[(MinIO)]
+    GPU --> Store
+    Auth --> Cache[(Redis)]
+    Cmd --> Cache
+    Q --> Cache
+  end
+  Git["GitHub master"] -.-> Argo["Argo CD and Rollouts"]
+  Argo -.-> Cmd
+```
+
+K3s uses Services to route traffic to pods. Argo CD reconciles the manifests and Argo Rollouts controls application updates. The replicas share one physical host. [K3s deployment](k8s/README.md)
+
+**Before switching**, run `varavu status` as your laptop user. Fedora Compose and K3s take turns using the same storage. Moving between Fedora and OCI requires a database and object transfer. Keep just one writer active and verify a recent transaction and receipt after cutover. [Compare the three platforms](docs/learn/00-start/architecture.md)
+
 ---
+
 ## Key Features
 
 - **Income and expense tracking** lets you record, categorize, and search transactions by name or note. From Home, choose Personal or an active group when adding a transaction.
@@ -122,8 +152,8 @@ All API traffic passes through **Traefik** (`edge-router:8080`).
   versions, then provides the trusted `X-User-Id`. Redis rate limits are shared
   across edge replicas. Short-lived stream tickets authenticate SSE only.
 - **Storage**: the Rust storage module in `command-service:8081` spools bounded uploads to disk, checks
-  media signatures, stores private objects in MinIO, and confirms durable OCR
-  jobs through RabbitMQ. Receipt reads check ownership/group access in Command.
+  media signatures, stores private objects in MinIO, and confirms OCR job
+  publication through local RabbitMQ or CloudAMQP. Command checks receipt ownership and group access on reads.
 - **Compatibility**: Rust auth retains the existing `auth.users` schema, BCrypt
   passwords, JWT claims, refresh cookies and Redis session keys. Concurrent
   refreshes converge on one session pair during the 60-second grace period.
@@ -133,7 +163,7 @@ All API traffic passes through **Traefik** (`edge-router:8080`).
 - **Auth Service**: See §2 — a Rust/Axum service (`auth-service:8082`)
   with its own database schema and the same JWT secret as storage.
 - **Command Service**: Rust/Axum (`command-service:8081`), the primary operational engine. It executes every mutation (transactions, budgets, goals, shared group bills), persists canonical state to the **PostgreSQL primary**, and publishes cache-invalidation tokens to Redis.
-- **Query Service**: Rust/Axum (`query-service:8084`), reading from the streaming **PostgreSQL replica**. It serves the ledger, analytics, goals and group reads, and provides AI-powered insights through the configured LLM provider.
+- **Query Service**: Rust/Axum (`query-service:8084`) serves ledger and analytics reads. Fedora can use a streaming replica and fall back to the primary for freshness. OCI uses the primary for both pools.
 - **OCR Service**: A Python/FastAPI ML worker. It uses **PaddleOCR** and the shared in-house deterministic parser for receipts and structured CSV imports, with local vector category fallback.
 
 ### 4. Transaction entry, search, and events
@@ -151,9 +181,7 @@ All API traffic passes through **Traefik** (`edge-router:8080`).
   WAL position version that Redis entry after a write. Query avoids caching
   results from a replica that has yet to replay the relevant WAL. The browser
   reuses the response when switching months, currencies, or all time.
-- **Receipt OCR.** Command stores an uploaded receipt in private MinIO storage
-  and publishes an OCR job to RabbitMQ. The OCR worker downloads and parses it,
-  then returns the result to Command. The UI receives an update through SSE.
+- **Receipt OCR.** Command stores the receipt in MinIO. The Fedora worker reads the object locally. On OCI, Command includes the receipt in the queued job so Modal can process it without access to the private VM. Command delivers the completion notification over SSE.
 
 ### 5. Telemetry & Observability Pipeline
 A robust, zero-disk-write observability stack monitors the K3s cluster using **Grafana Cloud Free** (14-day retention, 10k active series / 50 GB logs):
@@ -177,6 +205,8 @@ A robust, zero-disk-write observability stack monitors the K3s cluster using **G
 
 ---
 ## Quick Start
+
+Use these steps for an isolated development stack. For an existing installation, use the [runtime CLI](scripts/shared-runtime.md) or the [OCI runbook](docs/learn/06-operations/oci-compose.md#daily-operations).
 
 ### Prerequisites
 - Docker and Docker Compose (v24 or newer)

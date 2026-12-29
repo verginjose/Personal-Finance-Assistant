@@ -2,6 +2,14 @@
 
 # How does `ocr-service` extract receipts on a single GPU without leaking memory or overheating the laptop?
 
+## Where the receipt runs
+
+On **OCI**, Command publishes a receipt to CloudAMQP and calls the Modal wake endpoint. The [GPU worker](../../../ocr-service/modal_app.py) reads the inline receipt from `ocr-jobs` and publishes the result to `ocr-results`. Command consumes it and delivers the notification. Two workers can run concurrently, each taking one job at a time. A five-image upload can therefore finish out of order. Match results by receipt ID. See the [OCI check](../06-operations/oci-compose.md#6-run-cluster-test-and-assess-cpu).
+
+## Fedora Compose and K3s
+
+The local deployments use the laptop GPU. The following diagram shows the K3s worker and its health probes.
+
 `ocr-service` is a Python FastAPI application ([main.py](../../../ocr-service/app/main.py)) that consumes jobs one at a time (`prefetch_count=1`) from RabbitMQ `ocr-jobs`, downloads the uploaded image/PDF/CSV from MinIO, runs PaddleOCR inside a **disposable spawned child process** ([ocr_runtime.py](../../../ocr-service/app/ocr_runtime.py)), parses vendor/amount/date/category deterministically ([receipt_parser.py](../../../ocr-service/app/receipt_parser.py)), and posts the structured draft back to `command-service`.
 
 In Varavu, `ocr-service` is the only GPU-accelerated workload (`nvidia.com/gpu: 1` in [ocr-service.yaml](../../../k8s/apps/ocr-service.yaml)). Running inference in a spawned worker process that auto-unloads after 5 idle minutes keeps the FastAPI process lightweight, frees CUDA/native memory when idle, and lets health/readiness probes answer without ever importing PaddleOCR or CUDA.

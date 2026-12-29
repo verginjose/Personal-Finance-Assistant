@@ -1,19 +1,19 @@
 [Understand Varavu](../README.md) / [Operations](README.md) / OCI
 
-# Run Varavu on an OCI Always Free Micro VM
+# Run Varavu on two OCI Micro VMs
 
-Use this guide to move a stopped Fedora Compose installation to Oracle Cloud Infrastructure (OCI). For an existing VM, start with [daily operations](#daily-operations). **The restore steps are for a new target only.** Running them again risks replacing newer cloud records with an older laptop snapshot.
+For a running system, start with [daily operations](#daily-operations). Use the initial restore instructions only for a new installation. Restoring an earlier laptop dump over a live database can overwrite newer transactions.
 
 ## What runs where
 
-The browser reaches Cloudflare over HTTPS. Cloudflare Workers Static Assets serves the static UI (`frontend/dist`) at `https://verginjose.cloud` and proxies `/api/*` to `https://api.verginjose.cloud/api/*`. The outbound tunnel connects `api.verginjose.cloud` to `http://edge-router.pfa.svc.cluster.local:8080` (Traefik), which routes API calls to Auth, Command and Query. The public site can run with the laptop powered off.
+Follow the [OCI diagram](../../../README.md#oci--two-cloud-vms) from the API router to the data VM. The [Worker](../../../frontend/worker.js) serves static assets and forwards API calls to `api.verginjose.cloud`. The tunnel connector on the app VM reaches `edge-router:8080` on the Compose network. The Compose network alias resembles a Kubernetes Service name so routing rules can be reused.
 
 | Layer | OCI setup | Operational consequence |
 |---|---|---|
-| Compute | Two AMD64 `VM.Standard.E2.1.Micro` VMs (`varavu-oci` app VM + `varavu-data` PostgreSQL/MinIO VM), Ubuntu 24.04 Minimal, 1 GB RAM each | Build Rust images on the laptop. App VM reaches PostgreSQL (`5432`) and MinIO (`9000`) directly over the private OCI VCN (`10.73.1.220`, restricted to `10.73.1.231/32`). Both VMs run an adaptive `Nice=19` CPU floor (`cpu-floor.py`) to stay above Oracle's 20% CPU floor. |
+| Compute | Two AMD64 `VM.Standard.E2.1.Micro` instances, each with 1 GB RAM | Build images off-host. The app VM reaches PostgreSQL (5432) and MinIO (9000) over the private network. |
 | [Base Compose](../../../docker-compose.yml) + [OCI dev overlay](../../../compose.oci-dev.yml) | PostgreSQL 15 primary + MinIO on `varavu-data`; Redis and app services on `varavu-oci` | Both Query pools point to `postgres-primary`. Local RabbitMQ is disabled; `RABBITMQ_URL` (CloudAMQP) + `OCR_MODAL_WAKE_URL` enable serverless GPU OCR on Modal, otherwise OCR submissions return 503. |
 | [OCI live overlay](../../../compose.oci-live.yml) | Restored `pfa_oci` database, `varavu_oci_uploads` volume and fresh Redis cache | The initial `pfa_db` is separate. Users sign in again. Laptop and OCI writes do not synchronize. |
-| Profiles | `public` adds Cloudflare. `oci-monitoring` adds Prometheus and Node Exporter. | Expect 8 containers on `varavu-oci` and 2 data containers + `oci-data-host` on `varavu-data` (static UI is served by Cloudflare Workers). Never enable the `disabled` profile or all profiles. |
+| Profiles | `public` starts the tunnel and `oci-monitoring` enables host telemetry and Prometheus. | Check the app and data projects separately. Leave the disabled profile off. |
 | Monitoring | Grafana Cloud (3 OCI dashboards: App VM, Data VM, Logs), Loki, Telegram alerts, and OCI systemd timers | The Grafana tenant and quotas are shared. `varavu-oci` Prometheus scrapes both `oci-host` and `oci-data-host` (over `varavu-link` port `9100`) with prefix `oci_` and label `runtime="oci"`. |
 
 ## Daily operations
@@ -415,9 +415,19 @@ sudo journalctl -u varavu-oci-test.service -n 15 --no-pager
 sudo cat /var/lib/varavu-oci-test/result.json
 ```
 
-To run an extra check, use `sudo systemctl start varavu-oci-test.service`. The [OCI journey](../../../scripts/oci/journey.py) runs in a short-lived container every two minutes. Twenty synthetic accounts run in ten pairs. Four pairs test ledger changes, planning, recurring items, bulk operations, directory search, friendships, group expenses and settlement. Six pairs read reports while writes are in progress. All pairs check login, reports, notifications and logout. One account runs the invalid-input recovery checks every ten minutes to respect the shared IP limit. All ten pairs must pass. The timer skips password rotation, file uploads, OCR and email. The public HTTPS probe checks the external path independently.
+The [timer](../../../scripts/oci/varavu-oci-test.timer) starts the [journey](../../../scripts/oci/journey.py) every five minutes. Two pairs of synthetic accounts exercise writes and reports. The recovery tests share a ten-minute interval. Once an hour the lead user submits five copies of a test receipt with two uploads in flight. Each accepted job enters RabbitMQ immediately. The runner checks all five receipt IDs, including results that arrive out of order.
 
-Look for `success: 1` in the result and `oci_varavu_cluster_test_success{runtime="oci"}` in Grafana. Also check `time() - oci_varavu_cluster_test_last_success{runtime="oci"}`. A stale success can hide a stopped timer. If a run fails, inspect the journal and the reported stage before retrying.
+Use `sudo systemctl start varavu-oci-test.service` for an extra run. The runner preserves the hourly OCR schedule. Check `last_ocr` to tell whether OCR ran in this cycle. A successful five-minute run can carry forward an earlier OCR result.
+
+| Observation | Next check |
+|---|---|
+| UI loads, API fails | Check the Worker proxy, tunnel, edge router and `varavu oci doctor`. |
+| Both reads and writes fail | Check PostgreSQL and private network reachability from the app VM. |
+| Upload returns 202, result missing | Follow `ocr-jobs`, the Modal worker, `ocr-results` and the Command notification. A 202 confirms acceptance. |
+| OCR feels slow | Compare the batch maximum (`ocr_seconds`) with the mean (`ocr_mean_seconds`). Both start at batch submission. A gap can indicate one slow result. |
+| Dashboard looks green but results are old | Compare `last_run` with `last_success` and `last_ocr`. The OCR age panel turns red after 75 minutes. |
+
+The [retention job](../../../scripts/oci/cleanup.sql) runs on the data VM every 30 minutes. It removes expired synthetic records. See the [journey and retention guide](../../../scripts/oci/README.md) for account selection and timing.
 
 ### How Oracle assesses inactivity
 

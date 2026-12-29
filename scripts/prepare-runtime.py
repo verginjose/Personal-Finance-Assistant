@@ -8,6 +8,7 @@ import runpy
 import subprocess as sp
 import sys
 import tempfile
+import time
 from urllib.parse import quote
 
 etc = Path('/etc/varavu')
@@ -75,8 +76,30 @@ def copy_image(source, local):
             'docker://' + source, 'docker-daemon:' + local], check=True)
 
 
+DEPLOY_WAIT_SECONDS = 300
+DEPLOY_POLL_SECONDS = 5
+
+
 def deployed_images():
     return {app: app_image(app, require_ready=True) for app in apps}
+
+
+def wait_for_deployed_images(wait_seconds=None):
+    if wait_seconds is None:
+        wait_seconds = DEPLOY_WAIT_SECONDS
+    deadline = time.monotonic() + wait_seconds
+    last_notice = None
+    while True:
+        try:
+            return deployed_images()
+        except RuntimeError as error:
+            if time.monotonic() >= deadline:
+                raise
+            notice = str(error)
+            if notice != last_notice:
+                print(f'Waiting: {notice}', flush=True)
+                last_notice = notice
+            time.sleep(min(DEPLOY_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
 
 
 def refresh_images():
@@ -85,7 +108,7 @@ def refresh_images():
     live = runtime / 'live.json'
     config = json.loads(live.read_text())
     services = config['services']
-    images = deployed_images()
+    images = wait_for_deployed_images()
     for stale in [name for name in services if name not in images]:
         services.pop(stale)
     for app, (source, local) in images.items():

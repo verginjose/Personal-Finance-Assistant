@@ -93,6 +93,7 @@ class ImageRefresh(unittest.TestCase):
                                  currentPodHash='active', stableRS='active')
             self.objects[app] = obj
         self.enterContext(patch.object(prepare, 'get', lambda kind, app: self.objects[app]))
+        self.enterContext(patch.object(prepare, 'DEPLOY_WAIT_SECONDS', 0))
         self.images = prepare.deployed_images()
         self.services = {name: dict(image=image, pull_policy='never', environment={'KEEP': 'unchanged'})
                          for name, (_, image) in self.images.items()}
@@ -164,6 +165,18 @@ class ImageRefresh(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, name):
                     prepare.refresh_images()
                 self.run.assert_not_called()
+
+    def test_refresh_waits_for_progressing_rollout_to_become_healthy(self):
+        self.objects['auth-service']['status']['phase'] = 'Progressing'
+
+        def advance(_seconds):
+            self.objects['auth-service']['status']['phase'] = 'Healthy'
+
+        with patch.object(prepare, 'DEPLOY_WAIT_SECONDS', 30), \
+                patch.object(prepare.time, 'sleep', side_effect=advance) as sleep:
+            prepare.refresh_images()
+        sleep.assert_called_once()
+        self.assertEqual(self.sealed.read_bytes(), b'new encrypted credential')
 
     def test_deployment_change_during_copy_rejects_candidate(self):
         changed = {**self.images, 'query-service': ('changed', 'changed')}

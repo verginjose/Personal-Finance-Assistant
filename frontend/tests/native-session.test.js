@@ -55,6 +55,25 @@ describe('Android session lifecycle', () => {
     expect(Auth.getToken()).toBeTruthy();
   });
 
+  it('retries automatically after a temporary outage and cancels on sign-out', async () => {
+    vi.useFakeTimers();
+    try {
+      Auth.save({userId:'owner-a'});
+      exchange.mockResolvedValueOnce(response({}, 503))
+        .mockResolvedValueOnce(response({token:jwt('owner-a'),userId:'owner-a'}));
+      await ensureSession();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(Auth.getToken()).toBeTruthy();
+      Auth.clearInMemory();
+      exchange.mockRejectedValueOnce(new Error('offline'));
+      await ensureSession();
+      await signOut();
+      exchange.mockClear();
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(exchange).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('clears revoked or mismatched sessions and never restores them silently', async () => {
     Auth.save({token:jwt('owner-a'),userId:'owner-a'});
     Auth.clearInMemory();

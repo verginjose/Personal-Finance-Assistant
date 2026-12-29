@@ -53,6 +53,7 @@ export const Auth = {
   isLoggedIn()     { return !!accessToken || this.hasSession(); },
 
   save(data) {
+    cancelSessionRetry();
     const previousOwner = this.getUserId();
     if (previousOwner !== String(data.userId)) {
       webReadStore?.lock();
@@ -74,6 +75,7 @@ export const Auth = {
   },
 
   clearInMemory() {
+    cancelSessionRetry();
     SseManager.disconnect();
     clearNativeNotifications();
     sessionRevision++;
@@ -383,6 +385,31 @@ async function nativeSessionExchange(action, body = {}, token = null) {
   });
 }
 
+let retryTimer;
+let retryDelay = 5000;
+
+function cancelSessionRetry() {
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
+  retryDelay = 5000;
+}
+
+function retrySession() {
+  if (retryTimer === undefined) return;
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
+  refreshTokens().catch(() => {}); // A transient failure schedules the next attempt.
+}
+
+window.addEventListener('online', retrySession);
+
+function scheduleSessionRetry() {
+  if (retryTimer !== undefined || localStorage.getItem(WEB_LOGOUT_PENDING)) return;
+  retryTimer = setTimeout(retrySession, retryDelay);
+  if (retryDelay === 5000) window.dispatchEvent(new Event('session-unavailable'));
+  retryDelay = Math.min(60000, retryDelay * 2);
+}
+
 async function refreshTokens() {
   if (localStorage.getItem(WEB_LOGOUT_PENDING)) {
     throw Object.assign(new Error('Sign in to restore the session.'), { fatal: true });
@@ -419,7 +446,9 @@ async function refreshTokens() {
       }
       // Only the access token changes. Keep the stored identity fields: a
       // refresh response does not repeat the display name.
-      if (native && !owner) Auth.save(data);
+      const recovering = retryDelay > 5000;
+      cancelSessionRetry();
+      if (!owner) Auth.save(data);
       else {
         accessToken = data.token;
         try { localStorage.setItem(SESSION_FLAG, '1'); } catch { /* storage unavailable */ }
@@ -428,10 +457,12 @@ async function refreshTokens() {
       // Re-establish SSE connection with a fresh ticket immediately.
       SseManager.disconnect();
       SseManager.connect();
+      if (recovering) window.dispatchEvent(new Event('session-restored'));
       return data.token;
     }).catch(async (err) => {
       // A network error or a 5xx must not end the session; the reactive path
       // can retry. Only an explicit 401/403 does.
+      if (!err.fatal && revision === sessionRevision) scheduleSessionRetry();
       if (err.fatal && revision === sessionRevision) {
         if (native) {
           localStorage.setItem(WEB_LOGOUT_PENDING, '1');
@@ -479,6 +510,7 @@ export function scheduleProactiveRefresh() {
 }
 
 export async function signOut() {
+  cancelSessionRetry();
   if (isNativeMobile()) {
     // Finish any rotation, then revoke using the current token when possible.
     // Even when the network is down, delete the native cookie and prevent

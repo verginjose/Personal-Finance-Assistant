@@ -5,6 +5,7 @@ FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f366835
 
 ARG KUBECTL_VERSION=v1.37.4
 ARG X_NET_VERSION=v0.64.0
+ARG OTEL_VERSION=v1.47.0
 
 RUN apk add --no-cache git
 
@@ -12,7 +13,7 @@ WORKDIR /src
 RUN set -eux; \
     git clone --depth 1 --branch "${KUBECTL_VERSION}" https://github.com/kubernetes/kubernetes.git .; \
     rm -rf vendor; \
-    go get "golang.org/x/net@${X_NET_VERSION}"; \
+    go get "golang.org/x/net@${X_NET_VERSION}" "go.opentelemetry.io/otel@${OTEL_VERSION}" "go.opentelemetry.io/otel/trace@${OTEL_VERSION}"; \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
       -trimpath \
       -ldflags="-s -w -X k8s.io/component-base/version.gitVersion=${KUBECTL_VERSION} -X k8s.io/component-base/version.gitMajor=1 -X k8s.io/component-base/version.gitMinor=37" \

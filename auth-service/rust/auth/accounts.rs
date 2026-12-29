@@ -308,7 +308,7 @@ pub(crate) async fn change_password(
         .execute(&mut *transaction)
         .await
         .map_err(Error::internal)?;
-    revoke_all_sessions(&app, &user.email, user.id).await?;
+    revoke_all_sessions(&mut transaction, &app, &user.email, user.id).await?;
     transaction.commit().await.map_err(Error::internal)?;
     publish_all_sessions_revoked(&app, user.id).await;
     let mut response = Json(json!({"message":"Password changed successfully"})).into_response();
@@ -320,7 +320,17 @@ pub(crate) async fn change_password(
 
 // Used by both password-change and recovery. Call while holding the
 // exclusive user-row lock and before committing the password update.
-pub(crate) async fn revoke_all_sessions(app: &App, email: &str, user_id: uuid::Uuid) -> Result<()> {
+pub(crate) async fn revoke_all_sessions(
+    tx: &mut sqlx::PgConnection,
+    app: &App,
+    email: &str,
+    user_id: uuid::Uuid,
+) -> Result<()> {
+    sqlx::query("DELETE FROM auth.refresh_sessions WHERE user_id=$1")
+        .bind(user_id)
+        .execute(tx)
+        .await
+        .map_err(Error::internal)?;
     redis::Script::new(r#"local tokens=redis.call('SMEMBERS',KEYS[1]); for _,t in ipairs(tokens) do redis.call('DEL','refresh_token:'..t) end; redis.call('DEL',KEYS[1]); return redis.call('INCR',KEYS[2])"#)
         .key(format!("user_tokens:{email}"))
         .key(format!("session_version:{user_id}"))

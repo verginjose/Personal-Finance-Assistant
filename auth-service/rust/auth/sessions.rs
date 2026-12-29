@@ -6,12 +6,12 @@ use super::models::User;
 use super::password::matches;
 use super::rate_limit::{AdmissionError, rate};
 use super::tokens::{
-    bearer, cookie, identity, input_string, mint, refresh_ttl, session, session_response, validate,
-    version,
+    bearer, cookie, identity, input_string, mint, refresh_ttl, session, session_response, version,
 };
 use crate::app::App;
 use crate::config::now;
 use crate::error::{Error, Result};
+use aws_lc_rs::digest::{SHA256, digest};
 use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
@@ -21,18 +21,18 @@ use axum::response::Response;
 use redis::AsyncCommands;
 use serde_json::Value;
 use serde_json::json;
-use std::time::Duration;
 use uuid::Uuid;
 
-const ROTATE_REFRESH: &str = r#"
-                if redis.call('GET',KEYS[1]) ~= ARGV[1] then return 0 end
-                if redis.call('EXISTS',KEYS[6]) ~= 0 then return -1 end
-                if tonumber(redis.call('GET',KEYS[5]) or '0') ~= tonumber(ARGV[6]) then return -1 end
-                redis.call('DEL',KEYS[1]); redis.call('SREM',KEYS[3],ARGV[2])
-                redis.call('SET',KEYS[7],ARGV[3],'EX',ARGV[4]); redis.call('SET',KEYS[2],ARGV[7],'EX',ARGV[4]); redis.call('SADD',KEYS[3],ARGV[3]); redis.call('EXPIRE',KEYS[3],ARGV[4])
-                redis.call('SET',KEYS[4],ARGV[5],'EX',60);
-                redis.call('SET',KEYS[8],ARGV[8],'EX',60); return 1
-            "#;
+fn fingerprint(token: &str) -> Vec<u8> {
+    digest(&SHA256, token.as_bytes()).as_ref().to_vec()
+}
+
+// A retry can reproduce the same successor with the previous credential.
+// Neither credential is recoverable from the database alone.
+fn successor(old: &str, nonce: Uuid) -> String {
+    let bytes = fingerprint(&format!("{old}:{nonce}"));
+    Uuid::from_slice(&bytes[..16]).unwrap().to_string()
+}
 
 const LOGOUT_SESSION: &str = r#"
         local refresh, owner, sid = ARGV[1], ARGV[2], ARGV[3]
@@ -128,23 +128,24 @@ pub(crate) async fn login(State(app): State<App>, Json(body): Json<Value>) -> Re
     let sid = Uuid::new_v4();
     let token = mint(&app, &user, sv, false, Some(sid))?;
     let refresh = Uuid::new_v4().to_string();
-    redis::pipe()
-        .atomic()
-        .del(&failkey)
-        .ignore()
-        .set_ex(
-            format!("refresh_token:{refresh}"),
-            format!("{}|{}|{}|{sid}", user.id, user.email, user.role),
-            refresh_ttl(),
-        )
-        .ignore()
-        .set_ex(format!("session_refresh:{sid}"), &refresh, refresh_ttl())
-        .ignore()
-        .sadd(format!("user_tokens:{}", user.email), &refresh)
-        .ignore()
-        .expire(format!("user_tokens:{}", user.email), refresh_ttl() as i64)
-        .ignore()
-        .query_async::<()>(&mut app.redis.clone())
+    sqlx::query("DELETE FROM auth.refresh_sessions WHERE expires_at <= now()")
+        .execute(&mut *transaction)
+        .await
+        .map_err(Error::internal)?;
+    sqlx::query(
+        "INSERT INTO auth.refresh_sessions (sid,user_id,token_hash,expires_at)
+                 VALUES ($1,$2,$3,now() + $4 * interval '1 second')",
+    )
+    .bind(sid)
+    .bind(user.id)
+    .bind(fingerprint(&refresh))
+    .bind(refresh_ttl() as f64)
+    .execute(&mut *transaction)
+    .await
+    .map_err(Error::internal)?;
+    app.redis
+        .clone()
+        .del::<_, ()>(&failkey)
         .await
         .map_err(Error::internal)?;
     transaction.commit().await.map_err(Error::internal)?;
@@ -172,98 +173,56 @@ pub(crate) async fn refresh(
     if Uuid::parse_str(&old).is_err() {
         return Err(Error::unauthorized().into());
     }
-    let mut admitted = false;
-    for _ in 0..12 {
-        let raw: Option<String> = app
-            .redis
-            .clone()
-            .get(format!("refresh_token:{old}"))
-            .await
-            .map_err(Error::internal)?;
-        if let Some(raw) = raw {
-            let parts: Vec<_> = raw.split('|').collect();
-            if !(3..=4).contains(&parts.len()) {
-                return Err(Error::unauthorized().into());
-            }
-            let user = find_email(&app, parts[1]).await?;
-            if user.id.to_string() != parts[0] || !user.enabled || !user.account_non_locked {
-                return Err(Error::unauthorized().into());
-            }
-            if app.home_safe && !admitted {
-                rate(&app, &format!("home:refresh:{}", user.id), 10. / 60., 5.).await?;
-                admitted = true;
-            }
-            let sv = version(&app, user.id).await?;
-            let sid = parts
-                .get(3)
-                .and_then(|sid| Uuid::parse_str(sid).ok())
-                .unwrap_or_else(Uuid::new_v4);
-            let token = mint(&app, &user, sv, false, Some(sid))?;
-            let successor = format!("{}|{}|{}|{sid}", user.id, user.email, user.role);
-            let next = Uuid::new_v4().to_string();
-            let grace = format!("{token}|{next}|{}|{}|{}", user.id, user.email, user.role);
-            // Consume, issue and save the grace pair in one Redis transaction.
-            // A concurrent password change bumps sv and makes this script fail.
-            let won: i32 = redis::Script::new(ROTATE_REFRESH)
-                .key(format!("refresh_token:{old}"))
-                .key(format!("refresh_token:{next}"))
-                .key(format!("user_tokens:{}", user.email))
-                .key(format!("refresh_grace:{old}"))
-                .key(format!("session_version:{}", user.id))
-                .key(format!("revoked_session:{sid}"))
-                .key(format!("session_refresh:{sid}"))
-                .key(format!("refresh_lineage:{old}"))
-                .arg(raw)
-                .arg(&old)
-                .arg(&next)
-                .arg(refresh_ttl())
-                .arg(grace)
-                .arg(sv)
-                .arg(successor)
-                .arg(format!("{}|{sid}", user.id))
-                .invoke_async(&mut app.redis.clone())
-                .await
-                .map_err(Error::internal)?;
-            if won == 1 {
-                return Ok(session_response(session(&user, &token), &next));
-            }
-            if won < 0 {
-                return Err(Error::unauthorized().into());
-            }
-        }
-        let grace: Option<String> = app
-            .redis
-            .clone()
-            .get(format!("refresh_grace:{old}"))
-            .await
-            .map_err(Error::internal)?;
-        if let Some(grace) = grace {
-            let parts: Vec<_> = grace.split('|').collect();
-            if parts.len() != 5 {
-                return Err(Error::unauthorized().into());
-            }
-            validate(&app, parts[0], false).await?;
-            let live: bool = app
-                .redis
-                .clone()
-                .exists(format!("refresh_token:{}", parts[1]))
-                .await
-                .map_err(Error::internal)?;
-            if !live {
-                return Err(Error::unauthorized().into());
-            }
-            let user = find_email(&app, parts[3]).await?;
-            if user.id.to_string() != parts[2] || !user.enabled || !user.account_non_locked {
-                return Err(Error::unauthorized().into());
-            }
-            if app.home_safe && !admitted {
-                rate(&app, &format!("home:refresh:{}", user.id), 10. / 60., 5.).await?;
-            }
-            return Ok(session_response(session(&user, parts[0]), parts[1]));
-        }
-        tokio::time::sleep(Duration::from_millis(40)).await;
+    let hash = fingerprint(&old);
+    let mut tx = db(&app).begin().await.map_err(Error::internal)?;
+    // Lock one device across validation and rotation. PostgreSQL rechecks the
+    // predicate after waiting, so a concurrent request takes the grace path.
+    let (sid, owner, current, nonce) = sqlx::query_as::<_, (Uuid, Uuid, bool, Option<Uuid>)>(
+        "SELECT sid, user_id, token_hash = $1, rotation_nonce
+         FROM auth.refresh_sessions
+         WHERE expires_at > clock_timestamp() AND
+           (token_hash = $1 OR (previous_hash = $1 AND grace_until > clock_timestamp()))
+         FOR UPDATE",
+    )
+    .bind(&hash)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(Error::internal)?
+    .ok_or_else(Error::unauthorized)?;
+    let user = sqlx::query_as::<_, User>(
+        "SELECT * FROM auth.users WHERE id=$1 AND enabled AND account_non_locked",
+    )
+    .bind(owner)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(Error::internal)?
+    .ok_or_else(Error::unauthorized)?;
+    if app.home_safe {
+        rate(&app, &format!("home:refresh:{owner}"), 10. / 60., 5.).await?;
     }
-    Err(Error::unauthorized().into())
+    let sv = version(&app, owner).await?;
+    let token = mint(&app, &user, sv, false, Some(sid))?;
+    let next = if current {
+        let nonce = Uuid::new_v4();
+        let next = successor(&old, nonce);
+        sqlx::query(
+            "UPDATE auth.refresh_sessions SET previous_hash=token_hash,
+                     token_hash=$2, rotation_nonce=$3, grace_until=now()+interval '60 seconds',
+                     expires_at=now()+$4 * interval '1 second' WHERE sid=$1",
+        )
+        .bind(sid)
+        .bind(fingerprint(&next))
+        .bind(nonce)
+        .bind(refresh_ttl() as f64)
+        .execute(&mut *tx)
+        .await
+        .map_err(Error::internal)?;
+        next
+    } else {
+        successor(&old, nonce.ok_or_else(Error::unauthorized)?)
+    };
+    tx.commit().await.map_err(Error::internal)?;
+    Ok(session_response(session(&user, &token), &next))
 }
 pub(crate) async fn logout(
     State(app): State<App>,
@@ -281,6 +240,15 @@ pub(crate) async fn logout(
                 / 1000,
         )
         .max(120);
+    // Delete before revoking access so an in-flight rotation finishes first.
+    if let Some(sid) = c.sid {
+        sqlx::query("DELETE FROM auth.refresh_sessions WHERE sid=$1 AND user_id=$2")
+            .bind(sid)
+            .bind(Uuid::parse_str(&c.user_id).map_err(|_| Error::unauthorized())?)
+            .execute(db(&app))
+            .await
+            .map_err(Error::internal)?;
+    }
     let allowed: bool = redis::Script::new(LOGOUT_SESSION)
         .key(format!("user_tokens:{}", c.sub))
         .key(format!("token_blacklist:{bearer}"))

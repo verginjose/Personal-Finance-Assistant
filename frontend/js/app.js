@@ -164,8 +164,24 @@ function offlineForm(root, configured, { modal = false, reset = false, onUnlocke
   };
 }
 
+let sessionUnavailable = false;
+window.addEventListener('session-unavailable', () => {
+  sessionUnavailable = true;
+  toast('Cannot reach Varavu. Retrying automatically…', 'info');
+});
+window.addEventListener('session-restored', () => {
+  sessionUnavailable = false;
+  if (document.getElementById('session-retry')) renderShell();
+});
+window.addEventListener('auth-expired', () => { sessionUnavailable = false; });
+
 function renderShell() {
   const root = document.getElementById('app');
+
+  if (sessionUnavailable && !Auth.isLoggedIn()) {
+    root.innerHTML = '<p id="session-retry" role="status">Cannot reach Varavu. Retrying automatically…</p>';
+    return;
+  }
 
   if (!Auth.isLoggedIn()) {
     window.dispatchEvent(new Event('view-unmount'));
@@ -182,6 +198,8 @@ function renderShell() {
     closeOverlays();
     root.innerHTML = '<div id="view-root"></div>';
     renderAuth(document.getElementById('view-root'), { savedAccount: true });
+    if (sessionUnavailable) root.insertAdjacentHTML('afterbegin',
+      '<p id="session-retry" role="status">Reconnecting to Varavu… You can unlock saved data offline.</p>');
     return;
   }
 
@@ -735,6 +753,7 @@ window.addEventListener('popstate', () => {
   renderView();
 });
 window.addEventListener('auth-change', async () => {
+  sessionUnavailable = false;
   await refreshWebVaultStatus();
   currentView = viewFromPath();
   renderShell();

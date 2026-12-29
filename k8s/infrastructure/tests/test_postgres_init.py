@@ -18,3 +18,8 @@ class PostgresInitTests(unittest.TestCase):
             if path.suffix in {".sql", ".sh"}
         }
         self.assertEqual(manifest["data"], scripts)
+
+    def test_auth_startup_matches_init(self):
+        name = "030_refresh_sessions.sql"
+        self.assertEqual((ROOT / "auth-service/rust" / name).read_bytes(),
+                         (ROOT / "db-init" / name).read_bytes())

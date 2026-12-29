@@ -486,7 +486,7 @@ async fn reset_inner(app: &App, body: &Value) -> Result<Response> {
         .execute(&mut *tx)
         .await
         .map_err(Error::internal)?;
-    revoke_all_sessions(app, &user.email, user.id).await?;
+    revoke_all_sessions(&mut tx, app, &user.email, user.id).await?;
     tx.commit().await.map_err(Error::internal)?;
     publish_all_sessions_revoked(app, user.id).await;
     let owner = user.id;
@@ -602,7 +602,11 @@ mod tests {
         let migrations = std::env::var_os("PFA_RECOVERY_MIGRATIONS_DIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::PathBuf::from("../db-init"));
-        for name in ["007_create_auth_users.sql", "029_recovery_email.sql"] {
+        for name in [
+            "007_create_auth_users.sql",
+            "029_recovery_email.sql",
+            "030_refresh_sessions.sql",
+        ] {
             let sql = std::fs::read_to_string(migrations.join(name))
                 .unwrap_or_else(|error| panic!("read test migration {name}: {error}"));
             sqlx::raw_sql(&sql).execute(&db).await.unwrap();
@@ -769,6 +773,42 @@ mod tests {
         assert_eq!(code, StatusCode::OK);
         let access = session["token"].as_str().unwrap();
         let refresh = headers["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .strip_prefix("pfa_refresh=")
+            .unwrap();
+
+        // Simulate switching runtimes with the same PostgreSQL data but
+        // a separate Redis database and a different signing key.
+        let mut destination = app.clone();
+        let mut info = redis::Client::open(std::env::var("PFA_RECOVERY_REDIS_URL").unwrap())
+            .unwrap()
+            .get_connection_info()
+            .clone();
+        info.redis.db = 1;
+        destination.redis = redis::aio::ConnectionManager::new(redis::Client::open(info).unwrap())
+            .await
+            .unwrap();
+        destination.key = vec![8; 32];
+        let (switched, _) = crate::routes::routers(destination);
+        // Concurrent refreshes must converge even if the clients retry.
+        let rotate = || {
+            call(
+                &switched,
+                "POST",
+                "/api/auth/refresh",
+                json!({"refreshToken":refresh}),
+                None,
+            )
+        };
+        let (first, second) = tokio::join!(rotate(), rotate());
+        assert_eq!(first.0, StatusCode::OK);
+        assert_eq!(second.0, StatusCode::OK);
+        assert_eq!(first.2["set-cookie"], second.2["set-cookie"]);
+        let refresh = first.2["set-cookie"]
             .to_str()
             .unwrap()
             .split(';')
@@ -1006,18 +1046,84 @@ mod tests {
             .0,
             StatusCode::UNAUTHORIZED
         );
+        let (status, _, independent) = call(
+            &router,
+            "POST",
+            "/api/auth/login",
+            json!({"email":email,"password":new_pw}),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let other = independent["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .strip_prefix("pfa_refresh=")
+            .unwrap();
+
+        let (_, logged_in, cookies) = call(
+            &router,
+            "POST",
+            "/api/auth/login",
+            json!({"email":email,"password":new_pw}),
+            None,
+        )
+        .await;
+        let device = cookies["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .strip_prefix("pfa_refresh=")
+            .unwrap();
         assert_eq!(
             call(
                 &router,
                 "POST",
-                "/api/auth/login",
-                json!({"email":email,"password":new_pw}),
-                None
+                "/api/auth/logout",
+                json!({"refreshToken":device}),
+                logged_in["token"].as_str()
             )
             .await
             .0,
             StatusCode::OK
         );
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/api/auth/refresh",
+                json!({"refreshToken":device}),
+                None
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
+
+        let other_refresh = || {
+            call(
+                &switched,
+                "POST",
+                "/api/auth/refresh",
+                json!({"refreshToken":other}),
+                None,
+            )
+        };
+        assert_eq!(other_refresh().await.0, StatusCode::OK);
+        sqlx::query(
+            "UPDATE auth.refresh_sessions SET expires_at=now()-interval '1 second'
+                     WHERE user_id=(SELECT id FROM auth.users WHERE email=$1)",
+        )
+        .bind(&email)
+        .execute(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(other_refresh().await.0, StatusCode::UNAUTHORIZED);
 
         // Verify attempt exhaustion and expiry are enforced atomically.
         let user = account(&app, &email).await.unwrap().unwrap();

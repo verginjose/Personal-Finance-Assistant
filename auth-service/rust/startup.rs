@@ -64,6 +64,21 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             e
         })?;
     tracing::info!(host = %db_host, port = %db_port, "connected to database");
+    // The image builds from auth-service alone. Serialize first startup
+    // across replicas and commit the table and indexes as one migration.
+    let mut migration = db.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(30300030)")
+        .execute(&mut *migration)
+        .await?;
+    if !sqlx::query_scalar::<_, bool>("SELECT to_regclass('auth.refresh_sessions') IS NOT NULL")
+        .fetch_one(&mut *migration)
+        .await?
+    {
+        sqlx::raw_sql(include_str!("030_refresh_sessions.sql"))
+            .execute(&mut *migration)
+            .await?;
+    }
+    migration.commit().await?;
     let home_safe = env("PFA_HOME_SAFE", "false").parse::<bool>()?;
     let home_public_rps = env("PFA_HOME_PUBLIC_RPS", "50").parse::<u32>()?;
     let home_active_users = env("PFA_HOME_ACTIVE_USERS", "50").parse::<u32>()?;

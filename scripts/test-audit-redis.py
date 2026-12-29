@@ -62,56 +62,20 @@ class RedisAuditTests(unittest.TestCase):
         self.assertEqual(current, ["4", "1/100"])
         self.assertEqual(self.redis("GET", f"{self.scope}:fill:{current[0]}:{current[1]}"), "")
 
-    def test_logout_and_rotation_serialize_for_one_family(self):
-        file = "auth-service/rust/auth/sessions.rs"
-        rotate, logout = (script(file, name) for name in ["ROTATE_REFRESH", "LOGOUT_SESSION"])
-
-        for winner in ["logout", "refresh", "password_change", "expired"]:
-            owner, sid, old, new, independent = (str(uuid.uuid4()) for _ in range(5))
-            email = f"{owner}@example.invalid"
-            raw = f"{owner}|{email}|USER|{sid}"
-            next_key = f"refresh_token:{new}"
-            old_key = f"refresh_token:{old}"
-            device_key = f"refresh_token:{independent}"
-            user_key = f"user_tokens:{email}"
-            marker = f"revoked_session:{sid}"
-            active = f"session_refresh:{sid}"
-            version = f"session_version:{owner}"
-            self.redis("SET", old_key, raw, "EX", 60)
-            self.redis("SET", device_key, f"{owner}|{email}|USER|{independent}", "EX", 60)
-            self.redis("SET", active, old, "EX", 60)
-            self.redis("SADD", user_key, old, independent)
-            rotation_keys = [
-                old_key, next_key, user_key, f"refresh_grace:{old}", version, marker,
-                active, f"refresh_lineage:{old}",
-            ]
-
-            def rotation():
-                return self.eval(rotate, rotation_keys, raw, old, new, 60,
-                                 "synthetic response", 0, raw, f"{owner}|{sid}")
-
-            def revoke(current_sid):
-                return self.eval(logout, [user_key, f"blacklist:{old}"], old, owner, current_sid, 120, 120)
-
-            if winner == "logout":
-                self.assertEqual(revoke(sid), "1")
-                self.assertEqual(rotation(), "0")
-            elif winner == "refresh":
-                self.assertEqual(rotation(), "1")
-                self.assertEqual(rotation(), "0")
-                self.assertEqual(self.redis("GET", rotation_keys[3]), "synthetic response")
-                self.assertEqual(revoke(""), "1")  # Legacy bearer, rotated cookie.
-            elif winner == "password_change":
-                self.redis("INCR", version)
-                self.assertEqual(rotation(), "-1")
-            else:
-                self.redis("PEXPIREAT", old_key, 1)
-                self.assertEqual(rotation(), "0")
-            self.assertEqual(self.redis("EXISTS", next_key), "0")
-            self.assertEqual(self.redis("EXISTS", device_key), "1")
-            if winner in ["logout", "refresh"]:
-                self.assertEqual(self.redis("EXISTS", marker), "1")
-                self.assertEqual(self.redis("EXISTS", active), "0")
+    def test_logout_invalidates_legacy_redis_session_only_for_this_device(self):
+        # PostgreSQL rotation and reset are exercised in recovery_http_round_trip.
+        logout = script("auth-service/rust/auth/sessions.rs", "LOGOUT_SESSION")
+        owner, sid, old, other = (str(uuid.uuid4()) for _ in range(4))
+        email = f"{owner}@example.invalid"
+        active = f"session_refresh:{sid}"
+        self.redis("SET", active, old, "EX", 60)
+        for token in (old, other):
+            self.redis("SET", f"refresh_token:{token}", owner, "EX", 60)
+        self.assertEqual(self.eval(logout, [f"user_tokens:{email}", f"blacklist:{old}"],
+                                   old, owner, sid, 120, 120), "1")
+        self.assertEqual(self.redis("EXISTS", f"revoked_session:{sid}"), "1")
+        self.assertEqual(self.redis("EXISTS", active, f"refresh_token:{old}"), "0")
+        self.assertEqual(self.redis("EXISTS", f"refresh_token:{other}"), "1")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { Auth, SseManager, api, isNativeMobile, toast } from '../js/utils/api.js';
+import { Auth, SseManager, api, ensureSession, isNativeMobile, toast } from '../js/utils/api.js';
 
 function mockFetchJson(data, status = 200) {
   global.fetch.mockResolvedValueOnce({
@@ -37,6 +37,22 @@ describe('Auth', () => {
     expect(Auth.getToken()).toBeNull();
     expect(Auth.hasSession()).toBe(true);
     expect(Auth.isLoggedIn()).toBe(true);
+  });
+
+  it('restores a saved web session on reconnect after a proxy outage', async () => {
+    Auth.save({ userId: 'uid-1' });
+    const connect = vi.spyOn(SseManager, 'connect').mockImplementation(() => {});
+    try {
+      fetch.mockResolvedValueOnce(new Response('unavailable', { status: 530 }))
+        .mockResolvedValueOnce(Response.json({ token: 'restored', userId: 'uid-1' }));
+      await ensureSession();
+      expect(Auth.hasSession()).toBe(true);
+      window.dispatchEvent(new Event('online'));
+      await vi.waitFor(() => expect(Auth.getToken()).toBe('restored'));
+    } finally {
+      connect.mockRestore();
+      Auth.clear();
+    }
   });
 
   it('clears session on logout', () => {

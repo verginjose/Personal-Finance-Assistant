@@ -12,6 +12,123 @@ import unittest
 from unittest.mock import patch
 
 
+class LedgerTest(unittest.TestCase):
+    def test_cleanup_can_leave_a_cached_summary_before_the_first_write(self):
+        script = Path(__file__).resolve().parents[1] / 'k8s/cluster-test/check.py'
+        with patch.dict(os.environ, SEED='fixture'):
+            checks = runpy.run_path(str(script))
+
+        class Probe:
+            uid = 'synthetic'
+            amount = 0
+            cached = 20  # Two old expenses removed directly by cleanup.
+
+            def query(self, path, raw=False):
+                if path == 'summary?consistency=primary':
+                    self.cached = self.amount
+                if path.startswith('summary'):
+                    return dict(totalExpense=self.cached, totalIncome=0,
+                                totalCount=int(self.cached != 0))
+                if path.startswith('search?'):
+                    return dict(content=[self.name] if self.amount else [])
+                if path.startswith('entries/export'):
+                    return self.name.encode()
+                if path == 'entries/1?consistency=primary':
+                    return dict(amount=self.amount)
+                raise AssertionError(path)
+
+            def write(self, path, data=None, method='POST', key=None):
+                if 'name' in data:
+                    self.name = data['name']
+                self.amount = self.cached = data['amount']
+                return dict(id=1, amount=self.amount)
+
+            def delete(self, path):
+                self.amount = self.cached = 0
+
+        with patch('time.sleep'), contextlib.redirect_stdout(io.StringIO()):
+            checks['ledger'](Probe())
+        self.assertEqual(checks['FAILURES'], [])
+
+
+class JourneyTimingTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        Path(root, 'seed').write_text('fixture')
+        Path(root, 'receipt.png').write_bytes(b'fixture')
+        script = shutil.copy(Path(__file__).with_name('oci') / 'journey.py', root)
+        with patch.dict(os.environ, CREDENTIALS_DIRECTORY=directory.name), \
+                patch.object(sys, 'argv', ['journey.py', '--cleanup-key']), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.runner = runpy.run_path(script)
+            self.checks = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                             'k8s/cluster-test/check.py'))
+
+    def test_readiness_retries_only_transient_errors(self):
+        from unittest.mock import Mock
+        client = Mock()
+        error = self.checks['CheckError']
+        client.call.side_effect = [ConnectionRefusedError(), error('HTTP 503'),
+                                   {'status': 'UP'}, error('HTTP 500')]
+        with patch('time.sleep') as sleep:
+            self.runner['wait_for_health'](self.checks, client, 'auth')
+            with self.assertRaisesRegex(error, 'HTTP 500'):
+                self.runner['wait_for_health'](self.checks, client, 'auth')
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_ocr_uploads_overlap_and_match_out_of_order_completions(self):
+        from threading import Barrier, Lock
+        from unittest.mock import Mock
+        client = Mock(uid='synthetic')
+        barrier = Barrier(2, timeout=3)
+        lock = Lock()
+        uploads = []
+        clock = 0
+
+        def advance(delay):
+            nonlocal clock
+            clock += delay
+
+        def call(path, **kwargs):
+            if 'upload' in kwargs:
+                with lock:
+                    index = len(uploads)
+                    uploads.append(clock)
+                if index < 4:
+                    barrier.wait()
+                return {'receiptId': f'fixture-{index}'}
+            self.assertEqual(uploads, [0] * 5)
+            self.assertEqual(path, '/api/command/notifications')
+            if clock < 155:
+                return {'items': []}
+            rows = [dict(status='SUCCESS', payload=json.dumps(
+                dict(receiptId=f'fixture-{i}', data=dict(amount=10))))
+                    for i in (4, 2, 2, 0, 10, 3)]
+            if clock > 155:
+                rows.append(dict(status='SUCCESS', payload=json.dumps(
+                    dict(receiptId='fixture-1', data=dict(amount=10)))))
+            return {'items': rows}
+
+        client.call.side_effect = call
+        with patch('time.sleep', advance), patch('time.monotonic', lambda: clock):
+            durations = self.runner['ocr_batch'](self.checks, client)
+        self.assertEqual(sorted(durations), [155, 155, 155, 155, 155.5])
+        self.assertEqual(sum('upload' in c.kwargs for c in client.call.call_args_list), 5)
+
+    def test_ocr_rejects_duplicate_ids_and_failed_receipts(self):
+        from unittest.mock import Mock
+        client = Mock(uid='synthetic')
+        client.call.return_value = {'receiptId': 'duplicate'}
+        with self.assertRaisesRegex(RuntimeError, 'distinct receipt IDs'):
+            self.runner['ocr_batch'](self.checks, client)
+        client.call.side_effect = [{'receiptId': str(i)} for i in range(5)] + [
+            {'items': [dict(status='ERROR', payload='{"receiptId":"3"}')]}]
+        with patch('time.sleep'), self.assertRaisesRegex(self.checks['CheckError'], 'processing failed'):
+            self.runner['ocr_batch'](self.checks, client)
+
+
 class RegistrationTest(unittest.TestCase):
     def test_registration_never_prints_credentials(self):
         root = Path(__file__).resolve().parents[1]
@@ -191,7 +308,7 @@ class JourneyTest(unittest.TestCase):
             guest.logout.assert_called_once()
             guest.close.assert_called_once()
 
-    def test_ocr_check_runs_on_six_hour_interval(self):
+    def test_ocr_check_runs_on_hourly_interval(self):
         script = Path(__file__).with_name('oci') / 'journey.py'
         with tempfile.TemporaryDirectory() as directory, patch.dict(
                 os.environ, CREDENTIALS_DIRECTORY=directory, STATE_DIRECTORY=directory):
@@ -200,7 +317,7 @@ class JourneyTest(unittest.TestCase):
             tmp_script = Path(directory, 'journey.py')
             shutil.copy(script, tmp_script)
             Path(directory, 'receipt.png').write_bytes(b'\x89PNG')
-            for now, expected in ((30000, 1), (51599, 0), (51600, 1)):
+            for now, expected in ((30000, 1), (33599, 0), (33600, 1)):
                 with self.subTest(now=now), patch('time.time', return_value=now), \
                         patch('time.sleep'), patch('subprocess.Popen') as spawn, \
                         patch.object(sys, 'argv', ['journey.py']), \

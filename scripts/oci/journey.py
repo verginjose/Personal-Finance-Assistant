@@ -1,4 +1,5 @@
 """Run isolated pairs of synthetic users through the shared Cluster Test."""
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import hashlib
 import hmac
@@ -72,18 +73,64 @@ def onboarding(test):
             guest.logout()
 
 
-def ocr_check(test, client):
+def ocr_batch(test, client):
     fixture = ('receipt.png', 'image/png', (root / 'receipt.png').read_bytes())
-    elapsed, details = test['submit_and_wait'](
-        client,
-        'process',
-        fixture,
-        polls=(1, 2, 3, 5, 6, 8, 10, 10, 10),
-        max_seconds=60,
-    )
-    if float(details['amount']) != 10:
-        raise RuntimeError(f"Unexpected OCR amount: {details.get('amount')}")
-    return round(elapsed, 2)
+    started = time.monotonic()
+
+    def upload(_):
+        response = client.call(f'/api/bill/process/{client.uid}', upload=fixture)
+        return response['receiptId']
+
+    # Match the command service's two upload slots. A 202 frees a worker
+    # for the next upload while RabbitMQ handles the accepted receipt.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        ids = list(pool.map(upload, range(5)))
+    pending = set(ids)
+    if len(pending) != 5 or not all(pending):
+        raise RuntimeError('Expected five distinct receipt IDs')
+
+    # Notifications can arrive out of order and repeat across polls.
+    completed = {}
+    while pending:
+        remaining = 180 - (time.monotonic() - started)
+        if remaining <= 0:
+            raise TimeoutError('OCR batch timed out')
+        time.sleep(min(1 if not completed else 0.5, remaining))
+        rows = client.call('/api/command/notifications')['items']
+        elapsed = time.monotonic() - started
+        if elapsed > 180:
+            raise TimeoutError('OCR batch timed out')
+        for row in rows:
+            payload = row.get('payload') or ''
+            if not any(receipt_id in payload for receipt_id in pending):
+                continue
+            event = json.loads(payload)
+            receipt_id = event.get('receiptId')
+            if receipt_id not in pending:
+                continue
+            test['require'](row['status'] == 'SUCCESS', 'statement processing failed')
+            if float(event['data']['amount']) != 10:
+                raise RuntimeError('Unexpected OCR amount')
+            completed[receipt_id] = round(elapsed, 2)
+            pending.remove(receipt_id)
+    return [completed[receipt_id] for receipt_id in ids]
+
+
+def wait_for_health(test, client, api):
+    # The router can come up before its upstreams during a container restart.
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            test['health'](client, api)
+            return
+        except ConnectionRefusedError:
+            pass
+        except test['CheckError'] as exc:
+            if str(exc) not in ('HTTP 502', 'HTTP 503', 'HTTP 504', 'service not up'):
+                raise
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f'{api} health check timed out')
+        time.sleep(1)
 
 
 def journey(slot, other):
@@ -97,12 +144,12 @@ def journey(slot, other):
         # separately from correctness on the burstable Micro instance.
         client.benchmark = True
         with open(os.devnull, 'w') as sink, contextlib.redirect_stdout(sink):
+            for api in ('auth', 'query', 'query/analytics'):
+                stage = api
+                wait_for_health(test, client, api)
             if '--signup' in sys.argv:
                 stage = 'onboarding'
                 onboarding(test)
-            for api in ('auth', 'query', 'query/analytics'):
-                stage = api
-                test['health'](client, api)
             stage = 'login'
             client.login()
             try:
@@ -114,7 +161,7 @@ def journey(slot, other):
                 if '--ocr' in sys.argv:
                     stage = 'ocr'
                     ocr_success = 0
-                    ocr_seconds = ocr_check(test, client)
+                    ocr_seconds = ocr_batch(test, client)
                     ocr_success = 1
                 readers = '--reports' in sys.argv
                 stages = ('session', 'reports') if readers else (
@@ -154,7 +201,15 @@ def journey(slot, other):
                 raise RuntimeError('Logout failed')
         success = 1
     except Exception as exc:
-        print('Failed:', slot, stage, type(exc).__name__, test['FAILURES'][:3], file=sys.stderr)
+        reason = type(exc).__name__
+        if isinstance(exc, test.get('CheckError', ())):
+            message = str(exc)
+            if message in ('missing completion notification', 'statement processing failed',
+                           'processing latency', 'service not up'):
+                reason = message
+            elif message.startswith(('HTTP ', 'unexpected HTTP ')) and message.split()[-1].isdigit():
+                reason = 'HTTP ' + message.split()[-1]
+        print('Failed:', slot, stage, reason, test['FAILURES'][:3], file=sys.stderr)
         success = 0
     finally:
         client.close()
@@ -163,7 +218,9 @@ def journey(slot, other):
     if ocr_success is not None:
         payload['ocr_success'] = ocr_success
     if ocr_seconds is not None:
-        payload['ocr_seconds'] = ocr_seconds
+        payload['ocr_seconds'] = max(ocr_seconds)
+        payload['ocr_mean_seconds'] = round(sum(ocr_seconds) / len(ocr_seconds), 2)
+        payload['ocr_image_seconds'] = ocr_seconds
     return payload
 
 
@@ -171,7 +228,7 @@ def journey(slot, other):
 # saturating the burstable Micro CPU; the Nice=19 CPU floor maintains >20% baseline.
 PAIRS_PER_RUN = 2
 PAIR_SPACING = 5
-OCR_INTERVAL = 21600
+OCR_INTERVAL = 3600
 
 
 def run_pairs(recovery, turn, ocr=False):
@@ -225,16 +282,16 @@ def main():
         result['last_ocr'] = now if ocr else last_ocr
         if 'ocr_success' in previous:
             result['ocr_success'] = previous['ocr_success']
-        if 'ocr_seconds' in previous:
-            result['ocr_seconds'] = previous['ocr_seconds']
+        timing_keys = ('ocr_seconds', 'ocr_mean_seconds', 'ocr_image_seconds')
+        if not ocr:
+            result.update({key: previous[key] for key in timing_keys if key in previous})
         turn = previous.get('next_turn', 0)
         result['next_turn'] = (turn + 1) % (2 * len(pairs))
         runs = run_pairs(recovery, turn, ocr=ocr)
         for r in runs:
             if 'ocr_success' in r:
                 result['ocr_success'] = r['ocr_success']
-            if 'ocr_seconds' in r:
-                result['ocr_seconds'] = r['ocr_seconds']
+            result.update({key: r[key] for key in timing_keys if key in r})
         result.update(requests=sum(r['requests'] for r in runs),
                       max_ms=max(r['max_ms'] for r in runs), users=2 * len(runs))
         if all(r['success'] for r in runs):

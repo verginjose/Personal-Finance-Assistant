@@ -146,6 +146,30 @@ case $1 in
     for file in /run/varavu/postgres-tls/{tls.crt,tls.key,ca.crt} /run/varavu/metrics/{prometheus.yml,token,postgres-password}; do
       [[ -s $file && -f $file ]] || fail "Missing $file"
     done
+    "${dc[@]}" up -d --no-build --wait --wait-timeout 240 postgres-primary
+    # auth-service connects as least-privilege pfa_auth (USAGE only on schema auth),
+    # so ensure 030_refresh_sessions exists and is granted before starting apps.
+    "${dc[@]}" exec -T postgres-primary sh -ec 'psql -X -v ON_ERROR_STOP=1 -U pfa_admin -d "$POSTGRES_DB"' <<'SQL'
+CREATE TABLE IF NOT EXISTS auth.refresh_sessions (
+    sid uuid PRIMARY KEY,
+    user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    token_hash bytea NOT NULL UNIQUE,
+    previous_hash bytea,
+    rotation_nonce uuid,
+    grace_until timestamptz,
+    expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS refresh_sessions_owner ON auth.refresh_sessions(user_id);
+CREATE INDEX IF NOT EXISTS refresh_sessions_expiry ON auth.refresh_sessions(expires_at);
+CREATE INDEX IF NOT EXISTS refresh_sessions_previous ON auth.refresh_sessions(previous_hash);
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pfa_auth') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON auth.refresh_sessions TO pfa_auth;
+    END IF;
+END
+$$;
+SQL
     "${dc[@]}" up -d --no-build --wait --wait-timeout 240 auth-service command-service query-service ocr-service edge-router prometheus laptop-metrics
     checks=$(python3 -IB scripts/runtime_spec.py checks)
     while read -r endpoint; do

@@ -57,9 +57,6 @@ UNIT
       if [[ $mode == inactive ]]; then sudo python3 -I scripts/ci/compose-ci.py down; fi
       exit 1
     fi
-    if [[ $mode == inactive ]]; then
-      sudo scripts/portainer.sh start || echo 'CI active. Retry the dashboard with varavu portainer start.' >&2
-    fi
     ;;
   stop|down)
     if sudo test -e /run/varavu-ci/registry-in-use; then
@@ -73,9 +70,6 @@ UNIT
     fi
     if sudo test -e /run/varavu-ci/registry-in-use; then
       sudo python3 -I scripts/ci/compose-ci.py down
-      if ! systemctl is-active --quiet varavu.service; then
-        sudo scripts/portainer.sh pause
-      fi
     fi
     ;;
   status)

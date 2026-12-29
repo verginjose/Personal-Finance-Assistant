@@ -154,6 +154,5 @@ esac
             self.assertEqual('compose-ci.py up' in calls, mode == 'inactive')
             self.assertEqual('compose-ci.py down' in calls, mode == 'inactive')
             self.assertEqual('registration-token' in calls, mode == 'inactive')
-            self.assertEqual('portainer.sh start' in calls, mode == 'inactive')
-            self.assertEqual('portainer.sh pause' in calls, mode == 'inactive')
+            self.assertNotIn('portainer.sh', calls)
             self.assertNotIn('systemctl enable', calls)

@@ -102,6 +102,7 @@ services:
       - --config=/etc/buildkit/buildkitd.toml
       - --oci-worker-no-process-sandbox
       - --oci-worker-snapshotter=native
+      - --oci-worker-platform=linux/amd64
     volumes:
       - /etc/varavu-ci/buildkitd/tls:/tls:ro
       - /etc/varavu-ci/buildkitd/buildkitd.toml:/etc/buildkit/buildkitd.toml:ro

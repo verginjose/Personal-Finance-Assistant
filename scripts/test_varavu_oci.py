@@ -195,11 +195,30 @@ class OciCLI(unittest.TestCase):
             cli['main']()
 
         self.assertEqual(self.commands[0], ('sudo', '-v'))
-        self.assertEqual(self.commands[1][0], 'sudo')
-        self.assertEqual(self.commands[1][-1], 'offline')
+        self.assertTrue(self.commands[1][0].endswith('scripts/ci/activate-ci.sh'))
+        self.assertEqual(self.commands[1][-1], 'prepare')
+        self.assertEqual(self.commands[2][0], 'sudo')
+        self.assertEqual(self.commands[2][-1], 'offline')
         self.assertEqual(events, [('images', 'varavu-oci'), ('data_up', 'varavu-oci')])
         self.assertEqual(self.commands[-1][0], 'ssh')
         self.assertIn('cloudflared', self.commands[-1][-1])
+
+    def test_switch_from_k3s_survives_ci_snapshot_failure(self):
+        def fake_call(*args):
+            self.commands.append(args)
+            if args[-1] == 'prepare':
+                raise subprocess.CalledProcessError(1, args)
+
+        with patch.dict(cli, platform=lambda: 'k3s', call=fake_call, PORTAINER=HERE/'missing'), \
+                patch.object(sys, 'argv', ['varavu', 'switch', 'compose']):
+            cli['main']()
+        self.assertEqual([c[-1] for c in self.commands[1:]], ['prepare', 'compose'])
+
+    def test_switch_to_k3s_skips_ci_snapshot(self):
+        with patch.dict(cli, platform=lambda: 'compose'), \
+                patch.object(sys, 'argv', ['varavu', 'switch', 'k3s']):
+            cli['main']()
+        self.assertNotIn('prepare', [c[-1] for c in self.commands])
 
     def test_switch_offline_fedora_to_oci_never_overwrites_oci_data(self):
         events = []

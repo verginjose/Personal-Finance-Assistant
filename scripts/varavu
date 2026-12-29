@@ -725,6 +725,9 @@ def switch_runtime(target, host=None, skip_data=False, skip_images=False, check=
     if not actions:
         print(target, 'is already active. No changes.')
         return
+    refresh_ci = local == 'k3s' and target != 'k3s'
+    if refresh_ci:
+        actions.insert(0, 'refresh CI snapshot')
     if ci_active():
         actions.insert(0, 'stop CI session')
     print(source, '->', target, '|', ' -> '.join(actions), flush=True)
@@ -740,6 +743,8 @@ def switch_runtime(target, host=None, skip_data=False, skip_images=False, check=
             raise ValueError('Check sudo access and run varavu ci stop before switching to K3s.') from error
     require(platform() == local and remote_state(ssh, data) == remote,
             'Runtime changed during preflight. Repeat the switch preview.')
+    if refresh_ci:
+        refresh_ci_snapshot()
     runtime_sh = str(local_script('runtime.sh'))
     if target == 'oci':
         if local != 'offline':
@@ -1113,6 +1118,15 @@ def list_runs(kind):
 def ci_command(action):
     require(os.geteuid() != 0, 'Run varavu ci as your GitHub and SSH user.')
     call(str(repo_root()/'scripts/ci/activate-ci.sh'), action)
+
+
+def refresh_ci_snapshot():
+    # Leaving K3s with CI stopped is the only moment the cluster's CI config,
+    # certificates and registry path can be staged for a later varavu ci start.
+    try:
+        ci_command('prepare')
+    except (sp.CalledProcessError, OSError):
+        print('Could not refresh the CI snapshot. varavu ci start keeps the previous one.', file=sys.stderr)
 
 
 def release_parser(sub):

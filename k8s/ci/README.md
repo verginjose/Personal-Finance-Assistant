@@ -461,8 +461,11 @@ varavu ci prepare
 [Preparation](../../scripts/ci/compose-ci.py) reads the bound registry path,
 the pinned images and the mounted TLS secrets. It stages configuration in
 `/etc/varavu-ci` and imports the pinned proxy image into Docker while the
-registry is online. Repeat after a certificate rotation, an image change or a
-PVC replacement. The systemd drop-in blocks K3s startup while Docker owns the
+registry is online. `varavu switch` refreshes it automatically whenever it
+leaves K3s (after stopping CI, before stopping K3s); a failed refresh only
+warns and keeps the previous snapshot. Run it by hand after a certificate
+rotation, an image change or a PVC replacement if you stay on K3s. The systemd
+drop-in blocks K3s startup while Docker owns the
 claim. Keep the prepared files on the host and out of backups shared with others.
 
 ### Start and stop manually

@@ -29,6 +29,13 @@ patches:
       - op: remove
         path: /spec/template/metadata/labels/sidecar.istio.io~1inject
   - target:
+      kind: ConfigMap
+      name: query-service-config
+    patch: |-
+      - op: replace
+        path: /data/DB_HOST
+        value: postgres-primary
+  - target:
       kind: Rollout
       name: command-service
     patch: |-

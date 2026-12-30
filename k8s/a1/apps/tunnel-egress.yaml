@@ -27,6 +27,17 @@ spec:
     - protocol: TCP
       port: 8000
   - to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: argocd
+    ports:
+    - protocol: TCP
+      port: 80
+    - protocol: TCP
+      port: 443
+    - protocol: TCP
+      port: 8080
+  - to:
     - ipBlock:
         cidr: 0.0.0.0/0
     ports:

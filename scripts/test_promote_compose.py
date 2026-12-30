@@ -115,7 +115,7 @@ class Promotion(unittest.TestCase):
 
     def test_manual_build_does_not_start_stack(self):
         command = p['cli']['build_images']
-        with patch.dict(command.__globals__, call=Mock()), patch('os.geteuid', return_value=1000), \
+        with patch.dict(command.__globals__, call=Mock(), a1_ip=lambda: None), patch('os.geteuid', return_value=1000), \
                 patch('subprocess.run', return_value=Mock(returncode=3)):
             with self.assertRaisesRegex(ValueError, 'ci start'):
                 command('auth-service')

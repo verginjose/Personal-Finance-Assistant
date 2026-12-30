@@ -13,6 +13,9 @@ import threading
 SERVICES = {'auth-service', 'edge-router', 'command-service', 'query-service', 'ocr-service'}
 
 
+ARM_BINARIES = {'auth-service':'pfa-native', 'query-service':'pfa-query', 'command-service':'pfa-command'}
+
+
 def build_images(services, env, root, output, jobs=2, executable='buildctl'):
     if not services or any(service not in SERVICES for service in services):
         raise ValueError('Unknown or empty service selection')
@@ -20,6 +23,8 @@ def build_images(services, env, root, output, jobs=2, executable='buildctl'):
         raise ValueError('Duplicate service selection')
     if jobs not in (1, 2):
         raise ValueError('Build concurrency must be one or two')
+    if env.get('PFA_TARGET_PLATFORM') == 'linux/arm64' and 'ocr-service' in services:
+        raise ValueError('OCR runs on Modal for A1')
     source = env['GITHUB_SHA']
     if not re.fullmatch(r'[a-f0-9]{40}', source):
         raise ValueError('Build source must be a full commit SHA')
@@ -67,6 +72,14 @@ def build_images(services, env, root, output, jobs=2, executable='buildctl'):
                    '--opt', f'build-arg:CARGO_MIRROR_URL={env.get("CARGO_MIRROR_URL", "")}',
                    '--secret', 'id=ci_ca,src=/certs/ca.crt', '--output',
                    f'type=image,name={registry}/finance/{service}:{source[:12]},push=true']
+        if env.get('PFA_TARGET_PLATFORM') == 'linux/arm64':
+            # The existing base/* mirror contains Fedora-only manifests.
+            # Use each Dockerfile's upstream multi-platform default on A1.
+            index = command.index(f'build-arg:BASE_IMAGE_REGISTRY={registry}/base')
+            command[index] = 'platform=linux/arm64'
+            if service in ARM_BINARIES:
+                command[command.index(f'dockerfile=./{service}')] = 'dockerfile=./k8s/ci/a1-build'
+                command.extend(['--opt', f'build-arg:BINARY={ARM_BINARIES[service]}'])
         process = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True, bufsize=1,
                                    start_new_session=True)

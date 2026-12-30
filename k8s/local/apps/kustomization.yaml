@@ -2,6 +2,7 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../../apps
+  - external.yaml
 patches:
   - target:
       name: '(ocr-.*|paddle-model-cache|test-data-cleanup.*|canary-traffic.*|rust-canary-health|.*istio.*|minio-ingress|rabbitmq-ingress|postgres-replica-ingress)'
@@ -23,6 +24,12 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 1
+      - op: replace
+        path: /spec/strategy
+        value:
+          canary:
+            maxUnavailable: 0
+            maxSurge: 1
   - target:
       kind: 'Rollout|Deployment'
     patch: |-
@@ -36,14 +43,29 @@ patches:
         path: /data/DB_HOST
         value: postgres-primary
   - target:
+      kind: ConfigMap
+      name: command-service-config
+    patch: |-
+      - op: add
+        path: /data/OBJECT_STORAGE
+        value: r2
+      - op: add
+        path: /data/MINIO_REGION
+        value: auto
+      - op: remove
+        path: /data/MINIO_ENDPOINT
+      - op: remove
+        path: /data/RABBITMQ_HOST
+      - op: remove
+        path: /data/RABBITMQ_PORT
+  - target:
       kind: Rollout
       name: command-service
     patch: |-
-      - op: add
-        path: /spec/template/spec/containers/0/env/-
-        value:
-          name: STORAGE_BACKEND
-          value: r2
+      - op: remove
+        path: /spec/template/spec/containers/0/env/3
+      - op: remove
+        path: /spec/template/spec/containers/0/env/2
       - op: add
         path: /spec/template/spec/containers/0/env/-
         value:

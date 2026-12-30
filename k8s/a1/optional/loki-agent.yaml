@@ -1,0 +1,117 @@
+# Lightweight Promtail log shipper for OCI A1 K3s -> Grafana Cloud Loki.
+# Requires secret pfa/grafana-cloud-logs with keys: url, username, token.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: promtail-a1-config
+  namespace: pfa-system
+  labels:
+    app: loki-agent
+    app.kubernetes.io/part-of: personal-finance-assistant
+data:
+  promtail.yaml: |
+    server:
+      http_listen_port: 9080
+      grpc_listen_port: 0
+    positions:
+      filename: /tmp/positions.yaml
+    clients:
+      - url: __LOKI_URL__/loki/api/v1/push
+        basic_auth:
+          username: __LOKI_USER__
+          password_file: /etc/grafana-cloud/token
+    scrape_configs:
+      - job_name: pfa-pods
+        static_configs:
+          - targets: [localhost]
+            labels:
+              runtime: a1
+              cluster: varavu-a1
+              namespace: pfa
+              __path__: /var/log/pods/pfa_*/*/*.log
+        pipeline_stages:
+          - cri: {}
+          - regex:
+              source: filename
+              expression: '/var/log/pods/pfa_(?P<pod>[^_]+)_[^/]+/(?P<container>[^/]+)/.*'
+          - labels:
+              pod:
+              container:
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loki-agent
+  namespace: pfa-system
+  labels:
+    app: loki-agent
+    app.kubernetes.io/part-of: personal-finance-assistant
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: loki-agent
+  template:
+    metadata:
+      labels:
+        app: loki-agent
+        app.kubernetes.io/part-of: personal-finance-assistant
+    spec:
+      initContainers:
+        - name: render-config
+          image: docker.io/library/busybox:1.36
+          command:
+            - sh
+            - -ec
+            - |
+              URL=$(cat /etc/grafana-cloud/url | sed 's|/loki/api/v1/push$||; s|/$||')
+              USER=$(cat /etc/grafana-cloud/username)
+              sed -e "s|__LOKI_URL__|$URL|g" -e "s|__LOKI_USER__|$USER|g" \
+                /etc/promtail-template/promtail.yaml > /etc/promtail/promtail.yaml
+          volumeMounts:
+            - name: template
+              mountPath: /etc/promtail-template
+              readOnly: true
+            - name: creds
+              mountPath: /etc/grafana-cloud
+              readOnly: true
+            - name: rendered
+              mountPath: /etc/promtail
+      containers:
+        - name: promtail
+          image: grafana/promtail:3.1.1
+          args:
+            - -config.file=/etc/promtail/promtail.yaml
+          resources:
+            requests:
+              cpu: 15m
+              memory: 48Mi
+            limits:
+              cpu: 150m
+              memory: 192Mi
+          volumeMounts:
+            - name: rendered
+              mountPath: /etc/promtail
+              readOnly: true
+            - name: creds
+              mountPath: /etc/grafana-cloud
+              readOnly: true
+            - name: varlogpods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: template
+          configMap:
+            name: promtail-a1-config
+        - name: creds
+          secret:
+            secretName: grafana-cloud-logs
+        - name: rendered
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: varlogpods
+          hostPath:
+            path: /var/log/pods

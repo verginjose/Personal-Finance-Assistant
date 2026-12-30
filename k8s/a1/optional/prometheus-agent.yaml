@@ -1,0 +1,181 @@
+# Lightweight Prometheus Agent for OCI A1 K3s -> Grafana Cloud remote_write.
+# Requires secret pfa/grafana-cloud-metrics with keys: url, username, token.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-a1-config
+  namespace: pfa
+  labels:
+    app: prometheus-agent
+    app.kubernetes.io/part-of: personal-finance-assistant
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 30s
+      external_labels:
+        runtime: a1
+        cluster: varavu-a1
+    scrape_configs:
+      - job_name: auth-service
+        metrics_path: /actuator/prometheus
+        static_configs:
+          - targets: ['auth-service.pfa.svc.cluster.local:9090']
+      - job_name: command-service
+        metrics_path: /actuator/prometheus
+        static_configs:
+          - targets: ['command-service.pfa.svc.cluster.local:8081']
+      - job_name: query-service
+        metrics_path: /actuator/prometheus
+        static_configs:
+          - targets: ['query-service.pfa.svc.cluster.local:8084']
+      - job_name: edge-router
+        metrics_path: /metrics
+        static_configs:
+          - targets: ['edge-router.pfa.svc.cluster.local:9090']
+    remote_write:
+      - url: __GRAFANA_PROM_URL__
+        basic_auth:
+          username: __GRAFANA_PROM_USER__
+          password_file: /etc/grafana-cloud/token
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus-agent
+  namespace: pfa
+  labels:
+    app: prometheus-agent
+    app.kubernetes.io/part-of: personal-finance-assistant
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: prometheus-agent
+  template:
+    metadata:
+      labels:
+        app: prometheus-agent
+        app.kubernetes.io/part-of: personal-finance-assistant
+    spec:
+      initContainers:
+        - name: render-config
+          image: docker.io/library/busybox:1.36
+          command:
+            - sh
+            - -ec
+            - |
+              URL=$(cat /etc/grafana-cloud/url)
+              USER=$(cat /etc/grafana-cloud/username)
+              sed -e "s|__GRAFANA_PROM_URL__|$URL|g" -e "s|__GRAFANA_PROM_USER__|$USER|g" \
+                /etc/prometheus-template/prometheus.yml > /etc/prometheus/prometheus.yml
+          volumeMounts:
+            - name: template
+              mountPath: /etc/prometheus-template
+              readOnly: true
+            - name: creds
+              mountPath: /etc/grafana-cloud
+              readOnly: true
+            - name: rendered
+              mountPath: /etc/prometheus
+      containers:
+        - name: prometheus
+          image: quay.io/prometheus/prometheus:v2.55.1
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --enable-feature=agent
+            - --storage.agent.path=/tmp/wal
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          volumeMounts:
+            - name: rendered
+              mountPath: /etc/prometheus
+              readOnly: true
+            - name: creds
+              mountPath: /etc/grafana-cloud
+              readOnly: true
+            - name: wal
+              mountPath: /tmp/wal
+      volumes:
+        - name: template
+          configMap:
+            name: prometheus-a1-config
+        - name: creds
+          secret:
+            secretName: grafana-cloud-metrics
+        - name: rendered
+          emptyDir: {}
+        - name: wal
+          emptyDir: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-agent-egress
+  namespace: pfa
+spec:
+  podSelector:
+    matchLabels:
+      app: prometheus-agent
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [auth-service, command-service, query-service, edge-router]
+      ports:
+        - protocol: TCP
+          port: 8081
+        - protocol: TCP
+          port: 8084
+        - protocol: TCP
+          port: 9090
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-agent-scrape
+  namespace: pfa
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values: [auth-service, command-service, query-service, edge-router]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: prometheus-agent
+      ports:
+        - protocol: TCP
+          port: 8081
+        - protocol: TCP
+          port: 8084
+        - protocol: TCP
+          port: 9090

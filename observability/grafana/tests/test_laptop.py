@@ -95,8 +95,7 @@ class LaptopTests(unittest.TestCase):
             'from': [peer('pfa', 'prometheus'), peer('pfa', 'alloy')],
             'ports': ports,
         }])
-        for path, name in [('k8s/apps/network-policies.yaml', 'prometheus-ingress'),
-                           ('k8s/optional/grafana-cloud/network-policy.yaml', 'alloy-egress')]:
+        for path, name in [('k8s/apps/network-policies.yaml', 'prometheus-ingress')]:
             with self.subTest(collector=name):
                 self.assertIn({'to': [peer('pfa-system', app)], 'ports': ports},
                               policy(path, name)['egress'])

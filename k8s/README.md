@@ -1,6 +1,6 @@
 # Varavu on K3s
 
-For laptop development use the [local overlays](local/apps) and [local K3s guide](../scripts/README.md#local-k3s). For production use the [A1 deployment runbook](a1/README.md) and [OCI release procedure](../scripts/README.md#release).
+Use the [A1 deployment runbook](a1/README.md) and [OCI release procedure](../scripts/README.md#release).
 
 ## OCI A1
 

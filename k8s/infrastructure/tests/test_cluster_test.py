@@ -592,7 +592,7 @@ class ClusterTestTests(unittest.TestCase):
         expected_dns = {"options": [{"name": "ndots", "value": "1"}]}
         for rel, kind in [
             ("optional/brevo-egress/proxy.yaml", "Deployment"),
-            ("optional/cloudflared.yaml", "Deployment"),
+            ("a1/optional/cloudflared.yaml", "Deployment"),
             ("system/vector.yaml", "DaemonSet"),
             ("ci/runner.yaml", "Deployment"),
             ("optional/grafana-cloud/alloy.yaml", "Deployment"),

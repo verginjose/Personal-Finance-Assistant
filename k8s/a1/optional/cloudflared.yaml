@@ -1,11 +1,6 @@
-# Optional: replaces the `cloudflared` service from docker-compose.
-#
-# Only apply this after you have created a Cloudflare Tunnel whose public
-# hostname routes to http://frontend.pfa.svc.cluster.local:80 (or to the
-# Traefik ingress). The token comes from the CLOUDFLARE_TUNNEL_TOKEN key in the
-# cloudflared-secrets Secret.
-#
-#   kubectl apply -f k8s/optional/cloudflared.yaml
+# OCI only. Keep this outside automated sync until the data cutover.
+# Route the external API hostname to http://edge-router.pfa.svc.cluster.local:8080.
+# Provision cloudflared-secrets on A1 separately, never from Fedora sealed secrets.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

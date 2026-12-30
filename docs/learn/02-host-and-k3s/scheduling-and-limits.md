@@ -67,7 +67,7 @@ Kubernetes kills a container (`OOMKilled`, exit code `137`) the moment its **wor
 
 ## Realistic failure case: `OOMKilled` (`137`) or CPU starvation from probes
 
-1. **Historical `cloudflared` OOMKill:** With a `128Mi` limit, `cloudflared` spiked memory while reconnecting and refreshing tunnel routes, got OOM-killed by the kernel, and caused a brief public outage—which is why [k8s/optional/cloudflared.yaml](../../../k8s/optional/cloudflared.yaml) bumped the limit to `256Mi`.
+1. **Historical `cloudflared` OOMKill:** With a `128Mi` limit, `cloudflared` spiked memory while reconnecting and refreshing tunnel routes, got OOM-killed by the kernel, and caused a brief public outage—which is why [k8s/a1/optional/cloudflared.yaml](../../../k8s/a1/optional/cloudflared.yaml) bumped the limit to `256Mi`.
 2. **RabbitMQ idle CPU from probe VMs:** As explained in [k8s/RUNBOOK.md](../../../k8s/RUNBOOK.md), every `rabbitmq-diagnostics -q ping` probe spawns a short-lived Erlang VM. Under a `500m` CPU limit, eight pings per minute can look like busy broker traffic unless `RABBITMQ_CTL_ERL_ARGS="+S 1:1 +A 2"` constrains the CLI scheduler count.
 
 ## Safe read-only verification commands

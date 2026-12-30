@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import yaml
 
@@ -70,7 +71,38 @@ def ensure_buildkit_dns(path):
         store(path, (text.rstrip() + '\n\n[dns]\n  nameservers = ["127.0.0.11"]\n').encode(), 1000)
 
 
-def prepare():
+def prepare(validate=False):
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=STATE) as tmp:
+        stage = Path(tmp)
+        render_snapshot(stage, validate)
+        if validate:
+            for expected in stage.rglob('*'):
+                if expected.is_file():
+                    current = STATE/expected.relative_to(stage)
+                    if current.read_bytes() != expected.read_bytes():
+                        raise ValueError(f'Stale CI snapshot file: {current}')
+            verify_guard()
+            print('Previous CI snapshot verified.')
+            return
+        GUARD.parent.mkdir(parents=True, exist_ok=True)
+        GUARD.write_text(f'[Service]\nExecStartPre=/usr/bin/test ! -e {OWNER}\n')
+        subprocess.run(['systemctl', 'daemon-reload'], check=True)
+        verify_guard()
+        # Publish the inventory last. Leave promotion state and master.git alone.
+        inventory = STATE/'images.env'
+        inventory.unlink(missing_ok=True)
+        for directory in stage.iterdir():
+            if directory.name != 'images.env':
+                target = STATE/directory.name
+                if target.exists():
+                    shutil.rmtree(target)
+                directory.rename(target)
+        (stage/'images.env').rename(inventory)
+    print('CI prepared. Stop K3s through the runtime CLI before starting Compose CI.')
+
+
+def render_snapshot(stage, validate):
     if OWNER.exists():
         raise SystemExit('Stop Compose CI before preparing the registry')
     subprocess.run(['systemctl', 'is-active', '--quiet', 'k3s'], check=True)
@@ -78,9 +110,6 @@ def prepare():
     path = registry_path(claim, kube('pfa', 'pv', claim['spec']['volumeName']))
     if path.is_symlink() or not (path/'docker/registry/v2/repositories').is_dir():
         raise SystemExit('Missing registry repositories. Check the claim and its contents.')
-    STATE.mkdir(mode=0o700, exist_ok=True)
-    # A failed refresh must not leave up able to use a partial inventory.
-    (STATE/'images.env').unlink(missing_ok=True)
     images = {'REGISTRY_DATA': str(path)}
     # Keep the existing CA split, allowlist, cache GC policies and pinned images.
     # Only the mounted leaf credentials are copied. Never export a CA signing
@@ -93,7 +122,7 @@ def prepare():
         source = ROOT/'k8s/system' if name == 'buildkit' else CI
         resources = [x for x in yaml.safe_load_all((source/f'{name}.yaml').read_text()) if x]
         deployment = next(x for x in resources if x['kind'] == 'Deployment')
-        directory = STATE/deployment['metadata']['name']
+        directory = stage/deployment['metadata']['name']
         spec = deployment['spec']['template']['spec']
         container = spec['containers'][0]
         image = container['image']
@@ -104,7 +133,7 @@ def prepare():
             local = 'varavu-ci-nginx:' + image.split('sha256:')[1]
             if image_key in images and images[image_key] != local:
                 raise ValueError('Proxies must share the pinned Nginx digest')
-            if image_key not in images:
+            if image_key not in images and not validate:
                 # containers/image accepts a digest or a tag, never both.
                 source_ref = re.sub(r':[^/:@]+@', '@', image)
                 subprocess.run(['skopeo', 'copy', '--src-cert-dir', '/etc/rancher/k3s/registry-certs',
@@ -125,23 +154,33 @@ def prepare():
             if not secret.startswith('ci-tls-'):
                 raise ValueError(f'Unexpected credential volume: {secret}')
             data = kube(deployment['metadata']['namespace'], 'secret', secret)['data']
+            if not data or not all(data.values()):
+                raise ValueError(f'Empty CI credentials: {secret}')
             for key, value in data.items():
                 if Path(key).name != key or key in ('.', '..'):
                     raise ValueError('Invalid credential filename')
                 store(directory/vol['name']/key, base64.b64decode(value, validate=True), gid)
-    store(STATE/'buildkitd/seccomp.json', (ROOT/'k8s/system/seccomp/buildkitd.json').read_bytes(), 0)
-    ensure_buildkit_dns(STATE/'buildkitd/buildkitd.toml')
-    store(STATE/'images.env', ''.join(f'{k}={v}\n' for k, v in images.items()).encode(), 0)
-    subprocess.run([*COMPOSE, 'config', '-q'], check=True)
-    GUARD.parent.mkdir(parents=True, exist_ok=True)
-    GUARD.write_text(f'[Service]\nExecStartPre=/usr/bin/test ! -e {OWNER}\n')
-    subprocess.run(['systemctl', 'daemon-reload'], check=True)
-    print('CI prepared. Stop K3s through the runtime CLI before starting Compose CI.')
+    store(stage/'buildkitd/seccomp.json', (ROOT/'k8s/system/seccomp/buildkitd.json').read_bytes(), 0)
+    ensure_buildkit_dns(stage/'buildkitd/buildkitd.toml')
+    store(stage/'images.env', ''.join(f'{k}={v}\n' for k, v in images.items()).encode(), 0)
+    for cert in stage.rglob('*'):
+        if cert.suffix in ('.crt', '.cert'):
+            subprocess.run(['openssl', 'x509', '-in', str(cert), '-noout', '-checkend', '0'], check=True,
+                           stdout=subprocess.DEVNULL)
+    subprocess.run(['docker', 'image', 'inspect', images['NGINX_IMAGE']], check=True,
+                   stdout=subprocess.DEVNULL)
+    compose = COMPOSE.copy()
+    compose[compose.index('--env-file') + 1] = str(stage/'images.env')
+    subprocess.run([*compose, 'config', '-q'], check=True)
+
+
+def verify_guard():
+    if str(OWNER) not in output('systemctl', 'show', '-p', 'ExecStartPre', 'k3s.service'):
+        raise SystemExit('Prepare the K3s service guard first')
 
 
 def up():
-    if str(OWNER) not in output('systemctl', 'show', '-p', 'ExecStartPre', 'k3s.service'):
-        raise SystemExit('Prepare the K3s service guard first')
+    verify_guard()
     path = next(line.split('=', 1)[1] for line in (STATE/'images.env').read_text().splitlines()
                 if line.startswith('REGISTRY_DATA='))
     if Path(path).is_symlink() or not (Path(path)/'docker/registry/v2/repositories').is_dir():
@@ -189,7 +228,7 @@ def down():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['prepare', 'up', 'down', 'status'])
+    parser.add_argument('action', choices=['prepare', 'validate', 'up', 'down', 'status'])
     args = parser.parse_args()
     if os.geteuid() != 0:
         sys.exit('Run with sudo')
@@ -202,8 +241,8 @@ if __name__ == '__main__':
     RUN.mkdir(mode=0o700, exist_ok=True)
     with open('/run/varavu-switch.lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if args.action == 'prepare':
-            prepare()
+        if args.action in ('prepare', 'validate'):
+            prepare(validate=args.action == 'validate')
         elif args.action == 'up':
             up()
         elif args.action == 'down':

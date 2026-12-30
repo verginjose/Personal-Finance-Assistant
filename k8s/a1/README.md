@@ -49,10 +49,7 @@ cross-compiles for Linux AArch64. No host binfmt configuration is needed.
 ./scripts/varavu ci stop
 ```
 
-Use the checkout CLI until the installed CLI has been updated. Stopping this
-CI project preserves named caches. The A1 selection is stored in
-~/.local/state/varavu/a1-ip. To return to legacy CI, stop A1 CI and move this
-marker aside. Keep the active Fedora application and its data until cutover.
+The [CLI guide](../../scripts/README.md) covers runner lifecycle and registry checks. The Fedora K3s cluster is retired. Keep existing backups and the last writable copy until data verification is complete.
 
 ## Cutover gates
 

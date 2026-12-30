@@ -55,6 +55,7 @@ def role_sql(credentials, database='pfa'):
         'REVOKE ALL ON SCHEMA auth,finance,groups,activity FROM PUBLIC;',
         'GRANT USAGE ON SCHEMA auth TO pfa_auth,pfa_command,pfa_query,pfa_grafana;',
         'GRANT SELECT,INSERT,UPDATE ON auth.users TO pfa_auth;',
+        'GRANT SELECT,INSERT,UPDATE,DELETE ON auth.refresh_sessions TO pfa_auth;',
         'GRANT SELECT(id,email,username,role,enabled,account_non_locked,profile_picture,default_currency) ON auth.users TO pfa_command,pfa_query;',
         'GRANT USAGE ON SCHEMA finance,groups,activity TO pfa_command,pfa_query,pfa_grafana;',
         'GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA finance,groups,activity TO pfa_command;',

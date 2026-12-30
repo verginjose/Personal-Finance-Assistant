@@ -98,8 +98,7 @@ class ReleaseTest(unittest.TestCase):
         choices = next(line for line in workflow.splitlines() if 'options: [all,' in line)
         a1 = release['select'](dict(GITHUB_EVENT_NAME='workflow_dispatch', INPUT_SERVICE='all',
                                     PFA_TARGET_PLATFORM='linux/arm64'))
-        self.assertEqual(set(a1), set(cli['OCI_IMAGE_TAGS']))
+        self.assertEqual(set(a1), set(cli['IMAGE_SERVICES']))
         self.assertNotIn('ocr-service', a1)
         self.assertEqual(set(choices.split('[')[1].split(']')[0].split(', ')), set(a1) | {'all'})
-        self.assertEqual(set(cli['IMAGE_SERVICES']), release['SERVICES'])
         self.assertEqual(build['SERVICES'], release['SERVICES'])

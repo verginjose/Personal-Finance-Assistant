@@ -113,9 +113,43 @@ class JourneyTimingTest(unittest.TestCase):
 
         client.call.side_effect = call
         with patch('time.sleep', advance), patch('time.monotonic', lambda: clock):
-            durations = self.runner['ocr_batch'](self.checks, client)
+            batch, durations = self.runner['ocr_batch'](self.checks, client)
+        self.assertEqual(batch, 155.5)
         self.assertEqual(sorted(durations), [155, 155, 155, 155, 155.5])
         self.assertEqual(sum('upload' in c.kwargs for c in client.call.call_args_list), 5)
+
+    def test_ocr_measures_each_upload_and_polls_before_last_acceptance(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from unittest.mock import Mock
+        client = Mock(uid='synthetic')
+        first_poll = Event()
+        clock = 0
+        ids = []
+
+        def call(path, **kwargs):
+            nonlocal clock
+            if 'upload' in kwargs:
+                rid = str(len(ids))
+                ids.append(rid)
+                clock += 1
+                if rid == '4':
+                    self.assertTrue(first_poll.wait(3))
+                return {'receiptId': rid}
+            clock += 1
+            first_poll.set()
+            return {'items': [dict(status='SUCCESS', payload=json.dumps(
+                dict(receiptId=rid, data=dict(amount=10)))) for rid in reversed(ids)]}
+
+        client.call.side_effect = call
+        # Serialize uploads in this clock fixture so starts are exactly 0..4.
+        with patch.dict(self.runner['ocr_batch'].__globals__,
+                        ThreadPoolExecutor=lambda **kw: ThreadPoolExecutor(max_workers=1)), \
+                patch('time.sleep'), patch('time.monotonic', lambda: clock):
+            batch, durations = self.runner['ocr_batch'](self.checks, client)
+        self.assertEqual(batch, 7)
+        self.assertEqual(durations[0], 6)
+        self.assertEqual(sorted(durations), [3, 3, 4, 5, 6])
 
     def test_ocr_rejects_duplicate_ids_and_failed_receipts(self):
         from unittest.mock import Mock
@@ -328,3 +362,20 @@ class JourneyTest(unittest.TestCase):
                     runpy.run_path(str(tmp_script))
                 self.assertEqual(exit_status.exception.code, 0)
                 self.assertEqual(sum('--ocr' in cmd.args[0] for cmd in spawn.call_args_list), expected)
+
+
+class OcrSamplerTest(unittest.TestCase):
+    def test_individual_request_times_require_five_ordered_results(self):
+        run = runpy.run_path
+        for values in ([12, 4, 8, 6, 2], [12, 4], None):
+            with self.subTest(values=values), patch('runpy.run_path', return_value={
+                    'entries': lambda: [], 'sample': lambda _: []}), \
+                    patch.object(Path, 'exists', return_value=True), \
+                    patch.object(Path, 'read_text', return_value=json.dumps({'ocr_upload_to_result_seconds': values})), \
+                    patch.object(Path, 'write_text'), patch.object(Path, 'chmod'), \
+                    patch.object(Path, 'replace'), patch('subprocess.run'):
+                rows = run(str(Path(__file__).with_name('oci')/'sample.py'))['rows']
+                metrics = [row for row in rows if '_ocr_' in row]
+                self.assertEqual(metrics, [] if not values or len(values) != 5 else [
+                    f'varavu_cluster_test_ocr_upload_to_result_seconds{{request="{i}"}} {value}'
+                    for i, value in enumerate(values, 1)])

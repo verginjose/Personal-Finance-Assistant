@@ -2,29 +2,21 @@
 
 # Which network path does a request take?
 
-A working home page verifies the static UI. To check the backend, request `/api/query/health` as well. The Worker serves assets and proxies the API to the connector on whichever deployment currently owns the tunnel.
+A working home page verifies the static UI. To check the backend, request `/api/query/health` as well. The Worker serves assets and proxies the API to the OCI connector after cutover.
 
 ```mermaid
 flowchart LR
     Web["Browser"] --> Worker["Cloudflare Worker"]
     Worker -->|Static files| Assets["Workers Static Assets"]
     Worker -->|API| Origin["api.verginjose.cloud"]
-    Origin --> Tunnel["Active tunnel connector"]
+    Origin --> Tunnel["OCI tunnel connector"]
     Tunnel --> Router["edge-router:8080"]
     Router --> Auth["Auth"]
     Router --> Cmd["Command"]
     Router --> Query["Query"]
 ```
 
-| Entry path | Where the API enters | What to check |
-|---|---|---|
-| Public OCI | Tunnel on the app VM → Compose router | `varavu oci doctor`, then the private data VM connection |
-| Public Fedora Compose | Tunnel container → router on the Docker bridge | `sudo varavu doctor` and the Compose network aliases |
-| Public Fedora K3s | Tunnel pod → router Service | Endpoints, [NetworkPolicy](../../../k8s/apps/network-policies.yaml) and [mesh admission](../../../k8s/apps/mesh-policies.yaml) |
-| Local K3s | [Ingress](../../../k8s/edge/ingress.yaml) for `/api/` → router Service | Host rule and controller availability |
-| Local development | Local web proxy or direct API listener | Configured origin and host port mapping |
-
-The next chapters follow the K3s branch into the pod network. For the two Compose deployments, use the [platform comparison](../00-start/architecture.md#compare-the-three-platforms) to identify the corresponding containers.
+The [OCI connector](cloudflare-tunnel.md) routes to the edge Service. The laptop has no API ingress. Its Tailscale connection carries SSH and authenticated image pushes.
 
 ## Reading order
 

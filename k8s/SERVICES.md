@@ -1,3 +1,5 @@
+> **Historical reference.** This describes a retired deployment. Use the [A1 guide](a1/README.md) for current operations.
+
 # Services and pods — what each one is, and how to debug it
 
 One page per workload: what it does, where it listens, what it needs, how to
@@ -208,7 +210,6 @@ restart statefulset/postgres-primary`); deleting its PVC is not. See
 | `prometheus` | pfa | 9090 | scrapes `/actuator/prometheus` + kubelet cAdvisor (pod metrics), 2Gi PVC |
 | `grafana` | pfa | 3000 | dashboards over Prometheus + ClickHouse |
 | `vector` | pfa | 9090 / 8686 | reads kubelet log files, ships JSON logs to ClickHouse |
-| `cloudflared` | pfa | — | tunnel `verginjose.cloud` → `frontend:80` |
 | `registry` | pfa | 5000 / NodePort 30500 | in-cluster image registry (50Gi PVC) |
 | `buildkitd` | pfa | 1234 | rootless image builder used by CI (40Gi cache PVC) |
 | `ci-runner` | pfa | — | self-hosted GitHub Actions agent |
@@ -220,7 +221,6 @@ kubectl -n pfa port-forward svc/prometheus 9090:9090 &
 curl -s localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.labels.job) \(.health)"'
 # logs pipeline
 kubectl -n pfa logs deploy/vector --tail=50
-kubectl -n pfa logs deploy/cloudflared --tail=30
 # CI
 kubectl -n pfa logs deploy/ci-runner --tail=40
 kubectl -n pfa exec deploy/buildkitd -- buildctl --addr tcp://127.0.0.1:1234 debug workers

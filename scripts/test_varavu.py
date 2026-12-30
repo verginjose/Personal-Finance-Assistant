@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-cli = runpy.run_path(str(HERE/'varavu'))['main'].__globals__
+cli = runpy.run_path(str(HERE/'legacy_runtime.py'))['main'].__globals__
 spec = runpy.run_path(str(HERE/'runtime_spec.py'))
 
 

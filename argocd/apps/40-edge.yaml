@@ -1,6 +1,4 @@
-# Ingress for the app and the public Grafana hostname. The Cloudflare Tunnel
-# (k8s/optional/cloudflared.yaml) is intentionally NOT included: it is optional
-# and only applied when you opt in.
+# Retired Fedora ingress resources. OCI uses argocd/a1.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

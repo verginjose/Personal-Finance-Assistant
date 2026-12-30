@@ -1,3 +1,5 @@
+> **Historical reference.** This describes a retired deployment. Use the [A1 guide](../../../k8s/a1/README.md) for current operations.
+
 [Understand Varavu](../README.md) / [Operations](README.md) / OCI
 
 # Run Varavu on two OCI Micro VMs
@@ -260,7 +262,7 @@ df -h /var/tmp
 bash scripts/oci-stage.sh
 ```
 
-[The staging script](../../../scripts/oci-stage.sh) needs `OCI_DEV_HOST` and a verified SSH host key. [The exporter](../../../scripts/oci-export.sh) starts a disposable, network-isolated copy of PostgreSQL. It streams a logical dump, user count, MinIO data and hashes over SSH. [The integration exporter](../../../scripts/oci-integrations.sh) separately transfers the tunnel token, Brevo settings and available Grafana writer credentials. Anyone with VM administrator access can use those secrets. Keep the archives private and out of Git.
+[The staging script](../../../scripts/oci-stage.sh) needs `OCI_DEV_HOST` and a verified SSH host key. [The exporter](../../../scripts/oci-export.sh) starts a disposable, network-isolated copy of PostgreSQL. It streams a logical dump, user and refresh session counts, MinIO data and hashes over SSH. [The integration exporter](../../../scripts/oci-integrations.sh) separately transfers the tunnel token, Brevo settings and available Grafana writer credentials. Anyone with VM administrator access can use those secrets. Keep the archives private and out of Git.
 
 If only the integration transfer failed, inspect the remote files first. The staging script refuses to overwrite `incoming.tar.gz`. A `.part` file is incomplete. Preserve verified data and retry only the missing transfer.
 
@@ -290,7 +292,7 @@ sudo cp -a imported/minio/. "$dest/"
 sudo chown -R 1000:1000 "$dest"
 ```
 
-The user count checks account migration. The file hashes check the transferred object store, including MinIO metadata. Also open a known record and attachment after sign-in. Neither check alone proves every application operation works.
+Runtime switches compare user and refresh session counts before replacing the destination database. Fedora also reapplies the auth service grants on `auth.refresh_sessions` because the dump omits privileges. The file hashes check the transferred object store, including MinIO metadata. Also open a known record and attachment after sign-in. Neither check alone proves every application operation works.
 
 ## 4. Switch the application and public hostname
 
@@ -425,7 +427,7 @@ Use `sudo systemctl start varavu-oci-test.service` for an extra run. The runner 
 | UI loads, API fails | Check the Worker proxy, tunnel, edge router and `varavu oci doctor`. |
 | Both reads and writes fail | Check PostgreSQL and private network reachability from the app VM. |
 | Upload returns 202, result missing | Follow `ocr-jobs`, the Modal worker, `ocr-results` and the Command notification. A 202 confirms acceptance. |
-| OCR feels slow | Compare the batch maximum (`ocr_seconds`) with the mean (`ocr_mean_seconds`). Both start at batch submission. A gap can indicate one slow result. |
+| OCR feels slow | Grafana shows five timings in submission order. Each clock starts at its own upload and stops when the probe sees the matching result. This includes queue time and notification polling. The separate `ocr_seconds` gauge measures the whole batch. |
 | Dashboard looks green but results are old | Compare `last_run` with `last_success` and `last_ocr`. The OCR age panel turns red after 75 minutes. |
 
 The [retention job](../../../scripts/oci/cleanup.sql) runs on the data VM every 30 minutes. It removes expired synthetic records. See the [journey and retention guide](../../../scripts/oci/README.md) for account selection and timing.

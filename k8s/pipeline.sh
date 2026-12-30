@@ -15,8 +15,6 @@
 #   ./k8s/pipeline.sh --skip-build           # reuse the images already built
 #   ./k8s/pipeline.sh --skip-deploy          # build + validate only
 #   ./k8s/pipeline.sh --skip-ocr             # skip the ~17 GB OCR image
-#   ./k8s/pipeline.sh --with-cloudflared     # force the tunnel even without its Secret
-#                                            # (applied automatically when cloudflared-secrets exists)
 #   PUSH_REGISTRY=ghcr.io/you/pfa ./k8s/pipeline.sh   # build, import, and push
 #
 # Requires a terminal for the `sudo` calls (image import, cluster start).
@@ -31,7 +29,6 @@ SKIP_PUSH=false
 SKIP_DEPLOY=false
 SKIP_OCR=false
 WITH_OCR=false
-WITH_CLOUDFLARED=false
 
 usage() {
   sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -45,7 +42,6 @@ for arg in "$@"; do
     --skip-deploy)     SKIP_DEPLOY=true ;;
     --skip-ocr)        SKIP_OCR=true ;;
     --with-ocr)        WITH_OCR=true ;;
-    --with-cloudflared) WITH_CLOUDFLARED=true ;;
     -h|--help)         usage ;;
     *) echo "Unknown argument: ${arg}" >&2; exit 2 ;;
   esac
@@ -161,7 +157,6 @@ fi
 kubectl apply --dry-run=server -f "${K8S_DIR}/00-namespace.yaml" >/dev/null
 kubectl apply --dry-run=server -f "${K8S_DIR}/infrastructure/" >/dev/null
 kubectl apply --dry-run=server -f "${K8S_DIR}/edge/ingress.yaml" >/dev/null
-kubectl apply --dry-run=server -f "${K8S_DIR}/optional/cloudflared.yaml" >/dev/null
 app_args=()
 for f in "${K8S_DIR}"/apps/*.yaml; do
   [[ "${SKIP_OCR}" == "true" && "$(basename "${f}")" == "ocr-service.yaml" ]] && continue
@@ -180,16 +175,6 @@ else
   apply_args=()
   [[ "${SKIP_OCR}" == "true" ]] && apply_args+=(--skip-ocr)
   [[ "${WITH_OCR}" == "true" ]] && apply_args+=(--with-ocr)
-  # cloudflared is deliberately outside Argo CD (argocd/apps/40-edge.yaml), so
-  # nothing else reconciles its Deployment. Re-apply it on every deploy whenever
-  # its tunnel Secret exists, otherwise manifest changes (e.g. the per-workload
-  # secret split in 0508b5a) never reach the live object.
-  if [[ "${WITH_CLOUDFLARED}" == "true" ]] || \
-     kubectl -n "${NS}" get secret cloudflared-secrets >/dev/null 2>&1; then
-    apply_args+=(--with-cloudflared)
-  else
-    warn "cloudflared skipped: cloudflared-secrets not found (seal it with k8s/seal-secrets.sh)"
-  fi
   "${K8S_DIR}/apply.sh" "${apply_args[@]}"
   ok "deployed"
 fi
@@ -216,10 +201,6 @@ done
     -H 'Host: finance.local' http://127.0.0.1/
   curl -s -o /dev/null -w 'finance.local auth health -> %{http_code}\n' --max-time 10 \
     -H 'Host: finance.local' http://127.0.0.1/api/auth/health
-  echo
-  echo "== public tunnel =="
-  curl -s -o /dev/null -w 'https://verginjose.cloud/ -> %{http_code}\n' --max-time 20 \
-    https://verginjose.cloud/ || echo "public URL unreachable from this host"
 } > "${RUN_DIR}/verify.txt" 2>&1
 
 cat "${RUN_DIR}/verify.txt"

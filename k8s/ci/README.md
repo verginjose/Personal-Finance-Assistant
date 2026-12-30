@@ -1,3 +1,5 @@
+> **Historical reference.** This describes a retired deployment. Use the [A1 guide](../../k8s/a1/README.md) for current operations.
+
 # CI: build → registry → deploy
 
 [CLI guide](../../scripts/README.md) · One workflow has two independent operations. Pushes select build. Only a manual deploy can propose image changes.
@@ -462,8 +464,11 @@ varavu ci prepare
 the pinned images and the mounted TLS secrets. It stages configuration in
 `/etc/varavu-ci` and imports the pinned proxy image into Docker while the
 registry is online. `varavu switch` refreshes it automatically whenever it
-leaves K3s (after stopping CI, before stopping K3s); a failed refresh only
-warns and keeps the previous snapshot. Run it by hand after a certificate
+leaves K3s. It checks the GitHub runner before stopping CI and again after
+preparation. If refresh fails, the switch requires the previous snapshot to
+match the live claim, credentials and pinned configuration. It checks the
+certificate expiry, Docker proxy image, Compose configuration and K3s guard.
+If validation fails, K3s stays up. Run it by hand after a certificate
 rotation, an image change or a PVC replacement if you stay on K3s. The systemd
 drop-in blocks K3s startup while Docker owns the
 claim. Keep the prepared files on the host and out of backups shared with others.
@@ -482,8 +487,9 @@ varavu build auth-service   # optional manual dispatch on master
 gh run list -w build.yml --limit 10
 ```
 
-Only `varavu ci start` starts the Compose CI session. Boot, runtime switches
-and build requests never start it. With K3s stopped the CLI obtains a
+Start a session with `varavu ci start`. A successful runtime switch resumes
+an active session and leaves an idle host idle. Boot and build requests
+leave CI stopped if it was off. With K3s stopped the CLI obtains a
 short-lived registration token and starts the Compose registry, proxies,
 builder and runner. The runner can pick up queued GitHub jobs. With K3s
 running the CLI uses its existing registry and runner and starts only the
@@ -491,7 +497,7 @@ image sync timer. The K3s controllers manage their own workloads.
 
 Wait for jobs, the promotion PR and image sync to finish. Use
 `varavu ci logs buildkitd -f` or `varavu ci logs sync` to follow progress.
-Run `varavu ci stop` to end the session. A platform switch also stops CI. The command stops the
+Run `varavu ci stop` to end the session. A platform switch temporarily stops active CI. The command stops the
 timer and any Compose CI stack while retaining the registry and caches.
 It leaves K3s workloads alone. After a reboot start a new session manually.
 If shutdown fails, inspect `varavu ci status` and retry the stop before

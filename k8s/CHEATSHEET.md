@@ -1,3 +1,5 @@
+> **Historical reference.** This describes a retired deployment. Use the [A1 guide](a1/README.md) for current operations.
+
 # Cheatsheet — learn the stack, then clean it up
 
 `export KUBECONFIG="$HOME/.kube/k3s.yaml"` for every command below.
@@ -58,14 +60,13 @@ The names match docker-compose on purpose: `postgres-primary`, `postgres-replica
 `redis`, `rabbitmq`, `minio`, `clickhouse`, `prometheus`, `grafana`, `vector`,
 `auth-service`, `api-gateway`, `command-service`, `query-service`, `ocr-service`, `frontend`.
 
-### 4. Ingress and the public tunnel
+### 4. Local ingress
 
 ```bash
 kubectl -n pfa get ingress -o wide
 kubectl get ingressclass
 curl -s -H 'Host: finance.local' http://127.0.0.1/api/auth/health
 kubectl -n kube-system logs deploy/traefik --tail=30
-kubectl -n pfa logs deploy/cloudflared --tail=30   # shows the route config
 ```
 
 ### 5. Config and secrets
@@ -203,7 +204,6 @@ See [the release guide](../scripts/README.md) for CI sessions and promotion chec
 ### A. Remove the app, keep the cluster
 
 ```bash
-kubectl delete -f k8s/optional/cloudflared.yaml      # stop the tunnel (keeps it in Cloudflare)
 kubectl delete namespace pfa                         # everything in the app
 sudo rm -rf /var/lib/rancher/k3s/storage/*           # local-path PVC data
 ```

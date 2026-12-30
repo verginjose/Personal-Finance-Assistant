@@ -46,8 +46,9 @@ for i in {1..60}; do
 done
 docker exec "$container" pg_dump -h /tmp -U "$user" -d "$db" -Fc --no-acl > database.dump
 docker exec "$container" psql -X -At -v ON_ERROR_STOP=1 -h /tmp -U "$user" -d "$db" -c 'select count(*) from auth.users' >users.count
+docker exec "$container" psql -X -At -v ON_ERROR_STOP=1 -h /tmp -U "$user" -d "$db" -c 'select count(*) from auth.refresh_sessions' >sessions.count
 docker stop -t 30 "$container" >&2
 container=
 (cd "$src"; find minio -type f -print0 | sort -z | xargs -0 -r sha256sum) >minio.sha256
 sha256sum database.dump >database.sha256
-tar czf - database.dump database.sha256 users.count minio.sha256 -C "$src" minio
+tar czf - database.dump database.sha256 users.count sessions.count minio.sha256 -C "$src" minio

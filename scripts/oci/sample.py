@@ -22,6 +22,12 @@ if result.exists():
                 "last_ocr", "ocr_success", "ocr_seconds", "ocr_mean_seconds"):
         if key in test:
             rows.append(f"varavu_cluster_test_{key} {test[key]}")
+    # journey.py saves completion times in submission order, even when
+    # notifications arrive out of order. Only compare complete batches.
+    times = test.get("ocr_upload_to_result_seconds")
+    if isinstance(times, list) and len(times) == 5:
+        for index, seconds in enumerate(times, 1):
+            rows.append(f'varavu_cluster_test_ocr_upload_to_result_seconds{{request="{index}"}} {seconds}')
 disk = os.statvfs("/")
 rows.append(f"varavu_disk_available_bytes {disk.f_bavail * disk.f_frsize}")
 start = time.monotonic()

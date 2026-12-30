@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - ../../apps
   - external.yaml
+  - edge-router-config.yaml
 patches:
   - target:
       name: '(ocr-.*|paddle-model-cache|test-data-cleanup.*|canary-traffic.*|rust-canary-health|.*istio.*|minio-ingress|rabbitmq-ingress|postgres-replica-ingress)'
@@ -42,6 +43,16 @@ patches:
       - op: replace
         path: /data/DB_HOST
         value: postgres-primary
+  - target:
+      kind: Deployment
+      name: edge-router
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: {name: traefik-config, mountPath: /etc/traefik, readOnly: true}
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value: {name: traefik-config, configMap: {name: edge-router-config}}
   - target:
       kind: ConfigMap
       name: command-service-config

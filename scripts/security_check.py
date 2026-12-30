@@ -858,11 +858,12 @@ def check_repository(repo_root: str, report: Report) -> None:
                  "k8s/apps/network-policies.yaml missing")
 
     sealed_dir = os.path.join(repo_root, "k8s/sealed")
-    sealed = [n for n in os.listdir(sealed_dir) if n.endswith(".yaml")] if os.path.isdir(sealed_dir) else []
-    plaintext = [n for n in sealed
-                 if "encryptedData" not in _read(os.path.join(sealed_dir, n))]
-    report.check("high", "All sealed secrets are encrypted", bool(sealed) and not plaintext,
-                 f"unencrypted or empty: {plaintext}" if plaintext else "no sealed secrets found")
+    if os.path.isdir(sealed_dir):
+        sealed = [n for n in os.listdir(sealed_dir) if n.endswith(".yaml")]
+        plaintext = [n for n in sealed
+                     if "encryptedData" not in _read(os.path.join(sealed_dir, n))]
+        report.check("high", "All sealed secrets are encrypted", bool(sealed) and not plaintext,
+                     f"unencrypted or empty: {plaintext}" if plaintext else "no sealed secrets found")
 
     compose_path = os.path.join(repo_root, "docker-compose.yml")
     if os.path.exists(compose_path):

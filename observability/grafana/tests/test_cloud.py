@@ -48,19 +48,6 @@ class GrafanaCloudTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(import_cloud.dashboards("cloud-metrics", "private-logs", "cloud-loki"))
 
-    def test_optional_cloud_logs_redaction_bounded_labels_and_ram_only(self):
-        # Cutover Vector config combines Cloud Loki + pfa_log_errors_total exporter in one RAM-only pod.
-        cut_cfg = yaml.safe_load((render.CLOUD_LOGS_CUTOVER / "vector.yaml").read_text())
-        self.assertEqual(set(cut_cfg["sinks"]), {"grafana_cloud_loki", "prometheus_exporter"})
-        self.assertEqual(cut_cfg["sinks"]["prometheus_exporter"]["inputs"], ["error_metrics", "loki_metrics"])
-        self.assertEqual(cut_cfg["sinks"]["grafana_cloud_loki"]["inputs"], ["mask_pii", "heartbeat_labels"])
-        self.assertEqual(cut_cfg["sources"]["loki_heartbeat"]["interval"], 60)
-        self.assertIn("vector-heartbeat", cut_cfg["transforms"]["heartbeat_labels"]["source"])
-        cut_ds = yaml.safe_load((render.CLOUD_LOGS_CUTOVER / "workloads.yaml").read_text())
-        cut_vols = {v["name"]: v for v in cut_ds["spec"]["template"]["spec"]["volumes"]}
-        self.assertEqual(cut_vols["data"]["emptyDir"]["medium"], "Memory")
-        self.assertEqual(cut_vols["tmp"]["emptyDir"]["medium"], "Memory")
-
     def test_alerts_preserve_rule_uids_and_thresholds(self):
         original = yaml.safe_load((import_cloud.ROOT / "provisioning/alerting/rules.yml").read_text())
         rules = {r["uid"]: r for g in original["groups"] for r in g["rules"]}

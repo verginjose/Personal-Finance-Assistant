@@ -1,4 +1,4 @@
-> **Historical reference.** This describes a retired deployment. Use the [A1 guide](../k8s/a1/README.md) for current operations.
+> **Historical reference.** For current deployments see [local K3s](README.md#local-k3s) or [OCI A1](README.md#release).
 
 # Varavu on one Fedora host
 

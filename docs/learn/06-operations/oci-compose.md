@@ -1,4 +1,4 @@
-> **Historical reference.** This describes a retired deployment. Use the [A1 guide](../../../k8s/a1/README.md) for current operations.
+> **Historical reference.** For current deployments see [local K3s](../../../scripts/README.md#local-k3s) or [OCI A1](../../../scripts/README.md#release).
 
 [Understand Varavu](../README.md) / [Operations](README.md) / OCI
 

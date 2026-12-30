@@ -44,12 +44,16 @@ cross-compiles for Linux AArch64. No host binfmt configuration is needed.
 ./scripts/varavu ci start
 ./scripts/varavu build all
 ./scripts/varavu runs build
-./scripts/varavu deploy "$RUN_ID" --check
-./scripts/varavu deploy "$RUN_ID"
+```
+
+Select the successful run for the intended commit and follow the [promotion and verification steps](../../scripts/README.md#release).
+
+```bash
+# Once CI is idle
 ./scripts/varavu ci stop
 ```
 
-The [CLI guide](../../scripts/README.md) covers runner lifecycle and registry checks. The Fedora K3s cluster is retired. Keep existing backups and the last writable copy until data verification is complete.
+The [CLI guide](../../scripts/README.md) covers runner lifecycle and registry checks. The [local Fedora cluster](../../scripts/README.md#local-k3s) is for development. It has a separate image store. Keep existing backups and the last writable copy until data verification is complete.
 
 ## Cutover gates
 

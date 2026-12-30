@@ -23,7 +23,7 @@ Varavu is a personal finance app for tracking spending, splitting bills, saving 
 
 ## Architecture Overview
 
-**OCI A1 K3s hosts production.** The [local K3s cluster](scripts/README.md#local-k3s) supports development on Fedora. Fedora builds images and runs tests. Argo CD reads the desired configuration from `master`. Keep the existing data source available until the [cutover checks](k8s/a1/README.md#cutover-gates) pass.
+**OCI A1 K3s hosts production.** Fedora builds images and runs tests. Argo CD reads the desired configuration from `master`. Keep the existing data source available until the [cutover checks](k8s/a1/README.md#cutover-gates) pass.
 
 ```mermaid
 flowchart LR
@@ -56,8 +56,6 @@ The [Worker](frontend/worker.js) serves the web bundle and proxies API requests.
 | Cluster reconciliation | [A1 Argo CD applications](argocd/a1) |
 
 ## Quick Start
-
-For laptop builds, follow [local image import, deployment and DNS recovery](scripts/README.md#local-k3s).
 
 ### OCI A1
 

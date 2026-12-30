@@ -53,15 +53,15 @@ patches:
           name: OCR_MODAL_WAKE_URL
           valueFrom: {secretKeyRef: {name: storage-service-secrets, key: OCR_MODAL_WAKE_URL}}
 images:
-  - name: registry.pfa.svc.cluster.local:30500/finance/auth-service
-    newName: finance/auth-service
+  - name: 127.0.0.1:30500/finance/auth-service
+    newName: docker.io/finance/auth-service
     newTag: local
-  - name: registry.pfa.svc.cluster.local:30500/finance/command-service
-    newName: finance/command-service
+  - name: 127.0.0.1:30500/finance/command-service
+    newName: docker.io/finance/command-service
     newTag: local
-  - name: registry.pfa.svc.cluster.local:30500/finance/query-service
-    newName: finance/query-service
+  - name: 127.0.0.1:30500/finance/query-service
+    newName: docker.io/finance/query-service
     newTag: local
-  - name: registry.pfa.svc.cluster.local:30500/finance/edge-router
-    newName: finance/edge-router
+  - name: 127.0.0.1:30500/finance/edge-router
+    newName: docker.io/finance/edge-router
     newTag: local

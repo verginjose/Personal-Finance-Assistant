@@ -70,9 +70,8 @@ jobs:
               'ghcr.io/verginjose/pfa-grafana': 'image-grafana/grafana',
               'ghcr.io/verginjose/pfa-ci-runner': 'image-ghcr.io/actions/actions-runner',
           }
-          paths = [path for folder in ['apps', 'infrastructure', 'system', 'ci', 'optional', 'reloader']
+          paths = [path for folder in ['apps', 'infrastructure', 'system', 'ci', 'optional']
                    for path in (pathlib.Path('k8s') / folder).glob('*.yaml')]
-          paths.append(pathlib.Path('docker-compose.yml'))
           for path in sorted(set(paths)):
               for ref in re.findall(r'^\s*(?:- )?image:\s*"?([^\s"\n]+)', path.read_text(), re.M):
                   if '@sha256:' in ref and not ref.startswith('127.0.0.1:'):

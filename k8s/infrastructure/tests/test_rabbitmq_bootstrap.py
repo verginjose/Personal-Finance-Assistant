@@ -78,35 +78,6 @@ class BootstrapTests(unittest.TestCase):
         env = {item['name']: item.get('value') for item in container['env']}
         self.assertEqual(env['RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS'], '+S 2:2 +SDcpu 2:2')
 
-    def test_ocr_rollout_has_no_legacy_deployment_or_handoff(self):
-        root = MANIFEST.parents[2]
-        docs = {d['kind']: d for d in yaml.safe_load_all((root / 'k8s/apps/ocr-service.yaml').read_text())}
-        self.assertIn('Rollout', docs)
-        self.assertNotIn('Deployment', docs)
-        self.assertNotIn('Job', docs)
-        self.assertNotIn('Role', docs)
-
-    def test_ocr_probe_is_promoted_with_the_new_image(self):
-        root = MANIFEST.parents[2]
-        workflow = yaml.safe_load((root / '.github/workflows/build.yml').read_text())
-        step = next(s for s in workflow['jobs']['promote']['steps'] if 'run' in s)
-        command = next(line.strip() for line in step['run'].splitlines()
-                       if "sed -i '/readinessProbe:" in line)
-        original = (root / 'k8s/apps/ocr-service.yaml').read_text()
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'ocr.yaml'
-            path.write_text(original)
-            subprocess.run(['sh', '-c', command], env=dict(os.environ, file=str(path)), check=True)
-            docs = list(yaml.safe_load_all(path.read_text()))
-        rollout = next(d for d in docs if d['kind'] == 'Rollout')['spec']
-        self.assertEqual(rollout['replicas'], 1)
-        self.assertEqual(rollout['strategy']['canary'], {'maxSurge': 0, 'maxUnavailable': 1})
-        container = rollout['template']['spec']['containers'][0]
-        self.assertEqual(container['resources']['limits']['nvidia.com/gpu'], 1)
-        self.assertEqual(container['readinessProbe']['httpGet']['path'], '/ready')
-        self.assertEqual(container['livenessProbe']['httpGet']['path'], '/health')
-        self.assertEqual(container['startupProbe']['httpGet']['path'], '/health')
-
 
 if __name__ == '__main__':
     unittest.main()

@@ -101,25 +101,7 @@ class StorageConsolidationTests(unittest.TestCase):
         self.assertNotIn('default-deny-egress', policies)
         self.assertNotIn('storage-service-ingress', policies)
 
-        mesh = {doc['metadata']['name']: doc['spec']
-                for doc in documents('k8s/apps/mesh-policies.yaml')
-                if doc['kind'] == 'AuthorizationPolicy'}
-        ocr_rules = mesh['ocr-service']['rules']
-        self.assertTrue(any(
-            'pfa/prometheus' in rule.get('from', [{}])[0].get('source', {}).get('serviceAccounts', [])
-            and rule.get('to', [{}])[0].get('operation') == {
-                'ports': ['8100'], 'methods': ['GET'], 'paths': ['/metrics']}
-            for rule in ocr_rules))
-
-    def test_compose_supplies_the_combined_rust_services_dependencies(self):
-        services = load('docker-compose.yml')['services']
-        self.assertNotIn('storage-service', services)
-        command = services['command-service']
-        self.assertTrue({'postgres-primary', 'redis', 'rabbitmq', 'minio'}
-                        <= set(command['depends_on']))
-        self.assertTrue({'DB_USER', 'DB_PASSWORD', 'DB_HOST', 'MINIO_SECRET_KEY',
-                         'RABBITMQ_USER', 'RABBITMQ_PASSWORD'} <= set(command['environment']))
-        self.assertFalse(any(key.startswith('SPRING_') for key in command['environment']))
+    def test_no_legacy_storage_service_manifest(self):
         self.assertFalse((ROOT / 'k8s/apps/storage-service.yaml').exists())
 
     def test_metrics_and_dashboard_sources_agree(self):

@@ -15,8 +15,7 @@ spec:
       targetPort: 8081
 ---
 # Non-secret configuration for this service only. Credentials live in the
-# command-service-secrets Secret, rendered by k8s/apply.sh from
-# env/command-service.env.
+# command-service-secrets Secret (matching keys in env/command-service.env).
 apiVersion: v1
 kind: ConfigMap
 metadata:

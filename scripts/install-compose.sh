@@ -40,7 +40,7 @@ for dir in "$etc" "$app"; do
   touch "$dir/.varavu-preparation"
 done
 cd "$src"
-for file in docker-compose.yml compose.shared.yml compose.monitoring.yml compose.grafana-cloud.yml scripts/{runtime_spec.py,container-metrics.py,runtime.sh,migrate-storage.sh,prepare-runtime.py} scripts/systemd/{varavu-sampler.service,varavu-sampler.timer,varavu.service,k3s-varavu.conf} k8s/{finance-deployment.py,host/backup-postgres.sh} k8s/optional/grafana-cloud-cutover/{canary-prometheus.yml,postgres-queries.yaml} observability/prometheus/{render-cloud.py,compose.yml}; do
+for file in docker-compose.yml compose.shared.yml compose.monitoring.yml compose.grafana-cloud.yml scripts/{runtime_spec.py,container-metrics.py,runtime.sh,migrate-storage.sh,prepare-runtime.py} scripts/systemd/{varavu-sampler.service,varavu-sampler.timer,varavu.service,k3s-varavu.conf} k8s/host/backup-postgres.sh k8s/optional/grafana-cloud-cutover/{canary-prometheus.yml,postgres-queries.yaml} observability/prometheus/{render-cloud.py,compose.yml}; do
   mode=644
   if [[ $file == *.sh ]]; then mode=755; fi
   install -D -m "$mode" "$file" "$app/$file"
@@ -102,9 +102,8 @@ recover() {
   echo "Migration failed during $phase" >&2
   if [[ $phase == original ]]; then
     systemctl enable --now k3s &&
-      kubectl wait --for=condition=Ready nodes --all --timeout=180s &&
-      python3 -I k8s/finance-deployment.py resume ||
-      echo "Check K3s and run the resume action after recovery." >&2
+      kubectl wait --for=condition=Ready nodes --all --timeout=180s ||
+      echo "Check K3s after recovery." >&2
   else
     echo "Keep /srv/varavu. Inspect journalctl -u varavu. Recover with sudo /opt/varavu-compose/scripts/runtime.sh k3s" >&2
   fi
@@ -112,7 +111,6 @@ recover() {
 }
 k8s/host/backup-postgres.sh --before-stop
 trap recover EXIT
-python3 -I k8s/finance-deployment.py pause
 systemctl disable k3s
 /usr/local/bin/k3s-killall.sh
 scripts/migrate-storage.sh stage "$etc/plan"

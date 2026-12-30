@@ -29,7 +29,7 @@ spec:
       storage: 5Gi
 ---
 # Non-secret configuration for this service only. Credentials live in the
-# ocr-service-secrets Secret, rendered by k8s/apply.sh from env/ocr-service.env.
+# ocr-service-secrets Secret (matching keys in env/ocr-service.env).
 apiVersion: v1
 kind: ConfigMap
 metadata:

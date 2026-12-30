@@ -45,7 +45,6 @@ print(json.dumps(out))
         -p RuntimeDirectory=varavu -p RuntimeDirectoryMode=0700 -p UMask=0077 \
         --setenv=KUBECONFIG=/etc/rancher/k3s/k3s.yaml \
         /usr/bin/bash "$PWD/scripts/runtime.sh" refresh-images
-      python3 -I k8s/finance-deployment.py pause
       /usr/local/bin/k3s-killall.sh
       systemctl stop k3s-node-ip.service 2>/dev/null || true
     fi
@@ -56,7 +55,6 @@ print(json.dumps(out))
     systemctl start k3s.service
     export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
     kubectl wait --for=condition=Ready nodes --all --timeout=180s
-    python3 -I k8s/finance-deployment.py resume
     # Pod readiness alone also succeeds on a standby waiting for missing WAL.
     for attempt in {1..60}; do
       if kubectl -n pfa --request-timeout=5s exec postgres-primary-0 -c postgres -- \

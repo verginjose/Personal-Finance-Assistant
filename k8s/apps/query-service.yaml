@@ -15,8 +15,7 @@ spec:
       targetPort: 8084
 ---
 # Non-secret configuration for this service only. Credentials live in the
-# query-service-secrets Secret, rendered by k8s/apply.sh from
-# env/query-service.env.
+# query-service-secrets Secret (matching keys in env/query-service.env).
 apiVersion: v1
 kind: ConfigMap
 metadata:

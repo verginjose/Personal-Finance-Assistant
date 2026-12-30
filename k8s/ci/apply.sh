@@ -81,8 +81,7 @@ fi
 
 # ── Runner credentials ──────────────────────────────────────────────────────
 # pfa-ci-secrets is committed encrypted in k8s/sealed/ and decrypted in-cluster
-# by the sealed-secrets controller. Update it with ./k8s/seal-secrets.sh after
-# changing GITHUB_PAT in .env.
+# by the sealed-secrets controller. Update it in k8s/sealed/ after changing GITHUB_PAT.
 echo "==> Applying sealed runner credential"
 kubectl apply -f "${ROOT_DIR}/k8s/sealed/pfa-ci-secrets.yaml"
 for _ in $(seq 1 30); do

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-cli = runpy.run_path(str(HERE/'varavu'))['main'].__globals__
+cli = runpy.run_path(str(HERE/'legacy_runtime.py'))['main'].__globals__
 
 
 class OciCLI(unittest.TestCase):
@@ -86,6 +86,31 @@ class OciCLI(unittest.TestCase):
         export = next(cmd for cmd in self.commands if 'docker inspect' in cmd[-1])
         self.assertEqual(export[-2], 'varavu-data')
         self.assertIn('.minio.sys', export[-1])
+        self.assertIn('SELECT count(*) FROM auth.refresh_sessions', export[-1])
+        self.assertIn('users.count sessions.count', export[-1])
+        subprocess.run(['bash', '-n'], input=export[-1], text=True, check=True)
+
+    def test_session_grants_and_counts_precede_database_swap(self):
+        roles = runpy.run_path(str(HERE/'configure-postgres-roles.py'))
+        credentials = {name: dict(DB_USER=user, DB_PASSWORD='fixture')
+                       for name, user in roles['ROLES'].items()}
+        sql = roles['role_sql'](credentials)
+        grant = 'GRANT SELECT, INSERT, UPDATE, DELETE ON auth.refresh_sessions TO pfa_auth;'
+        self.assertIn(grant.replace(', ', ','), sql)
+        script = (HERE/'oci-import.sh').read_text()
+        before_swap = script[:script.index('ALTER DATABASE')]
+        self.assertIn(grant, before_swap)
+        self.assertIn('SELECT count(*) FROM auth.refresh_sessions', before_swap)
+        self.assertIn('[[ $actual_sessions == "$expected_sessions" ]]', before_swap)
+
+    def test_transfer_to_oci_checks_refresh_sessions(self):
+        with patch.dict(cli, oci_backup=lambda ssh: None,
+                        run_pipe=lambda left, right: self.commands.append(right)):
+            cli['sync_fedora_to_oci_data'](cli['oci_ssh'](None))
+        script = self.commands[-1][-1]
+        subprocess.run(['bash', '-n'], input=script, text=True, check=True)
+        self.assertIn('test "$actual_sessions" = "$expected_sessions"', script[:script.index('ALTER DATABASE')])
+        self.assertIn('users.count sessions.count', (HERE/'oci-export.sh').read_text())
 
     def test_ssh_data_requires_config(self):
         with self.assertRaises(ValueError):
@@ -188,7 +213,7 @@ class OciCLI(unittest.TestCase):
     def test_switch_k3s_to_oci_syncs_images_and_data(self):
         events = []
         with patch.dict(cli,
-                        platform=lambda: 'k3s',
+                        platform=lambda: 'k3s', output=lambda *a: '',
                         oci_sync_images=lambda ssh: events.append(('images', ssh[-1])),
                         sync_fedora_to_oci_data=lambda ssh: events.append(('data_up', ssh[-1]))), \
                 patch.object(sys, 'argv', ['varavu', 'switch', 'oci']):
@@ -209,10 +234,40 @@ class OciCLI(unittest.TestCase):
             if args[-1] == 'prepare':
                 raise subprocess.CalledProcessError(1, args)
 
-        with patch.dict(cli, platform=lambda: 'k3s', call=fake_call, PORTAINER=HERE/'missing'), \
+        with patch.dict(cli, platform=lambda: 'k3s', output=lambda *a: '', call=fake_call, PORTAINER=HERE/'missing'), \
                 patch.object(sys, 'argv', ['varavu', 'switch', 'compose']):
             cli['main']()
-        self.assertEqual([c[-1] for c in self.commands[1:]], ['prepare', 'compose'])
+        self.assertEqual([c[-1] for c in self.commands[1:]], ['prepare', 'validate', 'compose'])
+
+    def test_busy_k3s_runner_blocks_switch_even_without_timer(self):
+        with patch.dict(cli, platform=lambda: 'k3s', output=lambda *a: 'pfa-k3s-official'):
+            with self.assertRaisesRegex(ValueError, 'runner busy'):
+                cli['switch_runtime']('compose')
+        self.assertEqual(self.commands, [('sudo', '-v')])
+
+    def test_job_starting_during_prepare_restores_ci_without_switching(self):
+        replies = iter(['', 'pfa-k3s-official'])
+        with patch.dict(cli, platform=lambda: 'k3s', output=lambda *a: next(replies), ci_active=lambda: True):
+            with self.assertRaisesRegex(ValueError, 'runner busy'):
+                cli['switch_runtime']('compose')
+        self.assertEqual([c[-1] for c in self.commands[1:]], ['stop', 'prepare', 'start'])
+
+    def test_invalid_fallback_blocks_switch(self):
+        def fail(action):
+            raise subprocess.CalledProcessError(1, action)
+        with patch.dict(cli, platform=lambda: 'k3s', output=lambda *a: '', ci_command=fail):
+            with self.assertRaisesRegex(ValueError, 'No verified'):
+                cli['switch_runtime']('compose')
+        self.assertEqual(self.commands, [('sudo', '-v')])
+
+    def test_active_ci_resumes_after_switch(self):
+        for source, target in [('k3s', 'compose'), ('offline', 'k3s'), ('compose', 'k3s')]:
+            self.commands.clear()
+            with patch.dict(cli, platform=lambda: source, output=lambda *a: '', ci_active=lambda: True,
+                            PORTAINER=HERE/'missing'):
+                cli['switch_runtime'](target)
+            self.assertEqual(self.commands[1][-1], 'stop')
+            self.assertEqual([c[-1] for c in self.commands[-2:]], [target, 'start'])
 
     def test_switch_to_k3s_skips_ci_snapshot(self):
         with patch.dict(cli, platform=lambda: 'compose'), \

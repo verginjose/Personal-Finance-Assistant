@@ -2,7 +2,6 @@
 # Deploy the whole Personal Finance Assistant stack to a local cluster.
 #
 #   ./k8s/apply.sh                     # app + infrastructure + observability
-#   ./k8s/apply.sh --with-cloudflared  # also start the Cloudflare tunnel
 #   ./k8s/apply.sh --skip-ocr          # do not deploy the GPU OCR service
 #   ./k8s/apply.sh --with-ocr          # deploy OCR even if no GPU is advertised
 #
@@ -15,12 +14,10 @@ set -euo pipefail
 K8S_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${K8S_DIR}/.." && pwd)"
 NS=pfa
-WITH_CLOUDFLARED=false
 OCR_OVERRIDE=""   # "", "force", "skip"
 
 for arg in "$@"; do
   case "${arg}" in
-    --with-cloudflared) WITH_CLOUDFLARED=true ;;
     --with-ocr)         OCR_OVERRIDE=force ;;
     --skip-ocr)         OCR_OVERRIDE=skip ;;
     -h|--help) sed -n '2,10p' "${BASH_SOURCE[0]}"; exit 0 ;;
@@ -61,12 +58,12 @@ echo "==> Applying sealed secrets"
 # Secrets are committed encrypted in k8s/sealed/ and decrypted in-cluster by
 # the sealed-secrets controller. Regenerate them with ./k8s/seal-secrets.sh
 # after changing .env. One Secret per workload group: postgres, redis,
-# clickhouse, minio, grafana, cloudflared, pfa-ci-secrets (the GitHub runner
+# clickhouse, minio, grafana, pfa-ci-secrets (the GitHub runner
 # token) and one <service>-secrets per application service.
 kubectl apply -f "${K8S_DIR}/sealed/"
 
 echo "==> Waiting for sealed secrets to be decrypted"
-# Derived from k8s/sealed/ so optional secrets (cloudflared) do not block a
+# Derived from k8s/sealed/ so optional secrets do not block a
 # deployment that never sealed them.
 SEALED_NAMES=()
 for f in "${K8S_DIR}"/sealed/*.yaml; do
@@ -178,11 +175,6 @@ echo "==> Applying ingress"
 kubectl apply -f "${K8S_DIR}/edge/ingress.yaml"
 # Grafana's public hostname; Argo CD's is applied by argocd/expose.sh
 kubectl apply -f "${K8S_DIR}/edge/ui-access.yaml"
-
-if [[ "${WITH_CLOUDFLARED}" == "true" ]]; then
-  echo "==> Applying Cloudflare tunnel"
-  kubectl apply -f "${K8S_DIR}/optional/cloudflared.yaml"
-fi
 
 echo
 echo "Deployed. Useful commands:"

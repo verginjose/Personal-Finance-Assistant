@@ -1,3 +1,5 @@
+> **Historical reference.** This describes a retired deployment. Use the [A1 guide](../../k8s/a1/README.md) for current operations.
+
 # Varavu on OCI
 
 The private development deployment and the public deployment use the same
@@ -68,7 +70,7 @@ rotation and persistent uploads. The hourly OCR probe submits the same synthetic
 receipt five times with two uploads in flight. As soon as one upload is accepted,
 the next starts without waiting for OCR. The probe then polls for all five receipt IDs.
 Each result must contain the expected amount within 180 seconds of batch start.
-Grafana shows the time to finish all five and the mean completion time.
+Grafana shows five timings in submission order. Each clock starts at its own upload and stops when the probe sees the matching result. This includes queue time and notification polling. The separate `ocr_seconds` gauge measures the whole batch.
 It reports latency separately from
 functional failures. The runner has 224 MiB of memory and 0.50 CPU. The single
 systemd service times out after 240 seconds and prevents overlapping runs. Check `systemctl list-timers varavu-oci-test.timer`

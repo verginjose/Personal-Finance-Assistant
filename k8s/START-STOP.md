@@ -1,3 +1,5 @@
+> **Historical reference.** This describes a retired deployment. Use the [A1 guide](a1/README.md) for current operations.
+
 # Start, stop, and prove nothing was lost
 
 Everything on this cluster — databases, receipts, images, build cache, the
@@ -166,7 +168,7 @@ count that drops to 0 or the table missing is not.)
 | `kubectl: connection refused` after `start.sh` | API server still booting | wait 30 s; `systemctl status k3s`; `journalctl -u k3s -n 50` |
 | One StatefulSet won't start | its PVC is still bound but the pod is ordered behind another | `kubectl -n pfa get pods`; `kubectl -n pfa describe pod <pod>` |
 | `pfa-apps` shows `OutOfSync` | Argo has not polled yet (≤3 min) or the repo credential expired | `kubectl -n argocd get app pfa-apps -o yaml`; refresh the PAT if it rotated |
-| `start.sh` says namespace `pfa` missing | the app was deleted (`cleanup.sh --app`) | `./k8s/apply.sh --with-cloudflared` to redeploy |
+| `start.sh` says namespace `pfa` missing | the app was deleted (`cleanup.sh --app`) | `./k8s/apply.sh` to redeploy |
 | Builds queue forever in GitHub | runner offline (k3s stopped) | start the cluster; the runner reconnects automatically |
 
 ## What *does* delete data

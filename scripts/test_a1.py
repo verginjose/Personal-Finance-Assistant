@@ -1,5 +1,7 @@
 """Test the remote registry boundary without requiring any live credentials."""
 import hashlib
+import tempfile
+import sys
 import json
 from pathlib import Path
 import runpy
@@ -15,6 +17,31 @@ cli = runpy.run_path(str(HERE/'varavu'))
 
 
 class A1Test(unittest.TestCase):
+    def test_retired_commands_fail_before_touching_either_host(self):
+        for args in [('switch','compose'), ('switch','k3s'), ('boot','compose'),
+                     ('oci','start'), ('build','ocr-service'), ('ci','logs','sync')]:
+            result = subprocess.run([sys.executable, HERE/'varavu', *args],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn('invalid choice', result.stderr)
+
+    def test_missing_node_never_selects_a_local_runtime(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.dict(cli['main'].__globals__, A1_STATE=Path(folder)/'missing'), \
+                    patch('sys.argv', ['varavu','status']), patch('subprocess.run') as run:
+                with self.assertRaisesRegex(ValueError, 'prepare --a1'):
+                    cli['main']()
+                run.assert_not_called()
+
+    def test_tunnel_is_scoped_to_the_a1_overlay(self):
+        base = HERE.parent/'k8s'
+        self.assertNotIn('cloudflared', subprocess.check_output(
+            ['kubectl','kustomize',base/'apps'], text=True))
+        rendered = subprocess.check_output(['kubectl','kustomize',base/'a1/apps'], text=True)
+        self.assertIn('name: cloudflared-egress', rendered)
+        self.assertIn('app: cloudflared', rendered)
+        self.assertFalse((base/'sealed/cloudflared-secrets.yaml').exists())
+
     def test_builder_only(self):
         project = ci['project']('100.64.0.5')
         spec = json.loads(project)
@@ -59,7 +86,7 @@ class A1Test(unittest.TestCase):
         self.assertEqual({d['metadata']['name'] for d in registry}, {'registry','registry-data','registry-config'})
         self.assertEqual({d['metadata']['name'] for d in render('data')}, {'postgres-primary','redis'})
         workloads = [d for d in render('apps') if d['kind'] in ('Deployment','Rollout')]
-        self.assertEqual({d['metadata']['name'] for d in workloads}, set(cli['OCI_IMAGE_TAGS']))
+        self.assertEqual({d['metadata']['name'] for d in workloads}, set(cli['IMAGE_SERVICES']))
         for item in workloads:
             self.assertEqual(item['spec']['replicas'],1)
             self.assertNotIn('sidecar.istio.io/inject', item['spec']['template']['metadata']['labels'])

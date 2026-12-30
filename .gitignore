@@ -16,6 +16,7 @@ env/*.local.env
 # Frontend
 frontend/node_modules/
 frontend/dist/
+.wrangler/
 *.jar
 node_modules/
 # local pipeline artifacts

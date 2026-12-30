@@ -59,6 +59,7 @@ user=$(cat "$creds/DB_USER")
 db=$(cat "$creds/DB_NAME")
 [[ $db =~ ^[A-Za-z0-9_]+$ && $user =~ ^[A-Za-z0-9_]+$ ]] || { echo "Unexpected DB identifiers" >&2; exit 1; }
 expected_users=$(tr -d '[:space:]' <"$tmp/imported/users.count")
+expected_sessions=$(tr -d '[:space:]' <"$tmp/imported/sessions.count")
 [[ $expected_users =~ ^[0-9]+$ ]] || { echo "Invalid users.count" >&2; exit 1; }
 
 image=ghcr.io/verginjose/pfa-postgres@sha256:819563eddf8f7bb6bc2f2436be6a5628db113b54222f09373e7390e46794f460
@@ -103,7 +104,10 @@ docker exec -i "$container" pg_restore -h /tmp -U "$user" -d "$incoming_db" \
 
 actual_users=$(docker exec "$container" psql -X -At -h /tmp -U "$user" -d "$incoming_db" -v ON_ERROR_STOP=1 \
   -c 'SELECT count(*) FROM auth.users')
+actual_sessions=$(docker exec "$container" psql -X -At -h /tmp -U "$user" -d "$incoming_db" -v ON_ERROR_STOP=1 \
+  -c 'SELECT count(*) FROM auth.refresh_sessions')
 [[ $actual_users == "$expected_users" ]] || { echo "User count mismatch: $actual_users != $expected_users" >&2; exit 1; }
+[[ $actual_sessions == "$expected_sessions" ]] || { echo "Session count mismatch: $actual_sessions != $expected_sessions" >&2; exit 1; }
 
 # Re-apply Fedora's scoped role privileges (matching scripts/configure-postgres-roles.py).
 docker exec -i "$container" psql -X -h /tmp -U "$user" -d "$incoming_db" -v ON_ERROR_STOP=1 <<SQL
@@ -118,6 +122,7 @@ BEGIN
     REVOKE ALL ON SCHEMA auth, finance, groups, activity FROM PUBLIC;
     GRANT USAGE ON SCHEMA auth TO pfa_auth, pfa_command, pfa_query, pfa_grafana;
     GRANT SELECT, INSERT, UPDATE ON auth.users TO pfa_auth;
+    GRANT SELECT, INSERT, UPDATE, DELETE ON auth.refresh_sessions TO pfa_auth;
     GRANT SELECT(id, email, username, role, enabled, account_non_locked, profile_picture, default_currency) ON auth.users TO pfa_command, pfa_query;
     GRANT USAGE ON SCHEMA finance, groups, activity TO pfa_command, pfa_query, pfa_grafana;
     GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA finance, groups, activity TO pfa_command;

@@ -13,7 +13,7 @@ flowchart LR
   F --> N["01 · Network"]
 ```
 
-Start with the [platform comparison](architecture.md) and run `varavu status` from the laptop if you have a configured installation. Follow the expense walkthrough using the database path for your deployment.
+Start with the [deployment overview](architecture.md) and run `varavu status` from the laptop if you have a configured installation. Follow the expense walkthrough through the PostgreSQL primary.
 
 ## Reading order
 
@@ -27,5 +27,4 @@ Start with the [platform comparison](architecture.md) and run `varavu status` fr
 ## Prerequisites and companion docs
 
 - No prior Kubernetes or Rust experience is required to start; each guide introduces acronyms on first use.
-- Distinguish **checked-in defaults** (what lives in `k8s/`, `argocd/`, and Rust/JS source) from **local Compose** ([docker-compose.yml](../../../docker-compose.yml)), **historical files** (such as `observability/clickhouse/`), **optional components** (`k8s/optional/cloudflared.yaml`), and **live runtime facts** that require cluster or Cloudflare dashboard access.
-- Operational shortcuts live in [k8s/SERVICES.md](../../../k8s/SERVICES.md), [k8s/RUNBOOK.md](../../../k8s/RUNBOOK.md), and [k8s/CHEATSHEET.md](../../../k8s/CHEATSHEET.md).
+- Use the [A1 runbook](../../../k8s/a1/README.md) for deployment and the [CLI reference](../../../scripts/README.md) for operations.

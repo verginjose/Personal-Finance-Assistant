@@ -1,5 +1,5 @@
 """Run isolated pairs of synthetic users through the shared Cluster Test."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import contextlib
 import hashlib
 import hmac
@@ -77,43 +77,56 @@ def ocr_batch(test, client):
     fixture = ('receipt.png', 'image/png', (root / 'receipt.png').read_bytes())
     started = time.monotonic()
 
-    def upload(_):
+    def upload():
+        sent = time.monotonic()
         response = client.call(f'/api/bill/process/{client.uid}', upload=fixture)
-        return response['receiptId']
+        return response['receiptId'], sent
 
-    # Match the command service's two upload slots. A 202 frees a worker
-    # for the next upload while RabbitMQ handles the accepted receipt.
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        ids = list(pool.map(upload, range(5)))
-    pending = set(ids)
-    if len(pending) != 5 or not all(pending):
-        raise RuntimeError('Expected five distinct receipt IDs')
-
-    # Notifications can arrive out of order and repeat across polls.
+    # Keep both upload slots busy. Poll in parallel so a slow fifth upload
+    # does not set a lower bound on the first receipt's measured latency.
+    accepted = {}
     completed = {}
-    while pending:
-        remaining = 180 - (time.monotonic() - started)
-        if remaining <= 0:
-            raise TimeoutError('OCR batch timed out')
-        time.sleep(min(1 if not completed else 0.5, remaining))
-        rows = client.call('/api/command/notifications')['items']
-        elapsed = time.monotonic() - started
-        if elapsed > 180:
-            raise TimeoutError('OCR batch timed out')
-        for row in rows:
-            payload = row.get('payload') or ''
-            if not any(receipt_id in payload for receipt_id in pending):
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        uploads = [pool.submit(upload) for _ in range(5)]
+        outstanding = set(uploads)
+        while len(completed) < len(uploads):
+            remaining = 180 - (time.monotonic() - started)
+            if remaining <= 0:
+                raise TimeoutError('OCR batch timed out')
+            interval = min(0.5, remaining)
+            if outstanding:
+                done, outstanding = wait(outstanding, timeout=interval)
+                for future in done:
+                    receipt_id, sent = future.result()
+                    if not receipt_id or receipt_id in accepted:
+                        raise RuntimeError('Expected five distinct receipt IDs')
+                    accepted[receipt_id] = sent
+            else:
+                time.sleep(interval)
+            pending = accepted.keys() - completed.keys()
+            if not pending:
                 continue
-            event = json.loads(payload)
-            receipt_id = event.get('receiptId')
-            if receipt_id not in pending:
-                continue
-            test['require'](row['status'] == 'SUCCESS', 'statement processing failed')
-            if float(event['data']['amount']) != 10:
-                raise RuntimeError('Unexpected OCR amount')
-            completed[receipt_id] = round(elapsed, 2)
-            pending.remove(receipt_id)
-    return [completed[receipt_id] for receipt_id in ids]
+            rows = client.call('/api/command/notifications')['items']
+            observed = time.monotonic()
+            if observed - started > 180:
+                raise TimeoutError('OCR batch timed out')
+            for row in rows:
+                payload = row.get('payload') or ''
+                if not any(receipt_id in payload for receipt_id in pending):
+                    continue
+                event = json.loads(payload)
+                receipt_id = event.get('receiptId')
+                if receipt_id not in pending:
+                    continue
+                test['require'](row['status'] == 'SUCCESS', 'statement processing failed')
+                if float(event['data']['amount']) != 10:
+                    raise RuntimeError('Unexpected OCR amount')
+                completed[receipt_id] = observed
+                pending.remove(receipt_id)
+
+    # Futures retain submission order, independent of acceptance and result order.
+    durations = [round(completed[rid] - sent, 2) for rid, sent in (f.result() for f in uploads)]
+    return round(max(completed.values()) - started, 2), durations
 
 
 def wait_for_health(test, client, api):
@@ -161,7 +174,7 @@ def journey(slot, other):
                 if '--ocr' in sys.argv:
                     stage = 'ocr'
                     ocr_success = 0
-                    ocr_seconds = ocr_batch(test, client)
+                    batch_seconds, ocr_seconds = ocr_batch(test, client)
                     ocr_success = 1
                 readers = '--reports' in sys.argv
                 stages = ('session', 'reports') if readers else (
@@ -218,9 +231,9 @@ def journey(slot, other):
     if ocr_success is not None:
         payload['ocr_success'] = ocr_success
     if ocr_seconds is not None:
-        payload['ocr_seconds'] = max(ocr_seconds)
+        payload['ocr_seconds'] = batch_seconds
         payload['ocr_mean_seconds'] = round(sum(ocr_seconds) / len(ocr_seconds), 2)
-        payload['ocr_image_seconds'] = ocr_seconds
+        payload['ocr_upload_to_result_seconds'] = ocr_seconds
     return payload
 
 
@@ -282,7 +295,7 @@ def main():
         result['last_ocr'] = now if ocr else last_ocr
         if 'ocr_success' in previous:
             result['ocr_success'] = previous['ocr_success']
-        timing_keys = ('ocr_seconds', 'ocr_mean_seconds', 'ocr_image_seconds')
+        timing_keys = ('ocr_seconds', 'ocr_mean_seconds', 'ocr_upload_to_result_seconds')
         if not ocr:
             result.update({key: previous[key] for key in timing_keys if key in previous})
         turn = previous.get('next_turn', 0)

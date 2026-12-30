@@ -8,13 +8,13 @@ user=$(id -un)
 base=/opt/varavu-ci
 timer=varavu-promote.timer
 case ${1:-} in
-  prepare|start)
+  prepare|validate|start)
     if systemctl is-active --quiet "$timer"; then
       echo 'CI session already active. Run varavu ci status or varavu ci stop.' >&2
       exit 1
     fi
-    if [[ $1 == prepare ]]; then
-      sudo python3 -I scripts/ci/compose-ci.py prepare
+    if [[ $1 != start ]]; then
+      sudo python3 -I scripts/ci/compose-ci.py "$1"
       exit 0
     fi
     sudo test -s /etc/varavu-ci/images.env || { echo 'Run varavu ci prepare while K3s is up.' >&2; exit 1; }
@@ -22,7 +22,7 @@ case ${1:-} in
     [[ $mode == active || $mode == inactive ]] || exit 1
     # The timer must never execute a script from a writable working tree.
     sudo install -d -m 700 "$base/scripts"
-    sudo install -m 600 scripts/ci/promote-compose.py scripts/{prepare-runtime.py,runtime_spec.py,varavu} "$base/scripts/"
+    sudo install -m 600 scripts/ci/promote-compose.py scripts/{prepare-runtime.py,runtime_spec.py,legacy_runtime.py} "$base/scripts/"
     sudo tee /etc/systemd/system/varavu-promote.service >/dev/null <<UNIT
 [Unit]
 Description=Sync merged Varavu images across Fedora and OCI

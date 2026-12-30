@@ -43,7 +43,7 @@ Each top-level folder maps cleanly to one responsibility. When a feature crosses
 | Metrics & alerts | RAM-only Prometheus (`remote_write`, `runtime="k3s"`) → Grafana Cloud | RAM-only Prometheus (`remote_write`, `runtime="compose"`) + `varavu-sampler.timer` → Grafana Cloud | Local Prometheus & Grafana |
 | Log storage | Vector DaemonSet → Grafana Cloud Loki (local VictoriaLogs scaled to `0`) | `varavu-loki.timer` (`compose-loki.py`) → Grafana Cloud Loki | Local VictoriaLogs (`127.0.0.1:9428`) |
 | Persistent data | `/srv/varavu/*` bind-mounted over K3s PVCs (`runtime.sh bind`) | `/srv/varavu/*` mounted directly (`:z`) | Named Docker volumes |
-| Public tunnel | Optional (`k8s/optional/cloudflared.yaml`) | Included (`cloudflared` service, encrypted token) | Optional (`cloudflared` service) |
+| Public tunnel | Optional (`k8s/a1/optional/cloudflared.yaml`) | Included (`cloudflared` service, encrypted token) | Optional (`cloudflared` service) |
 | Service mesh | Opt-in Istio sidecars (`argocd/istio/install.sh`) | Not used | Not used |
 | App replicas | Auth/Command/Query = 2 (`Rollout`), Frontend/OCR = 1 (`Rollout`), Edge = 1 (`Deployment`) | 1 container per service (synced from registry by digest) | 1 container per service |
 

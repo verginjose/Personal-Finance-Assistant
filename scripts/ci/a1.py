@@ -120,6 +120,7 @@ def main(action, *args):
         try:
             compose('up','-d','--wait','--wait-timeout','120')
         except BaseException:
+            subprocess.run([*cmd,'logs','--tail','40'], check=False)
             compose('down')
             raise
         finally:

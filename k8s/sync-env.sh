@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Push the repo-level .env into the per-workload Secrets (postgres-secrets,
 # redis-secrets, clickhouse-secrets, minio-secrets, grafana-secrets,
-# cloudflared-secrets, pfa-ci-secrets) and into each <service>-secrets Secret
+# pfa-ci-secrets) and into each <service>-secrets Secret
 # declared by env/<service>.env, then roll every workload that consumes any of
 # them so running pods pick up the new values.
 #

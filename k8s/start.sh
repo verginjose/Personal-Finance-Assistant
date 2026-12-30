@@ -437,7 +437,7 @@ ok "node Ready ($(kubectl get nodes -o jsonpath='{.items[0].metadata.name}'))"
 
 if ! kubectl get namespace "${NS}" >/dev/null 2>&1; then
   warn "namespace ${NS} does not exist"
-  echo "    deploy it with: ./k8s/apply.sh --with-cloudflared"
+  echo "    deploy it with: ./k8s/apply.sh"
   exit 1
 fi
 
@@ -540,19 +540,6 @@ fi
 
 # ── 4. how to reach it ───────────────────────────────────────────────────────
 step "access"
-# The tunnel re-registers with Cloudflare a few seconds after the cluster
-# comes back, so a single probe at boot reports a spurious 502.
-if kubectl -n "${NS}" get deployment cloudflared >/dev/null 2>&1; then
-  public=""
-  for _ in $(seq 1 6); do
-    public="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://verginjose.cloud/ || true)"
-    [[ "${public}" =~ ^[23] ]] && break
-    sleep 5
-  done
-else
-  public="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://verginjose.cloud/ || true)"
-fi
-printf '    public         https://verginjose.cloud  (HTTP %s)\n' "${public:-unreachable}"
 printf '    ingress        http://finance.local      (needs the /etc/hosts entry)\n'
 if ${START_PF}; then
   printf '    frontend       http://localhost:3001\n'

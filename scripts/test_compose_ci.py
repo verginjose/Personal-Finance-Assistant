@@ -63,6 +63,20 @@ class ComposeCI(unittest.TestCase):
         self.assertFalse(any('registry-client' in x for x in services['buildkitd']['volumes']))
         self.assertEqual(services['registry']['ports'], ['127.0.0.1:30500:5000'])
 
+    def test_failed_refresh_preserves_snapshot_and_validation_checks_live_files(self):
+        ci['prepare']()
+        self.run.side_effect = subprocess.CalledProcessError(1, 'skopeo')
+        with self.assertRaises(subprocess.CalledProcessError):
+            ci['prepare']()
+        self.run.side_effect = None
+        ci['prepare'](validate=True)
+        (self.root/'registry/tls/ca.crt').unlink()
+        (self.root/'registry/tls/ca.crt').write_bytes(b'stale')
+        with self.assertRaisesRegex(ValueError, 'Stale CI snapshot'):
+            ci['prepare'](validate=True)
+        ci['prepare']()
+        self.assertEqual((self.root/'registry/tls/ca.crt').read_bytes(), b'fixture')
+
     def test_rejects_recreated_claim_and_wrong_volume(self):
         for key, value in [('uid', 'another'), ('name', 'buildkit-cache')]:
             volume = resources('pfa', 'pv', PVC)

@@ -169,7 +169,6 @@ def prepare():
         'redis-secrets': 'REDIS_PASSWORD',
         'rabbitmq-secrets': 'RABBITMQ_USER RABBITMQ_PASSWORD',
         'minio-secrets': 'MINIO_ROOT_PASSWORD',
-        'cloudflared-secrets': 'CLOUDFLARE_TUNNEL_TOKEN',
         'auth-recovery-mail': 'BREVO_API_KEY BREVO_SENDER_EMAIL',
     }.items():
         data = secret(name)

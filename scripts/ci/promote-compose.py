@@ -13,7 +13,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 if HERE.name == 'ci':
     HERE = HERE.parent
-cli = runpy.run_path(str(HERE/'varavu'))
+cli = runpy.run_path(str(HERE/'legacy_runtime.py'))
 runtime = runpy.run_path(str(HERE/'prepare-runtime.py'))
 OWNER = Path('/run/varavu-ci/registry-in-use')
 STATE = Path('/etc/varavu-ci')

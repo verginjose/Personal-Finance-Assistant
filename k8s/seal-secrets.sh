@@ -7,7 +7,7 @@
 #
 # Every Secret is scoped to the workload that consumes it: postgres-secrets,
 # redis-secrets, clickhouse-secrets, minio-secrets, grafana-secrets,
-# cloudflared-secrets, pfa-ci-secrets and one <service>-secrets per app.
+# pfa-ci-secrets and one <service>-secrets per app.
 # Source of truth is the repo-root .env (plus env/<service>.env for the app
 # layer). Nothing plaintext is written to disk — each Secret is generated in
 # memory and piped straight into kubeseal. Commit k8s/sealed/*.yaml.
@@ -188,15 +188,6 @@ fi
 if wanted grafana-secrets; then
   seal_envkeys grafana-secrets GRAFANA_ADMIN_PASSWORD
 fi
-# Optional: only exists when a Cloudflare tunnel is in use.
-if wanted cloudflared-secrets; then
-  if grep -qE '^CLOUDFLARE_TUNNEL_TOKEN=.+' "${ENV_FILE}"; then
-    seal_envkeys cloudflared-secrets CLOUDFLARE_TUNNEL_TOKEN
-  else
-    echo "  skipping cloudflared-secrets (CLOUDFLARE_TUNNEL_TOKEN not set in .env)"
-  fi
-fi
-
 # 2. CI secret: GitHub App credentials for the self-hosted runner.
 #
 # The app is used only to mint a runner registration token, so it needs

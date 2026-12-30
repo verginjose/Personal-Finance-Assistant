@@ -3,7 +3,15 @@ kind: Kustomization
 resources:
   - ../../apps
   - external.yaml
+  - tunnel-egress.yaml
 patches:
+  - target:
+      kind: NetworkPolicy
+      name: edge-router-ingress
+    patch: |-
+      - op: add
+        path: /spec/ingress/0/from/1
+        value: {podSelector: {matchLabels: {app: cloudflared}}}
   - target:
       name: '(ocr-.*|paddle-model-cache|synthetic-receipts|cluster-test.*|test-data-cleanup.*|canary-traffic.*|rust-canary-health|.*istio.*|minio-ingress|rabbitmq-ingress|postgres-replica-ingress)'
     patch: |-

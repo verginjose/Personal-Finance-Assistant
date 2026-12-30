@@ -51,9 +51,6 @@ spec:
           kubernetes.io/metadata.name: kube-system
     - podSelector:
         matchLabels:
-          app: cloudflared
-    - podSelector:
-        matchLabels:
           app: cluster-test
     ports:
     - protocol: TCP
@@ -694,44 +691,5 @@ spec:
     - ipBlock:
         cidr: 0.0.0.0/0
     ports:
-    - protocol: TCP
-      port: 443
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: cloudflared-egress
-  namespace: pfa
-spec:
-  podSelector:
-    matchLabels:
-      app: cloudflared
-  policyTypes:
-  - Egress
-  egress:
-  - to:
-    - podSelector:
-        matchLabels:
-          app: edge-router
-    ports:
-    - protocol: TCP
-      port: 8080
-  - to:
-    - namespaceSelector:
-        matchLabels:
-          kubernetes.io/metadata.name: kube-system
-    ports:
-    - protocol: TCP
-      port: 80
-    - protocol: TCP
-      port: 8000
-  - to:
-    - ipBlock:
-        cidr: 0.0.0.0/0
-    ports:
-    - protocol: UDP
-      port: 7844
-    - protocol: TCP
-      port: 7844
     - protocol: TCP
       port: 443

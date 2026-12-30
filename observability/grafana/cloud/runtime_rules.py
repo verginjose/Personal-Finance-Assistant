@@ -148,10 +148,6 @@ def dashboards():
         yield {'folderUid':FOLDERS[runtime],'dashboard':dash}
 
 
-    from compose_dashboards import render
-    yield from render()
-
-
 def migrate(old, loki_uid='grafanacloud-logs'):
     rule = copy.deepcopy(old)
     if rule['uid'] == HEARTBEAT_RULE:

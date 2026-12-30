@@ -1,3 +1,5 @@
+> **Historical reference.** This describes a retired deployment. Use the [A1 guide](../k8s/a1/README.md) for current operations.
+
 # Varavu on one Fedora host
 
 From the repository root run `sudo ./scripts/install-compose.sh`.
@@ -37,7 +39,8 @@ The optional [Compose runner and shared registry](../k8s/ci/README.md#run-ci-wit
 run separately from the app. From the trusted checkout use `varavu ci prepare`
 once with K3s online. Use `varavu ci start`, `varavu ci status` and
 `varavu ci stop` to control each session. Start explicitly after a reboot.
-A platform switch stops the session before handing off registry ownership. Use
+A platform switch pauses active CI during registry handoff and resumes it
+after the target starts. If CI was off, it stays off. Use
 `varavu build auth-service` for a build and `varavu deploy RUN_ID` for a
 separate release. See the [CLI reference](README.md). When K3s is online, the
 session reuses its CI services and starts only the image sync timer.

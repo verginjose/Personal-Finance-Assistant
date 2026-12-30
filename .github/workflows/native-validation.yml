@@ -21,7 +21,6 @@ on:
       - requests/test_ocr_capture.py
       - requests/test_home_thermal_guard.py
       - k8s/cluster-test/**
-      - docker-compose.yml
       - docs/offline-capability-matrix.md
       - db-init/**
       - edge-router/**

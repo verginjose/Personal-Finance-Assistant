@@ -1,8 +1,0 @@
-[Unit]
-Description=Sample OCI services every minute
-[Timer]
-OnBootSec=45s
-OnUnitActiveSec=60s
-AccuracySec=2s
-[Install]
-WantedBy=timers.target

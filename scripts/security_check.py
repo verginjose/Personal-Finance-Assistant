@@ -864,9 +864,11 @@ def check_repository(repo_root: str, report: Report) -> None:
     report.check("high", "All sealed secrets are encrypted", bool(sealed) and not plaintext,
                  f"unencrypted or empty: {plaintext}" if plaintext else "no sealed secrets found")
 
-    compose = _read(os.path.join(repo_root, "docker-compose.yml"))
-    report.check("medium", "No privileged containers in compose",
-                 "privileged: true" not in compose, "privileged: true in docker-compose.yml")
+    compose_path = os.path.join(repo_root, "docker-compose.yml")
+    if os.path.exists(compose_path):
+        compose = _read(compose_path)
+        report.check("medium", "No privileged containers in compose",
+                     "privileged: true" not in compose, "privileged: true in docker-compose.yml")
 
     apps_dir = os.path.join(repo_root, "k8s/apps")
     latest: list[str] = []

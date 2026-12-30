@@ -275,6 +275,32 @@ def grafana(args):
     call(*cmd)
 
 
+def k3s_parser(sub):
+    k3s = sub.add_parser('k3s', help='Manage local laptop K3s for learning (no runtime switch)')
+    actions = k3s.add_subparsers(dest='action', required=True)
+    actions.add_parser('start', help='Enable and start local K3s')
+    actions.add_parser('stop', help='Stop local K3s')
+    actions.add_parser('status', help='Show local K3s service, nodes and pods')
+    apply_cmd = actions.add_parser('apply', help='Render or apply local K8s manifests')
+    apply_cmd.add_argument('target', nargs='?', default='apps', choices=['apps', 'data'])
+    apply_cmd.add_argument('--dry-run', action='store_true', help='Render with kubectl kustomize only')
+
+
+def local_k3s(args):
+    if args.action == 'start':
+        return call('sudo', 'systemctl', 'enable', '--now', 'k3s')
+    if args.action == 'stop':
+        return call('sudo', 'systemctl', 'stop', 'k3s')
+    if args.action == 'status':
+        call('systemctl', 'is-active', 'k3s')
+        call('kubectl', 'get', 'nodes')
+        return call('kubectl', 'get', 'pods', '-A')
+    target = str(repo_root()/'k8s'/args.target)
+    if args.dry_run:
+        return call('kubectl', 'kustomize', target)
+    return call('kubectl', 'apply', '-k', target)
+
+
 
 def kube(*args):
     command = shlex.join(['sudo', '-n', 'k3s', 'kubectl', *args])
@@ -311,12 +337,15 @@ def main():
     release_parser(sub)
     ci_parser(sub)
     grafana_parser(sub)
+    k3s_parser(sub)
     args = parser.parse_args()
     cmd = args.command
     if cmd == 'install':
         return install_cli()
     if cmd == 'parity':
         return parity()
+    if cmd == 'k3s':
+        return local_k3s(args)
     if cmd == 'ci':
         require(os.geteuid() != 0, 'Run as your regular Fedora account.')
         with operator_lock():

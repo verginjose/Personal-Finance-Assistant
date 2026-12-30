@@ -56,7 +56,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: edge-router
-        image: 127.0.0.1:30500/finance/edge-router:e49a4791f1af@sha256:1b8927513b3be5e1205471f18bacc4447158c70321826c0ba491e92b72905dab
+        image: 127.0.0.1:30500/finance/edge-router:cd1ec0c05e1a@sha256:d2ecdb1f3feda7098f8c85acbaf4e6a03c532c9c3ed96db5bdce70c34a6a38c9
         imagePullPolicy: IfNotPresent
         env:
         # Leave headroom for connection buffers at the tested 500-user load.

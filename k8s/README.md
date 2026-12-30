@@ -25,5 +25,3 @@ done
 The base supplies shared resources. A1 overlays select only the required workloads. Mesh injection stays opt-in. See the [mesh runbook](../argocd/istio/README.md) before enabling it.
 
 The [OCI tunnel manifest](a1/optional/cloudflared.yaml) is outside automated sync. Keep it off until the data and routing checks pass. Worker hosting, R2 buckets, CloudAMQP and Modal remain external.
-
-The old laptop scripts are retained for migration reference only. Do not use them for A1 installation or recovery.

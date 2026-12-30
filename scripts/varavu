@@ -1039,6 +1039,77 @@ def install_cli():
     print('Installed', CLI, '— CI remains stopped.')
 
 
+A1_STATE = Path.home()/'.local/state/varavu/a1-ip'
+
+
+def a1_ip():
+    if not A1_STATE.is_file():
+        return None
+    return runpy.run_path(str(repo_root()/'scripts/ci/a1.py'))['address'](A1_STATE.read_text().strip())
+
+
+def a1_registry(ip, service=None, digest=None):
+    import hashlib
+    certs = repo_root()/'.certs'
+    host = 'registry.pfa.svc.cluster.local'
+    curl = ['curl', '--retry', '3', '--retry-connrefused', '--fail', '--silent', '--show-error', '--max-time', '15', '--noproxy', '*',
+            '--resolve', f'{host}:30500:{ip}', '--cacert', str(certs/'ca.crt'),
+            '--cert', str(certs/'registry-client.crt'), '--key', str(certs/'registry-client.key')]
+    url = f'https://{host}:30500/v2/'
+    if service is None:
+        output(*curl, url)
+        return
+    require(service in OCI_IMAGE_TAGS, 'A1 uses external OCR.')
+    def fetch(kind, sha):
+        require(re.fullmatch(r'sha256:[a-f0-9]{64}', sha), 'Invalid image digest')
+        data = sp.check_output([*curl, '--max-filesize', '4194304', '-H',
+                                'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json',
+                                f'{url}finance/{service}/{kind}/{sha}'])
+        require('sha256:'+hashlib.sha256(data).hexdigest() == sha, 'Registry digest mismatch')
+        return json.loads(data)
+    manifest = fetch('manifests', digest)
+    config = fetch('blobs', manifest.get('config', {}).get('digest', ''))
+    require((config.get('os'), config.get('architecture')) == ('linux','arm64'),
+            f'{service} must be a Linux ARM64 image')
+
+
+def a1_ci(args):
+    helper = repo_root()/'scripts/ci/a1.py'
+    cmd = ['sudo', 'python3', '-I', str(helper)]
+    ip = a1_ip()
+    if args.action == 'prepare':
+        ip = runpy.run_path(str(helper))['address'](args.a1 or ip)
+        require(not ci_active(), 'Stop the old promotion timer with varavu ci stop first.')
+        require(not output('sudo', 'docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=varavu-a1-ci'),
+                'Stop A1 CI before preparing.')
+        a1_registry(ip)
+        call(*cmd, 'prepare', ip)
+        A1_STATE.write_text(ip+'\n')
+        print('A1 CI prepared. Fedora application data is unchanged.')
+    elif args.action == 'start':
+        require(not ci_active(), 'The legacy promotion timer is active.')
+        require(not output('sudo', 'docker', 'ps', '-q', '--filter', 'label=com.docker.compose.service=ci-runner'),
+                'A CI runner is already running.')
+        a1_registry(ip)
+        call('sudo', '-v')
+        token = output('gh','api','--method','POST',f'repos/{REPOSITORY}/actions/runners/registration-token','--jq','.token')
+        sp.run(['sudo','-n',*cmd[1:],'start'],input=token+'\n',text=True,check=True)
+    elif args.action == 'stop':
+        busy = output('gh','api',f'repos/{REPOSITORY}/actions/runners','--jq',
+                      '.runners[] | select(.name=="pfa-a1-fedora") | .busy')
+        require(busy != 'true', 'Runner busy. Wait for the workflow to finish.')
+        call(*cmd, 'stop')
+    elif args.action == 'logs':
+        require(args.service not in ('registry','sync'), 'A1 registry logs live in K3s. There is no sync timer.')
+        require(0 < args.lines <= 10000, 'Choose 1 to 10000 lines.')
+        call(*cmd, 'logs','--tail',str(args.lines), *(['-f'] if args.follow else []),
+             *([args.service] if args.service else []))
+    else:
+        call(*cmd, 'status')
+        a1_registry(ip)
+        print('A1 registry reachable over Tailscale with mTLS.')
+
+
 def ci_active():
     return sp.run(['systemctl', 'is-active', '--quiet', 'varavu-promote.timer']).returncode == 0
 
@@ -1048,6 +1119,12 @@ IMAGE_SERVICES = (*OCI_IMAGE_TAGS, 'ocr-service')
 
 
 def require_ci_session():
+    if ip := a1_ip():
+        require(output('sudo','docker','ps','-q','--filter','label=com.docker.compose.project=varavu-a1-ci',
+                       '--filter','label=com.docker.compose.service=ci-runner','--filter','health=healthy'),
+                'Run varavu ci start first.')
+        a1_registry(ip)
+        return
     require(ci_active(), 'Run varavu ci start first.')
     if platform() != 'k3s':
         require(sp.run(['sudo', 'test', '-e', '/run/varavu-ci/registry-in-use']).returncode == 0,
@@ -1065,6 +1142,7 @@ def dispatch_images(operation, **inputs):
 
 
 def build_images(service):
+    require(not a1_ip() or service != 'ocr-service', 'A1 uses external OCR.')
     require_ci_session()
     dispatch_images('build', service=service)
     print('Build requested. Find its run ID with varavu runs build. No deployment requested.')
@@ -1088,16 +1166,22 @@ def deploy_images(build_id, check):
     print(f'Build {build_id}, attempt {attempt}, master commit {sha}', flush=True)
     for service, digest in sorted(batch.items()):
         targets = 'K3s, Fedora Compose' + (', OCI' if service in OCI_IMAGE_TAGS else '')
+        if ip := a1_ip():
+            a1_registry(ip, service, digest)
+            targets = 'OCI K3s ARM64'
         print(f'{service}  {digest}  [{targets}]', flush=True)
     if check:
         print('Preview only. Deployment verifies registry availability before submitting the PR workflow.')
         return
     for service, digest in sorted(batch.items()):
+        if a1_ip():
+            continue
         # Retention may remove an older build before its GitHub artifact expires.
         sp.run(['sudo', 'skopeo', 'inspect', '--raw', '--cert-dir', '/etc/rancher/k3s/registry-certs',
                 f'docker://127.0.0.1:30500/finance/{service}@{digest}'], stdout=sp.DEVNULL, check=True)
     dispatch_images('deploy', build_id=build_id, attempt=attempt)
-    print('Deployment requested. Follow varavu runs deploy and varavu ci logs sync -f.')
+    print('Deployment requested. Follow varavu runs deploy.' if a1_ip() else
+          'Deployment requested. Follow varavu runs deploy and varavu ci logs sync -f.')
 
 
 def list_runs(kind):
@@ -1150,7 +1234,9 @@ def ci_parser(sub):
         ('stop', 'End a manual CI session'),
         ('status', 'Show CI and deployment timer status'),
     ):
-        controls.add_parser(name, help=description)
+        control = controls.add_parser(name, help=description)
+        if name == 'prepare':
+            control.add_argument('--a1', metavar='TAILSCALE_IP', help='Use Fedora CI and the private A1 registry')
     logs = controls.add_parser('logs', help='Show Compose CI or deployment sync logs')
     components = ['registry', 'registry-proxy', 'cargo-proxy', 'buildkitd', 'ci-runner', 'sync']
     logs.add_argument('service', nargs='?', choices=components)
@@ -1178,6 +1264,10 @@ def release(args):
 
 
 def ci(args):
+    if getattr(args, 'a1', None) or a1_ip():
+        require(os.geteuid() != 0, 'Run as your regular Fedora account.')
+        with operator_lock():
+            return a1_ci(args)
     if args.action == 'logs':
         require(0 < args.lines <= 10000, 'Choose 1 to 10000 lines.')
         if args.service == 'sync':
@@ -1239,6 +1329,14 @@ def main():
     grafana_parser(sub)
     args = parser.parse_args()
     cmd = args.command
+    if cmd in ('status','doctor','ps') and (ip := a1_ip()):
+        ssh = ['ssh','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',
+               '-i',str(Path.home()/'.ssh/varavu-oci-dev'),f'ubuntu@{ip}']
+        call(*ssh, 'sudo -n k3s kubectl get nodes,pods -A -o wide')
+        if cmd == 'doctor':
+            a1_registry(ip)
+            call(*ssh, 'sudo -n k3s kubectl get --raw=/readyz')
+        return
     if cmd == 'debug':
         return debug(args)
     if cmd == 'install':

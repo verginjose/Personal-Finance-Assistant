@@ -96,6 +96,10 @@ class ReleaseTest(unittest.TestCase):
         cli = runpy.run_path(str(CI.parents[1]/'scripts/varavu'))
         workflow = (CI.parents[1]/'.github/workflows/build.yml').read_text()
         choices = next(line for line in workflow.splitlines() if 'options: [all,' in line)
-        self.assertEqual(set(choices.split('[')[1].split(']')[0].split(', ')), release['SERVICES'] | {'all'})
+        a1 = release['select'](dict(GITHUB_EVENT_NAME='workflow_dispatch', INPUT_SERVICE='all',
+                                    PFA_TARGET_PLATFORM='linux/arm64'))
+        self.assertEqual(set(a1), set(cli['OCI_IMAGE_TAGS']))
+        self.assertNotIn('ocr-service', a1)
+        self.assertEqual(set(choices.split('[')[1].split(']')[0].split(', ')), set(a1) | {'all'})
         self.assertEqual(set(cli['IMAGE_SERVICES']), release['SERVICES'])
         self.assertEqual(build['SERVICES'], release['SERVICES'])

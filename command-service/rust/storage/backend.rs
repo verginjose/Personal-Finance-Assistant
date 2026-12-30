@@ -10,6 +10,7 @@ use tokio::sync::Semaphore;
 pub(crate) struct Storage {
     pub(super) client: reqwest::Client,
     pub(super) endpoint: String,
+    r2: bool,
     pub(super) access: String,
     pub(super) secret: String,
     pub(super) receipts: String,
@@ -18,6 +19,22 @@ pub(crate) struct Storage {
     pub(super) ocr_modal_wake_url: Option<String>,
     pub(super) internal_token: String,
     pub(super) uploads: std::sync::Arc<Semaphore>,
+}
+
+fn r2_endpoint(endpoint: &str) -> bool {
+    let Ok(url) = url::Url::parse(endpoint) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url
+            .host_str()
+            .is_some_and(|host| host.ends_with(".r2.cloudflarestorage.com"))
 }
 
 impl Storage {
@@ -37,13 +54,24 @@ impl Storage {
                 Some(trimmed.to_string())
             }
         };
+        let endpoint = env("MINIO_ENDPOINT", "http://minio:9000");
+        let r2 = match env("OBJECT_STORAGE", "minio").as_str() {
+            "minio" => false,
+            "r2" if r2_endpoint(&endpoint) => true,
+            _ => {
+                return Err(Error::internal(
+                    "Invalid object storage backend or endpoint",
+                ));
+            }
+        };
         let storage = Self {
+            endpoint,
+            r2,
             client: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(5))
                 .timeout(Duration::from_secs(120))
                 .build()
                 .map_err(Error::internal)?,
-            endpoint: env("MINIO_ENDPOINT", "http://minio:9000"),
             access: required("MINIO_ACCESS_KEY"),
             secret: std::env::var("MINIO_SECRET_KEY")
                 .unwrap_or_else(|_| required("MINIO_ROOT_PASSWORD")),
@@ -54,6 +82,11 @@ impl Storage {
             internal_token: env("INTERNAL_API_TOKEN", ""),
             uploads: std::sync::Arc::new(Semaphore::new(2)),
         };
+        // R2 uses pre-created buckets. Public access is managed by Cloudflare.
+        if storage.r2 {
+            storage.check_r2_buckets().await?;
+            return Ok(storage);
+        }
         for bucket in [&storage.receipts, &storage.profiles] {
             let response = storage
                 .request(reqwest::Method::HEAD, bucket, "", false, &digest(b""), None)
@@ -91,19 +124,51 @@ impl Storage {
         }
         Ok(storage)
     }
+    async fn check_r2_buckets(&self) -> Result<()> {
+        for bucket in [&self.receipts, &self.profiles] {
+            let response = self
+                .request(reqwest::Method::HEAD, bucket, "", false, &digest(b""), None)
+                .await?;
+            if !response.status().is_success() {
+                return Err(Error::internal(format!(
+                    "R2 bucket lookup returned {}",
+                    response.status()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub async fn ready(&self) -> Result<()> {
-        let response = self
-            .client
-            .get(format!("{}/minio/health/ready", self.endpoint))
-            .send()
-            .await
-            .map_err(Error::internal)?;
-        if !response.status().is_success() {
-            return Err(Error::internal("MinIO unavailable"));
+        if self.r2 {
+            self.check_r2_buckets().await?;
+        } else {
+            let response = self
+                .client
+                .get(format!("{}/minio/health/ready", self.endpoint))
+                .send()
+                .await
+                .map_err(Error::internal)?;
+            if !response.status().is_success() {
+                return Err(Error::internal("MinIO unavailable"));
+            }
         }
         if self.rabbit.is_some() {
             self.rabbit_channel().await?;
         }
         Ok(())
+    }
+}
+
+#[test]
+fn accepts_only_https_r2_api_origins() {
+    assert!(r2_endpoint("https://account.r2.cloudflarestorage.com"));
+    for url in [
+        "http://account.r2.cloudflarestorage.com",
+        "https://account.r2.cloudflarestorage.com.example.org",
+        "https://minio:9000",
+        "https://account.r2.cloudflarestorage.com/bucket",
+    ] {
+        assert!(!r2_endpoint(url));
     }
 }

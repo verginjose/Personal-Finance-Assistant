@@ -4,7 +4,7 @@ run-name: ${{ inputs.operation == 'deploy' && format('Deploy build {0}', inputs.
 
 on:
   push:
-    branches: ["master", "k8s/local-deployment"]
+    branches: ["master"]
     paths-ignore:
       - "**.md"
   workflow_dispatch:
@@ -19,7 +19,7 @@ on:
         required: true
         default: all
         type: choice
-        options: [all, auth-service, edge-router, command-service, query-service, ocr-service]
+        options: [all, auth-service, edge-router, command-service, query-service]
       build_id:
         description: "Deploy only — successful master build run ID"
         type: string
@@ -90,6 +90,7 @@ jobs:
         env:
           BUILD_ID: ${{ inputs.build_id }}
           ATTEMPT: ${{ inputs.attempt }}
+          PFA_TARGET_PLATFORM: linux/arm64
           INPUT_SERVICE: ${{ inputs.service }}
           RECOVER_STALLED_RUN: ${{ inputs.recover_stalled_run }}
           BEFORE: ${{ github.event.before }}
@@ -101,8 +102,9 @@ jobs:
   build:
     needs: detect
     if: needs.detect.result == 'success' && needs.detect.outputs.services != '[]'
-    runs-on: [self-hosted, linux, x64, pfa]
+    runs-on: [self-hosted, linux, x64, pfa, varavu-a1]
     env:
+      PFA_TARGET_PLATFORM: linux/arm64
       SERVICES: ${{ needs.detect.outputs.services }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5

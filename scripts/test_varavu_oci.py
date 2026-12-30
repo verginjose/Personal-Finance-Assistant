@@ -20,7 +20,7 @@ class OciCLI(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, HOME=str(self.home), OCI_DEV_HOST='', OCI_DATA_HOST=''))
         self.enterContext(patch.object(os, 'geteuid', return_value=1000))
-        self.enterContext(patch.dict(cli, call=lambda *a: self.commands.append(a), ci_active=lambda: False,
+        self.enterContext(patch.dict(cli, call=lambda *a: self.commands.append(a), ci_active=lambda: False, a1_ip=lambda: None,
                                           remote_state=lambda ssh, data: False, platform=lambda: 'offline'))
         self.stdout = self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(redirect_stderr(io.StringIO()))

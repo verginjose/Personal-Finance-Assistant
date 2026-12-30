@@ -10,7 +10,7 @@ SERVICES = {'auth-service', 'command-service', 'query-service', 'edge-router', '
 REGISTRY = '127.0.0.1:30500/finance'
 
 
-BUILD_INPUTS = {'.github/workflows/build.yml', 'k8s/ci/build-services.py',
+BUILD_INPUTS = {'k8s/ci/a1-build/Dockerfile', '.github/workflows/build.yml', 'k8s/ci/build-services.py',
                 'k8s/ci/image-workflow.py', 'k8s/system/buildkit.yaml'}
 
 
@@ -22,6 +22,13 @@ def changed_services(paths):
 
 
 def select(env):
+    services = select_services(env)
+    if env.get('PFA_TARGET_PLATFORM') == 'linux/arm64':
+        return [service for service in services if service != 'ocr-service']
+    return services
+
+
+def select_services(env):
     if env['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
         if env.get('BUILD_ID') or env.get('ATTEMPT'):
             raise ValueError('Choose deploy to select an existing build.')

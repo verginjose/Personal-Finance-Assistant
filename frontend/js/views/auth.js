@@ -283,7 +283,7 @@ export function renderAuth(container, { savedAccount = false } = {}) {
       }
       const offline = savedAccount && Auth.hasSession() && mode === 'login' &&
         (e.submitter?.id === 'offline-sign-in' || navigator.onLine === false);
-      await signInWithVault(email, password, { offline });
+      await signInWithVault(email, password, { offline, deferOfflineSetup: !offline });
       toast('Welcome back!', 'success');
       window.dispatchEvent(new Event('auth-change'));
     } catch (err) {

@@ -782,6 +782,16 @@ window.addEventListener('web-offline-unlock-request', event => {
   overlay.querySelector('input').focus();
 });
 window.addEventListener('web-offline-lock', () => renderShell());
+window.addEventListener('web-offline-ready', ({ detail }) => {
+  if (!Auth.isLoggedIn() || (detail?.owner && detail.owner !== Auth.getUserId())) return;
+  webVaultConfigured = true;
+  document.querySelectorAll('[data-offline-action-label]').forEach(label => {
+    label.textContent = 'Lock offline storage';
+  });
+  startMobileLedgerSync();
+  downloadOfflineData({ force: true });
+  updateMobileLedgerStatus();
+});
 window.addEventListener('web-offline-storage-error', () => toast('Could not save this view for offline use.', 'error'));
 window.addEventListener('web-offline-snapshot', () => toast('Showing a saved offline view.', 'info'));
 

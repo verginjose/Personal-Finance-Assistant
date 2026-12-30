@@ -5,14 +5,15 @@ const assetBase = '/static/' + SHELL_VERSION + '/';
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
-    const options = { cache: 'reload', credentials: 'omit', redirect: 'error' };
-    const shell = await fetch('/index.html', options);
+    const reloadOptions = { cache: 'reload', credentials: 'omit', redirect: 'error' };
+    const assetOptions = { cache: 'default', credentials: 'omit', redirect: 'error' };
+    const shell = await fetch('/index.html', reloadOptions);
     const marker = '<meta name="varavu-build" content="' + SHELL_VERSION + '">';
     if (!shell.ok || !(await shell.clone().text()).includes(marker)) {
       throw new Error('The offline shell and worker builds do not match.');
     }
     const cache = await caches.open(cacheName);
-    await cache.addAll(SHELL_FILES.map(path => new Request(path, options)));
+    await cache.addAll(SHELL_FILES.map(path => new Request(path, path.startsWith(assetBase) ? assetOptions : reloadOptions)));
     await cache.put('/index.html', shell);
     // The default worker lifecycle keeps existing tabs on their installed build.
 

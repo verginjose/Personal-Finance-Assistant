@@ -1,6 +1,8 @@
 # Varavu on K3s
 
-Use the [A1 deployment runbook](a1/README.md). The deployment target is a single ARM64 node in OCI. The [Fedora runner](../scripts/README.md) builds images and never hosts the application.
+For laptop development use the [local overlays](local/apps) and [local K3s guide](../scripts/README.md#local-k3s). For production use the [A1 deployment runbook](a1/README.md) and [OCI release procedure](../scripts/README.md#release).
+
+## OCI A1
 
 | Argo CD source | Workloads |
 |---|---|

@@ -1,5 +1,7 @@
 # Varavu OCI A1 Migration — Next Agent Handoff
 
+For routine releases use the [OCI procedure](../../scripts/README.md#release). Run IDs below describe a historical migration.
+
 Use this runbook to continue the Varavu migration from Fedora Compose + legacy OCI E2 Micro VMs to the single-node OCI **VM.Standard.A1.Flex** (2 OCPU, 12 GB RAM, ARM64, Hyderabad) K3s cluster.
 
 See [k8s/a1/README.md](README.md) for bootstrap details and cutover gates.
@@ -45,7 +47,8 @@ gh api repos/verginjose/Personal-Finance-Assistant/actions/runners \
 ```bash
 ./scripts/varavu runs build
 ./scripts/varavu ci logs buildkitd -f
-gh run view 52714505330 --json status,conclusion,jobs
+read -r -p "Successful build run ID? " RUN_ID
+gh run view "$RUN_ID" --json status,conclusion,jobs
 ```
 
 Wait until all four ARM64 images (`auth-service`, `command-service`, `edge-router`, `query-service`) are built and pushed to the A1 registry.
@@ -53,8 +56,8 @@ Wait until all four ARM64 images (`auth-service`, `command-service`, `edge-route
 ### 3. Deploy Built Images & Stop CI
 
 ```bash
-./scripts/varavu deploy 52714505330 --check
-./scripts/varavu deploy 52714505330
+./scripts/varavu deploy "${RUN_ID:?Select the verified build ID}" --check
+./scripts/varavu deploy "${RUN_ID:?Select the verified build ID}"
 ./scripts/varavu ci stop
 ```
 

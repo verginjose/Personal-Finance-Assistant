@@ -1,3 +1,10 @@
-# Runtime selection has been retired
+# Choose a deployment target
 
-Use [the CLI](../../../scripts/README.md). OCI K3s is the only application target. The Fedora CI runner has independent start and stop controls. Its lifecycle never transfers PostgreSQL or uploaded files.
+| Task | Laptop K3s | OCI A1 |
+|---|---|---|
+| Check health | `varavu k3s status` | `varavu status` and `varavu ps` |
+| Build | [Docker from the working tree](../../../scripts/README.md#local-k3s) | [ARM64 CI from master](../../../scripts/README.md#release) |
+| Deploy | Import into local containerd and recreate the selected pod | Verify a run ID, request promotion and check the merged revision |
+| Inspect logs | `kubectl -n pfa logs -l app=command-service` on the laptop context | `varavu logs command-service` |
+
+The CLI has no global runtime switch. Fedora CI starts and stops independently. These operations leave databases and uploaded files in place.

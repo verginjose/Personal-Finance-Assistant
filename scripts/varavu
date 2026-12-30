@@ -295,7 +295,7 @@ def local_k3s(args):
         call('systemctl', 'is-active', 'k3s')
         call('kubectl', 'get', 'nodes')
         return call('kubectl', 'get', 'pods', '-A')
-    target = str(repo_root()/'k8s'/args.target)
+    target = str(repo_root()/'k8s/local'/args.target)
     if args.dry_run:
         return call('kubectl', 'kustomize', target)
     return call('kubectl', 'apply', '-k', target)

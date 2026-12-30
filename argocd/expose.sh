@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Make the Argo CD UI reachable at https://argocd.verginjose.cloud via the
-# Cloudflare Tunnel (ingress object lives in k8s/edge/ui-access.yaml).
+# Cloudflare Tunnel.
 #
 #   ./argocd/expose.sh
 #

@@ -158,7 +158,7 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: grafana-data
-        # ConfigMaps rendered by k8s/apply.sh and synced via k8s/config/infra/
+        # ConfigMaps synced via k8s/config/infra/
         - name: datasources
           configMap:
             name: grafana-datasources

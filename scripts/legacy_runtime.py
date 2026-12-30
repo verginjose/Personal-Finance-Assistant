@@ -57,7 +57,7 @@ def managed(root):
     for name in ('runtime_spec.py', 'prepare-runtime.py', 'container-metrics.py', 'runtime.sh',
                  'migrate-storage.sh', 'compose-loki.py', 'oci-export.sh', 'oci-import.sh'):
         yield root/'scripts'/name, APP/'scripts'/name
-    for name in ('docker-compose.yml', 'compose.shared.yml', 'k8s/finance-deployment.py',
+    for name in ('docker-compose.yml', 'compose.shared.yml',
                  'k8s/host/backup-postgres.sh', 'observability/prometheus/render-cloud.py'):
         yield root/name, APP/name
     for name in ('varavu.service', 'varavu-sampler.service', 'varavu-sampler.timer',

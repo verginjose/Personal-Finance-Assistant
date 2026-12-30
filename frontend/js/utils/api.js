@@ -837,7 +837,7 @@ export async function changeVaultPassword(owner, current, next) {
   if (webOfflineAvailable() && owner) await webReadStore.rewrap(owner, current, next);
 }
 
-export async function signInWithVault(email, password, { offline = false, reset = false } = {}) {
+export async function signInWithVault(email, password, { offline = false, reset = false, deferOfflineSetup = false } = {}) {
   const canOfflineUnlock = () =>
     webOfflineAvailable() && webOwner() && email.toLowerCase() === Auth.getEmail()?.toLowerCase();
   if (offline) {
@@ -865,19 +865,34 @@ export async function signInWithVault(email, password, { offline = false, reset 
   Auth.save({ ...data, email: data.email || email });
   if (!webOfflineAvailable()) return;
   const account = String(data.userId);
-  try {
-    const configured = await webOfflineConfigured();
-    if (webOwner() !== account) return;
-    await openWebOffline(password, configured && !reset, false, reset);
-  } catch (error) {
-    if (reset) throw error;
-    if (error.vaultMismatch && webOwner() === account &&
-        window.confirm('Your saved vault uses an older password. Rebuild it with this password? Unsynced edits on this device will be lost.')) {
-      await openWebOffline(password, false, false, true);
-      return;
+  const setupOffline = async () => {
+    try {
+      const configured = await webOfflineConfigured();
+      if (webOwner() !== account) return;
+      await openWebOffline(password, configured && !reset, false, reset);
+      if (webOwner() === account && webOfflineUnlocked()) {
+        window.dispatchEvent(new CustomEvent('web-offline-ready', { detail: { owner: account } }));
+      }
+    } catch (error) {
+      if (reset) throw error;
+      if (error.vaultMismatch && webOwner() === account &&
+          window.confirm('Your saved vault uses an older password. Rebuild it with this password? Unsynced edits on this device will be lost.')) {
+        await openWebOffline(password, false, false, true);
+        if (webOwner() === account && webOfflineUnlocked()) {
+          window.dispatchEvent(new CustomEvent('web-offline-ready', { detail: { owner: account } }));
+        }
+        return;
+      }
+      if (webOwner() === account) {
+        toast('Signed in online. Offline storage is unavailable. Retry from the account menu.', 'info');
+      }
     }
-    toast('Signed in online. Offline storage is unavailable. Retry from the account menu.', 'info');
+  };
+  if (deferOfflineSetup && !reset) {
+    void setupOffline();
+    return;
   }
+  await setupOffline();
 }
 
 async function verifyWebOwner(owner, vaultId, digest) {

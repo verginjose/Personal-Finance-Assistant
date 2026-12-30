@@ -101,16 +101,6 @@ class StorageConsolidationTests(unittest.TestCase):
         self.assertNotIn('default-deny-egress', policies)
         self.assertNotIn('storage-service-ingress', policies)
 
-        mesh = {doc['metadata']['name']: doc['spec']
-                for doc in documents('k8s/apps/mesh-policies.yaml')
-                if doc['kind'] == 'AuthorizationPolicy'}
-        ocr_rules = mesh['ocr-service']['rules']
-        self.assertTrue(any(
-            'pfa/prometheus' in rule.get('from', [{}])[0].get('source', {}).get('serviceAccounts', [])
-            and rule.get('to', [{}])[0].get('operation') == {
-                'ports': ['8100'], 'methods': ['GET'], 'paths': ['/metrics']}
-            for rule in ocr_rules))
-
     def test_compose_supplies_the_combined_rust_services_dependencies(self):
         services = load('docker-compose.yml')['services']
         self.assertNotIn('storage-service', services)

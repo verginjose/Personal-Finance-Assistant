@@ -5,14 +5,7 @@ resources:
   - command-service.yaml
   - edge-router.yaml
   - network-policies.yaml
-  - ocr-service.yaml
   - query-service.yaml
-  - istio-egress.yaml
-  - mesh-accounts.yaml
-  - mesh-policies.yaml
-  - mesh-routes.yaml
-  - destination-rules.yaml
-  - canary-analysis.yaml
   - cluster-test-script.yaml
   - cluster-test.yaml
   - test-data-cleanup.yaml
@@ -27,12 +20,6 @@ patches:
       data:
         check.py: null
 configMapGenerator:
-  - name: canary-traffic
-    namespace: pfa
-    files:
-      - canary-traffic.py
-    options:
-      disableNameSuffixHash: true
   - name: test-data-cleanup-script
     namespace: pfa
     files:

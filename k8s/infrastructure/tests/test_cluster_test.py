@@ -19,10 +19,6 @@ spec = importlib.util.spec_from_file_location("cluster-test", SOURCE)
 probe = importlib.util.module_from_spec(spec)
 with patch.dict(os.environ, SEED="dummy-test-seed"):
     spec.loader.exec_module(probe)
-canary_spec = importlib.util.spec_from_file_location("canary-traffic", K8S / "apps/canary-traffic.py")
-canary = importlib.util.module_from_spec(canary_spec)
-with patch.dict(sys.modules, check=probe), patch.object(sys, "path", sys.path.copy()):
-    canary_spec.loader.exec_module(canary)
 
 
 class ClusterTestTests(unittest.TestCase):
@@ -189,51 +185,6 @@ class ClusterTestTests(unittest.TestCase):
         self.assertEqual(labels["app"], "cluster-test")
         self.assertEqual(labels["app.kubernetes.io/part-of"], "personal-finance-assistant")
 
-    def test_canary_job_generates_only_targeted_reads(self):
-        for service, path in canary.CANARY_ROUTES.items():
-            with self.subTest(service=service), patch.object(canary, "Client") as client_type, \
-                 patch.object(probe.time, "sleep"), redirect_stdout(io.StringIO()):
-                client = client_type.return_value
-                client.uid = "canary-user"
-                client.call.side_effect = [502] + [200] * (canary.CANARY_REQUESTS - 1)
-                canary.run_canary(service)
-                client_type.assert_called_once_with("canary-" + service)
-                client.login.assert_called_once_with()
-                client.logout.assert_called_once_with()
-                client.close.assert_called_once_with()
-                expected = path + "&userId=canary-user" if service == "query-service" else path
-                self.assertEqual(client.call.call_count, canary.CANARY_REQUESTS)
-                self.assertTrue(all(call.args == (expected,) for call in client.call.call_args_list))
-
-    def test_canary_job_fails_without_successful_responses(self):
-        with patch.object(canary, "Client") as client_type, patch.object(probe.time, "sleep"), \
-             redirect_stdout(io.StringIO()):
-            client = client_type.return_value
-            client.call.return_value = 503
-            with self.assertRaises(probe.CheckError):
-                canary.run_canary("auth-service")
-            client.logout.assert_called_once_with()
-            client.close.assert_called_once_with()
-
-    def test_canary_job_uses_existing_frontend_access_inside_analysis_window(self):
-        template = yaml.safe_load((K8S / "apps/canary-analysis.yaml").read_text())
-        metric, = [metric for metric in template["spec"]["metrics"] if "job" in metric["provider"]]
-        job = metric["provider"]["job"]["spec"]
-        self.assertGreaterEqual(int(metric["initialDelay"][:-1]), 30)
-        self.assertLess(int(metric["initialDelay"][:-1]) + job["activeDeadlineSeconds"], 270)
-        self.assertEqual(metric["count"], 1)
-        pod = job["template"]["spec"]
-        self.assertEqual(pod["serviceAccountName"], "cluster-test")
-        self.assertEqual(job["template"]["metadata"]["labels"]["app"], "cluster-test")
-        self.assertFalse(pod["automountServiceAccountToken"])
-        self.assertEqual(pod["containers"][0]["args"], ["{{args.service}}"])
-        volume, = pod["volumes"]
-        self.assertEqual(volume["name"], "checks")
-        client, routes, traffic = [s["configMap"] for s in volume["projected"]["sources"]]
-        self.assertEqual(client["name"], "cluster-test-code")
-        self.assertEqual([item["key"] for item in routes["items"]], ["routes.txt"])
-        self.assertEqual(traffic["name"], "canary-traffic")
-
     def test_receipts_pvc_and_ocr_cache_config(self):
         docs = list(yaml.safe_load_all((K8S / "apps/cluster-test.yaml").read_text()))
         pvc, = [d for d in docs if d["kind"] == "PersistentVolumeClaim"]
@@ -245,10 +196,6 @@ class ClusterTestTests(unittest.TestCase):
         self.assertEqual(mounts["receipts"], {"name": "receipts", "mountPath": "/receipts", "readOnly": True})
         volumes = {v["name"]: v for v in pod["volumes"]}
         self.assertEqual(volumes["receipts"]["persistentVolumeClaim"]["claimName"], "synthetic-receipts")
-
-        ocr_docs = list(yaml.safe_load_all((K8S / "apps/ocr-service.yaml").read_text()))
-        cm, = [d for d in ocr_docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "ocr-service-config"]
-        self.assertEqual(cm["data"]["OCR_CACHE_TTL_SECONDS"], "0")
 
     def test_hourly_ocr_runs_cold_start_and_random_warm_batch(self):
         class FakeClient:
@@ -386,13 +333,6 @@ class ClusterTestTests(unittest.TestCase):
         cron, = [d["spec"] for d in docs if d["kind"] == "CronJob"]
         self.assertEqual(cron["jobTemplate"]["spec"]["template"]["spec"]["dnsConfig"],
                          {"options": [{"name": "ndots", "value": "1"}]})
-
-        template = yaml.safe_load((K8S / "apps/canary-analysis.yaml").read_text())
-        metric, = [metric for metric in template["spec"]["metrics"] if "job" in metric["provider"]]
-        canary_pod = metric["provider"]["job"]["spec"]["template"]["spec"]
-        self.assertEqual(canary_pod["dnsConfig"], {"options": [{"name": "ndots", "value": "1"}]})
-        env = {item["name"]: item for item in canary_pod["containers"][0]["env"]}
-        self.assertEqual(env["TARGET_URL"]["value"], "http://edge-router.pfa.svc.cluster.local.:8080")
 
     def test_client_keep_alive_pool_retry_and_stream_isolation(self):
         class FakeResponse:

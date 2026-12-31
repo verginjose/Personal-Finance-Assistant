@@ -13,7 +13,6 @@ on:
       - argocd/oci/**
       - k8s/apps/**
       - k8s/cluster-test/**
-      - k8s/config/infra/**
       - k8s/host/backup-postgres.sh
       - k8s/infrastructure/**
       - k8s/oci/**

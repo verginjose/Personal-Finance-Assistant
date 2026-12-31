@@ -9,4 +9,4 @@ Use the [Grafana Cloud guide](cloud/README.md) for OCI dashboards and alert upda
 | Pod logs | [Loki agent](../../k8s/oci/optional/loki-agent.yaml) | Compare recent Cloud logs with `kubectl logs` |
 | API behavior | [Synthetic journeys](../../k8s/cluster-test/README.md) | Compare the public check with internal API results |
 
-The [shared dashboards](dashboards) and [provisioning sources](provisioning) have corresponding [rendered ConfigMaps](../../k8s/config/infra). Update both when changing shared provisioning. OCI dashboard JSON and rules live in [cloud](cloud) and sync through the Grafana API.
+OCI dashboard JSON and rules live in [cloud](cloud) and sync through the Grafana Cloud API.

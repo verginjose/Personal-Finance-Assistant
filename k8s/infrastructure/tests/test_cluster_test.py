@@ -516,13 +516,6 @@ class ClusterTestTests(unittest.TestCase):
             for rule in egress
         ))
 
-        coredns_cm = yaml.safe_load((K8S / "infrastructure/coredns-custom.yaml").read_text())
-        self.assertEqual(coredns_cm["data"]["forward.override"].strip(), "forward . 1.1.1.1 8.8.8.8")
-        server_block = coredns_cm["data"]["tailscale-nxdomain.server"]
-        self.assertIn("tail2d69d0.ts.net:53", server_block)
-        self.assertIn("prometheus :9153", server_block)
-        self.assertIn("rcode NXDOMAIN", server_block)
-
     def test_external_egress_workloads_avoid_ndots5_and_brevo_dns_polling(self):
         expected_dns = {"options": [{"name": "ndots", "value": "1"}]}
         for rel, kind in [

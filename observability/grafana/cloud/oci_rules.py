@@ -1,10 +1,10 @@
 """Provision OCI alerts and migrate their critical labels to the existing PagerDuty route."""
 import argparse
-import copy
 import getpass
+import json
 import os
-
-from import_cloud import Grafana, alerts
+import urllib.parse
+import urllib.request
 
 STACK = 'https://peacefulpenguin2735.grafana.net'
 FOLDER = 'varavu-oci'
@@ -13,9 +13,33 @@ SAMPLE = 'max(oci_varavu_container_sample_seconds{runtime="oci"})'
 FRESH = f'(time() - {SAMPLE} < 180)'
 
 
+class Grafana:
+    def __init__(self, url, token):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme != 'https' or not parsed.hostname or not parsed.hostname.endswith('.grafana.net'):
+            raise ValueError(f'Expected an https://*.grafana.net URL, got {url!r}')
+        if parsed.username or parsed.password or parsed.path not in ('', '/'):
+            raise ValueError(f'Unexpected credentials or path in Grafana URL: {url!r}')
+        self.base = f'https://{parsed.hostname}'
+        self.token = token
+
+    def request(self, method, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(
+            self.base + path,
+            data=data,
+            method=method,
+            headers={
+                'Authorization': f'Bearer {self.token}',
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+            },
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode() or '{}')
+
+
 def rules(org_id):
-    template = next(rule for group in alerts('grafanacloud-prom', org_id, True)
-                    for rule in group['rules'] if rule['uid'] == 'pfa-cloud-collector-missing')
     specs = [
         ('https', 'Public API unavailable',
          '1 - max(oci_varavu_https_up{runtime="oci"})', '5m', 'critical'),
@@ -28,14 +52,61 @@ def rules(org_id):
          f'(time() - {SAMPLE} - 180) or vector(1)', '10m', 'warning'),
     ]
     for key, description, expr, delay, severity in specs:
-        rule = copy.deepcopy(template)
-        rule.update(uid='oci-varavu-'+key, folderUID=FOLDER, ruleGroup='oci-health',
-                    title='OCI · '+description, noDataState='OK',
-                    labels={'runtime': 'oci', 'severity': severity, 'category': 'pods' if severity == 'critical' else 'availability'},
-                    annotations={'summary': description, 'description': STACK+'/d/varavu-oci-overview'})
-        rule['for'] = delay
-        rule['data'][0]['model']['expr'] = expr if key == 'monitor' else f'({expr}) and on() {FRESH}'
-        yield rule
+        query_expr = expr if key == 'monitor' else f'({expr}) and on() {FRESH}'
+        yield {
+            'uid': 'oci-varavu-' + key,
+            'orgID': org_id,
+            'folderUID': FOLDER,
+            'ruleGroup': 'oci-health',
+            'title': 'OCI · ' + description,
+            'condition': 'C',
+            'noDataState': 'OK',
+            'execErrState': 'Error',
+            'for': delay,
+            'isPaused': False,
+            'labels': {
+                'runtime': 'oci',
+                'severity': severity,
+                'category': 'pods' if severity == 'critical' else 'availability',
+            },
+            'annotations': {
+                'summary': description,
+                'description': STACK + '/d/varavu-oci-overview',
+            },
+            'data': [
+                {
+                    'refId': 'A',
+                    'relativeTimeRange': {'from': 300, 'to': 0},
+                    'datasourceUid': 'grafanacloud-prom',
+                    'model': {
+                        'expr': query_expr,
+                        'instant': True,
+                        'intervalMs': 1000,
+                        'maxDataPoints': 43200,
+                        'refId': 'A',
+                    },
+                },
+                {
+                    'refId': 'C',
+                    'relativeTimeRange': {'from': 300, 'to': 0},
+                    'datasourceUid': '__expr__',
+                    'model': {
+                        'type': 'threshold',
+                        'expression': 'A',
+                        'refId': 'C',
+                        'conditions': [
+                            {
+                                'evaluator': {'params': [0], 'type': 'gt'},
+                                'operator': {'type': 'and'},
+                                'query': {'params': ['C']},
+                                'reducer': {'params': [], 'type': 'last'},
+                                'type': 'query',
+                            }
+                        ],
+                    },
+                },
+            ],
+        }
 
 
 def main():

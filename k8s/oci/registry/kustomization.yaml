@@ -4,20 +4,9 @@ resources:
   - ../../ci
 patches:
   - target:
-      name: '(ci-.*|registry-gc.*|pfa-registry-gc-.*|cargo-.*|registry-proxy.*|buildkit-.*|mirror-base-images)'
+      name: '(ci-.*|registry-gc.*|pfa-registry-gc-.*)'
     patch: |-
       $patch: delete
       apiVersion: v1
       kind: ConfigMap
       metadata: {name: unused}
-  - target:
-      kind: NetworkPolicy
-      name: registry
-    patch: |-
-      - op: replace
-        path: /spec/ingress
-        value:
-          - from:
-              - ipBlock: {cidr: 100.64.0.0/10}
-            ports:
-              - {protocol: TCP, port: 5000}

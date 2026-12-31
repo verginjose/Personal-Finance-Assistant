@@ -1,27 +1,27 @@
 # Varavu on K3s
 
-Use the [A1 deployment runbook](a1/README.md) and [OCI release procedure](../scripts/README.md#release).
+Use the [OCI deployment runbook](oci/README.md) and [OCI release procedure](../scripts/README.md#release).
 
-## OCI A1
+## OCI
 
 | Argo CD source | Workloads |
 |---|---|
-| [Registry](a1/registry) | Private container registry and local-path storage |
-| [Data](a1/data) | PostgreSQL primary and Redis |
-| [Apps](a1/apps) | Edge router and Auth, Command and Query rollouts |
+| [Registry](oci/registry) | Private container registry and local-path storage |
+| [Data](oci/data) | PostgreSQL primary and Redis |
+| [Apps](oci/apps) | Edge router and Auth, Command and Query rollouts |
 
-The [Argo CD applications](../argocd/a1) track `master`. Use them individually during bootstrap.
+The [Argo CD applications](../argocd/oci) track `master`. Use them individually during bootstrap.
 
 Check changes from the repository root.
 
 ```bash
 kubectl kustomize k8s/apps >/dev/null
 for layer in registry data apps; do
-  kubectl kustomize "k8s/a1/$layer" >/dev/null
+  kubectl kustomize "k8s/oci/$layer" >/dev/null
 done
 ./scripts/varavu parity
 ```
 
-The base supplies shared resources. A1 overlays select only the required workloads.
+The base supplies shared resources. OCI manifests select only the required workloads.
 
-The [OCI tunnel manifest](a1/optional/cloudflared.yaml) is outside automated sync. Keep it off until the data and routing checks pass. Worker hosting, R2 buckets, CloudAMQP and Modal remain external.
+The [OCI tunnel manifest](oci/optional/cloudflared.yaml) is outside automated sync. Keep it off until the data and routing checks pass. Worker hosting, R2 buckets, CloudAMQP and Modal remain external.

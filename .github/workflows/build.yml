@@ -102,7 +102,7 @@ jobs:
   build:
     needs: detect
     if: needs.detect.result == 'success' && needs.detect.outputs.services != '[]'
-    runs-on: [self-hosted, linux, x64, pfa, varavu-a1]
+    runs-on: [self-hosted, linux, x64, pfa, varavu-oci]
     env:
       PFA_TARGET_PLATFORM: linux/arm64
       SERVICES: ${{ needs.detect.outputs.services }}

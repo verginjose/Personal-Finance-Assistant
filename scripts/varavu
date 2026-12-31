@@ -14,7 +14,7 @@ import tempfile
 
 REPOSITORY = 'verginjose/Personal-Finance-Assistant'
 IMAGE_SERVICES = ('auth-service', 'command-service', 'query-service', 'edge-router')
-A1_STATE = Path.home()/'.local/state/varavu/a1-ip'
+OCI_STATE = Path.home()/'.local/state/varavu/oci-ip'
 
 
 def repo_root():
@@ -65,12 +65,13 @@ def install_cli():
     print(f'{target} -> {source}')
 
 
-def a1_ip():
-    require(A1_STATE.is_file(), 'Run varavu ci prepare --a1 TAILSCALE_IP first.')
-    return runpy.run_path(str(repo_root()/'scripts/ci/a1.py'))['address'](A1_STATE.read_text().strip())
+def oci_ip():
+    state = OCI_STATE if OCI_STATE.is_file() else OCI_STATE.with_name('a1-ip')
+    require(state.is_file(), 'Run varavu ci prepare --oci TAILSCALE_IP first.')
+    return runpy.run_path(str(repo_root()/'scripts/ci/oci.py'))['address'](state.read_text().strip())
 
 
-def a1_registry(ip, service=None, digest=None):
+def oci_registry(ip, service=None, digest=None):
     import hashlib
     certs = repo_root()/'.certs'
     host = 'registry.pfa.svc.cluster.local'
@@ -81,7 +82,7 @@ def a1_registry(ip, service=None, digest=None):
     if service is None:
         output(*curl, url)
         return
-    require(service in IMAGE_SERVICES, 'A1 uses external OCR.')
+    require(service in IMAGE_SERVICES, 'OCI uses external OCR.')
     def fetch(kind, sha):
         require(re.fullmatch(r'sha256:[a-f0-9]{64}', sha), 'Invalid image digest')
         data = sp.check_output([*curl, '--max-filesize', '4194304', '-H',
@@ -95,30 +96,31 @@ def a1_registry(ip, service=None, digest=None):
             f'{service} must be a Linux ARM64 image')
 
 
-def a1_ci(args):
-    helper = repo_root()/'scripts/ci/a1.py'
+def oci_ci(args):
+    helper = repo_root()/'scripts/ci/oci.py'
     cmd = ['sudo', 'python3', '-I', str(helper)]
-    ip = getattr(args, 'a1', None) or a1_ip()
+    ip = getattr(args, 'oci', None) or oci_ip()
     if args.action == 'prepare':
         ip = runpy.run_path(str(helper))['address'](ip)
         require(not legacy_timer_active(), 'Stop varavu-promote.timer before preparing CI.')
-        require(not output('sudo', 'docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=varavu-a1-ci'),
-                'Stop A1 CI before preparing.')
-        a1_registry(ip)
+        require(not output('sudo', 'docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=varavu-oci-ci'),
+                'Stop OCI CI before preparing.')
+        oci_registry(ip)
         call(*cmd, 'prepare', ip)
-        A1_STATE.write_text(ip+'\n')
-        print('A1 CI prepared. Fedora application data is unchanged.')
+        OCI_STATE.parent.mkdir(parents=True, exist_ok=True)
+        OCI_STATE.write_text(ip+'\n')
+        print('OCI CI prepared. Fedora application data is unchanged.')
     elif args.action == 'start':
         require(not legacy_timer_active(), 'The legacy promotion timer is active.')
         require(not output('sudo', 'docker', 'ps', '-q', '--filter', 'label=com.docker.compose.service=ci-runner'),
                 'A CI runner is already running.')
-        a1_registry(ip)
+        oci_registry(ip)
         call('sudo', '-v')
         token = output('gh','api','--method','POST',f'repos/{REPOSITORY}/actions/runners/registration-token','--jq','.token')
         sp.run(['sudo','-n',*cmd[1:],'start'],input=token+'\n',text=True,check=True)
     elif args.action == 'stop':
         busy = output('gh','api',f'repos/{REPOSITORY}/actions/runners','--jq',
-                      '.runners[] | select(.name=="pfa-a1-fedora") | .busy')
+                      '.runners[] | select(.name=="pfa-oci-fedora") | .busy')
         require(busy != 'true', 'Runner busy. Wait for the workflow to finish.')
         call(*cmd, 'stop')
     elif args.action == 'logs':
@@ -127,8 +129,8 @@ def a1_ci(args):
              *([args.service] if args.service else []))
     else:
         call(*cmd, 'status')
-        a1_registry(ip)
-        print('A1 registry reachable over Tailscale with mTLS.')
+        oci_registry(ip)
+        print('OCI registry reachable over Tailscale with mTLS.')
 
 
 def legacy_timer_active():
@@ -136,11 +138,11 @@ def legacy_timer_active():
 
 
 def require_ci_session():
-    ip = a1_ip()
-    require(output('sudo', 'docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=varavu-a1-ci',
+    ip = oci_ip()
+    require(output('sudo', 'docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=varavu-oci-ci',
                    '--filter', 'label=com.docker.compose.service=ci-runner', '--filter', 'health=healthy'),
             'Run varavu ci start first.')
-    a1_registry(ip)
+    oci_registry(ip)
 
 
 def dispatch_images(operation, **inputs):
@@ -161,7 +163,7 @@ def build_images(service):
 
 def deploy_images(build_id, check):
     require(re.fullmatch(r'[1-9][0-9]{0,18}', build_id), 'Use the numeric run ID from varavu runs build.')
-    ip = a1_ip()
+    ip = oci_ip()
     validator = runpy.run_path(str(repo_root()/'k8s/ci/image-workflow.py'))
     run = json.loads(output('gh', 'api', f'repos/{REPOSITORY}/actions/runs/{build_id}'))
     sha, attempt = validator['validate_run'](run, REPOSITORY, build_id)
@@ -175,7 +177,7 @@ def deploy_images(build_id, check):
         batch = validator['images'](Path(folder))
     print(f'Build {build_id}, attempt {attempt}, master commit {sha}', flush=True)
     for service, digest in sorted(batch.items()):
-        a1_registry(ip, service, digest)
+        oci_registry(ip, service, digest)
         print(f'{service}  {digest}  [OCI K3s ARM64]')
     if check:
         print('Verified. No promotion requested.')
@@ -215,14 +217,14 @@ def ci_parser(sub):
     ci = sub.add_parser('ci', help='Manage the Fedora build runner')
     controls = ci.add_subparsers(dest='action', required=True)
     for name, description in (
-        ('prepare', 'Validate A1 and prepare Fedora CI'),
+        ('prepare', 'Validate OCI and prepare Fedora CI'),
         ('start', 'Start a manual CI session'),
         ('stop', 'End a manual CI session'),
         ('status', 'Show runner and private registry status'),
     ):
         control = controls.add_parser(name, help=description)
         if name == 'prepare':
-            control.add_argument('--a1', metavar='TAILSCALE_IP', help='Use Fedora CI and the private A1 registry')
+            control.add_argument('--oci', metavar='TAILSCALE_IP', help='Use Fedora CI and the private OCI registry')
     logs = controls.add_parser('logs', help='Show Fedora builder logs')
     components = ['registry-proxy', 'cargo-proxy', 'buildkitd', 'ci-runner']
     logs.add_argument('service', nargs='?', choices=components)
@@ -278,17 +280,17 @@ def grafana(args):
 def kube(*args):
     command = shlex.join(['sudo', '-n', 'k3s', 'kubectl', *args])
     call('ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10',
-         '-i', str(Path.home()/'.ssh/varavu-oci-dev'), f'ubuntu@{a1_ip()}', command)
+         '-i', str(Path.home()/'.ssh/varavu-oci-dev'), f'ubuntu@{oci_ip()}', command)
 
 
 def parity():
     import yaml
     for name in ('registry', 'data', 'apps'):
-        resources = list(yaml.safe_load_all(output('kubectl','kustomize',str(repo_root()/'k8s/a1'/name))))
+        resources = list(yaml.safe_load_all(output('kubectl','kustomize',str(repo_root()/'k8s/oci'/name))))
         expected = {'registry': {'registry'}, 'data': {'postgres-primary', 'redis'}, 'apps': set(IMAGE_SERVICES)}
         actual = {d['metadata']['name'] for d in resources if d['kind'] in ('Deployment', 'StatefulSet', 'Rollout')}
         require(actual == expected[name], f'Unexpected {name} workloads: {sorted(actual)}')
-    print('A1 registry, data and application workload sets verified.')
+    print('OCI registry, data and application workload sets verified.')
 
 
 def main():
@@ -296,14 +298,14 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     for cmd, help_text in [
         ('install', 'Link this checkout CLI into ~/.local/bin'),
-        ('status', 'Show A1 node and Argo CD sync status'),
-        ('ps', 'Show A1 application pods'),
-        ('stats', 'Show A1 node and pod usage'),
-        ('doctor', 'Verify A1 API and registry access'),
-        ('parity', 'Check the A1 manifests offline'),
+        ('status', 'Show OCI node and Argo CD sync status'),
+        ('ps', 'Show OCI application pods'),
+        ('stats', 'Show OCI node and pod usage'),
+        ('doctor', 'Verify OCI API and registry access'),
+        ('parity', 'Check the OCI manifests offline'),
     ]:
         sub.add_parser(cmd, help=help_text)
-    logs = sub.add_parser('logs', help='Read A1 workload logs')
+    logs = sub.add_parser('logs', help='Read OCI workload logs')
     logs.add_argument('service', choices=(*IMAGE_SERVICES, 'registry', 'redis', 'postgres-primary'))
     logs.add_argument('-n', '--lines', type=int, default=60)
     logs.add_argument('-f', '--follow', action='store_true')
@@ -319,7 +321,7 @@ def main():
     if cmd == 'ci':
         require(os.geteuid() != 0, 'Run as your regular Fedora account.')
         with operator_lock():
-            return a1_ci(args)
+            return oci_ci(args)
     if cmd in ('build', 'deploy', 'runs', 'web', 'modal'):
         return release(args)
     if cmd == 'grafana':
@@ -338,8 +340,8 @@ def main():
                     '--tail', str(args.lines), *(['-f'] if args.follow else []))
     if cmd == 'doctor':
         kube('get', '--raw=/readyz')
-        a1_registry(a1_ip())
-        print(' A1 API and registry mTLS checks passed.')
+        oci_registry(oci_ip())
+        print('OCI API and registry mTLS checks passed.')
 
 
 if __name__ == '__main__':

@@ -1,6 +1,6 @@
 # Varavu
 
-**[OCI K3s deployment](k8s/a1/README.md)** · [Fedora CI and CLI](scripts/README.md) · [Operations](docs/learn/06-operations/README.md)
+**[OCI K3s deployment](k8s/oci/README.md)** · [Fedora CI and CLI](scripts/README.md) · [Operations](docs/learn/06-operations/README.md)
 
 **[Understand Varavu](docs/learn/README.md)** · Complete illustrated guide to architecture, networking, K3s, data, async jobs, operations, observability, and end-to-end flows
 
@@ -23,7 +23,7 @@ Varavu is a personal finance app for tracking spending, splitting bills, saving 
 
 ## Architecture Overview
 
-**OCI A1 K3s hosts production.** Fedora builds images and runs tests. Argo CD reads the desired configuration from `master`. Keep the existing data source available until the [cutover checks](k8s/a1/README.md#cutover-gates) pass.
+**OCI K3s hosts production.** Fedora builds images and runs tests. Argo CD reads the desired configuration from `master`. Keep the existing data source available until the [cutover checks](k8s/oci/README.md#cutover-gates) pass.
 
 ```mermaid
 flowchart LR
@@ -34,7 +34,7 @@ flowchart LR
     Worker --> API[API hostname]
     Android --> API
     API -->|After cutover| Edge
-    subgraph A1[OCI A1 single-node K3s]
+    subgraph OCI[OCI single-node K3s]
         Registry[Private registry] --> Apps[Auth, Command and Query]
         Argo[Argo CD] --> Apps
         Edge[Edge router] --> Apps
@@ -52,18 +52,18 @@ The [Worker](frontend/worker.js) serves the web bundle and proxies API requests.
 |---|---|
 | Build and image selection | [Application images](.github/workflows/build.yml) |
 | Image digests | [Service manifests](k8s/apps) |
-| Node-specific configuration | [A1 overlays](k8s/a1) |
-| Cluster reconciliation | [A1 Argo CD applications](argocd/a1) |
+| Node-specific configuration | [OCI overlays](k8s/oci) |
+| Cluster reconciliation | [OCI Argo CD applications](argocd/oci) |
 
 ## Quick Start
 
-### OCI A1
+### OCI
 
 From the trusted checkout on Fedora, install the CLI for your user. Prepare CI once using the node's Tailscale IPv4 address.
 
 ```bash
 ./scripts/varavu install
-varavu ci prepare --a1 "$A1_IP"
+varavu ci prepare --oci "$OCI_IP"
 varavu doctor
 varavu status
 varavu ci start

@@ -1,21 +1,21 @@
 # Varavu CLI
 
-Use the [A1 runbook](../k8s/a1/README.md) for initial node setup and data cutover. The CLI targets that cluster over Tailscale and verified key-based SSH. Docker Compose on Fedora runs only the CI project.
+Use the [OCI runbook](../k8s/oci/README.md) for initial node setup and data cutover. The CLI targets that cluster over Tailscale and verified key-based SSH. Docker Compose on Fedora runs only the CI project.
 
 [OCI release](#release) · [External services](#external-services)
 
 ## Install
 
-For OCI A1, prepare the Fedora runner once.
+For OCI, prepare the Fedora runner once.
 
 ```bash
 ./scripts/varavu install
-varavu ci prepare --a1 "$A1_IP"
+varavu ci prepare --oci "$OCI_IP"
 varavu status
 varavu doctor
 ```
 
-Set `A1_IP` to the node's Tailscale IPv4 address. Install creates a link from `~/.local/bin/varavu` to this trusted checkout. The address is saved in `~/.local/state/varavu/a1-ip`. A missing address stops remote commands. Never include credentials or a kubeconfig in Git.
+Set `OCI_IP` to the node's Tailscale IPv4 address. Install creates a link from `~/.local/bin/varavu` to this trusted checkout. The address is saved in `~/.local/state/varavu/oci-ip`. A missing address stops remote commands. Never include credentials or a kubeconfig in Git.
 
 ## Inspect the node
 

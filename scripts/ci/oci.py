@@ -1,4 +1,4 @@
-"""Standalone Fedora builder for the Tailscale-only A1 registry."""
+"""Standalone Fedora builder for the Tailscale-only OCI registry."""
 import ipaddress
 import json
 import os
@@ -11,8 +11,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT/'k8s/ci'
-STATE = Path('/etc/varavu-a1-ci')
-RUN = Path('/run/varavu-a1-ci')
+STATE = Path('/etc/varavu-oci-ci')
+RUN = Path('/run/varavu-oci-ci')
 NAME = 'registry.pfa.svc.cluster.local'
 NGINX = 'docker.io/library/nginx@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8'
 
@@ -39,7 +39,7 @@ def image(name):
 
 def project(ip):
     spec = yaml.safe_load((CI/'compose.yml').read_text())
-    spec['name'] = 'varavu-a1-ci'
+    spec['name'] = 'varavu-oci-ci'
     del spec['x-proxy'], spec['x-restricted']
     services = spec['services']
     del services['registry'], spec['networks']['storage'], spec['networks']['host-pull']
@@ -55,7 +55,7 @@ def project(ip):
     runner['image'] = image('runner')
     runner['environment'].update(REPO_URL='https://github.com/verginjose/Personal-Finance-Assistant',
                                  PFA_TARGET_PLATFORM='linux/arm64')
-    runner['command'][0] = runner['command'][0].replace('pfa-compose-fedora', 'pfa-a1-fedora').replace('pfa,compose', 'pfa,compose,varavu-a1')
+    runner['command'][0] = runner['command'][0].replace('pfa-compose-fedora', 'pfa-oci-fedora').replace('pfa,compose', 'pfa,compose,varavu-oci')
     return json.dumps(spec).replace('/etc/varavu-ci/', str(STATE)+'/').replace('/run/varavu-ci/', str(RUN)+'/')
 
 
@@ -105,7 +105,7 @@ def main(action, *args):
     os.environ.clear()
     os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin', HOME='/root')
     STATE.mkdir(mode=0o700, exist_ok=True)
-    cmd = ['docker','compose','-p','varavu-a1-ci','-f',str(STATE/'compose.json')]
+    cmd = ['docker','compose','-p','varavu-oci-ci','-f',str(STATE/'compose.json')]
     def compose(*options):
         subprocess.run([*cmd,*options], check=True)
     if action == 'prepare':

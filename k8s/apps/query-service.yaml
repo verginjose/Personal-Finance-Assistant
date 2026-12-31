@@ -41,44 +41,11 @@ metadata:
 spec:
   revisionHistoryLimit: 3
   progressDeadlineSeconds: 600
-  replicas: 2
+  replicas: 1
   strategy:
     canary:
-      canaryMetadata:
-        labels:
-          release-track: canary
       maxUnavailable: 0
       maxSurge: 1
-      trafficRouting:
-        istio:
-          virtualService:
-            name: forwarded-hosts
-            routes: [query-service]
-          destinationRule:
-            name: query-service
-            stableSubsetName: stable
-            canarySubsetName: canary
-      steps:
-        - setWeight: 10
-        - analysis:
-            templates:
-              - templateName: rust-canary-health
-            args:
-              - name: service
-                value: query-service
-              - name: revision
-                valueFrom:
-                  podTemplateHashValue: Latest
-        - setWeight: 50
-        - analysis:
-            templates:
-              - templateName: rust-canary-health
-            args:
-              - name: service
-                value: query-service
-              - name: revision
-                valueFrom:
-                  podTemplateHashValue: Latest
   selector:
     matchLabels:
       workload: rollout
@@ -88,7 +55,6 @@ spec:
       labels:
         workload: rollout
         app: query-service
-        sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
         reloader.stakater.com/auto: "true"
@@ -124,6 +90,8 @@ spec:
             - secretRef:
                 name: query-service-secrets
           env:
+            - name: DB_HOST
+              value: postgres-primary
             - name: DB_MAX_CONNECTIONS
               value: "50"
           # CQRS read side: DB_HOST defaults to postgres-replica. The service
@@ -141,7 +109,7 @@ spec:
               cpu: 250m
               memory: 64Mi
             limits:
-              cpu: "3"
+              cpu: "1"
               memory: 256Mi
           startupProbe:
             httpGet:

@@ -29,11 +29,10 @@ data:
   # INTERNAL_API_TOKEN come from command-service-secrets; DB_HOST defaults to
   # postgres-primary (the write side of CQRS).
   REDIS_HOST: redis
-  MINIO_ENDPOINT: http://minio:9000
+  OBJECT_STORAGE: r2
+  MINIO_REGION: auto
   MINIO_BUCKET: receipts
   MINIO_PROFILE_BUCKET: profiles
-  RABBITMQ_HOST: rabbitmq
-  RABBITMQ_PORT: '5672'
 ---
 apiVersion: argoproj.io/v1alpha1
 kind: Rollout
@@ -46,44 +45,11 @@ metadata:
 spec:
   revisionHistoryLimit: 3
   progressDeadlineSeconds: 600
-  replicas: 2
+  replicas: 1
   strategy:
     canary:
-      canaryMetadata:
-        labels:
-          release-track: canary
       maxUnavailable: 0
       maxSurge: 1
-      trafficRouting:
-        istio:
-          virtualService:
-            name: forwarded-hosts
-            routes: [command-service]
-          destinationRule:
-            name: command-service
-            stableSubsetName: stable
-            canarySubsetName: canary
-      steps:
-        - setWeight: 10
-        - analysis:
-            templates:
-              - templateName: rust-canary-health
-            args:
-              - name: service
-                value: command-service
-              - name: revision
-                valueFrom:
-                  podTemplateHashValue: Latest
-        - setWeight: 50
-        - analysis:
-            templates:
-              - templateName: rust-canary-health
-            args:
-              - name: service
-                value: command-service
-              - name: revision
-                valueFrom:
-                  podTemplateHashValue: Latest
   selector:
     matchLabels:
       workload: rollout
@@ -93,7 +59,6 @@ spec:
       labels:
         workload: rollout
         app: command-service
-        sidecar.istio.io/inject: "true"
         app.kubernetes.io/part-of: personal-finance-assistant
       annotations:
         # Retry the aborted image as a new revision after the template syncs.
@@ -141,16 +106,21 @@ spec:
                 secretKeyRef:
                   name: storage-service-secrets
                   key: MINIO_ROOT_PASSWORD
-            - name: RABBITMQ_USER
+            - name: MINIO_ENDPOINT
               valueFrom:
                 secretKeyRef:
                   name: storage-service-secrets
-                  key: RABBITMQ_USER
-            - name: RABBITMQ_PASSWORD
+                  key: MINIO_ENDPOINT
+            - name: RABBITMQ_URL
               valueFrom:
                 secretKeyRef:
                   name: storage-service-secrets
-                  key: RABBITMQ_PASSWORD
+                  key: RABBITMQ_URL
+            - name: OCR_MODAL_WAKE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: storage-service-secrets
+                  key: OCR_MODAL_WAKE_URL
             # Write side of CQRS: always hits the primary. The Rust service
             # reads JSON logs straight to stdout for the Vector pipeline.
             - name: DB_HOST
@@ -164,9 +134,7 @@ spec:
               cpu: 250m
               memory: 64Mi
             limits:
-              # Host has 16 vCPU; 3 keeps the write path responsive under the
-              # 50-user scenario while leaving cores for the desktop.
-              cpu: "3"
+              cpu: "1"
               memory: 512Mi
           startupProbe:
             httpGet:

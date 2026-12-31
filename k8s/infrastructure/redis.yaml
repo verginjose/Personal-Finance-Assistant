@@ -38,7 +38,7 @@ spec:
     spec:
       containers:
         - name: redis
-          image: cgr.dev/chainguard/redis@sha256:afda7821972937dbf56338a470068b47b5da29f683974ddaccc02f650fee7b44
+          image: docker.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
           imagePullPolicy: IfNotPresent
           command: ["sh", "-c"]
           args:

@@ -65,7 +65,8 @@ class StorageConsolidationTests(unittest.TestCase):
         selected = {item['name']: item['valueFrom']['secretKeyRef']
                     for item in container['env'] if 'valueFrom' in item}
         self.assertEqual(set(selected), {
-            'MINIO_ACCESS_KEY', 'MINIO_ROOT_PASSWORD', 'RABBITMQ_USER', 'RABBITMQ_PASSWORD'})
+            'MINIO_ACCESS_KEY', 'MINIO_ROOT_PASSWORD', 'MINIO_ENDPOINT',
+            'RABBITMQ_URL', 'OCR_MODAL_WAKE_URL'})
         for key, reference in selected.items():
             self.assertEqual(reference, {'name': 'storage-service-secrets', 'key': key})
         imported = [item['secretRef']['name'] for item in container['envFrom']

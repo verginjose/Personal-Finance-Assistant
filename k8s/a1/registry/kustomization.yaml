@@ -1,53 +1,5 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - ../../ci
-patches:
-  # Only the registry lives on A1. Keep build credentials and runner RBAC off it.
-  - target:
-      name: '(cargo-.*|ci-.*|registry-proxy.*|registry-gc.*|buildkit-.*|mirror-base-images|pfa-registry-gc-.*)'
-    patch: |-
-      $patch: delete
-      apiVersion: v1
-      kind: ConfigMap
-      metadata:
-        name: unused
-  - target:
-      kind: PersistentVolumeClaim
-      name: registry-data
-    patch: |-
-      - op: replace
-        path: /spec/resources/requests/storage
-        value: 8Gi
-  - target:
-      kind: NetworkPolicy
-      name: registry
-    patch: |-
-      - op: replace
-        path: /spec/ingress
-        value:
-          - from:
-              - ipBlock: {cidr: 100.64.0.0/10}
-            ports:
-              - {protocol: TCP, port: 5000}
-  - target:
-      kind: Service
-      name: registry
-    patch: |-
-      - op: add
-        path: /spec/externalTrafficPolicy
-        value: Local
-  - target:
-      kind: Deployment
-      name: registry
-    patch: |-
-      - op: add
-        path: /spec/template/spec/containers/0/command
-        value: ["/bin/registry", "serve"]
-      - op: add
-        path: /spec/template/spec/containers/0/env/-
-        value: {name: REGISTRY_HTTP_RELATIVEURLS, value: "true"}
-images:
-  - name: ghcr.io/verginjose/pfa-registry-os-patched
-    newName: docker.io/library/registry
-    digest: sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+  - ../../ci/registry.yaml
+  - network-policy.yaml

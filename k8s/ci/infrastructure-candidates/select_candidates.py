@@ -16,40 +16,20 @@ COMPONENTS = json.loads(r'''{
     "strict": false,
     "concurrency": false
   },
-  "grafana": {
-    "format": "json",
-    "category": "",
-    "branch": "",
-    "context": "k8s/ci/grafana-image",
-    "timeout": 20,
-    "report": "grafana-candidate.json",
-    "strict": false,
-    "concurrency": false
-  },
   "postgres": {
     "format": "sarif",
     "category": "postgres-candidate",
-    "branch": "security/postgres-alpine-os-updates",
+    "branch": "",
     "context": "k8s/ci/postgres-image",
     "timeout": 30,
     "report": "postgres-candidate.sarif",
     "strict": false,
     "concurrency": false
   },
-  "rabbitmq": {
-    "format": "json",
-    "category": "",
-    "branch": "security/rabbitmq-os-patched",
-    "context": "k8s/ci/rabbitmq-image",
-    "timeout": 30,
-    "report": "rabbitmq-candidate.json",
-    "strict": false,
-    "concurrency": false
-  },
   "registry-gc": {
     "format": "sarif",
     "category": "registry-gc-candidate",
-    "branch": "security/code-scanning-remediation-20261203",
+    "branch": "",
     "context": "k8s/ci/registry-gc-tools",
     "timeout": 30,
     "report": "registry-gc-candidate.sarif",
@@ -69,7 +49,7 @@ COMPONENTS = json.loads(r'''{
   "runner": {
     "format": "sarif",
     "category": "image-ghcr.io/actions/actions-runner",
-    "branch": "security/code-scanning-remediation-20261203",
+    "branch": "",
     "context": "k8s/ci/runner-image",
     "timeout": 30,
     "report": "runner-candidate.sarif",

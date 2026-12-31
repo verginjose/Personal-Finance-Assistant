@@ -8,16 +8,7 @@ on:
         type: choice
         required: true
         default: postgres
-        options: [buildkit, grafana, postgres, rabbitmq, registry-gc, registry-os, runner, verify-registry-gc]
-  push:
-    branches: [security/postgres-alpine-os-updates, security/rabbitmq-os-patched, security/code-scanning-remediation-20261203]
-    paths:
-      - '.github/workflows/publish-infrastructure.yml'
-      - 'k8s/ci/infrastructure-candidates/**'
-      - 'k8s/ci/postgres-image/**'
-      - 'k8s/ci/rabbitmq-image/**'
-      - 'k8s/ci/registry-gc-tools/Dockerfile'
-      - 'k8s/ci/runner-image/Dockerfile'
+        options: [buildkit, postgres, registry-gc, registry-os, runner, verify-registry-gc]
   pull_request:
     paths:
       - 'k8s/ci/registry-gc-tools/**'

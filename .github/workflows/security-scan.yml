@@ -60,18 +60,14 @@ jobs:
           # the old category closes its stale findings after the new scan lands.
           category_aliases = {
               'cgr.dev/chainguard/redis': 'image-redis',
-              'cgr.dev/chainguard/minio': 'image-pgsty/minio',
               'ghcr.io/verginjose/pfa-postgres': 'image-pgvector/pgvector',
               'ghcr.io/verginjose/pfa-registry-os-patched': 'image-registry',
-              'ghcr.io/vectordotdev/vector': 'image-timberio/vector',
               'ghcr.io/verginjose/pfa-registry-gc-tools': 'image-alpine/k8s',
               'ghcr.io/verginjose/pfa-buildkit': 'image-moby/buildkit',
-              'ghcr.io/verginjose/pfa-rabbitmq': 'image-rabbitmq',
-              'ghcr.io/verginjose/pfa-grafana': 'image-grafana/grafana',
               'ghcr.io/verginjose/pfa-ci-runner': 'image-ghcr.io/actions/actions-runner',
           }
-          paths = [path for folder in ['apps', 'infrastructure', 'system', 'ci']
-                   for path in (pathlib.Path('k8s') / folder).glob('*.yaml')]
+          paths = [path for folder in ['apps', 'infrastructure', 'system', 'ci', 'oci']
+                   for path in (pathlib.Path('k8s') / folder).rglob('*.yaml')]
           for path in sorted(set(paths)):
               for ref in re.findall(r'^\s*(?:- )?image:\s*"?([^\s"\n]+)', path.read_text(), re.M):
                   if '@sha256:' in ref and not ref.startswith('127.0.0.1:'):

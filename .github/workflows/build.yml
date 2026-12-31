@@ -46,13 +46,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Compose aliases match the cluster Service names. Both runtimes expose
-  # the same registry on host loopback for deployment by digest.
-  #
-  # buildkitd has no registry credential: it pushes and pulls through
-  # registry-proxy, which enforces "push only into these six repositories,
-  # never DELETE". The runner pod mounts the ci-tls-client Secret at /certs;
-  # that CA also signs the proxy, and is passed to Rust build contexts below.
+  # Fedora Compose CI runner aliases match the internal Service names and
+  # reach the OCI registry over Tailscale via registry-proxy (push-only,
+  # never DELETE). The runner mounts the ci-tls-client Secret at /certs.
   PUSH_REGISTRY: registry-proxy.pfa.svc.cluster.local:5001
   # Cargo resolves through this pull-through cache instead of crates.io. The
   # certificate is signed by the CI CA, which is passed as a BuildKit secret
@@ -68,9 +64,8 @@ env:
 
 jobs:
   detect:
-    # Manual builds must use the protected deployment branch. Otherwise a
-    # dispatch against an unreviewed branch could run its source on the
-    # persistent in-cluster runner.
+    # Manual builds must use the protected deployment branch so a dispatch
+    # against an unreviewed branch cannot execute on the self-hosted runner.
     if: github.event_name == 'push' || (inputs.operation == 'build' && github.ref == 'refs/heads/master')
     # Detect needs only Git and Python. An offline laptop must not block a
     # push that doesn't select any images (e.g. dashboards and monitoring).
@@ -165,17 +160,13 @@ jobs:
           echo "Images published. No deployment requested." >> "$GITHUB_STEP_SUMMARY"
           echo "\`varavu deploy $GITHUB_RUN_ID --check\`" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Reclaim cache after all builds finish
-        # Retry after build leases expire. Target OCR only, preserving mirrored base images.
+      - name: Reclaim BuildKit cache
         run: |
           set -euo pipefail
-          BCTL=(buildctl --tlscacert "$BUILDKIT_TLS_DIR/ca.crt" \
-                         --tlscert "$BUILDKIT_TLS_DIR/client.cert" \
-                         --tlskey "$BUILDKIT_TLS_DIR/client.key")
-          for _ in 1 2 3; do
-            "${BCTL[@]}" prune -f 'description~=registry\.pfa\.svc\.cluster\.local:5000/finance/ocr-base'
-          done
-          "${BCTL[@]}" prune --keep-storage 61440
+          buildctl --tlscacert "$BUILDKIT_TLS_DIR/ca.crt" \
+                   --tlscert "$BUILDKIT_TLS_DIR/client.cert" \
+                   --tlskey "$BUILDKIT_TLS_DIR/client.key" \
+                   prune --keep-storage 61440
 
       - name: Release builder and retain cache
         if: always() && steps.builder.outcome != '' && steps.builder.outcome != 'skipped'

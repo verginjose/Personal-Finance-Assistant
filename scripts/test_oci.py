@@ -54,6 +54,10 @@ class OciTest(unittest.TestCase):
         self.assertEqual(services['buildkitd']['cpus'], 2.0)
         self.assertEqual(services['registry-proxy']['extra_hosts'][ci['NAME']], '100.64.0.5')
         self.assertNotIn('${', project.replace('$${',''))
+        for name in ('registry-proxy', 'cargo-proxy'):
+            self.assertTrue((HERE.parent/'k8s/ci'/f'{name}.conf').is_file())
+        self.assertTrue(any(r['kind'] == 'ConfigMap' for r in ci['resources']('buildkit')))
+        self.assertTrue((HERE.parent/'k8s/system/seccomp/buildkitd.json').is_file())
 
     def test_no_public_endpoints(self):
         for ip in ['8.8.8.8', '127.0.0.1', '100.128.0.1', 'example.org']:

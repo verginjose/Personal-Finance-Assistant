@@ -62,21 +62,6 @@ class RedisAuditTests(unittest.TestCase):
         self.assertEqual(current, ["4", "1/100"])
         self.assertEqual(self.redis("GET", f"{self.scope}:fill:{current[0]}:{current[1]}"), "")
 
-    def test_logout_invalidates_legacy_redis_session_only_for_this_device(self):
-        # PostgreSQL rotation and reset are exercised in recovery_http_round_trip.
-        logout = script("auth-service/rust/auth/sessions.rs", "LOGOUT_SESSION")
-        owner, sid, old, other = (str(uuid.uuid4()) for _ in range(4))
-        email = f"{owner}@example.invalid"
-        active = f"session_refresh:{sid}"
-        self.redis("SET", active, old, "EX", 60)
-        for token in (old, other):
-            self.redis("SET", f"refresh_token:{token}", owner, "EX", 60)
-        self.assertEqual(self.eval(logout, [f"user_tokens:{email}", f"blacklist:{old}"],
-                                   old, owner, sid, 120, 120), "1")
-        self.assertEqual(self.redis("EXISTS", f"revoked_session:{sid}"), "1")
-        self.assertEqual(self.redis("EXISTS", active, f"refresh_token:{old}"), "0")
-        self.assertEqual(self.redis("EXISTS", f"refresh_token:{other}"), "1")
-
 
 if __name__ == "__main__":
     unittest.main()

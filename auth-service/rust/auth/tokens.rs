@@ -33,13 +33,7 @@ pub fn algorithm(key: &[u8]) -> Algorithm {
         Algorithm::HS256
     }
 }
-pub(crate) fn mint(
-    app: &App,
-    user: &User,
-    sv: i64,
-    stream: bool,
-    sid: Option<Uuid>,
-) -> Result<String> {
+pub(crate) fn mint(app: &App, user: &User, sv: i64, stream: bool, sid: Uuid) -> Result<String> {
     let ttl = if stream {
         120
     } else {
@@ -100,10 +94,7 @@ pub(crate) async fn validate_with_optional_key(
     {
         return Err(Error::unauthorized());
     }
-    let sid_key = claims
-        .sid
-        .map(|sid| format!("revoked_session:{sid}"))
-        .unwrap_or_else(|| "revoked_session:legacy".into());
+    let sid_key = format!("revoked_session:{}", claims.sid);
     let mut pipe = redis::pipe();
     pipe.atomic()
         .exists(format!("token_blacklist:{token}"))

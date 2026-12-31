@@ -308,7 +308,7 @@ pub(crate) async fn change_password(
         .execute(&mut *transaction)
         .await
         .map_err(Error::internal)?;
-    revoke_all_sessions(&mut transaction, &app, &user.email, user.id).await?;
+    revoke_all_sessions(&mut transaction, &app, user.id).await?;
     transaction.commit().await.map_err(Error::internal)?;
     publish_all_sessions_revoked(&app, user.id).await;
     let mut response = Json(json!({"message":"Password changed successfully"})).into_response();
@@ -323,7 +323,6 @@ pub(crate) async fn change_password(
 pub(crate) async fn revoke_all_sessions(
     tx: &mut sqlx::PgConnection,
     app: &App,
-    email: &str,
     user_id: uuid::Uuid,
 ) -> Result<()> {
     sqlx::query("DELETE FROM auth.refresh_sessions WHERE user_id=$1")
@@ -331,10 +330,13 @@ pub(crate) async fn revoke_all_sessions(
         .execute(tx)
         .await
         .map_err(Error::internal)?;
-    redis::Script::new(r#"local tokens=redis.call('SMEMBERS',KEYS[1]); for _,t in ipairs(tokens) do redis.call('DEL','refresh_token:'..t) end; redis.call('DEL',KEYS[1]); return redis.call('INCR',KEYS[2])"#)
-        .key(format!("user_tokens:{email}"))
-        .key(format!("session_version:{user_id}"))
-        .invoke_async::<i64>(&mut app.redis.clone()).await.map_err(Error::internal)?;
+    redis::AsyncCommands::incr::<_, _, i64>(
+        &mut app.redis.clone(),
+        format!("session_version:{user_id}"),
+        1,
+    )
+    .await
+    .map_err(Error::internal)?;
     Ok(())
 }
 pub(crate) async fn publish_all_sessions_revoked(app: &App, user_id: uuid::Uuid) {

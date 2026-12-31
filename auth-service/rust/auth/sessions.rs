@@ -34,45 +34,6 @@ fn successor(old: &str, nonce: Uuid) -> String {
     Uuid::from_slice(&bytes[..16]).unwrap().to_string()
 }
 
-const LOGOUT_SESSION: &str = r#"
-        local refresh, owner, sid = ARGV[1], ARGV[2], ARGV[3]
-        if sid == '' then
-            local lineage = redis.call('GET','refresh_lineage:'..refresh)
-            if lineage then
-                local lineage_owner, lineage_sid = string.match(lineage,'^([^|]+)|([^|]+)$')
-                if lineage_owner ~= owner then return 0 end
-                sid = lineage_sid
-            end
-        end
-        if sid == '' then
-            local record = redis.call('GET','refresh_token:'..refresh)
-            if not record then
-                local grace = redis.call('GET','refresh_grace:'..refresh)
-                if grace then
-                    local successor, grace_owner = string.match(grace,'^[^|]+|([^|]+)|([^|]+)|')
-                    if grace_owner ~= owner then return 0 end
-                    refresh = successor
-                    record = redis.call('GET','refresh_token:'..refresh)
-                end
-            end
-            if record then
-                if string.match(record,'^([^|]+)|') ~= owner then return 0 end
-                sid = string.match(record,'^[^|]+|[^|]+|[^|]+|([^|]+)$') or ''
-            end
-        end
-        if sid ~= '' then
-            redis.call('SET','revoked_session:'..sid,'1','EX',ARGV[4])
-            refresh = redis.call('GET','session_refresh:'..sid) or ''
-            redis.call('DEL','session_refresh:'..sid)
-        end
-        if refresh ~= '' then
-            redis.call('DEL','refresh_token:'..refresh)
-            redis.call('SREM',KEYS[1],refresh)
-        end
-        redis.call('SET',KEYS[2],'revoked','EX',ARGV[5])
-        return 1
-    "#;
-
 pub(crate) async fn login(State(app): State<App>, Json(body): Json<Value>) -> Result<Response> {
     let email = input_string(&body, "email")?;
     let password = input_string(&body, "password")?;
@@ -126,7 +87,7 @@ pub(crate) async fn login(State(app): State<App>, Json(body): Json<Value>) -> Re
     let user = user.unwrap();
     let sv = version(&app, user.id).await?;
     let sid = Uuid::new_v4();
-    let token = mint(&app, &user, sv, false, Some(sid))?;
+    let token = mint(&app, &user, sv, false, sid)?;
     let refresh = Uuid::new_v4().to_string();
     sqlx::query("DELETE FROM auth.refresh_sessions WHERE expires_at <= now()")
         .execute(&mut *transaction)
@@ -201,7 +162,7 @@ pub(crate) async fn refresh(
         rate(&app, &format!("home:refresh:{owner}"), 10. / 60., 5.).await?;
     }
     let sv = version(&app, owner).await?;
-    let token = mint(&app, &user, sv, false, Some(sid))?;
+    let token = mint(&app, &user, sv, false, sid)?;
     let next = if current {
         let nonce = Uuid::new_v4();
         let next = successor(&old, nonce);
@@ -224,14 +185,10 @@ pub(crate) async fn refresh(
     tx.commit().await.map_err(Error::internal)?;
     Ok(session_response(session(&user, &token), &next))
 }
-pub(crate) async fn logout(
-    State(app): State<App>,
-    headers: HeaderMap,
-    body: Option<Json<Value>>,
-) -> Result<Response> {
+pub(crate) async fn logout(State(app): State<App>, headers: HeaderMap) -> Result<Response> {
     let c = identity(&app, &headers).await?;
-    let refresh = refresh_input(&headers, &body.map(|j| j.0).unwrap_or(Value::Null));
     let bearer = bearer(&headers)?;
+    let user_id = Uuid::parse_str(&c.user_id).map_err(|_| Error::unauthorized())?;
     let ttl = refresh_ttl()
         .max(
             crate::config::env("JWT_EXPIRATION", "900000")
@@ -241,33 +198,27 @@ pub(crate) async fn logout(
         )
         .max(120);
     // Delete before revoking access so an in-flight rotation finishes first.
-    if let Some(sid) = c.sid {
-        sqlx::query("DELETE FROM auth.refresh_sessions WHERE sid=$1 AND user_id=$2")
-            .bind(sid)
-            .bind(Uuid::parse_str(&c.user_id).map_err(|_| Error::unauthorized())?)
-            .execute(db(&app))
-            .await
-            .map_err(Error::internal)?;
-    }
-    let allowed: bool = redis::Script::new(LOGOUT_SESSION)
-        .key(format!("user_tokens:{}", c.sub))
-        .key(format!("token_blacklist:{bearer}"))
-        .arg(refresh)
-        .arg(&c.user_id)
-        .arg(c.sid.map(|sid| sid.to_string()).unwrap_or_default())
-        .arg(ttl)
-        .arg(c.exp.saturating_sub(now()).max(1))
-        .invoke_async(&mut app.redis.clone())
+    sqlx::query("DELETE FROM auth.refresh_sessions WHERE sid=$1 AND user_id=$2")
+        .bind(c.sid)
+        .bind(user_id)
+        .execute(db(&app))
         .await
         .map_err(Error::internal)?;
-    if !allowed {
-        return Err(Error(StatusCode::FORBIDDEN, "Access denied".into()));
-    }
+    let access_ttl = c.exp.saturating_sub(now()).max(1);
+    redis::pipe()
+        .atomic()
+        .set_ex(format!("revoked_session:{}", c.sid), "1", ttl)
+        .ignore()
+        .set_ex(format!("token_blacklist:{bearer}"), "revoked", access_ttl)
+        .ignore()
+        .query_async::<()>(&mut app.redis.clone())
+        .await
+        .map_err(Error::internal)?;
     let control = json!({
         "kind": "session-revoked",
         "userId": c.user_id,
         "sid": c.sid,
-        "allSessions": c.sid.is_none(),
+        "allSessions": false,
     });
     let _ = redis::AsyncCommands::publish::<_, _, i64>(
         &mut app.redis.clone(),

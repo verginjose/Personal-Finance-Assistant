@@ -486,7 +486,7 @@ async fn reset_inner(app: &App, body: &Value) -> Result<Response> {
         .execute(&mut *tx)
         .await
         .map_err(Error::internal)?;
-    revoke_all_sessions(&mut tx, app, &user.email, user.id).await?;
+    revoke_all_sessions(&mut tx, app, user.id).await?;
     tx.commit().await.map_err(Error::internal)?;
     publish_all_sessions_revoked(app, user.id).await;
     let owner = user.id;

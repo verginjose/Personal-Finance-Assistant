@@ -231,12 +231,10 @@ pub(crate) async fn verify(
         "x-user-id",
         HeaderValue::from_str(&claims.user_id).map_err(Error::internal)?,
     );
-    if let Some(sid) = claims.sid {
-        response.headers_mut().insert(
-            "x-session-id",
-            HeaderValue::from_str(&sid.to_string()).map_err(Error::internal)?,
-        );
-    }
+    response.headers_mut().insert(
+        "x-session-id",
+        HeaderValue::from_str(&claims.sid.to_string()).map_err(Error::internal)?,
+    );
     Ok(response)
 }
 

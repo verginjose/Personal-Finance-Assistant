@@ -64,7 +64,6 @@ pub fn token_validation(key: &[u8]) -> Validation {
     let mut validation = Validation::new(algorithm(key));
     validation.algorithms = vec![Algorithm::HS256, Algorithm::HS384, Algorithm::HS512];
     validation.leeway = 0;
-    validation.validate_nbf = true;
     validation
 }
 

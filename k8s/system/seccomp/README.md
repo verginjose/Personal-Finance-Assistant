@@ -1,9 +1,6 @@
-# Seccomp profiles for `pfa-system`
+# Fedora BuildKit seccomp profile
 
-The `pfa` namespace enforces Baseline Pod Security, `pfa-system` does not (it
-runs Vector and rootless BuildKit, which need `spc_t` and `Unconfined`-style
-settings). A Localhost seccomp profile is one of the few controls that still
-applies there.
+[CI preparation](../../../scripts/ci/oci.py) copies [buildkitd.json](buildkitd.json) to `/etc/varavu-oci-ci/buildkitd/seccomp.json` for the [BuildKit container](../../ci/compose.yml). The OCI node hosts the registry. It does not need a kubelet profile for this builder.
 
 `buildkitd.json` replaces the `seccompProfile: Unconfined` that rootless
 BuildKit used to need. It is a deny-list, because the runtime needs a wide set
@@ -20,24 +17,6 @@ What it blocks, and why:
 | Kernel code | `init_module`, `finit_module`, `delete_module`, `kexec_load`, `kexec_file_load` | No module loading or kexec. |
 | Misc | `reboot`, `acct`, `swapon`, `swapoff`, `open_by_handle_at`, `nfsservctl`, `lookup_dcookie` | Not needed by a build; cheap to deny. |
 
-## Install on the node
+## Validate a change
 
-The kubelet resolves `localhostProfile` relative to its seccomp root
-(`/var/lib/kubelet/seccomp` on this k3s install).
-
-```bash
-sudo install -D -m 0644 k8s/system/seccomp/buildkitd.json \
-     /var/lib/kubelet/seccomp/profiles/buildkitd.json
-kubectl -n pfa-system rollout restart deploy/buildkitd
-kubectl -n pfa-system rollout status deploy/buildkitd
-```
-
-Then prove a build still runs: trigger one service via
-`workflow_dispatch`, or submit a trivial Dockerfile with a `RUN` step through
-`buildctl`. If the daemon crash-loops, read
-`kubectl -n pfa-system logs deploy/buildkitd` and widen the list — do not
-switch back to `Unconfined`.
-
-This profile is a mitigation, not a boundary. A kernel bug reachable from the
-remaining syscalls still reaches the host; the boundary is a VM
-(`k8s/ci/README.md`, "Known limitations").
+Check JSON syntax with `python3 -m json.tool k8s/system/seccomp/buildkitd.json >/dev/null`. Once the runner is idle, stop CI, repeat [CI preparation](../../../scripts/README.md#install) and start a fresh session. Exercise a build with a Dockerfile `RUN` instruction and inspect `varavu ci logs buildkitd` for denied operations.

@@ -1,9 +1,9 @@
 # Hardened self-hosted runner image
 
 The official runner image bundles npm inside both Node runtimes and Docker,
-Buildx, containerd, and runc. This repository's workflows need Node to run
+Buildx, containerd, and runc. The [Fedora runner](../README.md) jobs need Node to run
 JavaScript Actions but do not invoke npm or npx. Image builds use rootless
-BuildKit in a separate pod, so the runner does not need a Docker engine or
+BuildKit in a separate Compose container, so the runner does not need a Docker engine or
 client. The derived image retains the Node runtimes and removes the unused
 package managers, dependency trees, and container tooling. It also removes
 Ubuntu's unused service-manager and package-management daemons. It does not run

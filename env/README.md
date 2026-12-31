@@ -1,36 +1,17 @@
 # Per-service environment
 
-Each `<service>.env` file declares **which variables that service's Secret
-gets** (`<service>-secrets` in namespace `pfa`). For OCI A1 deployments,
-provision the required Secrets directly in the cluster per `k8s/a1/README.md`:
+Use the [OCI runbook](../k8s/oci/README.md) to provision Secrets in `pfa`. The environment files are reference lists. Check the actual `envFrom` and `secretKeyRef` entries in [service manifests](../k8s/apps) before provisioning. Never commit credentials.
 
-```
-env/<service>.env  ->  Secret <service>-secrets  (namespace pfa)
-```
-
-The infrastructure layer uses the same per-workload Secret split (`postgres-secrets`,
-`redis-secrets`, `storage-service-secrets`), each holding only the keys those pods
-read. There is no catch-all Secret, so rotating one credential never restarts the
-whole stack.
-
-## Format
-
-One entry per line. Blank lines and `#` comments are ignored.
-
-| Line | Meaning |
-|---|---|
-| `DB_PASSWORD` | Variable name to inject from `.env` |
-| `RABBITMQ_PASSWORD=...` | Literal override; use a unique non-default credential |
+Auth, Command and Query each read their own `<service>-secrets`. PostgreSQL and Redis use `postgres-secrets` and `redis-secrets`. Command also selects individual keys from `storage-service-secrets`.
 
 ## Non-secret configuration
 
-Everything that is not a credential lives in a committed ConfigMap per service
-(`<service>-config`) inside `k8s/apps/<service>.yaml` (and `k8s/a1/apps/kustomization.yaml`
-patches for A1). Hostnames, ports, and feature toggles are changed there, via git.
+Review both the service ConfigMap and explicit container environment variables in `k8s/apps/<service>.yaml`. For example, [Query](../k8s/apps/query-service.yaml) sets `DB_HOST` directly on the container.
 
-## Storage credentials after consolidation
+## External storage and OCR
 
-`storage-service.env` documents the keys expected in `storage-service-secrets`
+The `MINIO_*` names configure the S3-compatible R2 endpoint. Use CloudAMQP over AMQPS and the Modal wake URL. The hosted [worker](../ocr-service/modal_app.py) has separate credentials.
+
+[Command](../k8s/apps/command-service.yaml) requires the following keys in `storage-service-secrets`
 (`MINIO_ENDPOINT`, `MINIO_ACCESS_KEY`, `MINIO_ROOT_PASSWORD`, `RABBITMQ_URL`,
-`OCR_MODAL_WAKE_URL`). Command selects only the object-storage/broker/Modal keys
-from this bundle.
+`OCR_MODAL_WAKE_URL`).

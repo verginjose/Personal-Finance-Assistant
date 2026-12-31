@@ -1,30 +1,16 @@
-[Understand Varavu](../README.md) / 00 · Start Here / [Next · Architecture](architecture.md)
+# Start here
 
-# Start here: how Varavu fits together
+[All sections](../README.md) · [Next](../01-network/README.md)
 
-If you are opening this repository for the first time—or debugging a production issue—this section gives you the mental model, where every file lives, what the acronyms mean, and one end-to-end walkthrough of a shared expense across two devices.
+Follow [one saved expense](architecture.md). The browser loads the site from Cloudflare. Android ships the UI inside the APK. Both use the Worker for API traffic. The tunnel connects the public API hostname to the Traefik edge router in OCI.
 
-```mermaid
-flowchart LR
-  S["00 · Start Here"] --> A["architecture.md"]
-  A --> R["repo-map.md"]
-  R --> G["glossary.md"]
-  G --> F["follow-one-expense.md"]
-  F --> N["01 · Network"]
-```
+For a first code change, trace a path in [routes.yaml](../../../edge-router/routes.yaml) to its handler in [Auth](../../../auth-service/rust), [Command](../../../command-service/rust) or [Query](../../../query-service/rust). Compare the client call with [OpenAPI](../../../openapi.yaml) and the [synthetic route inventory](../../../k8s/cluster-test/routes.txt).
 
-Start with the [deployment overview](architecture.md) and run `varavu status` from the laptop if you have a configured installation. Follow the expense walkthrough through the PostgreSQL primary.
+## Background reading
 
-## Reading order
+Some chapters describe earlier deployments. Use the [OCI runbook](../../../k8s/oci/README.md) for current operating instructions.
 
-| # | Guide | Question answered |
-|---|---|---|
-| 1 | [Architecture](architecture.md) | Which process handles a tap, and what owns each piece of data? |
-| 2 | [Repository map](repo-map.md) | Which folder and file should I open first for any change? |
-| 3 | [Glossary](glossary.md) | What do CQRS, WAL, LSN, mTLS, SSE, DLX, and Varavu-specific terms mean? |
-| 4 | [Follow one expense](follow-one-expense.md) | What happens when Alex adds Dinner for ₹500, edits it to ₹700, and deletes it? |
-
-## Prerequisites and companion docs
-
-- No prior Kubernetes or Rust experience is required to start; each guide introduces acronyms on first use.
-- Use the [A1 runbook](../../../k8s/a1/README.md) for deployment and the [CLI reference](../../../scripts/README.md) for operations.
+- [Architecture](architecture.md)
+- [Follow one expense](follow-one-expense.md)
+- [Glossary](glossary.md)
+- [Repository map](repo-map.md)

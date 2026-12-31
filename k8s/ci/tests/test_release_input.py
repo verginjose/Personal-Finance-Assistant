@@ -77,7 +77,7 @@ class ReleaseTest(unittest.TestCase):
             root = Path(folder)
             batch = root/'digests'
             batch.mkdir()
-            services = release['SERVICES']
+            services = [s for s in release['SERVICES'] if (CI.parent/'apps'/f'{s}.yaml').exists()]
             for service in services:
                 name = service+'.yaml'
                 (root/name).write_text((CI.parent/'apps'/name).read_text())

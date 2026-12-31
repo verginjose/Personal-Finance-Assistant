@@ -1,21 +1,15 @@
-
 # Varavu Web Frontend
 
-Live at [https://verginjose.cloud](https://verginjose.cloud). Zero-dependency Vanilla ES6+ SPA served by Nginx behind Traefik and Cloudflare Tunnel.
+The [Cloudflare Worker](worker.js) serves [Varavu](https://verginjose.cloud) from the `ASSETS` binding and proxies `/api/*` to `https://api.verginjose.cloud`. [Wrangler](../wrangler.jsonc) runs the Worker first for API paths. The [Android app](../mobile/README.md) packages the UI separately.
 
 ## Static asset caching and group list loading
 
-The image build publishes app assets under `/static/<content-version>/`. The
-version covers HTML, JS modules, CSS, and bundled images, so dependency changes
-also change the entry URLs. The HTTP response for HTML requests revalidates. The opt-in service worker keeps a matching public shell for offline navigation. Versioned assets are cached
-for one year with `immutable`; legacy URLs revalidate using ETags. Static text
-responses support gzip; API/SSE responses keep compression disabled.
+From the repository root, run `./scripts/varavu web build` to rebuild `frontend/dist/`. Review the bundle before deploying with `./scripts/varavu web publish`. [Build scripts](build-pages.sh) version assets under `/static/<content-version>/`. The [headers file](_headers) makes these immutable for one year and requires revalidation for HTML and the service worker. The opt-in service worker keeps a matching public shell for offline navigation.
 
 Group names, balances, and actions render before optional member/avatar data.
 Member enrichment uses `GET /query/groups/members?groupIds=...` in batches of
 20 with at most two batches in flight. The backend accepts at most 50 IDs and
-requires accepted membership in every group; member reads share one replica
-wait budget. Delayed responses cannot overwrite a later view. Notification
+requires accepted membership in every group. OCI reads use the PostgreSQL primary. Delayed responses cannot overwrite a later view. Notification
 badges use the unread count already included in the inbox response.
 
 ## Offline browser preview
@@ -53,13 +47,7 @@ while spending and utilization wait for confirmation.
 
 The registration and password-recovery UI requires the updated Auth image,
 the recovery-email database migration, the Brevo Secret and egress proxy.
-See [the deployment runbook](../docs/password-recovery.md). Verify that both
-Auth and frontend images were promoted: a successful Android release or
-frontend image push alone does not confirm that the backend is deployed.
-If a multi-service build fails before promotion, rebuild and promote both
-Auth and frontend after correcting the failure. No APK rebuild is needed
-for a backend-only build fix.
-
+See [password recovery](../docs/password-recovery.md). Verify the Auth rollout and publish the Worker bundle separately. Test registration and recovery through the public hostname.
 
 ## Offline spending breakdown
 

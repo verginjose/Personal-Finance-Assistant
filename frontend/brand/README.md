@@ -1,6 +1,8 @@
 # Varavu identity
 
-The user-selected reference pairs the Tamil letter **வ** with two circular
+The [web app](../README.md) and [Android app](../../mobile/README.md) share this identity. Publish web changes with the Worker and rebuild the APK for native icon changes.
+
+The reference pairs the Tamil letter **வ** with two circular
 arrows for money in (green) and money out (coral). The original dual-theme
 reference is preserved byte-for-byte at `assets/varavu-logo.png`.
 

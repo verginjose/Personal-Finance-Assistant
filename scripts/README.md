@@ -6,7 +6,7 @@ Use the [OCI runbook](../k8s/oci/README.md) for initial node setup and data cuto
 
 ## Install
 
-For OCI, prepare the Fedora runner once.
+Set `OCI_IP` to the node's Tailscale IPv4 address, then prepare the Fedora runner once.
 
 ```bash
 ./scripts/varavu install
@@ -15,7 +15,7 @@ varavu status
 varavu doctor
 ```
 
-Set `OCI_IP` to the node's Tailscale IPv4 address. Install creates a link from `~/.local/bin/varavu` to this trusted checkout. The address is saved in `~/.local/state/varavu/oci-ip`. A missing address stops remote commands. Never include credentials or a kubeconfig in Git.
+Install creates a link from `~/.local/bin/varavu` to this trusted checkout. The address is saved in `~/.local/state/varavu/oci-ip`. A missing address stops remote commands. Never include credentials or a kubeconfig in Git.
 
 ## Inspect the node
 
@@ -47,7 +47,7 @@ varavu build all
 varavu runs build
 ```
 
-Builds use the merged `master` revision. Select `auth-service`, `command-service`, `query-service`, `edge-router` or `all`. A matching push can already have queued a build. The label `varavu-a1` selects the Fedora runner.
+Builds use the merged `master` revision. Select `auth-service`, `command-service`, `query-service`, `edge-router` or `all`. A matching push can already have queued a build. The label `varavu-oci` selects the Fedora runner.
 
 ```bash
 read -r -p "Successful build run ID? " RUN_ID
@@ -61,10 +61,10 @@ varavu deploy "$RUN_ID"
 varavu runs deploy
 ```
 
-Set `RUN_ID` to a successful build with a digest artifact. Preview verifies every image digest and Linux ARM64 configuration against the registry. Deploy requests a promotion PR. After merge, Argo CD reconciles enrolled applications. Check rollout health separately. The registry remains online when `varavu ci stop` stops the idle runner and builder.
+Set `RUN_ID` to a successful build with a digest artifact. Preview verifies every image digest and Linux ARM64 configuration against the registry. Deploy requests a promotion PR. After merge, Argo CD reconciles enrolled applications. The registry stays online when Fedora CI stops.
 
 After the promotion PR merges, run `varavu status`, `varavu ps` and `varavu logs command-service`. Check Prometheus targets, an authenticated API call and a receipt download. Stop idle CI with `varavu ci stop`.
 
 ## External services
 
-Use `varavu web build` and `varavu web publish` for the Worker, `varavu modal publish` for hosted OCR and `varavu grafana sync --check` to preview dashboard changes. R2 and CloudAMQP are configured separately from the cluster.
+Use `varavu web build` and `varavu web publish` for the Worker, `varavu modal publish` for hosted OCR and the [OCI Grafana procedure](../observability/grafana/cloud/README.md) to preview dashboard and alert changes. R2 and CloudAMQP are configured separately from the cluster.

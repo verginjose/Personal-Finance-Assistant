@@ -164,9 +164,7 @@ pages. Offline screens show the last saved data.
 
 Settlements, member and group administration, first-time sign-in, receipt files
 and OCR, statement imports, and generating new advisory reports need the
-backend. The deployed frontend proxy
-must allow credentialed requests from the bundled WebView origin
-`https://mobile.verginjose.cloud`. The API origin is `https://verginjose.cloud`.
+backend. The WebView origin is `https://mobile.verginjose.cloud`. The [API client](../frontend/js/utils/api.js) sends requests to `https://verginjose.cloud/api/` through the [Worker](../frontend/worker.js). Keep credentialed CORS for that WebView origin in the [edge routes](../edge-router/routes.yaml).
 
 ## Release checks
 

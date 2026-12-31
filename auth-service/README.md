@@ -2,7 +2,7 @@
 
 The Rust/Axum auth service owns `/api/auth/**` and Traefik's private
 `/internal/verify` endpoint. Storage is now a module in Command; Auth has no
-MinIO or RabbitMQ client. Auth verifies signed JWTs and checks Redis
+R2 or CloudAMQP client. Auth verifies signed JWTs and checks Redis
 revocation/session versions. The edge strips client identity headers before
 forwarding authenticated requests to Command and Query.
 
@@ -36,6 +36,8 @@ from issuing a token with the new session version.
 
 ## Development
 
+Run these checks from `auth-service/`. The Rust sources live in [rust/](rust).
+
 ```sh
 cargo test --locked
 cargo clippy --locked -- -D warnings
@@ -52,12 +54,6 @@ dependency readiness and Prometheus histograms on private port 9090.
 For the module map and test-crate layout, see
 [the Rust code guide](../docs/rust-code-guide.md).
 
-Run [`./requests/run_load_test.sh`](../README.md#4-run-the-load-test) from the
-repository root for guarded auth, ledger, OCR, group, and cache-consistency
-checks. The scheduled [Cluster Test](../k8s/cluster-test/README.md) continuously
-verifies the public route inventory through the internal frontend.
-
-Command and Query were also replaced by Rust services; the retired Spring code
-and deployment can be recovered from Git history.
+The [cluster test](../k8s/cluster-test/README.md) exercises sessions through the edge router. Verify browser and Android sign-in through the Worker after changing cookies or CORS.
 
 See [Email OTP password recovery](../docs/password-recovery.md) for enrollment, deployment, security and validation.

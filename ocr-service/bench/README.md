@@ -1,4 +1,6 @@
-# OCR pod benchmark
+# OCR benchmarks
+
+Production runs [PaddleOCR on Modal](../modal_app.py). [Command](../../command-service/rust/storage/broker.rs) publishes jobs and consumes results through CloudAMQP. The HTTP and pod benchmarks below require a separate test deployment. OCI K3s has no OCR pod or Service. Use [synthetic checks](../../k8s/cluster-test/README.md) for the deployed pipeline.
 
 Measures PaddleOCR inference, thread safety, deterministic extraction on real
 OCR text and per-receipt throughput.
@@ -40,7 +42,7 @@ unrecognized layouts. Mixed PDFs read each scanned page.
 
 Latest candidate validation: [2026-11-10 summary](results/2026-11-10/summary.json).
 
-## OCR text endpoint
+## Standalone OCR text endpoint
 
 `POST /ocr` (in `app/main.py`) takes a multipart image upload and returns the
 text PaddleOCR produced directly:
@@ -200,7 +202,7 @@ explicit tip; subtotal/tax recovery requires a contiguous block without unknown
 fees. Dates (184/200) and vendors (193/200) are unchanged. Remaining warnings and
 unlabelled receipts prevent an overall accuracy claim.
 
-## Run
+## Run against a dedicated benchmark pod
 
 ```bash
 cd ocr-service/bench
@@ -245,7 +247,7 @@ the benchmark there (so it uses the pod's GPU, models and env), and copies
 - Images are copied to `/tmp/bench` and left there; `kubectl exec ... rm -rf
   /tmp/bench` cleans up.
 
-## Production integration
+## Parser and standalone service behavior
 
 `app/receipt_parser.py` and `app/category_search.py` are shared with the deployed
 worker. The benchmark imports these modules instead of maintaining a second set

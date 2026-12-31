@@ -10,7 +10,7 @@ Use the [A1 deployment runbook](a1/README.md) and [OCI release procedure](../scr
 | [Data](a1/data) | PostgreSQL primary and Redis |
 | [Apps](a1/apps) | Edge router and Auth, Command and Query rollouts |
 
-The [Argo CD applications](../argocd/a1) track `master`. Use them individually during bootstrap. The old Fedora root Application includes local CI and additional infrastructure and must stay off A1.
+The [Argo CD applications](../argocd/a1) track `master`. Use them individually during bootstrap.
 
 Check changes from the repository root.
 
@@ -22,6 +22,6 @@ done
 ./scripts/varavu parity
 ```
 
-The base supplies shared resources. A1 overlays select only the required workloads. Mesh injection stays opt-in. See the [mesh runbook](../argocd/istio/README.md) before enabling it.
+The base supplies shared resources. A1 overlays select only the required workloads.
 
 The [OCI tunnel manifest](a1/optional/cloudflared.yaml) is outside automated sync. Keep it off until the data and routing checks pass. Worker hosting, R2 buckets, CloudAMQP and Modal remain external.

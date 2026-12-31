@@ -44,7 +44,7 @@ spec:
     spec:
       initContainers:
         - name: local-user
-          image: ghcr.io/verginjose/pfa-postgres@sha256:819563eddf8f7bb6bc2f2436be6a5628db113b54222f09373e7390e46794f460
+          image: docker.io/library/postgres@sha256:8f2be9a53c1d8ac9b05479dfd67b7e9fcf50c121994507b010049dd17d56d7cb
           imagePullPolicy: IfNotPresent
           command: ["sh", "/etc/postgres-security/init-local-user.sh"]
           resources:
@@ -62,25 +62,11 @@ spec:
               drop: ["ALL"]
       containers:
         - name: postgres
-          image:
-            ghcr.io/verginjose/pfa-postgres@sha256:819563eddf8f7bb6bc2f2436be6a5628db113b54222f09373e7390e46794f460
+          image: docker.io/library/postgres@sha256:8f2be9a53c1d8ac9b05479dfd67b7e9fcf50c121994507b010049dd17d56d7cb
           imagePullPolicy: IfNotPresent
-          # Each WAL flush on this host costs ~4.6 ms (LUKS + consumer NVMe),
-          # so the default commit path measured 9 ms / 110 tps. Turning
-          # synchronous_commit off lets COMMIT return once the WAL record is in
-          # the page cache; the WAL writer flushes within ~200-600 ms.
-          #
-          # Tradeoff: a power cut or kernel panic can lose the last few hundred
-          # ms of *committed* transactions. It cannot corrupt anything, and it
-          # does not apply to process crashes, OOM kills or pod restarts -- the
-          # page cache survives those. Revert to "on" if that window matters.
-          #
-          # A 512 MiB buffer pool leaves headroom for queries, maintenance,
-          # and the filesystem cache on the single-node cluster. The standby
-          # must support at least the primary's max_connections.
           args:
             - "-c"
-            - "synchronous_commit=off"
+            - "synchronous_commit=on"
             - "-c"
             - "max_connections=200"
             - "-c"
@@ -144,13 +130,9 @@ spec:
             requests:
               cpu: 500m
               memory: 1Gi
-            # One core was the bottleneck behind the gateway's 3s slow-call
-            # tail and the upsert-cb trips at ~10 concurrent writers. The host
-            # has 16 vCPU; give the write path room to queue in Postgres rather
-            # than in the gateway, but stop at 6 so the desktop keeps cores.
             limits:
-              cpu: "6"
-              memory: 4Gi
+              cpu: "1"
+              memory: 2Gi
           readinessProbe:
             exec:
               command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]

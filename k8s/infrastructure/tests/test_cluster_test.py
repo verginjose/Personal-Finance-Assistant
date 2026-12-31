@@ -526,7 +526,7 @@ class ClusterTestTests(unittest.TestCase):
     def test_external_egress_workloads_avoid_ndots5_and_brevo_dns_polling(self):
         expected_dns = {"options": [{"name": "ndots", "value": "1"}]}
         for rel, kind in [
-            ("a1/optional/cloudflared.yaml", "Deployment"),
+            ("oci/optional/cloudflared.yaml", "Deployment"),
             ("system/vector.yaml", "DaemonSet"),
             ("ci/runner.yaml", "Deployment"),
         ]:

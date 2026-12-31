@@ -1,8 +1,8 @@
 # Working on Varavu
 
 - Rust entry points live in auth-service, command-service and query-service under rust/. Run Cargo checks from the affected service directory. Preserve HTTP contracts across the edge router and clients.
-- Production runs on single-node OCI A1 K3s (`k8s/a1/` and `argocd/a1/`). No Istio service mesh is deployed.
-- For a new service call, check both endpoints in `k8s/apps/network-policies.yaml` and any A1-specific egress rules in `k8s/a1/apps/`.
+- Production runs on single-node OCI K3s (`k8s/oci/` and `argocd/oci/`). No Istio service mesh is deployed.
+- For a new service call, check both endpoints in `k8s/apps/network-policies.yaml` and any OCI-specific egress rules in `k8s/oci/apps/`.
 - Maintain both observability sources and rendered ConfigMaps in `k8s/config/infra`. Check Prometheus targets and actual service requests after a rollout. Pod readiness alone cannot verify routing.
-- Render application changes with `kubectl kustomize k8s/a1/apps` (and `k8s/apps`). Argo CD (`argocd/a1/`) tracks `master`.
+- Render application changes with `kubectl kustomize k8s/oci/apps` (and `k8s/apps`). Argo CD (`argocd/oci/`) tracks `master`.
 - Keep local credentials, kubeconfigs, unsealed secrets and unrelated files out of commits. Preserve user changes.

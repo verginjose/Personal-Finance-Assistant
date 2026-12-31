@@ -3,7 +3,7 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: promtail-a1-config
+  name: promtail-oci-config
   namespace: pfa-system
   labels:
     app: loki-agent
@@ -25,8 +25,8 @@ data:
         static_configs:
           - targets: [localhost]
             labels:
-              runtime: a1
-              cluster: varavu-a1
+              runtime: oci
+              cluster: varavu-oci
               namespace: pfa
               __path__: /var/log/pods/pfa_*/*/*.log
         pipeline_stages:
@@ -104,7 +104,7 @@ spec:
       volumes:
         - name: template
           configMap:
-            name: promtail-a1-config
+            name: promtail-oci-config
         - name: creds
           secret:
             secretName: grafana-cloud-logs

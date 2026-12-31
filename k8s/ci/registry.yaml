@@ -55,7 +55,7 @@ spec:
   storageClassName: local-path
   resources:
     requests:
-      storage: 50Gi
+      storage: 8Gi
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -85,12 +85,9 @@ spec:
     spec:
       containers:
         - name: registry
-          image: ghcr.io/verginjose/pfa-registry-os-patched@sha256:1b00de07333fb6c8d1aeaac50d099f1ebbec77208b119235be1d1018fa382bc7
+          image: docker.io/library/registry@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
           imagePullPolicy: IfNotPresent
-          # The image entrypoint turns a *.yml argument into
-          # `registry serve <file>`; the mounted ConfigMap replaces the default
-          # config. garbage-collect (CronJob and registry-gc.sh) reads the same
-          # file. Do not use subPath: a config edit should roll a new pod.
+          command: ["/bin/registry", "serve"]
           args: ["/etc/registry/config.yml"]
           ports:
             - name: https
@@ -129,6 +126,8 @@ spec:
           env:
             - name: REGISTRY_STORAGE_MAINTENANCE_READONLY
               value: '{enabled: false}'
+            - name: REGISTRY_HTTP_RELATIVEURLS
+              value: "true"
       volumes:
         - name: config
           configMap:
@@ -160,6 +159,7 @@ metadata:
     app.kubernetes.io/part-of: personal-finance-assistant
 spec:
   type: NodePort
+  externalTrafficPolicy: Local
   selector:
     app: registry
   ports:

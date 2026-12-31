@@ -10,7 +10,7 @@ SERVICES = {'auth-service', 'command-service', 'query-service', 'edge-router', '
 REGISTRY = '127.0.0.1:30500/finance'
 
 
-BUILD_INPUTS = {'k8s/ci/a1-build/Dockerfile', '.github/workflows/build.yml', 'k8s/ci/build-services.py',
+BUILD_INPUTS = {'k8s/ci/oci-build/Dockerfile', '.github/workflows/build.yml', 'k8s/ci/build-services.py',
                 'k8s/ci/image-workflow.py', 'k8s/system/buildkit.yaml'}
 
 

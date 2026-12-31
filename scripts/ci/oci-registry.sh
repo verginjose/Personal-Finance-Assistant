@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Bootstrap only the registry on a fresh A1. Existing K3s mirror settings must be preserved.
+# Bootstrap only the registry on a fresh OCI node. Existing K3s mirror settings must be preserved.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-ip=$(python3 -c 'import runpy,sys;print(runpy.run_path("scripts/ci/a1.py")["address"](sys.argv[1]))' "${1:?A1 Tailscale IP required}")
+ip=$(python3 -c 'import runpy,sys;print(runpy.run_path("scripts/ci/oci.py")["address"](sys.argv[1]))' "${1:?OCI Tailscale IP required}")
 remote=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -i "$HOME/.ssh/varavu-oci-dev" "ubuntu@$ip")
 "${remote[@]}" 'test "$(hostname)" = varavu-a1 && sudo k3s kubectl get node varavu-a1 && sudo test ! -e /etc/rancher/k3s/registries.yaml'
 openssl verify -CAfile .certs/ca.crt .certs/registry.crt
@@ -17,7 +17,7 @@ kubectl create secret generic ci-tls-registry -n pfa --dry-run=client -o json \
   --from-file=tls.crt=.certs/registry.crt --from-file=tls.key=.certs/registry.key \
   --from-file=client-ca.crt=.certs/registry-client-ca.crt --from-file=ca.crt=.certs/ca.crt |
   kube apply --server-side -f -
-kubectl kustomize k8s/a1/registry | kube apply --dry-run=server -f -
-kubectl kustomize k8s/a1/registry | kube apply -f -
+kubectl kustomize k8s/oci/registry | kube apply --dry-run=server -f -
+kubectl kustomize k8s/oci/registry | kube apply -f -
 kube -n pfa rollout status deployment/registry --timeout=180s
-python3 -c 'import runpy,sys;runpy.run_path("scripts/varavu")["a1_registry"](sys.argv[1])' "$ip"
+python3 -c 'import runpy,sys;runpy.run_path("scripts/varavu")["oci_registry"](sys.argv[1])' "$ip"

@@ -24,7 +24,7 @@ def build_images(services, env, root, output, jobs=2, executable='buildctl'):
     if jobs not in (1, 2):
         raise ValueError('Build concurrency must be one or two')
     if env.get('PFA_TARGET_PLATFORM') == 'linux/arm64' and 'ocr-service' in services:
-        raise ValueError('OCR runs on Modal for A1')
+        raise ValueError('OCR runs on Modal for OCI')
     source = env['GITHUB_SHA']
     if not re.fullmatch(r'[a-f0-9]{40}', source):
         raise ValueError('Build source must be a full commit SHA')
@@ -74,11 +74,11 @@ def build_images(services, env, root, output, jobs=2, executable='buildctl'):
                    f'type=image,name={registry}/finance/{service}:{source[:12]},push=true']
         if env.get('PFA_TARGET_PLATFORM') == 'linux/arm64':
             # The existing base/* mirror contains Fedora-only manifests.
-            # Use each Dockerfile's upstream multi-platform default on A1.
+            # Use each Dockerfile's upstream multi-platform default on OCI.
             index = command.index(f'build-arg:BASE_IMAGE_REGISTRY={registry}/base')
             command[index] = 'platform=linux/arm64'
             if service in ARM_BINARIES:
-                command[command.index(f'dockerfile=./{service}')] = 'dockerfile=./k8s/ci/a1-build'
+                command[command.index(f'dockerfile=./{service}')] = 'dockerfile=./k8s/ci/oci-build'
                 command.extend(['--opt', f'build-arg:BINARY={ARM_BINARIES[service]}'])
         process = subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True, bufsize=1,

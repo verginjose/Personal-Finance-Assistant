@@ -4,7 +4,6 @@ use super::accounts::find_email;
 use super::db;
 use super::models::User;
 use super::password::matches;
-use super::rate_limit::{AdmissionError, rate};
 use super::tokens::{
     bearer, cookie, identity, input_string, mint, refresh_ttl, session, session_response, version,
 };
@@ -129,10 +128,10 @@ pub(crate) async fn refresh(
     State(app): State<App>,
     headers: HeaderMap,
     body: Option<Json<Value>>,
-) -> std::result::Result<Response, AdmissionError> {
+) -> Result<Response> {
     let old = refresh_input(&headers, &body.map(|j| j.0).unwrap_or(Value::Null));
     if Uuid::parse_str(&old).is_err() {
-        return Err(Error::unauthorized().into());
+        return Err(Error::unauthorized());
     }
     let hash = fingerprint(&old);
     let mut tx = db(&app).begin().await.map_err(Error::internal)?;
@@ -158,9 +157,6 @@ pub(crate) async fn refresh(
     .await
     .map_err(Error::internal)?
     .ok_or_else(Error::unauthorized)?;
-    if app.home_safe {
-        rate(&app, &format!("home:refresh:{owner}"), 10. / 60., 5.).await?;
-    }
     let sv = version(&app, owner).await?;
     let token = mint(&app, &user, sv, false, sid)?;
     let next = if current {

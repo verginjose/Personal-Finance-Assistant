@@ -12,13 +12,6 @@ impl AdmissionError {
     pub(crate) fn into_error(self) -> Error {
         self.0
     }
-
-    pub(crate) fn unavailable(message: &str, delay: u64) -> Self {
-        Self(
-            Error(StatusCode::SERVICE_UNAVAILABLE, message.into()),
-            Some(delay),
-        )
-    }
 }
 
 impl From<Error> for AdmissionError {
@@ -54,7 +47,7 @@ pub(crate) async fn rate(
     replenish: f64,
     burst: f64,
 ) -> Result<(), AdmissionError> {
-    if app.rate_limit_disabled && !app.home_safe {
+    if app.rate_limit_disabled {
         return Ok(());
     }
     enforced_rate(app, key, replenish, burst).await
@@ -77,40 +70,6 @@ pub(crate) async fn enforced_rate(
     if wait > 0 {
         return Err(AdmissionError(
             Error(StatusCode::TOO_MANY_REQUESTS, "Rate limit exceeded".into()),
-            Some(wait),
-        ));
-    }
-    Ok(())
-}
-
-// A single Redis sorted set bounds the number of distinct active accounts.
-pub(crate) async fn active_user(app: &App, id: &str) -> Result<(), AdmissionError> {
-    let wait: u64 = redis::Script::new(
-        r#"
-        local t = redis.call('TIME')
-        local now = tonumber(t[1]) + tonumber(t[2]) / 1000000
-        redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
-        if not redis.call('ZSCORE', KEYS[1], ARGV[1]) and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
-            local first = redis.call('ZRANGE', KEYS[1], 0, 0, 'WITHSCORES')
-            return math.max(1, math.ceil(tonumber(first[2]) - now))
-        end
-        redis.call('ZADD', KEYS[1], now + 120, ARGV[1])
-        redis.call('EXPIRE', KEYS[1], 120)
-        return 0
-    "#,
-    )
-    .key("native_home_safe:active")
-    .arg(id)
-    .arg(app.home_active_users)
-    .invoke_async(&mut app.redis.clone())
-    .await
-    .map_err(Error::internal)?;
-    if wait > 0 {
-        return Err(AdmissionError(
-            Error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Active user capacity reached".into(),
-            ),
             Some(wait),
         ));
     }

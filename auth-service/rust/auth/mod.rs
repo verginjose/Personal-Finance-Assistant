@@ -21,7 +21,6 @@ mod tokens;
 mod verify;
 
 pub(crate) use mailer::Mailer;
-pub(crate) use verify::parse_alert_test_5xx_users;
 
 pub(crate) fn routes() -> Router<App> {
     Router::new()

@@ -646,10 +646,6 @@ mod tests {
                 .build_recorder()
                 .handle(),
             rate_limit_disabled: true,
-            home_safe: false,
-            home_public_rps: 50,
-            home_active_users: 50,
-            alert_test_5xx_users: Arc::default(),
         };
         let (router, _) = crate::routes::routers(app.clone());
         let suffix = Uuid::new_v4().simple().to_string();

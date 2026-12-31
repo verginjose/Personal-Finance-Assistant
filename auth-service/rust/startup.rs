@@ -79,22 +79,6 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             .await?;
     }
     migration.commit().await?;
-    let home_safe = env("PFA_HOME_SAFE", "false").parse::<bool>()?;
-    let home_public_rps = env("PFA_HOME_PUBLIC_RPS", "50").parse::<u32>()?;
-    let home_active_users = env("PFA_HOME_ACTIVE_USERS", "50").parse::<u32>()?;
-    if !(1..=50).contains(&home_public_rps) || !(1..=50).contains(&home_active_users) {
-        return Err("Home-safe request and user limits must be within 1–50".into());
-    }
-    let alert_test_5xx_users = Arc::new(auth::parse_alert_test_5xx_users(&env(
-        "ALERT_TEST_5XX_USERS",
-        "",
-    )));
-    if !alert_test_5xx_users.is_empty() {
-        tracing::warn!(
-            count = alert_test_5xx_users.len(),
-            "ALERT_TEST_5XX_USERS enabled: configured test accounts will receive HTTP 503 via /internal/verify"
-        );
-    }
     let mut mailer = auth::Mailer::from_env();
     // Do not break login on an upgraded database before applying migration
     // 029. Recovery remains off until a migration-aware restart.
@@ -109,10 +93,6 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
     let app = App {
         mailer,
-        home_safe,
-        home_public_rps,
-        home_active_users,
-        alert_test_5xx_users,
         redis,
         db,
         key: auth::resolve_key(&required("JWT_SECRET"))?,

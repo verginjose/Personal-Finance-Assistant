@@ -69,16 +69,6 @@ pub fn token_validation(key: &[u8]) -> Validation {
 }
 
 pub(crate) async fn validate(app: &App, token: &str, stream: bool) -> Result<Claims> {
-    let (claims, _) = validate_with_optional_key(app, token, stream, None).await?;
-    Ok(claims)
-}
-
-pub(crate) async fn validate_with_optional_key(
-    app: &App,
-    token: &str,
-    stream: bool,
-    extra_key: Option<&str>,
-) -> Result<(Claims, Option<String>)> {
     // JJWT chooses the signing algorithm based on the HMAC key length. Accept
     // the HMAC family for existing tokens, never asymmetric or unsigned tokens.
     let validation = token_validation(&app.key);
@@ -95,30 +85,18 @@ pub(crate) async fn validate_with_optional_key(
         return Err(Error::unauthorized());
     }
     let sid_key = format!("revoked_session:{}", claims.sid);
-    let mut pipe = redis::pipe();
-    pipe.atomic()
+    let (blocked, version, revoked): (bool, Option<i64>, bool) = redis::pipe()
+        .atomic()
         .exists(format!("token_blacklist:{token}"))
         .get(format!("session_version:{}", claims.user_id))
-        .exists(sid_key);
-    if let Some(key) = extra_key {
-        let (blocked, version, revoked, extra): (bool, Option<i64>, bool, Option<String>) = pipe
-            .get(key)
-            .query_async(&mut app.redis.clone())
-            .await
-            .map_err(Error::internal)?;
-        if blocked || revoked || version.unwrap_or(0) != claims.sv {
-            return Err(Error::unauthorized());
-        }
-        return Ok((claims, extra));
-    }
-    let (blocked, version, revoked): (bool, Option<i64>, bool) = pipe
+        .exists(sid_key)
         .query_async(&mut app.redis.clone())
         .await
         .map_err(Error::internal)?;
     if blocked || revoked || version.unwrap_or(0) != claims.sv {
         return Err(Error::unauthorized());
     }
-    Ok((claims, None))
+    Ok(claims)
 }
 pub(crate) fn bearer(headers: &HeaderMap) -> Result<&str> {
     headers

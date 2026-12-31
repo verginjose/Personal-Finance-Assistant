@@ -84,16 +84,15 @@ def prepare(ip):
                 subprocess.run(['openssl','x509','-in',certs/source,'-noout','-checkend','0'],
                                stdout=subprocess.DEVNULL, check=True)
             store(STATE/folder/target, (certs/source).read_bytes(), gid)
-    for name in ('registry-proxy','cargo-proxy','buildkit'):
-        cm = next(r for r in resources(name) if r['kind'] == 'ConfigMap')
-        for filename, data in cm['data'].items():
-            data = data.replace('kube-dns.kube-system.svc.cluster.local','127.0.0.11')
-            data = data.replace(NAME+':5000',NAME+':30500')
-            if name == 'buildkit':
-                data += '\n[dns]\n  nameservers = ["127.0.0.11"]\n'
-                store(STATE/'buildkitd'/filename, data.encode(), 1000)
-            else:
-                store(STATE/name/filename, data.encode(), 101)
+    for name in ('registry-proxy', 'cargo-proxy'):
+        data = (CI/f'{name}.conf').read_text()
+        store(STATE/name/'nginx.conf', data.encode(), 101)
+    cm = next(r for r in resources('buildkit') if r['kind'] == 'ConfigMap')
+    for filename, data in cm['data'].items():
+        data = data.replace('kube-dns.kube-system.svc.cluster.local','127.0.0.11')
+        data = data.replace(NAME+':5000',NAME+':30500')
+        data += '\n[dns]\n  nameservers = ["127.0.0.11"]\n'
+        store(STATE/'buildkitd'/filename, data.encode(), 1000)
     store(STATE/'buildkitd/seccomp.json',(ROOT/'k8s/system/seccomp/buildkitd.json').read_bytes(),1000)
     (STATE/'compose.json').write_text(config)
 

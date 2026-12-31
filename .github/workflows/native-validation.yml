@@ -6,29 +6,20 @@ on:
       - command-service/**
       - query-service/**
       - ocr-service/**
-      - scripts/**
-      - k8s/infrastructure/**
-      - k8s/host/backup-postgres.sh
-      - .github/workflows/native-validation.yml
-      - requests/laptop_guard.py
-      - requests/test_laptop_guard.py
-      - requests/run_load_test.sh
-      - requests/run_load_test.py
-      - requests/load_scenarios.py
-      - requests/test_load_accounting.py
-      - requests/test_ocr_capture.py
-      - requests/test_home_thermal_guard.py
-      - k8s/cluster-test/**
-      - docs/offline-capability-matrix.md
-      - db-init/**
       - edge-router/**
+      - db-init/**
+      - scripts/**
+      - requests/**
+      - argocd/oci/**
       - k8s/apps/**
-      - k8s/system/vector.yaml
-      - k8s/config/infra/postgres-init.yaml
-      - k8s/config/infra/prometheus-config.yaml
-      - k8s/config/infra/grafana-dashboards.yaml
-      - k8s/config/infra/grafana-alerting.yaml
+      - k8s/cluster-test/**
+      - k8s/config/infra/**
+      - k8s/host/backup-postgres.sh
+      - k8s/infrastructure/**
+      - k8s/oci/**
       - observability/**
+      - docs/offline-capability-matrix.md
+      - .github/workflows/native-validation.yml
 permissions:
   contents: read
 concurrency:
@@ -36,7 +27,6 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native-tests:
-    # Compile/test away from the laptop; deployment builds remain bounded.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

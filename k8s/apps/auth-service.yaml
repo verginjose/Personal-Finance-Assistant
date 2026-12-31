@@ -1,5 +1,15 @@
 # Rust authentication; existing database, BCrypt and Redis session formats retained.
 apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: auth-service
+  namespace: pfa
+  labels:
+    app: auth-service
+    app.kubernetes.io/part-of: personal-finance-assistant
+automountServiceAccountToken: false
+---
+apiVersion: v1
 kind: Service
 metadata:
   name: auth-service

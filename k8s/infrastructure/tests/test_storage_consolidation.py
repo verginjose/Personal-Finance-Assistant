@@ -88,37 +88,20 @@ class StorageConsolidationTests(unittest.TestCase):
                 for rule in policies[policy].get(direction, []))
 
         for backend, port in [('minio', 9000), ('rabbitmq', 5672)]:
-            self.assertTrue(allows('command-service-ingress', 'egress', backend, port))
-            self.assertTrue(allows(f'{backend}-ingress', 'ingress', 'command-service', port))
             self.assertFalse(allows('auth-service-ingress', 'egress', backend, port))
         self.assertTrue(allows('edge-router-ingress', 'egress', 'command-service', 8081))
         self.assertTrue(allows('command-service-ingress', 'ingress', 'edge-router', 8081))
-        self.assertTrue(allows('prometheus-ingress', 'egress', 'ocr-service', 8100))
-        self.assertTrue(allows('ocr-service-ingress', 'ingress', 'prometheus', 8100))
         self.assertEqual(policies['default-deny']['ingress'], [])
         self.assertEqual(policies['default-deny']['egress'], [])
         self.assertNotIn('default-deny-egress', policies)
         self.assertNotIn('storage-service-ingress', policies)
+        for retired in ('ocr-service-ingress', 'rabbitmq-ingress', 'minio-ingress',
+                        'victorialogs-ingress', 'postgres-replica-ingress',
+                        'prometheus-ingress', 'grafana-ingress'):
+            self.assertNotIn(retired, policies)
 
     def test_no_legacy_storage_service_manifest(self):
         self.assertFalse((ROOT / 'k8s/apps/storage-service.yaml').exists())
-
-    def test_metrics_and_dashboard_sources_agree(self):
-        prometheus = load('observability/prometheus/prometheus.yml')
-        rendered = yaml.safe_load(load('k8s/config/infra/prometheus-config.yaml')
-                                  ['data']['prometheus.yml'])
-        local_jobs = {job['job_name']: job for job in prometheus['scrape_configs']}
-        cluster_jobs = {job['job_name']: job for job in rendered['scrape_configs']}
-        # Vector's DNS name and kubelet discovery intentionally differ in
-        # Compose and Kubernetes; compare the application scrape contracts.
-        for name in ['auth-service', 'command-service', 'query-service', 'edge-router', 'ocr-service']:
-            self.assertEqual(local_jobs[name], cluster_jobs[name])
-        self.assertNotIn('storage-service', local_jobs)
-        self.assertNotIn('storage-service', cluster_jobs)
-        dashboards = load('k8s/config/infra/grafana-dashboards.yaml')['data']
-        for name, contents in dashboards.items():
-            source = ROOT / 'observability/grafana/dashboards' / name
-            self.assertEqual(contents.strip(), source.read_text().strip(), name)
 
     def test_image_builds_include_the_separate_test_crates(self):
         for service in ['auth-service', 'command-service', 'query-service']:

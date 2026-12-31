@@ -13,7 +13,7 @@ patches:
         path: /spec/ingress/0/from/1
         value: {podSelector: {matchLabels: {app: cloudflared}}}
   - target:
-      name: '(ocr-service-ingress|test-data-cleanup.*|minio-ingress|rabbitmq-ingress|postgres-replica-ingress)'
+      name: 'test-data-cleanup.*'
     patch: |-
       $patch: delete
       apiVersion: v1

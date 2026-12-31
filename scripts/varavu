@@ -285,11 +285,15 @@ def kube(*args):
 
 def parity():
     import yaml
-    for name in ('registry', 'data', 'apps'):
-        resources = list(yaml.safe_load_all(output('kubectl','kustomize',str(repo_root()/'k8s/oci'/name))))
-        expected = {'registry': {'registry'}, 'data': {'postgres-primary', 'redis'}, 'apps': set(IMAGE_SERVICES)}
+    paths = {
+        'registry': (repo_root()/'k8s/oci/registry', {'registry'}),
+        'data': (repo_root()/'k8s/infrastructure', {'postgres-primary', 'redis'}),
+        'apps': (repo_root()/'k8s/apps', set(IMAGE_SERVICES)),
+    }
+    for name, (folder, expected) in paths.items():
+        resources = [d for f in sorted(folder.glob('*.yaml')) for d in yaml.safe_load_all(f.read_text()) if d]
         actual = {d['metadata']['name'] for d in resources if d['kind'] in ('Deployment', 'StatefulSet', 'Rollout')}
-        require(actual == expected[name], f'Unexpected {name} workloads: {sorted(actual)}')
+        require(actual == expected, f'Unexpected {name} workloads: {sorted(actual)}')
     print('OCI registry, data and application workload sets verified.')
 
 

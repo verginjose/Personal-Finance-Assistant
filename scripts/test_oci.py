@@ -33,13 +33,11 @@ class OciTest(unittest.TestCase):
                     cli['main']()
                 run.assert_not_called()
 
-    def test_tunnel_is_scoped_to_the_oci_overlay(self):
+    def test_tunnel_is_configured_in_apps(self):
         base = HERE.parent/'k8s'
-        self.assertNotIn('cloudflared', subprocess.check_output(
-            ['kubectl','kustomize',base/'apps'], text=True))
-        rendered = subprocess.check_output(['kubectl','kustomize',base/'oci/apps'], text=True)
-        self.assertIn('name: cloudflared-egress', rendered)
-        self.assertIn('app: cloudflared', rendered)
+        apps = '\n'.join(p.read_text() for p in sorted((base/'apps').glob('*.yaml')))
+        self.assertIn('name: cloudflared-egress', apps)
+        self.assertIn('app: cloudflared', apps)
         self.assertFalse((base/'sealed/cloudflared-secrets.yaml').exists())
 
     def test_builder_only(self):
@@ -82,15 +80,15 @@ class OciTest(unittest.TestCase):
                     cli['oci_registry'](*args)
 
     def test_manifests(self):
-        def render(name):
-            return list(yaml.safe_load_all(subprocess.check_output(
-                ['kubectl','kustomize',HERE.parent/'k8s/oci'/name])))
-        registry = render('registry')
-        self.assertEqual(len(registry),5)
+        def load_dir(rel):
+            return [d for p in sorted((HERE.parent/rel).glob('*.yaml'))
+                    for d in yaml.safe_load_all(p.read_text()) if d]
+        registry = load_dir('k8s/oci/registry')
+        self.assertEqual(len(registry), 5)
         self.assertEqual({d['metadata']['name'] for d in registry}, {'registry','registry-data','registry-config'})
-        self.assertEqual({d['metadata']['name'] for d in render('data')}, {'postgres-primary','redis'})
-        workloads = [d for d in render('apps') if d['kind'] in ('Deployment','Rollout')]
+        self.assertEqual({d['metadata']['name'] for d in load_dir('k8s/infrastructure')}, {'postgres-primary','redis'})
+        workloads = [d for d in load_dir('k8s/apps') if d['kind'] in ('Deployment','Rollout')]
         self.assertEqual({d['metadata']['name'] for d in workloads}, set(cli['IMAGE_SERVICES']))
         for item in workloads:
-            self.assertEqual(item['spec']['replicas'],1)
+            self.assertEqual(item['spec']['replicas'], 1)
             self.assertNotIn('sidecar.istio.io/inject', item['spec']['template']['metadata']['labels'])

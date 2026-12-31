@@ -17,7 +17,7 @@ kubectl create secret generic ci-tls-registry -n pfa --dry-run=client -o json \
   --from-file=tls.crt=.certs/registry.crt --from-file=tls.key=.certs/registry.key \
   --from-file=client-ca.crt=.certs/registry-client-ca.crt --from-file=ca.crt=.certs/ca.crt |
   kube apply --server-side -f -
-kubectl kustomize k8s/oci/registry | kube apply --dry-run=server -f -
-kubectl kustomize k8s/oci/registry | kube apply -f -
+(cat k8s/oci/registry/registry.yaml; printf '\n---\n'; cat k8s/oci/registry/network-policies.yaml) | kube apply --dry-run=server -f -
+(cat k8s/oci/registry/registry.yaml; printf '\n---\n'; cat k8s/oci/registry/network-policies.yaml) | kube apply -f -
 kube -n pfa rollout status deployment/registry --timeout=180s
 python3 -c 'import runpy,sys;runpy.run_path("scripts/varavu")["oci_registry"](sys.argv[1])' "$ip"

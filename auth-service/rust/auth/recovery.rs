@@ -486,7 +486,7 @@ async fn reset_inner(app: &App, body: &Value) -> Result<Response> {
         .execute(&mut *tx)
         .await
         .map_err(Error::internal)?;
-    revoke_all_sessions(&mut tx, app, &user.email, user.id).await?;
+    revoke_all_sessions(&mut tx, app, user.id).await?;
     tx.commit().await.map_err(Error::internal)?;
     publish_all_sessions_revoked(app, user.id).await;
     let owner = user.id;
@@ -646,10 +646,6 @@ mod tests {
                 .build_recorder()
                 .handle(),
             rate_limit_disabled: true,
-            home_safe: false,
-            home_public_rps: 50,
-            home_active_users: 50,
-            alert_test_5xx_users: Arc::default(),
         };
         let (router, _) = crate::routes::routers(app.clone());
         let suffix = Uuid::new_v4().simple().to_string();

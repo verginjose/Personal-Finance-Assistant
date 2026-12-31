@@ -1,5 +1,15 @@
 # Traefik replaces Spring Cloud Gateway. Routing config is packaged in edge-router/.
 apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: edge-router
+  namespace: pfa
+  labels:
+    app: edge-router
+    app.kubernetes.io/part-of: personal-finance-assistant
+automountServiceAccountToken: false
+---
+apiVersion: v1
 kind: Service
 metadata:
   name: edge-router

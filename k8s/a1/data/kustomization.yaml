@@ -4,7 +4,7 @@ resources:
   - ../../infrastructure
 patches:
   - target:
-      name: '(.*prometheus.*|pfa-workload-state|coredns-custom|rabbitmq.*|grafana.*|minio|postgres-replica|victorialogs)'
+      name: '(coredns-custom|rabbitmq.*)'
     patch: |-
       $patch: delete
       apiVersion: v1

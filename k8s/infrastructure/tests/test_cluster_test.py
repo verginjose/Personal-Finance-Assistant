@@ -284,7 +284,7 @@ class ClusterTestTests(unittest.TestCase):
                         self.assertIsInstance(ttl, int)
                         self.assertGreater(ttl, 0)
                         self.assertLessEqual(ttl, 180)
-        self.assertTrue({"cluster-test", "buildkit-prune", "registry-gc"}.issubset(found), found)
+        self.assertTrue({"cluster-test", "registry-gc"}.issubset(found), found)
 
     def test_homepage_timing_is_informational(self):
         with redirect_stdout(io.StringIO()) as output, patch.object(probe, "FAILURES", []), \

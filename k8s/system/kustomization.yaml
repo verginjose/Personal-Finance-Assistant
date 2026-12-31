@@ -3,6 +3,5 @@ kind: Kustomization
 resources:
   - 00-namespace.yaml
   - buildkit.yaml
-  - laptop-metrics.yaml
   - network-policies.yaml
   - vector.yaml

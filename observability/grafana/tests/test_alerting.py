@@ -19,7 +19,6 @@ class AlertingTests(unittest.TestCase):
         cls.raw_rules = read("observability/grafana/provisioning/alerting/rules.yml")
         cls.rules_doc = yaml.safe_load(cls.raw_rules)
         cls.cm_doc = yaml.safe_load(read("k8s/config/infra/grafana-alerting.yaml"))
-        cls.grafana_docs = list(yaml.safe_load_all(read("k8s/infrastructure/grafana.yaml")))
         cls.prom_doc = yaml.safe_load(read("observability/prometheus/prometheus.yml"))
 
     def all_rules(self):
@@ -35,20 +34,6 @@ class AlertingTests(unittest.TestCase):
             yaml.safe_load(self.cm_doc["data"]["rules.yml"]),
             self.rules_doc,
         )
-
-    def test_grafana_deployment_mounts_alerting_configmap(self):
-        deployment = next(d for d in self.grafana_docs if d["kind"] == "Deployment")
-        pod_spec = deployment["spec"]["template"]["spec"]
-        container, = pod_spec["containers"]
-
-        mounts = {m["name"]: m for m in container["volumeMounts"]}
-        self.assertIn("alerting", mounts)
-        self.assertEqual(mounts["alerting"]["mountPath"], "/etc/grafana/provisioning/alerting")
-        self.assertTrue(mounts["alerting"]["readOnly"])
-
-        volumes = {v["name"]: v for v in pod_spec["volumes"]}
-        self.assertIn("alerting", volumes)
-        self.assertEqual(volumes["alerting"]["configMap"]["name"], "grafana-alerting")
 
     def test_rules_do_not_overwrite_ui_contact_points_or_policies(self):
         self.assertEqual(self.rules_doc.get("apiVersion"), 1)

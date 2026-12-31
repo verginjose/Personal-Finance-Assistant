@@ -24,10 +24,9 @@ with patch.dict(os.environ, SEED="dummy-test-seed"):
 class ClusterTestTests(unittest.TestCase):
     def test_rendered_fixtures(self):
         cm = yaml.safe_load((K8S / "apps/cluster-test-script.yaml").read_text())
-        base = yaml.safe_load(SOURCE.with_name("Kustomization").read_text())
-        code, = base["configMapGenerator"]
-        self.assertEqual(code["name"], "cluster-test-code")
-        self.assertEqual(code["files"], ["check.py"])
+        code_cm = yaml.safe_load((K8S / "apps/cluster-test-code.yaml").read_text())
+        self.assertEqual(code_cm["metadata"]["name"], "cluster-test-code")
+        self.assertEqual(code_cm["data"]["check.py"], SOURCE.read_text())
         routes_spec = importlib.util.spec_from_file_location("routes", SOURCE.with_name("routes.py"))
         routes = importlib.util.module_from_spec(routes_spec)
         routes_spec.loader.exec_module(routes)

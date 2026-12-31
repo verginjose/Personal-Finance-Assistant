@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 class PostgresInitTests(unittest.TestCase):
     def test_configmap_matches_init_directory(self):
-        manifest = yaml.safe_load((ROOT / "k8s/infrastructure/postgres-init.yaml").read_text())
+        manifest = yaml.safe_load((ROOT / "k8s/infrastructure/bootstrap/postgres-init.yaml").read_text())
         scripts = {
             path.name: path.read_text()
             for path in (ROOT / "db-init").iterdir()

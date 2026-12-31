@@ -51,6 +51,9 @@ spec:
           kubernetes.io/metadata.name: kube-system
     - podSelector:
         matchLabels:
+          app: cloudflared
+    - podSelector:
+        matchLabels:
           app: cluster-test
     ports:
     - protocol: TCP

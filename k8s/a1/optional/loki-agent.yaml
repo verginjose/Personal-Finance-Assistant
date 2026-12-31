@@ -1,5 +1,5 @@
 # Lightweight Promtail log shipper for OCI A1 K3s -> Grafana Cloud Loki.
-# Requires secret pfa/grafana-cloud-logs with keys: url, username, token.
+# Requires secret pfa-system/grafana-cloud-logs with keys: url, username, token.
 apiVersion: v1
 kind: ConfigMap
 metadata:

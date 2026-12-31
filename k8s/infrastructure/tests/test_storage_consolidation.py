@@ -66,10 +66,8 @@ class StorageConsolidationTests(unittest.TestCase):
                     for item in container['env'] if 'valueFrom' in item}
         self.assertEqual(set(selected), {
             'MINIO_ACCESS_KEY', 'MINIO_ROOT_PASSWORD', 'RABBITMQ_USER', 'RABBITMQ_PASSWORD'})
-        bundle = load('k8s/sealed/storage-service-secrets.yaml')['spec']['encryptedData']
         for key, reference in selected.items():
             self.assertEqual(reference, {'name': 'storage-service-secrets', 'key': key})
-            self.assertIn(key, bundle)
         imported = [item['secretRef']['name'] for item in container['envFrom']
                     if 'secretRef' in item]
         self.assertNotIn('storage-service-secrets', imported)

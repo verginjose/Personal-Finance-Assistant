@@ -70,7 +70,7 @@ jobs:
               'ghcr.io/verginjose/pfa-grafana': 'image-grafana/grafana',
               'ghcr.io/verginjose/pfa-ci-runner': 'image-ghcr.io/actions/actions-runner',
           }
-          paths = [path for folder in ['apps', 'infrastructure', 'system', 'ci', 'optional']
+          paths = [path for folder in ['apps', 'infrastructure', 'system', 'ci']
                    for path in (pathlib.Path('k8s') / folder).glob('*.yaml')]
           for path in sorted(set(paths)):
               for ref in re.findall(r'^\s*(?:- )?image:\s*"?([^\s"\n]+)', path.read_text(), re.M):

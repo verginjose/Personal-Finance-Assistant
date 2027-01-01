@@ -1,11 +1,11 @@
 {
   "uid": "varavu-oci-overview",
-  "title": "Varavu · OCI App VM (varavu-oci)",
+  "title": "Varavu \u00b7 OCI App VM (varavu-oci)",
   "tags": [
     "varavu",
     "oci"
   ],
-  "description": "App VM (varavu-oci) · VM.Standard.E2.1.Micro · Hyderabad. Public health probe from the VM. Only OCI app-VM data.",
+  "description": "App VM (varavu-oci) \u00b7 VM.Standard.E2.1.Micro \u00b7 Hyderabad. Public health probe from the VM. Only OCI app-VM data.",
   "schemaVersion": 39,
   "timezone": "Asia/Kolkata",
   "time": {
@@ -93,7 +93,7 @@
     },
     {
       "id": 2,
-      "title": "Containers up · 8 expected",
+      "title": "Containers up \u00b7 8 expected",
       "type": "stat",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -1221,7 +1221,7 @@
     },
     {
       "id": 24,
-      "title": "Total CPU % · 20% Floor",
+      "title": "Total CPU % \u00b7 20% Floor",
       "type": "timeseries",
       "datasource": {
         "uid": "grafanacloud-prom",
@@ -1269,14 +1269,19 @@
     },
     {
       "id": 25,
-      "title": "OCR End-to-End · Latest",
+      "title": "OCR End-to-End \u00b7 Latest",
       "type": "stat",
       "description": "Hourly OCR check with two uploads in flight. All five queued receipts must return the expected amount.",
       "datasource": {
         "uid": "grafanacloud-prom",
         "type": "prometheus"
       },
-      "gridPos": { "x": 0, "y": 60, "w": 8, "h": 5 },
+      "gridPos": {
+        "x": 0,
+        "y": 60,
+        "w": 8,
+        "h": 5
+      },
       "targets": [
         {
           "refId": "A",
@@ -1286,30 +1291,61 @@
       "fieldConfig": {
         "defaults": {
           "mappings": [
-            { "type": "value", "options": { "0": { "text": "FAIL", "color": "red" }, "1": { "text": "PASS", "color": "green" } } }
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "FAIL",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "PASS",
+                  "color": "green"
+                }
+              }
+            }
           ],
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "value": null, "color": "red" },
-              { "value": 1, "color": "green" }
+              {
+                "value": null,
+                "color": "red"
+              },
+              {
+                "value": 1,
+                "color": "green"
+              }
             ]
           }
         },
         "overrides": []
       },
-      "options": { "colorMode": "background", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 26,
-      "title": "OCR · Five-receipt batch",
+      "title": "OCR \u00b7 Five-receipt batch",
       "type": "stat",
       "description": "Time from batch start until all five receipts complete and the mean time to completion per receipt.",
       "datasource": {
         "uid": "grafanacloud-prom",
         "type": "prometheus"
       },
-      "gridPos": { "x": 8, "y": 60, "w": 8, "h": 5 },
+      "gridPos": {
+        "x": 8,
+        "y": 60,
+        "w": 8,
+        "h": 5
+      },
       "targets": [
         {
           "refId": "A",
@@ -1328,26 +1364,48 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "value": null, "color": "green" },
-              { "value": 25, "color": "yellow" },
-              { "value": 45, "color": "red" }
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 25,
+                "color": "yellow"
+              },
+              {
+                "value": 45,
+                "color": "red"
+              }
             ]
           }
         },
         "overrides": []
       },
-      "options": { "colorMode": "value", "graphMode": "area", "reduceOptions": { "calcs": ["lastNotNull"] } }
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
     {
       "id": 27,
-      "title": "OCR End-to-End · Last Run Age",
+      "title": "OCR End-to-End \u00b7 Last Run Age",
       "type": "stat",
       "description": "Time since the last hourly OCR check. Turns red after 75 minutes.",
       "datasource": {
         "uid": "grafanacloud-prom",
         "type": "prometheus"
       },
-      "gridPos": { "x": 16, "y": 60, "w": 8, "h": 5 },
+      "gridPos": {
+        "x": 16,
+        "y": 60,
+        "w": 8,
+        "h": 5
+      },
       "targets": [
         {
           "refId": "A",
@@ -1360,14 +1418,115 @@
           "thresholds": {
             "mode": "absolute",
             "steps": [
-              { "value": null, "color": "green" },
-              { "value": 4500, "color": "red" }
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 4500,
+                "color": "red"
+              }
             ]
           }
         },
         "overrides": []
       },
-      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 28,
+      "title": "OCR First-Image Latency (Cold Start)",
+      "type": "stat",
+      "description": "Latest first-image OCR completion time from cluster-test (notification createdAt minus upload start). First-image timing alone cannot confirm a GPU cold start.",
+      "datasource": {
+        "type": "loki",
+        "uid": "grafanacloud-logs"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 65,
+        "w": 24,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "queryType": "instant",
+          "expr": "last_over_time({runtime=\"oci\", pod=~\"cluster-test-.*\"} |= \"ocr_cold seconds=\" | logfmt | unwrap seconds | __error__=\"\" [90m]) by ()"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "green"
+              },
+              {
+                "value": 15,
+                "color": "yellow"
+              },
+              {
+                "value": 30,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 29,
+      "title": "OCR Image Bursts (5 / 10 / 20)",
+      "type": "logs",
+      "description": "Concurrent 5-, 10-, and 20-image OCR bursts run after the first-image check. Reports initial admissions, 429 throttling, retries, completions, failures, throughput, and p50/p95 latencies from burst start to notification creation.",
+      "datasource": {
+        "type": "loki",
+        "uid": "grafanacloud-logs"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 69,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{runtime=\"oci\", pod=~\"cluster-test-.*\"} |= \"ocr_burst \" | pattern \"ocr_burst <report>\" | line_format \"{{.report}}\""
+        }
+      ],
+      "options": {
+        "dedupStrategy": "none",
+        "enableLogDetails": true,
+        "prettifyLogMessage": true,
+        "showCommonLabels": false,
+        "showLabels": false,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true
+      }
     }
   ]
 }

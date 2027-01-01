@@ -168,6 +168,12 @@ data:
             print("FAIL", label, str(exc) if isinstance(exc, CheckError) else type(exc).__name__)
 
 
+    class UploadLimited(CheckError):
+        def __init__(self, delay):
+            super().__init__("HTTP 429")
+            self.delay = max(1, int(delay)) if delay and delay.isdigit() else 1
+
+
     class Client:
         def __init__(self, slot, target=None):
             self.name = "probe_" + hmac.digest(SEED, slot.encode(), "sha256").hex()[:12]
@@ -258,7 +264,7 @@ data:
                     except (http.client.RemoteDisconnected, http.client.CannotSendRequest,
                             http.client.BadStatusLine, BrokenPipeError, ConnectionResetError):
                         connection.close()
-                        if not reused or attempt == 1:
+                        if not reused or attempt == 1 or (self.benchmark and upload):
                             raise
                         connection = self._open_connection()
                         reused = False
@@ -281,6 +287,9 @@ data:
                     failed = False
                     expected_non_2xx = True
                     return None
+                if status == 429 and self.benchmark and upload:
+                    response.read(65536)
+                    raise UploadLimited(response.getheader("Retry-After"))
                 if not (200 <= status < 300):
                     res_log = _format_payload(response.read(65536))
                     require(False, f"HTTP {status}")
@@ -296,7 +305,7 @@ data:
                 if "pfa_refresh" in cookies:
                     self.refresh = cookies["pfa_refresh"].value
                 content = response.read(1048577)
-                res_log = _format_payload(content)
+                res_log = None if self.benchmark else _format_payload(content)
                 require(len(content) <= 1048576, "response exceeds 1 MiB")
                 reusable = not response.will_close and response.isclosed()
                 if method != "GET" and path.startswith("/api/command/"):
@@ -761,6 +770,7 @@ data:
 
     def submit_and_wait(c, route, fixture, *, polls, max_seconds):
         started = time.monotonic()
+        requested_at = time.time()
         upload = c.call(f"/api/bill/{route}/{c.uid}", upload=fixture)
         # Callbacks may land on a different command pod than the SSE connection.
         for delay in polls:
@@ -769,17 +779,137 @@ data:
                 if upload["receiptId"] in (row.get("payload") or ""):
                     require(row["status"] == "SUCCESS", "statement processing failed")
                     elapsed = time.monotonic() - started
+                    if row.get("createdAt"):
+                        created = dt.datetime.fromisoformat(row["createdAt"].replace("Z", "+00:00"))
+                        elapsed = created.timestamp() - requested_at
+                        require(elapsed >= 0, "negative OCR duration")
                     require(elapsed <= max_seconds, "processing latency")
                     return elapsed, json.loads(row["payload"])["data"]
         raise CheckError("missing completion notification")
 
 
+    OCR_BURSTS = (5, 10, 20)
+    OCR_RETRY_CONCURRENCY = 2
+    OCR_BURST_SECONDS = 60
+
+
+    def distinct_receipts(images):
+        """Bound memory for 20 parallel multipart bodies on the 48 MiB test pod."""
+        seen = set()
+        chosen = []
+        for path in random.sample(images, len(images)):
+            if path.stat().st_size > 192 * 1024:
+                continue
+            digest = hashlib.sha256(path.read_bytes()).digest()
+            if digest not in seen:
+                chosen.append(path)
+                seen.add(digest)
+            if len(chosen) == sum(OCR_BURSTS) + OCR_WARM_MAX:
+                break
+        return chosen
+
+
+    def burst_upload(c, path, gate, deadline):
+        if gate:
+            gate.wait(timeout=5)
+        if time.monotonic() >= deadline:
+            return None
+        try:
+            fixture = (path.name, IMAGE_MIMES[path.suffix.lower()], path.read_bytes())
+            return c.call(f"/api/bill/process/{c.uid}", upload=fixture)["receiptId"]
+        except UploadLimited as exc:
+            return exc
+        except (CheckError, OSError, http.client.HTTPException, ValueError, KeyError):
+            # Ambiguous transport errors may have published. Never replay them.
+            return None
+
+
+    def burst_results(c, pending, start, deadline):
+        durations = []
+        while pending and time.monotonic() < deadline:
+            rows = c.call("/api/command/notifications?size=50")["items"]
+            for row in rows:
+                try:
+                    payload = json.loads(row.get("payload") or "{}")
+                    rid = payload.get("receiptId")
+                    if rid not in pending:
+                        continue
+                    pending.remove(rid)
+                    if row["status"] != "SUCCESS" or not isinstance(payload.get("data"), dict):
+                        continue
+                    created = dt.datetime.fromisoformat(row["createdAt"].replace("Z", "+00:00"))
+                    duration = created.timestamp() - start
+                    if 0 <= duration <= OCR_BURST_SECONDS:
+                        durations.append(duration)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    continue
+            if pending:
+                time.sleep(0.5)
+        return durations
+
+
+    def ocr_burst(c, paths):
+        size = len(paths)
+        gate = threading.Barrier(size)
+        pending = set()
+        first_accepted = throttled = retries = 0
+        durations = []
+        started = time.monotonic()
+        start = time.time()
+        deadline = started + OCR_BURST_SECONDS
+        try:
+            # First wave measures real admission. Only explicit 429s are retryable.
+            wave = paths
+            for attempt in range(3):
+                limited = []
+                delay = 0
+                width = OCR_RETRY_CONCURRENCY if attempt else size
+                with ThreadPoolExecutor(max_workers=width) as pool:
+                    futures = [(path, pool.submit(burst_upload, c, path, gate if not attempt else None,
+                                                  deadline)) for path in wave]
+                    for path, future in futures:
+                        result = future.result()
+                        if isinstance(result, UploadLimited):
+                            limited.append(path)
+                            delay = max(delay, result.delay)
+                        elif result:
+                            pending.add(result)
+                if not attempt:
+                    first_accepted = len(pending)
+                    throttled = len(limited)
+                if not limited or attempt == 2 or time.monotonic() + delay >= deadline:
+                    break
+                time.sleep(delay)
+                wave = limited
+                retries += len(wave)
+            durations = burst_results(c, pending, start, deadline)
+        except (CheckError, OSError, http.client.HTTPException, threading.BrokenBarrierError) as exc:
+            print("WARN ocr burst", type(exc).__name__)
+        total = max(durations) if len(durations) == size else time.monotonic() - started
+        metrics = dict(images=size, first_accepted=first_accepted, first_429=throttled,
+                       retries=retries, completed=len(durations), failed=size-len(durations),
+                       seconds=round(total, 3), images_per_s=round(len(durations) / max(total, 0.001), 2),
+                       p50_s=round(percentile(durations, 50), 3) if durations else None,
+                       p95_s=round(percentile(durations, 95), 3) if durations else None)
+        print("ocr_burst " + json.dumps(metrics, separators=(",", ":")))
+
+
     def ocr_latency_batch(c, cold_elapsed):
         images = list_receipt_images()
         if not images:
-            print("WARN ocr-receipts folder empty; skipping warm benchmark")
+            print("WARN ocr-receipts folder empty, skipping warm benchmark")
             return
         require(1 <= OCR_WARM_MIN <= OCR_WARM_MAX, "invalid ocr batch bounds")
+        if len(images) >= sum(OCR_BURSTS):
+            images = distinct_receipts(images)
+        if len(images) >= sum(OCR_BURSTS):
+            for size in OCR_BURSTS:
+                ocr_burst(c, images[:size])
+                images = images[size:]
+        else:
+            print("WARN ocr burst requires 35 distinct bounded images")
+        if not images:
+            return
         count = random.randint(OCR_WARM_MIN, OCR_WARM_MAX)
         chosen = random.sample(images, min(len(images), count))
         timings = []
@@ -883,6 +1013,7 @@ data:
             if self.benchmark_started:
                 return
             self.benchmark_started = True
+            print(f"ocr_cold seconds={elapsed:.3f}")
             c.benchmark = True
             try:
                 ocr_latency_batch(c, elapsed)

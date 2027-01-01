@@ -42,7 +42,22 @@ The images have different content to avoid reusing the first OCR result.
 Retries reuse their journey fixture and can hit the cache. The random benchmark
 excludes both fixture names and samples without replacement.
 The batch endpoint must reject SVG with HTTP 415 before enqueueing. This tests upload validation only. Successful CSV batch processing is outside this check.
-At the top of each hour, after the image check passes, the Job benchmarks 10–20 random warm images from
+At the top of each hour, the first successful image check triggers three
+concurrent bursts of 5, 10 and 20 distinct receipts. Each burst has a 60-second
+budget. Uploads start together. Only HTTP 429 responses are retried, twice at
+most, honoring Retry-After with two concurrent retry slots. This keeps normal
+upload limits unchanged. One reader matches notifications by exact receipt ID.
+The OCI overview shows each burst below the first-image time. First-image
+timing alone cannot confirm a GPU cold start. Each `ocr_burst` line reports
+initial admissions and throttling, retry requests, successes, failures,
+throughput and completion percentiles. Latencies run from the burst start
+through notification creation and include retry time. Partial throughput uses
+the observed test duration. Missing results count as failures.
+Provide at least 55 distinct images up to 192 KiB each for all three bursts
+and the full sequential sample. Smaller sets with fewer than 35 eligible images
+skip the bursts. Benchmark requests are separate from API availability checks.
+
+The Job then benchmarks 10–20 random remaining warm images from
 `/receipts` on the read-only `synthetic-receipts` PVC. It starts new samples
 only during the first 60 seconds of the benchmark. The benchmark runs at most
 once per Job. Failed samples and

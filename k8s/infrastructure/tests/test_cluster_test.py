@@ -263,6 +263,52 @@ class ClusterTestTests(unittest.TestCase):
         self.assertIn("ocr_batch", text)
         self.assertNotIn("-receipt.jpg", text)
 
+    def test_burst_retries_only_throttling_and_matches_out_of_order(self):
+        from unittest.mock import Mock
+        import threading
+        client = Mock(uid="u")
+        seen = []
+        gate = threading.Barrier(5, timeout=3)
+        def request(path, upload=None):
+            if upload:
+                name = upload[0]
+                seen.append(name)
+                if seen.count(name) == 1:
+                    gate.wait()
+                    if name == "1.jpg":
+                        raise probe.UploadLimited("3")
+                    if name == "2.jpg":
+                        raise TimeoutError()
+                return {"receiptId": name}
+            return {"items": [
+                {"status": "SUCCESS", "payload": json.dumps({"receiptId": name, "data": {}}),
+                 "createdAt": "2027-01-01T00:00:02Z"}
+                for name in ("11.jpg", "4.jpg", "3.jpg", "1.jpg", "0.jpg")
+            ]}
+        client.call.side_effect = request
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as output, \
+             patch.object(probe.time, "time", return_value=1798761600), patch.object(probe.time, "sleep") as sleep:
+            paths = [Path(tmp)/f"{n}.jpg" for n in range(5)]
+            for path in paths:
+                path.write_bytes(b"test")
+            probe.ocr_burst(client, paths)
+        result = json.loads(output.getvalue().split("ocr_burst ")[1])
+        self.assertEqual([result[k] for k in ("images", "first_accepted", "first_429", "retries",
+                                              "completed", "failed", "p95_s")], [5, 3, 1, 1, 4, 1, 2])
+        sleep.assert_called_once_with(3)
+        self.assertEqual(seen.count("2.jpg"), 1)
+
+    def test_bursts_use_distinct_images_across_waves(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe, "RECEIPTS_DIR", Path(tmp)), \
+             patch.object(probe, "ocr_burst") as burst, patch.object(probe, "submit_and_wait", return_value=(1, {})), \
+             redirect_stdout(io.StringIO()):
+            for n in range(40):
+                (Path(tmp)/f"{n}.jpg").write_bytes(bytes([n % 36]))
+            probe.ocr_latency_batch(None, 3)
+            waves = [call.args[1] for call in burst.call_args_list]
+            self.assertEqual([len(wave) for wave in waves], [5, 10, 20])
+            self.assertEqual(len({p.read_bytes() for wave in waves for p in wave}), 35)
+
     def test_empty_receipts_dir_falls_back_to_bundled_png(self):
         class FakeClient:
             uid = "u1"

@@ -228,13 +228,16 @@ export async function renderProfile(container) {
   const recoveryStatus = container.querySelector('#p-recovery-status');
   const recoveryButton = container.querySelector('#p-recovery-enroll');
   let verifiedAddress = '';
+  let supportsAlternate = false;
   const showRecoveryStatus = status => {
+    supportsAlternate = Object.hasOwn(status, 'recoveryEmail');
     verifiedAddress = status.verified ? status.recoveryEmail || email : '';
     recoveryStatus.textContent = !status.enabled ? 'Email recovery is currently unavailable.'
       : verifiedAddress ? `Password reset codes go to ${verifiedAddress}.`
       : 'Verify an email address to receive password reset codes.';
     recoveryButton.hidden = !status.enabled || (status.verified && !status.recoveryEmail);
-    recoveryButton.textContent = verifiedAddress ? 'Change recovery email' : 'Set recovery email';
+    recoveryButton.textContent = !supportsAlternate ? 'Verify recovery email'
+      : verifiedAddress ? 'Change recovery email' : 'Set recovery email';
   };
   api.get('/auth/recovery/status', null, { cacheFallback: false }).then(showRecoveryStatus)
     .catch(() => { recoveryStatus.textContent = 'Connect to Varavu to check email recovery.'; });
@@ -243,10 +246,10 @@ export async function renderProfile(container) {
     let destination;
     const { overlay } = openModal(recoveryButton.textContent, `
       <form id="enroll-recovery-form">
-        <p class="form-help">Your sign-in email stays the same. The new address takes effect after verification.</p>
+        <p class="form-help">${supportsAlternate ? 'Your sign-in email stays the same. The new address takes effect after verification.' : 'Verify your sign-in email to receive reset codes.'}</p>
         <div class="form-group">
           <label for="enroll-email">Recovery email</label>
-          <input class="form-input" id="enroll-email" type="email" autocomplete="email" required maxlength="255" value="${escAttr(verifiedAddress || email)}">
+          <input class="form-input" id="enroll-email" ${supportsAlternate ? '' : 'readonly'} type="email" autocomplete="email" required maxlength="255" value="${escAttr(verifiedAddress || email)}">
         </div>
         <div class="form-group" id="enroll-password-group">
           <label for="enroll-password">Current password</label>
@@ -267,7 +270,7 @@ export async function renderProfile(container) {
         const otp = form.querySelector('#enroll-code').value.trim();
         if (!/^\d{6}$/.test(otp)) throw new Error('Enter the six-digit code');
         await api.post('/auth/recovery/verify', { otp, email: destination });
-        showRecoveryStatus({ enabled: true, verified: true, recoveryEmail: destination });
+        showRecoveryStatus({ enabled: true, verified: true, ...(supportsAlternate && { recoveryEmail: destination }) });
         toast('Recovery email verified', 'success');
       } });
     const send = overlay.querySelector('#enroll-send');
@@ -286,7 +289,7 @@ export async function renderProfile(container) {
         password.value = '';
         if (!overlay.isConnected) return;
         if (result?.verified) {
-          showRecoveryStatus({ enabled: true, verified: true, recoveryEmail: destination });
+          showRecoveryStatus({ enabled: true, verified: true, ...(supportsAlternate && { recoveryEmail: destination }) });
           overlay.querySelector('#enroll-password-group').hidden = true;
           toast('Recovery email already verified', 'success');
           return;
@@ -298,7 +301,7 @@ export async function renderProfile(container) {
       } catch (err) {
         error.textContent = err.message || 'Could not send code';
         error.hidden = false;
-        address.readOnly = false;
+        address.readOnly = !supportsAlternate;
         send.disabled = false;
       }
     };

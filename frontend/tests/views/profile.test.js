@@ -32,3 +32,21 @@ it('keeps the verified destination until the new inbox is confirmed', async () =
     container.remove();
   }
 });
+
+it('only offers sign-in email verification during an older auth rollout', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  vi.spyOn(api, 'get').mockImplementation(async path => path === '/auth/recovery/status'
+    ? { enabled: true, verified: false } : {});
+  try {
+    await renderProfile(container);
+    const button = container.querySelector('#p-recovery-enroll');
+    await vi.waitFor(() => expect(button.hidden).toBe(false));
+    button.click();
+    expect(document.querySelector('#enroll-email').readOnly).toBe(true);
+    document.querySelector('[data-modal-cancel]').click();
+  } finally {
+    vi.restoreAllMocks();
+    container.remove();
+  }
+});

@@ -68,7 +68,9 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             patch.dict(sys.modules, aio_pika=pika),
             patch.dict(os.environ, RABBITMQ_URL="amqp://test"),
             patch.object(self.module, "asyncio", SimpleNamespace(
-                sleep=AsyncMock(), TimeoutError=TimeoutError, gather=asyncio.gather,
+                sleep=asyncio.sleep, TimeoutError=TimeoutError,
+                gather=asyncio.gather, create_task=asyncio.create_task,
+                Task=asyncio.Task,
             )),
         ):
             override.start()
@@ -210,11 +212,36 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         first, second = self.delivery(), self.delivery()
         self.consumer.__anext__.side_effect = [first, second, asyncio.TimeoutError]
         self.assertEqual(await self.worker.drain_queue(), {"processed": 2})
+        self.channel.set_qos.assert_awaited_once_with(prefetch_count=4)
         self.queue.iterator.assert_called_once_with(timeout=2.0)
         self.queue.iterator.return_value.__aexit__.assert_awaited_once()
         self.assertEqual(self.events.publish.await_count, 2)
         for msg in (first, second):
             msg.process.return_value.__aexit__.assert_awaited_once_with(None, None, None)
+
+    async def test_second_image_parses_while_first_publish_is_in_flight(self):
+        first, second = self.delivery(), self.delivery()
+        self.consumer.__anext__.side_effect = [first, second, asyncio.TimeoutError]
+        publish_started = asyncio.Event()
+        second_parsed = asyncio.Event()
+        parse_calls = 0
+
+        async def parse_bill(*_args):
+            nonlocal parse_calls
+            parse_calls += 1
+            if parse_calls == 2:
+                second_parsed.set()
+            return {}
+
+        async def publish(*_args, **_kwargs):
+            if not publish_started.is_set():
+                publish_started.set()
+                await asyncio.wait_for(second_parsed.wait(), timeout=1)
+
+        self.worker._main._parse_bill = parse_bill
+        self.events.publish.side_effect = publish
+        self.assertEqual(await self.worker.drain_queue(), {"processed": 2})
+        self.assertTrue(second_parsed.is_set())
 
     async def test_cancellation_closes_subscription_and_connection(self):
         self.consumer.__anext__.side_effect = asyncio.CancelledError

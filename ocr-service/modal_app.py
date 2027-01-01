@@ -84,6 +84,7 @@ def elapsed_ms(start: float) -> float:
 
 @app.cls(
     gpu="T4",
+    region="ap-south",
     image=gpu_image,
     secrets=[modal.Secret.from_name("varavu-ocr-secret")],
     volumes={"/root/.paddleocr": model_volume},
@@ -429,6 +430,7 @@ with wake_image.imports():
 
 @app.function(
     image=wake_image,
+    region="ap-south",
     secrets=[modal.Secret.from_name("varavu-ocr-secret")],
 )
 @modal.fastapi_endpoint(method="POST", label="varavu-ocr-wake")

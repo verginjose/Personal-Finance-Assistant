@@ -1,0 +1,3 @@
+ALTER TABLE auth.users
+    ADD COLUMN IF NOT EXISTS recovery_email VARCHAR(255),
+    ADD COLUMN IF NOT EXISTS recovery_revision BIGINT NOT NULL DEFAULT 0;

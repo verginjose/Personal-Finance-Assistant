@@ -78,12 +78,29 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
             .execute(&mut *migration)
             .await?;
     }
+    // Restricted database roles rely on the operator applying migration 031.
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT pg_has_role(relowner, 'USAGE') AND NOT EXISTS (
+            SELECT FROM pg_attribute WHERE attrelid = c.oid AND attname = 'recovery_revision'
+        ) FROM pg_class c WHERE c.oid = 'auth.users'::regclass",
+    )
+    .fetch_one(&mut *migration)
+    .await?
+    {
+        sqlx::query(
+            "ALTER TABLE auth.users
+                ADD COLUMN IF NOT EXISTS recovery_email VARCHAR(255),
+                ADD COLUMN IF NOT EXISTS recovery_revision BIGINT NOT NULL DEFAULT 0",
+        )
+        .execute(&mut *migration)
+        .await?;
+    }
     migration.commit().await?;
     let mut mailer = auth::Mailer::from_env();
     // Do not break login on an upgraded database before applying migration
-    // 029. Recovery remains off until a migration-aware restart.
+    // 029 or 031. Recovery remains off until a migration-aware restart.
     if mailer.is_some()
-        && sqlx::query("SELECT recovery_email_verified FROM auth.users LIMIT 0")
+        && sqlx::query("SELECT recovery_email_verified, recovery_email, recovery_revision FROM auth.users LIMIT 0")
             .execute(&db)
             .await
             .is_err()

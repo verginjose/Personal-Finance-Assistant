@@ -1260,6 +1260,10 @@ data:
         END IF;
     END
     $$;
+  031_recovery_address.sql: |
+    ALTER TABLE auth.users
+        ADD COLUMN IF NOT EXISTS recovery_email VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS recovery_revision BIGINT NOT NULL DEFAULT 0;
 kind: ConfigMap
 metadata:
   name: postgres-init

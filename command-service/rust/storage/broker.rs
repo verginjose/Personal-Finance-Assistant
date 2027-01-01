@@ -10,7 +10,7 @@ use lapin::{
         BasicAckOptions, BasicConsumeOptions, BasicPublishOptions, ConfirmSelectOptions,
         ExchangeDeclareOptions, QueueBindOptions, QueueDeclareOptions,
     },
-    types::FieldTable,
+    types::{AMQPValue, FieldTable},
 };
 use std::time::Duration;
 
@@ -144,6 +144,13 @@ impl Storage {
     pub(super) async fn publish(&self, event: serde_json::Value) -> Result<()> {
         let channel = self.rabbit_channel().await?;
         let bytes = serde_json::to_vec(&event).map_err(Error::internal)?;
+        let receipt_id = event["receiptId"].as_str().unwrap_or("unknown");
+        let published_at_ms = chrono::Utc::now().timestamp_millis();
+        let mut headers = FieldTable::default();
+        headers.insert(
+            "x-published-at-ms".into(),
+            AMQPValue::LongLongInt(published_at_ms),
+        );
         let confirmation = channel
             .basic_publish(
                 "finance-events",
@@ -154,6 +161,7 @@ impl Storage {
                 },
                 &bytes,
                 BasicProperties::default()
+                    .with_headers(headers)
                     .with_content_type("application/json".into())
                     .with_delivery_mode(2),
             )
@@ -161,7 +169,9 @@ impl Storage {
             .map_err(Error::internal)?
             .await
             .map_err(Error::internal)?;
-        confirmed_publish(confirmation)
+        confirmed_publish(confirmation)?;
+        tracing::info!(receipt_id, published_at_ms, "OCR job publish confirmed");
+        Ok(())
     }
 
     pub(super) fn wake_modal(&self) {

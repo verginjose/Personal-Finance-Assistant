@@ -151,7 +151,7 @@ class VaravuOCR:
         if broker is not None:
             await broker[0].close()
 
-    async def _open_broker(self, context: str) -> None:
+    async def _open_broker(self, context: str, *, repair: bool = False) -> None:
         import aio_pika
 
         rabbitmq_url = os.environ.get("RABBITMQ_URL", "").strip()
@@ -163,30 +163,39 @@ class VaravuOCR:
         try:
             connect_ms = elapsed_ms(started)
             started = time.monotonic()
-            channel = await connection.channel(publisher_confirms=True)
+            channel = await connection.channel(
+                publisher_confirms=True, on_return_raises=True,
+            )
             await channel.set_qos(prefetch_count=1)
 
             channel_ms = elapsed_ms(started)
             started = time.monotonic()
-            events_exchange = await channel.declare_exchange(
-                "finance-events", aio_pika.ExchangeType.TOPIC, durable=True
-            )
-            dlx_exchange = await channel.declare_exchange(
-                "finance-events-dlx", aio_pika.ExchangeType.DIRECT, durable=True
-            )
+            if repair:
+                events_exchange = await channel.declare_exchange(
+                    "finance-events", aio_pika.ExchangeType.TOPIC, durable=True
+                )
+                dlx_exchange = await channel.declare_exchange(
+                    "finance-events-dlx", aio_pika.ExchangeType.DIRECT, durable=True
+                )
 
-            jobs_queue = await channel.declare_queue("ocr-jobs", durable=True)
-            await jobs_queue.bind(events_exchange, routing_key="ocr.job")
+                jobs_queue = await channel.declare_queue("ocr-jobs", durable=True)
+                await jobs_queue.bind(events_exchange, routing_key="ocr.job")
 
-            results_queue = await channel.declare_queue("ocr-results", durable=True)
-            await results_queue.bind(events_exchange, routing_key="ocr.result")
+                results_queue = await channel.declare_queue("ocr-results", durable=True)
+                await results_queue.bind(events_exchange, routing_key="ocr.result")
 
-            dead_queue = await channel.declare_queue("ocr-jobs-dead", durable=True)
-            await dead_queue.bind(dlx_exchange, routing_key="ocr.job.dead")
+                dead_queue = await channel.declare_queue("ocr-jobs-dead", durable=True)
+                await dead_queue.bind(dlx_exchange, routing_key="ocr.job.dead")
+            else:
+                # Command Service declares and binds the durable topology before
+                # publishing. Local handles avoid eight broker round trips.
+                events_exchange = await channel.get_exchange("finance-events", ensure=False)
+                dlx_exchange = await channel.get_exchange("finance-events-dlx", ensure=False)
+                jobs_queue = await channel.get_queue("ocr-jobs", ensure=False)
 
             self._log.info(
-                "OCR broker %s connect_ms=%.1f channel_ms=%.1f queues_ms=%.1f",
-                context, connect_ms, channel_ms, elapsed_ms(started),
+                "OCR broker %s repair=%s connect_ms=%.1f channel_ms=%.1f queues_ms=%.1f",
+                context, repair, connect_ms, channel_ms, elapsed_ms(started),
             )
             self._broker = connection, channel, jobs_queue, events_exchange, dlx_exchange
         except BaseException:
@@ -198,7 +207,27 @@ class VaravuOCR:
         import aio_pika
 
         context = f"worker_id={self._worker_id} invocation_id={modal.current_function_call_id()}"
-        processed = 0
+        counts = {"processed": 0}
+        try:
+            await self._drain(context, counts)
+        except (aio_pika.exceptions.ChannelNotFoundEntity, aio_pika.exceptions.PublishError):
+            pass
+        except aio_pika.exceptions.ChannelInvalidStateError as exc:
+            # Rejecting a delivery on a channel closed for a missing exchange
+            # can mask the original broker error.
+            if not isinstance(exc.__context__, aio_pika.exceptions.ChannelNotFoundEntity):
+                raise
+        else:
+            return counts
+
+        self._log.warning("OCR repairing missing AMQP topology %s", context)
+        await self._open_broker(context, repair=True)
+        await self._drain(context, counts)
+        return counts
+
+    async def _drain(self, context: str, counts: dict) -> None:
+        import aio_pika
+
         # Modal runs one input at a time per container. Never share a delivery
         # across invocations or retry an in-flight publish on a new channel.
         if self._broker is not None:
@@ -215,6 +244,8 @@ class VaravuOCR:
                 started = time.monotonic()
                 try:
                     message = await jobs_queue.get(fail=False, timeout=5.0)
+                except aio_pika.exceptions.ChannelNotFoundEntity:
+                    raise
                 except (aio_pika.exceptions.AMQPError, OSError, asyncio.TimeoutError):
                     if retried_get:
                         raise
@@ -304,14 +335,17 @@ class VaravuOCR:
                                 content_type="application/json",
                                 delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
                             ),
-                            routing_key="ocr.result",
+                            routing_key="ocr.result", mandatory=True,
                         )
-                        processed += 1
+                        counts["processed"] += 1
                         self._log.info(
                             "Published OCR result for receipt %s %s status=%s "
                             "parse_ms=%.1f result_publish_ms=%.1f",
                             receipt_id, context, payload["status"], parse_ms, elapsed_ms(started),
                         )
+                    except (aio_pika.exceptions.PublishError, aio_pika.exceptions.ChannelNotFoundEntity):
+                        # Let message.process requeue the original before recovery.
+                        raise
                     except Exception as err:
                         self._log.error("Parking failed OCR job %s error=%s", context, type(err).__name__)
                         headers = dict(message.headers or {})
@@ -326,13 +360,11 @@ class VaravuOCR:
                                 content_type=message.content_type or "application/json",
                                 delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
                             ),
-                            routing_key="ocr.job.dead",
+                            routing_key="ocr.job.dead", mandatory=True,
                         )
         except BaseException:
             await self._close_broker()
             raise
-
-        return {"processed": processed}
 
 
 with wake_image.imports():

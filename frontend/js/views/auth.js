@@ -155,7 +155,7 @@ export function renderAuth(container, { savedAccount = false } = {}) {
     const render = () => {
       card.innerHTML = `
         <h2>Reset password</h2>
-        <p class="form-help">${stage === 'email' ? 'Enter the email you verified in Profile → Security.'
+        <p class="form-help">${stage === 'email' ? 'Enter your sign-in email. We’ll send a code to your verified recovery address.'
           : stage === 'otp' ? 'If your account has a verified recovery email, check your inbox for a six-digit code. It expires in five minutes.'
           : 'Choose a new password. All existing sessions will be signed out.'}</p>
         <form id="recovery-form" novalidate>

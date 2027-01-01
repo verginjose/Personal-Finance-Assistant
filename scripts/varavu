@@ -1,6 +1,9 @@
 #!/usr/bin/python3 -IB
 """Operate Varavu on OCI K3s. Fedora runs the CI tools."""
 import argparse
+import base64
+import getpass
+import warnings
 import fcntl
 import json
 import os
@@ -277,10 +280,40 @@ def grafana(args):
     call(*cmd)
 
 
-def kube(*args):
+def kube_ssh(*args):
     command = shlex.join(['sudo', '-n', 'k3s', 'kubectl', *args])
-    call('ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10',
-         '-i', str(Path.home()/'.ssh/varavu-oci-dev'), f'ubuntu@{oci_ip()}', command)
+    return ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10',
+         '-i', str(Path.home()/'.ssh/varavu-oci-dev'), f'ubuntu@{oci_ip()}', command]
+
+
+def kube(*args):
+    call(*kube_ssh(*args))
+
+
+def recovery_setup():
+    require(sys.stdin.isatty(), 'Run this command in an interactive terminal.')
+    sender = input('Verified Brevo sender email: ').strip()
+    require(re.fullmatch(r'[^@\s<>]+@[^@\s<>]+', sender), 'Enter one verified sender address.')
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', getpass.GetPassWarning)
+        try:
+            key = getpass.getpass('Brevo API key (hidden): ').strip()
+        except getpass.GetPassWarning:
+            raise ValueError('Cannot hide input. Run in a private terminal.') from None
+    require(key and key.isascii() and key.isprintable() and ' ' not in key, 'Invalid API key format.')
+    values = {'BREVO_API_KEY': key, 'BREVO_SENDER_EMAIL': sender}
+    secret = {
+        'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
+        'metadata': {'namespace': 'pfa', 'name': 'auth-recovery-mail'},
+        'data': {k: base64.b64encode(v.encode()).decode() for k, v in values.items()},
+    }
+    # Keep credentials out of argv and suppress kubectl errors that could echo the manifest.
+    try:
+        sp.run(kube_ssh('-n', 'pfa', 'create', '-f', '-'), input=json.dumps(secret).encode(),
+               capture_output=True, check=True)
+    except sp.CalledProcessError:
+        raise ValueError('Secret creation failed. Check varavu status and whether auth-recovery-mail already exists.') from None
+    print('Created pfa/auth-recovery-mail. Check the auth rollout and test email delivery.')
 
 
 def parity():
@@ -302,6 +335,7 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     for cmd, help_text in [
         ('install', 'Link this checkout CLI into ~/.local/bin'),
+        ('recovery-setup', 'Create the production recovery mail secret over SSH'),
         ('status', 'Show OCI node and Argo CD sync status'),
         ('ps', 'Show OCI application pods'),
         ('stats', 'Show OCI node and pod usage'),
@@ -330,6 +364,8 @@ def main():
         return release(args)
     if cmd == 'grafana':
         return grafana(args)
+    if cmd == 'recovery-setup':
+        return recovery_setup()
     if cmd == 'status':
         kube('get', 'nodes')
         return kube('-n', 'argocd', 'get', 'applications')

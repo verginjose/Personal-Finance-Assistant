@@ -72,6 +72,8 @@ struct Account {
     enabled: bool,
     account_non_locked: bool,
     recovery_email_verified: bool,
+    destination: String,
+    recovery_revision: i64,
 }
 impl Account {
     fn active(&self) -> bool {
@@ -135,6 +137,8 @@ fn challenge_digest(key: &[u8], account: &Account, purpose: &str, value: &str) -
             &account.id.to_string(),
             &account.email,
             &account.password,
+            &account.destination,
+            &account.recovery_revision.to_string(),
             value,
         ],
     )
@@ -167,7 +171,7 @@ fn generate_token() -> Result<String> {
 
 async fn account(app: &App, email: &str) -> Result<Option<Account>> {
     sqlx::query_as::<_, Account>(
-        "SELECT id,email,password,enabled,account_non_locked,recovery_email_verified FROM auth.users WHERE email=$1")
+        "SELECT id,email,password,enabled,account_non_locked,recovery_email_verified,COALESCE(recovery_email,email) AS destination,recovery_revision FROM auth.users WHERE email=$1")
         .bind(email).fetch_optional(db(app)).await.map_err(Error::internal)
 }
 
@@ -176,7 +180,7 @@ async fn locked_account(
     email: &str,
 ) -> Result<Option<Account>> {
     sqlx::query_as::<_, Account>(
-        "SELECT id,email,password,enabled,account_non_locked,recovery_email_verified FROM auth.users WHERE email=$1 FOR UPDATE")
+        "SELECT id,email,password,enabled,account_non_locked,recovery_email_verified,COALESCE(recovery_email,email) AS destination,recovery_revision FROM auth.users WHERE email=$1 FOR UPDATE")
         .bind(email).fetch_optional(&mut **tx).await.map_err(Error::internal)
 }
 
@@ -189,7 +193,16 @@ async fn issue(
     let code = generate_otp()?;
     let tag = challenge_digest(&app.key, account, purpose, &code);
     let challenge = otp_key(account, purpose);
-    issue_email(app, &account.email, purpose, sender, code, tag, challenge).await
+    issue_email(
+        app,
+        &account.destination,
+        purpose,
+        sender,
+        code,
+        tag,
+        challenge,
+    )
+    .await
 }
 
 async fn issue_email(
@@ -316,16 +329,30 @@ async fn verify_code(
 
 pub(crate) async fn status(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let claims = identity(&app, &headers).await?;
-    let verified = if app.mailer.is_some() {
-        account(&app, &claims.sub)
-            .await?
-            .is_some_and(|u| u.active() && u.recovery_email_verified)
-    } else {
-        false
-    };
+    if app.mailer.is_none() {
+        return Ok(Json(json!({"enabled":false,"verified":false})));
+    }
+    let user = account(&app, &claims.sub)
+        .await?
+        .filter(Account::active)
+        .ok_or_else(Error::unauthorized)?;
     Ok(Json(
-        json!({"enabled": app.mailer.is_some(), "verified": verified}),
+        json!({"enabled":true,"verified":user.recovery_email_verified,
+        "recoveryEmail":user.recovery_email_verified.then_some(user.destination)}),
     ))
+}
+
+// Older clients omit the destination when enrolling their sign-in address.
+fn enrollment_address(body: &Value, user: &Account) -> Result<String> {
+    if body.get("email").is_none() {
+        return Ok(user.email.clone());
+    }
+    let address = email(body)?;
+    if !matches!(address.split_once('@'), Some((local, domain)) if !local.is_empty() && !domain.is_empty() && !domain.contains('@'))
+    {
+        return Err(Error::bad("Enter a valid recovery email"));
+    }
+    Ok(address.to_owned())
 }
 
 pub(crate) async fn enroll_start(
@@ -335,11 +362,12 @@ pub(crate) async fn enroll_start(
 ) -> Result<Json<Value>> {
     let sender = mailer(&app)?;
     let claims = identity(&app, &headers).await?;
-    let user = account(&app, &claims.sub)
+    let mut user = account(&app, &claims.sub)
         .await?
         .filter(Account::active)
         .ok_or_else(Error::unauthorized)?;
-    if user.recovery_email_verified {
+    let address = enrollment_address(&body, &user)?;
+    if user.recovery_email_verified && user.destination == address {
         return Ok(Json(json!({"verified": true})));
     }
     // Brute-force protection on the current password, independent of login
@@ -351,6 +379,7 @@ pub(crate) async fn enroll_start(
     if password.len() > 72 || !matches(&app, password.into(), user.password.clone()).await? {
         return Err(Error::bad("Current password does not match"));
     }
+    user.destination = address;
     if !issue(&app, &user, "enroll", sender).await? {
         return Err(Error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -358,7 +387,7 @@ pub(crate) async fn enroll_start(
         ));
     }
     Ok(Json(
-        json!({"message":"Check your registered email for a verification code"}),
+        json!({"message":"Check your recovery email for a verification code"}),
     ))
 }
 
@@ -371,18 +400,20 @@ pub(crate) async fn enroll_verify(
     let claims = identity(&app, &headers).await?;
     let code = otp(&body)?;
     let mut tx = db(&app).begin().await.map_err(Error::internal)?;
-    let user = locked_account(&mut tx, &claims.sub)
+    let mut user = locked_account(&mut tx, &claims.sub)
         .await?
         .filter(Account::active)
         .ok_or_else(Error::unauthorized)?;
     if claims.sv != version(&app, user.id).await? {
         return Err(Error::unauthorized());
     }
+    user.destination = enrollment_address(&body, &user)?;
     if !verify_code(&app, &user, "enroll", code, "").await? {
         return Err(invalid_code());
     }
-    sqlx::query("UPDATE auth.users SET recovery_email_verified=TRUE WHERE id=$1")
+    sqlx::query("UPDATE auth.users SET recovery_email_verified=TRUE, recovery_email=$2, recovery_revision=recovery_revision+1 WHERE id=$1")
         .bind(user.id)
+        .bind(&user.destination)
         .execute(&mut *tx)
         .await
         .map_err(Error::internal)?;
@@ -554,10 +585,18 @@ mod tests {
             enabled: true,
             account_non_locked: true,
             recovery_email_verified: false,
+            destination: "test@example.invalid".into(),
+            recovery_revision: 0,
         };
         let tag = challenge_digest(&[1; 32], &user, "reset", "123456");
         assert_ne!(tag, challenge_digest(&[1; 32], &user, "enroll", "123456"));
         assert_ne!(tag, challenge_digest(&[2; 32], &user, "reset", "123456"));
+        user.destination = "other@example.invalid".into();
+        assert_ne!(tag, challenge_digest(&[1; 32], &user, "reset", "123456"));
+        user.destination = user.email.clone();
+        user.recovery_revision += 1;
+        assert_ne!(tag, challenge_digest(&[1; 32], &user, "reset", "123456"));
+        user.recovery_revision = 0;
         user.password = "hash2".into();
         assert_ne!(tag, challenge_digest(&[1; 32], &user, "reset", "123456"));
     }
@@ -606,6 +645,7 @@ mod tests {
             "007_create_auth_users.sql",
             "029_recovery_email.sql",
             "030_refresh_sessions.sql",
+            "031_recovery_address.sql",
         ] {
             let sql = std::fs::read_to_string(migrations.join(name))
                 .unwrap_or_else(|error| panic!("read test migration {name}: {error}"));
@@ -894,6 +934,72 @@ mod tests {
             StatusCode::OK
         );
 
+        let alternate = format!("backup-{email}");
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/api/auth/recovery/enroll",
+                json!({"currentPassword":old_pw,"email":alternate}),
+                Some(access)
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        let change_mail = tokio::time::timeout(Duration::from_secs(3), inbox.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(change_mail["to"][0]["email"], alternate);
+        let change_code = change_mail["textContent"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .nth(4)
+            .unwrap()
+            .trim_end_matches('.');
+        assert_ne!(
+            call(
+                &router,
+                "POST",
+                "/api/auth/recovery/verify",
+                json!({"otp":change_code,"email":"different@example.invalid"}),
+                Some(access)
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            account(&app, &email).await.unwrap().unwrap().destination,
+            email
+        );
+        assert_eq!(
+            call(
+                &router,
+                "POST",
+                "/api/auth/recovery/verify",
+                json!({"otp":change_code,"email":alternate}),
+                Some(access)
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            call(
+                &router,
+                "GET",
+                "/api/auth/recovery/status",
+                json!({}),
+                Some(access)
+            )
+            .await
+            .1["recoveryEmail"],
+            alternate
+        );
+
         // Artificially advance the per-address send cooldown in this isolated
         // test, and prove the actual request was throttled before advancing it.
         let (_, before_cooldown, _) = call(
@@ -905,8 +1011,8 @@ mod tests {
         )
         .await;
         assert_eq!(before_cooldown, unknown);
-        assert_eq!(deliveries.load(Ordering::SeqCst), 1);
-        let key = digest(&app.key, &["send-limit", &email]);
+        assert_eq!(deliveries.load(Ordering::SeqCst), 2);
+        let key = digest(&app.key, &["send-limit", &alternate]);
         let mut conn = app.redis.clone();
         redis::cmd("DEL")
             .arg(format!("recovery:cooldown:{key}"))
@@ -929,6 +1035,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(mail["to"][0]["email"], alternate);
         let code = mail["textContent"]
             .as_str()
             .unwrap()

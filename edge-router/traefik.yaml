@@ -18,6 +18,16 @@ entryPoints:
         readTimeout: 120s
         writeTimeout: 0s
         idleTimeout: 180s
+  # Internal cluster-test listener. NetworkPolicy admits only app=cluster-test.
+  cluster-test:
+    address: ':8086'
+    http:
+      aliasHeadersStrategy: reject
+    transport:
+      respondingTimeouts:
+        readTimeout: 120s
+        writeTimeout: 0s
+        idleTimeout: 180s
   management:
     address: ':9090'
     http:

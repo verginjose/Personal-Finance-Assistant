@@ -61,6 +61,13 @@ spec:
   - from:
     - podSelector:
         matchLabels:
+          app: cluster-test
+    ports:
+    - protocol: TCP
+      port: 8086
+  - from:
+    - podSelector:
+        matchLabels:
           app: prometheus
     - podSelector:
         matchLabels:

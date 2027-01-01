@@ -398,13 +398,15 @@ class ClusterTestTests(unittest.TestCase):
         netpol, = [d for d in docs if d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "cluster-test-client"]
         self.assertEqual(netpol["spec"]["egress"], [
             {"to": [{"podSelector": {"matchLabels": {"app": "edge-router"}}}],
-             "ports": [{"protocol": "TCP", "port": 8080}]},
+             "ports": [{"protocol": "TCP", "port": 8080}, {"protocol": "TCP", "port": 8086}]},
             {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}],
              "ports": [{"protocol": "TCP", "port": 443}]},
         ])
         cron, = [d["spec"] for d in docs if d["kind"] == "CronJob"]
         self.assertEqual(cron["jobTemplate"]["spec"]["template"]["spec"]["dnsConfig"],
                          {"options": [{"name": "ndots", "value": "1"}]})
+        env = {e["name"]: e.get("value") for e in cron["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(env["TARGET_URL"], "http://edge-router.pfa.svc.cluster.local.:8086")
 
     def test_client_keep_alive_pool_retry_and_stream_isolation(self):
         class FakeResponse:

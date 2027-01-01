@@ -1,5 +1,5 @@
 use super::{
-    backpressure::{drain_rejected_upload, reject_busy_upload},
+    backpressure::{bypass_upload_limit, drain_rejected_upload, reject_busy_upload},
     object_store::digest,
     storage,
     validation::{content_type, normalize_profile, normalize_receipt, safe_filename, valid_magic},
@@ -28,9 +28,13 @@ pub(super) async fn upload(
     if s.rabbit.is_none() && uri.path().starts_with("/api/bill/") {
         return Err(super::broker::ocr_disabled());
     }
-    let permit = match s.uploads.clone().try_acquire_owned() {
-        Ok(permit) => permit,
-        Err(_) => return Ok(reject_busy_upload(multipart).await),
+    let permit = if bypass_upload_limit(&headers) {
+        None
+    } else {
+        match s.uploads.clone().try_acquire_owned() {
+            Ok(permit) => Some(permit),
+            Err(_) => return Ok(reject_busy_upload(multipart).await),
+        }
     };
     let profile = uri.path() == "/api/profile/upload";
     let batch = uri.path().starts_with("/api/bill/batch-process/");

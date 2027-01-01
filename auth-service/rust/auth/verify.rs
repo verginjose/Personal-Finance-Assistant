@@ -1,5 +1,5 @@
 use super::{
-    rate_limit::{AdmissionError, enforced_rate, is_local_test, rate},
+    rate_limit::{AdmissionError, enforced_rate, is_cluster_test, is_local_test, rate},
     tokens::{bearer, validate},
 };
 use crate::app::App;
@@ -16,7 +16,7 @@ pub(crate) async fn verify(
     headers: HeaderMap,
 ) -> Result<Response, AdmissionError> {
     // This endpoint is reachable only by the edge proxy (NetworkPolicy).
-    let skip_rate_limit = is_local_test(&headers);
+    let skip_rate_limit = is_local_test(&headers) || is_cluster_test(&headers);
     let uri = headers
         .get("x-forwarded-uri")
         .and_then(|v| v.to_str().ok())

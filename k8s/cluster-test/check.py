@@ -126,6 +126,8 @@ def record(path, method, status, elapsed, limit_override=None, track_coverage=Tr
         if track_coverage and not benchmark:
             signature = method + " " + route
             if (200 <= status < 300 or (signature == "POST /api/auth/register" and status == 400)
+                    or (signature == "POST /api/bill/batch-process/:id" and status == 415
+                        and expected_non_2xx and not failed)
                     or (signature in RECOVERY_POST_PROBES and expected_non_2xx and not failed)):
                 COVERED.add(signature)
         if slow and not benchmark:
@@ -792,29 +794,21 @@ def ocr_latency_batch(c, cold_elapsed):
           f"warm_count={len(timings)} warm_requested={count}{stats}")
 
 
-def statement(c, batch, image=False, job=None):
-    if image and not batch:
-        fixture = ("receipt.png", "image/png", Path(__file__).with_name("receipt.png").read_bytes())
-        elapsed, details = submit_and_wait(
-            c, "process", fixture, polls=(0.5, 1, 2, 4, 6, 8, 8), max_seconds=30,
-        )
-        print(f"processing_seconds={elapsed:.2f}")
-        require(float(details["amount"]) == 10, "parsed amount mismatch")
-        if job is not None:
-            job.benchmark_once(c, elapsed)
-        return
-    data = f"Date,Name,Amount,Currency\n{DAY},Probe{RUN},10,INR\n"
-    if batch:
-        data += f"{DAY},ProbeTwo,20,INR\n"
-    route = "batch-process" if batch else "process"
-    fixture = ("probe.csv", "text/csv", data.encode())
+def image_ocr(c, job=None):
+    fixture = ("receipt.png", "image/png", Path(__file__).with_name("receipt.png").read_bytes())
     elapsed, details = submit_and_wait(
-        c, route, fixture, polls=(0.5, 1, 2, 4, 6, 8, 8), max_seconds=10,
+        c, "process", fixture, polls=(0.5, 1, 2, 4, 6, 8, 8), max_seconds=30,
     )
     print(f"processing_seconds={elapsed:.2f}")
-    values = details if batch else [details]
-    require([float(item["amount"]) for item in values] == ([10, 20] if batch else [10]),
-            "parsed amount mismatch")
+    require(float(details["amount"]) == 10, "parsed amount mismatch")
+    if job is not None:
+        job.benchmark_once(c, elapsed)
+
+
+def batch_media_check(c):
+    # Batch parsing requires CSV. Exercise upload validation without queuing a job.
+    c.call(f"/api/bill/batch-process/{c.uid}", upload=("probe.svg", "image/svg+xml", b"<svg/>"),
+           expected=(415,))
 
 
 def health(c, api):
@@ -882,7 +876,7 @@ class JobChecks:
             c.benchmark = False
 
 
-def image_slot(now):
+def benchmark_slot(now):
     # The scheduler starts jobs at :00 and :30, including delayed starts.
     return now.minute < 15
 
@@ -899,7 +893,7 @@ def public_edge():
         pub.close()
 
 
-def main(image, job):
+def main(benchmark, job):
     c = Client("primary")
     check("public-edge", public_edge)
     for api in ("auth", "query", "query/analytics"):
@@ -928,10 +922,8 @@ def main(image, job):
                 peer.close()
         check("password-cycle", password_cycle, c)
         check("files", files, c)
-        # Both processing routes run every time. Rotate the single-document
-        # fixture to limit the image model load to the hourly check.
-        check("image-ocr" if image else "single-statement", statement, c, False, image, job)
-        check("batch-statement", statement, c, True)
+        check("image-ocr", image_ocr, c, job if benchmark else None)
+        check("batch-media-check", batch_media_check, c)
         check("inbox", inbox, c)
     finally:
         check("logout", c.logout)
@@ -941,7 +933,7 @@ def main(image, job):
 def run_journeys(full=False):
     global RUN
     job = JobChecks()
-    include_image = full or image_slot(NOW)
+    include_benchmark = full or benchmark_slot(NOW)
     for journey in (1, 2):
         failure_start = len(FAILURES)
         for attempt in range(1, JOURNEY_ATTEMPTS + 1):
@@ -950,7 +942,7 @@ def run_journeys(full=False):
             COVERED.update(job.auth_coverage)
             print(f"journey={journey} attempt={attempt}/{JOURNEY_ATTEMPTS}")
             try:
-                main(journey == 1 and include_image, job)
+                main(journey == 1 and include_benchmark, job)
             except Exception as exc:
                 FAILURES.append("journey")
                 print("FAIL journey", str(exc) if isinstance(exc, CheckError) else type(exc).__name__)

@@ -44,7 +44,10 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             _parse_bill=AsyncMock(return_value={}), http_client=None, ocr_engine=None
         )
         self.queue = AsyncMock()
-        self.queue.get.return_value = None
+        self.consumer = MagicMock()
+        self.queue.iterator = MagicMock()
+        self.queue.iterator.return_value.__aenter__.return_value = self.consumer
+        self.consumer.__anext__.side_effect = asyncio.TimeoutError
         self.events, self.dead = AsyncMock(), AsyncMock()
         self.channel = AsyncMock(is_closed=False)
         self.channel.declare_exchange.side_effect = lambda name, *a, **kw: (
@@ -78,6 +81,9 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.connection.channel.assert_awaited_once_with(
             publisher_confirms=True, on_return_raises=True,
         )
+        self.queue.iterator.assert_called_with(timeout=2.0)
+        self.assertEqual(self.queue.iterator.return_value.__aexit__.await_count, 2)
+        self.queue.get.assert_not_awaited()
         self.channel.declare_exchange.assert_not_awaited()
         self.channel.declare_queue.assert_not_awaited()
         self.channel.get_queue.assert_awaited_once_with("ocr-jobs", ensure=False)
@@ -97,8 +103,8 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.connect.await_count, 2)
         self.connection.close.assert_awaited_once()
 
-    async def test_broken_get_retries_only_once(self):
-        self.queue.get.side_effect = ConnectionError()
+    async def test_broken_subscription_retries_only_once(self):
+        self.consumer.__anext__.side_effect = ConnectionError()
         with self.assertRaises(ConnectionError):
             await self.worker.drain_queue()
         self.assertEqual(self.connect.await_count, 2)
@@ -107,10 +113,10 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
 
     def delivery(self):
         msg = MagicMock(
-            body=b'{"receiptId":"r","fileBase64":"YQ==","objectName":"a.csv"}',
+            body=b'{"receiptId":"r","fileBase64":"YQ==","objectName":"receipt.png"}',
             headers={}, redelivered=False,
         )
-        self.queue.get.side_effect = [msg, None, None]
+        self.consumer.__anext__.side_effect = [msg, asyncio.TimeoutError]
         return msg
 
     async def test_result_and_missing_timestamp(self):
@@ -164,7 +170,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.connect.assert_awaited_once()
 
     async def test_missing_jobs_queue_repairs_all_routes(self):
-        self.queue.get.side_effect = [MissingEntity(), None, None]
+        self.consumer.__anext__.side_effect = [MissingEntity(), asyncio.TimeoutError]
         await self.worker.drain_queue()
         self.assertEqual(self.channel.declare_exchange.await_count, 2)
         for name in ("ocr-jobs", "ocr-results", "ocr-jobs-dead"):
@@ -177,7 +183,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         first = self.delivery()
         second = self.delivery()
         second.redelivered = True
-        self.queue.get.side_effect = [first, second, None, None]
+        self.consumer.__anext__.side_effect = [first, second, asyncio.TimeoutError]
         self.events.publish.side_effect = [Unroutable(), None]
         self.assertEqual(await self.worker.drain_queue(), {"processed": 1})
         self.assertTrue(self.events.publish.await_args.kwargs["mandatory"])
@@ -190,7 +196,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_unroutable_dead_letter_repairs_only_once(self):
         first, second = self.delivery(), self.delivery()
         first.body = second.body = b"{}"
-        self.queue.get.side_effect = [first, second]
+        self.consumer.__anext__.side_effect = [first, second]
         self.dead.publish.side_effect = Unroutable()
         with self.assertRaises(Unroutable):
             await self.worker.drain_queue()
@@ -199,3 +205,21 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.worker._broker)
         for msg in (first, second):
             self.assertIs(msg.process.return_value.__aexit__.await_args.args[0], Unroutable)
+
+    async def test_two_images_share_one_subscription_until_idle(self):
+        first, second = self.delivery(), self.delivery()
+        self.consumer.__anext__.side_effect = [first, second, asyncio.TimeoutError]
+        self.assertEqual(await self.worker.drain_queue(), {"processed": 2})
+        self.queue.iterator.assert_called_once_with(timeout=2.0)
+        self.queue.iterator.return_value.__aexit__.assert_awaited_once()
+        self.assertEqual(self.events.publish.await_count, 2)
+        for msg in (first, second):
+            msg.process.return_value.__aexit__.assert_awaited_once_with(None, None, None)
+
+    async def test_cancellation_closes_subscription_and_connection(self):
+        self.consumer.__anext__.side_effect = asyncio.CancelledError
+        with self.assertRaises(asyncio.CancelledError):
+            await self.worker.drain_queue()
+        self.queue.iterator.return_value.__aexit__.assert_awaited_once()
+        self.connection.close.assert_awaited_once()
+        self.assertIsNone(self.worker._broker)

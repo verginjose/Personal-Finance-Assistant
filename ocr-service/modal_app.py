@@ -5,7 +5,7 @@ Architecture (preserves Varavu's RabbitMQ event-driven flow):
      and fires a lightweight POST to `varavu-ocr-wake`.
   2. `wake` (CPU-only) spawns `VaravuOCR.drain_queue` on an NVIDIA T4 GPU.
   3. `VaravuOCR.drain_queue` consumes `ocr-jobs`, runs PaddleOCR on GPU, publishes results
-     to `ocr-results` (routing key `ocr.result`), and exits once the queue is empty so Modal
+     to `ocr-results` (routing key `ocr.result`), and exits after two idle seconds so Modal
      scales back to zero after `scaledown_window`.
   4. command-service consumes `ocr-results` and delivers the live SSE notification.
 
@@ -89,7 +89,7 @@ def elapsed_ms(start: float) -> float:
     volumes={"/root/.paddleocr": model_volume},
     enable_memory_snapshot=True,
     experimental_options={"enable_gpu_snapshot": True},
-    scaledown_window=15,
+    scaledown_window=60,
     timeout=300,
     max_containers=2,
 )
@@ -129,8 +129,8 @@ class VaravuOCR:
             self._main._refresh_rates(),
             self._open_broker(f"worker_id={self._worker_id} phase=init"),
         )
-        self._log.info("Varavu Modal GPU OCR worker ready worker_id=%s init_ms=%.1f",
-                       self._worker_id, elapsed_ms(started))
+        self._log.info("Varavu Modal GPU OCR worker ready worker_id=%s init_ms=%.1f region=%s",
+                       self._worker_id, elapsed_ms(started), os.getenv("MODAL_REGION", "unknown"))
 
     @modal.exit()
     async def shutdown(self) -> None:
@@ -236,135 +236,140 @@ class VaravuOCR:
                 await self._close_broker()
         if self._broker is None:
             await self._open_broker(context)
-        _, _, jobs_queue, events_exchange, dlx_exchange = self._broker
         try:
-            idle_polls = 0
-            retried_get = False
-            while idle_polls < 2:
+            for attempt in range(2):
+                _, _, jobs_queue, events_exchange, dlx_exchange = self._broker
+                receiving = True
                 started = time.monotonic()
                 try:
-                    message = await jobs_queue.get(fail=False, timeout=5.0)
-                except aio_pika.exceptions.ChannelNotFoundEntity:
+                    # One outstanding delivery, cancelled on idle or failure.
+                    # A later wake can subscribe again on this warm channel.
+                    async with jobs_queue.iterator(timeout=2.0) as consumer:
+                        self._log.info("OCR subscribed %s subscribe_ms=%.1f", context, elapsed_ms(started))
+                        while True:
+                            started = time.monotonic()
+                            try:
+                                message = await anext(consumer)
+                            except (asyncio.TimeoutError, StopAsyncIteration):
+                                return
+                            receiving = False
+                            if await self._process_message(
+                                message, events_exchange, dlx_exchange, context, elapsed_ms(started),
+                            ):
+                                counts["processed"] += 1
+                            receiving = True
+                except (aio_pika.exceptions.ChannelNotFoundEntity, aio_pika.exceptions.PublishError):
                     raise
                 except (aio_pika.exceptions.AMQPError, OSError, asyncio.TimeoutError):
-                    if retried_get:
+                    if attempt or not receiving:
                         raise
-                    # A half-open socket may pass the initial health check.
-                    # Closing requeues any unacknowledged delivery.
-                    retried_get = True
-                    self._log.warning("OCR get reconnect %s", context)
+                    self._log.warning("OCR subscription reconnect %s", context)
                     await self._close_broker()
                     await self._open_broker(context)
-                    _, _, jobs_queue, events_exchange, dlx_exchange = self._broker
-                    continue
-                get_ms = elapsed_ms(started)
-                if message is None:
-                    self._log.info("OCR empty poll %s get_ms=%.1f", context, get_ms)
-                    idle_polls += 1
-                    if idle_polls < 2:
-                        await asyncio.sleep(2.0)
-                    continue
-                received_at_ms = time.time_ns() // 1_000_000
-                idle_polls = 0
-
-                async with message.process(requeue=True):
-                    try:
-                        body = json.loads(message.body.decode("utf-8"))
-                        user_id = body.get("userId")
-                        receipt_id = body.get("receiptId")
-                        published_at_ms = (message.headers or {}).get("x-published-at-ms")
-                        # Includes worker startup and queue wait. Clock skew can make this negative.
-                        delivery_ms = None
-                        if type(published_at_ms) is int:
-                            delivery_ms = received_at_ms - published_at_ms
-                        self._log.info(
-                            "Received OCR job receipt_id=%s received_at_ms=%d "
-                            "publish_to_receive_ms=%s redelivered=%s %s get_ms=%.1f",
-                            receipt_id, received_at_ms, delivery_ms, message.redelivered,
-                            context, get_ms,
-                        )
-                        object_name = body.get("objectName", "receipt.png")
-                        is_batch = str(body.get("isBatch", "false")).lower() == "true"
-                        target_currency = body.get("targetCurrency") or "INR"
-                        file_b64 = body.get("fileBase64")
-                        if not file_b64:
-                            raise ValueError("Missing fileBase64 in ocr-jobs message")
-                        data = base64.b64decode(file_b64)
-
-                        content_type = body.get("contentType") or (
-                            "application/pdf"
-                            if object_name.lower().endswith(".pdf")
-                            else "text/csv"
-                            if object_name.lower().endswith(".csv")
-                            else "image/jpeg"
-                        )
-
-                        started = time.monotonic()
-                        try:
-                            result = await self._main._parse_bill(
-                                user_id,
-                                data,
-                                object_name,
-                                content_type,
-                                is_batch,
-                                target_currency,
-                            )
-                            payload = {
-                                "userId": user_id,
-                                "receiptId": receipt_id,
-                                "isBatch": is_batch,
-                                "status": "SUCCESS",
-                                "data": result,
-                                "message": "Bill parsed successfully",
-                            }
-                        except Exception as parse_err:
-                            self._log.error("Bill parsing failed for %s: %s", receipt_id, type(parse_err).__name__)
-                            payload = {
-                                "userId": user_id,
-                                "receiptId": receipt_id,
-                                "isBatch": is_batch,
-                                "status": "ERROR",
-                                "message": f"Failed to parse bill: {parse_err}",
-                            }
-
-                        parse_ms = elapsed_ms(started)
-                        started = time.monotonic()
-                        await events_exchange.publish(
-                            aio_pika.Message(
-                                body=json.dumps(payload).encode("utf-8"),
-                                content_type="application/json",
-                                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
-                            ),
-                            routing_key="ocr.result", mandatory=True,
-                        )
-                        counts["processed"] += 1
-                        self._log.info(
-                            "Published OCR result for receipt %s %s status=%s "
-                            "parse_ms=%.1f result_publish_ms=%.1f",
-                            receipt_id, context, payload["status"], parse_ms, elapsed_ms(started),
-                        )
-                    except (aio_pika.exceptions.PublishError, aio_pika.exceptions.ChannelNotFoundEntity):
-                        # Let message.process requeue the original before recovery.
-                        raise
-                    except Exception as err:
-                        self._log.error("Parking failed OCR job %s error=%s", context, type(err).__name__)
-                        headers = dict(message.headers or {})
-                        headers["x-ocr-parked-reason"] = str(err)
-                        headers["x-ocr-parked-at"] = time.strftime(
-                            "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
-                        )
-                        await dlx_exchange.publish(
-                            aio_pika.Message(
-                                body=message.body,
-                                headers=headers,
-                                content_type=message.content_type or "application/json",
-                                delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
-                            ),
-                            routing_key="ocr.job.dead", mandatory=True,
-                        )
         except BaseException:
             await self._close_broker()
             raise
+
+    async def _process_message(self, message, events_exchange, dlx_exchange, context, wait_ms):
+        import aio_pika
+
+        received_at_ms = time.time_ns() // 1_000_000
+        async with message.process(requeue=True):
+            try:
+                body = json.loads(message.body.decode("utf-8"))
+                user_id = body.get("userId")
+                receipt_id = body.get("receiptId")
+                published_at_ms = (message.headers or {}).get("x-published-at-ms")
+                # Includes worker startup and queue wait. Clock skew can make this negative.
+                delivery_ms = None
+                if type(published_at_ms) is int:
+                    delivery_ms = received_at_ms - published_at_ms
+                self._log.info(
+                    "Received OCR job receipt_id=%s received_at_ms=%d "
+                    "publish_to_receive_ms=%s redelivered=%s %s consumer_wait_ms=%.1f",
+                    receipt_id, received_at_ms, delivery_ms, message.redelivered,
+                    context, wait_ms,
+                )
+                object_name = body.get("objectName", "receipt.png")
+                is_batch = str(body.get("isBatch", "false")).lower() == "true"
+                target_currency = body.get("targetCurrency") or "INR"
+                file_b64 = body.get("fileBase64")
+                if not file_b64:
+                    raise ValueError("Missing fileBase64 in ocr-jobs message")
+                data = base64.b64decode(file_b64)
+
+                content_type = body.get("contentType") or (
+                    "application/pdf"
+                    if object_name.lower().endswith(".pdf")
+                    else "text/csv"
+                    if object_name.lower().endswith(".csv")
+                    else "image/jpeg"
+                )
+
+                started = time.monotonic()
+                try:
+                    result = await self._main._parse_bill(
+                        user_id,
+                        data,
+                        object_name,
+                        content_type,
+                        is_batch,
+                        target_currency,
+                    )
+                    payload = {
+                        "userId": user_id,
+                        "receiptId": receipt_id,
+                        "isBatch": is_batch,
+                        "status": "SUCCESS",
+                        "data": result,
+                        "message": "Bill parsed successfully",
+                    }
+                except Exception as parse_err:
+                    self._log.error("Bill parsing failed for %s: %s", receipt_id, type(parse_err).__name__)
+                    payload = {
+                        "userId": user_id,
+                        "receiptId": receipt_id,
+                        "isBatch": is_batch,
+                        "status": "ERROR",
+                        "message": f"Failed to parse bill: {parse_err}",
+                    }
+
+                parse_ms = elapsed_ms(started)
+                started = time.monotonic()
+                await events_exchange.publish(
+                    aio_pika.Message(
+                        body=json.dumps(payload).encode("utf-8"),
+                        content_type="application/json",
+                        delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                    ),
+                    routing_key="ocr.result", mandatory=True,
+                )
+                self._log.info(
+                    "Published OCR result for receipt %s %s status=%s "
+                    "parse_ms=%.1f result_publish_ms=%.1f",
+                    receipt_id, context, payload["status"], parse_ms, elapsed_ms(started),
+                )
+                return True
+            except (aio_pika.exceptions.PublishError, aio_pika.exceptions.ChannelNotFoundEntity):
+                # Let message.process requeue the original before recovery.
+                raise
+            except Exception as err:
+                self._log.error("Parking failed OCR job %s error=%s", context, type(err).__name__)
+                headers = dict(message.headers or {})
+                headers["x-ocr-parked-reason"] = str(err)
+                headers["x-ocr-parked-at"] = time.strftime(
+                    "%Y-%m-%dT%H:%M:%SZ", time.gmtime()
+                )
+                await dlx_exchange.publish(
+                    aio_pika.Message(
+                        body=message.body,
+                        headers=headers,
+                        content_type=message.content_type or "application/json",
+                        delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                    ),
+                    routing_key="ocr.job.dead", mandatory=True,
+                )
+                return False
 
 
 with wake_image.imports():

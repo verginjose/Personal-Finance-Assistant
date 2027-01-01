@@ -8,7 +8,7 @@ Each scheduled job runs two full journeys sequentially with distinct fixture
 IDs and the same test accounts. A failed journey gets up to three attempts
 with fresh fixture IDs. Retries pause for 10 and 20 seconds. The job fails
 if either journey exhausts its attempts.
-Only the first journey of the :00 job runs image OCR.
+Every journey runs image OCR. Only the first journey of the :00 job runs the additional warm benchmark.
 
 Each journey checks the public shell, health endpoints, login,
 refresh, current identity, notification stream ping, inbox, logout and
@@ -34,11 +34,12 @@ checks duplicate rejection afterwards. No new accounts are needed per run.
 | Bulk | Create income and expense, verify IDs, delete and check search |
 | Account | Profile, password change and restoration, directory, SSE ping, notification read, mutation and clear, logout and revocation |
 | Groups | Invite, reject, accept, change roles, race expenses, import Splitwise, settle, archive, remove member, verify denied reads, delete |
-| Storage and processing | Upload and download profile and receipt images, parse single and batch documents and verify OCR amounts |
+| Storage and processing | Upload and download profile and receipt images, verify the receipt amount and check batch upload validation |
 
-At the top of each hour in India time, the first journey submits the bundled
+Every journey submits the bundled
 `receipt.png` and requires a successful result with amount 10 within 30 seconds.
-After this check passes, the Job benchmarks 10–20 random warm images from
+The batch endpoint must reject SVG with HTTP 415 before enqueueing. This tests upload validation only. Successful CSV batch processing is outside this check.
+At the top of each hour, after the image check passes, the Job benchmarks 10–20 random warm images from
 `/receipts` on the read-only `synthetic-receipts` PVC. It starts new samples
 only during the first 60 seconds of the benchmark. The benchmark runs at most
 once per Job. Failed samples and

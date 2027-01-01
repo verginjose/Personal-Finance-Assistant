@@ -110,5 +110,6 @@ spec:
                       items:
                         - {key: routes.txt, path: routes.txt}
                         - {key: receipt.png, path: receipt.png}
+                        - {key: 1000-receipt.jpg, path: 1000-receipt.jpg}
             - name: receipts
               persistentVolumeClaim: {claimName: synthetic-receipts}

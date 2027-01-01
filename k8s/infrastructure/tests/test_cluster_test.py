@@ -37,6 +37,21 @@ class ClusterTestTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(cm["binaryData"]["receipt.png"]),
                          SOURCE.with_name("receipt.png").read_bytes())
 
+    def test_second_journey_uses_distinct_reviewed_image(self):
+        cm = yaml.safe_load((K8S / "apps/cluster-test-script.yaml").read_text())
+        jpg = base64.b64decode(cm["binaryData"]["1000-receipt.jpg"])
+        self.assertEqual(jpg, (K8S.parent / "requests/large-receipt-image-dataset-SRD/1000-receipt.jpg").read_bytes())
+        self.assertNotEqual(jpg, SOURCE.with_name("receipt.png").read_bytes())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "check.py"
+            path.with_name("1000-receipt.jpg").write_bytes(jpg)
+            with patch.object(probe, "__file__", str(path)), patch.object(
+                probe, "submit_and_wait", return_value=(1, {"amount": 56.50})
+            ) as submit:
+                probe.image_ocr(None, journey=2)
+                self.assertEqual(submit.call_args.args[2], ("1000-receipt.jpg", "image/jpeg", jpg))
+                self.assertEqual(probe.list_receipt_images(tmp), [])
+
     def test_regular_ocr_uses_image_and_batch_does_not_enqueue(self):
         from unittest.mock import Mock
         client = Mock(uid="u1")

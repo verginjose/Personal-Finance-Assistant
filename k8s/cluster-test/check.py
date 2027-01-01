@@ -735,11 +735,16 @@ def files(c):
         require(image.startswith((b"\x89PNG", b"\xff\xd8", b"RIFF")), "invalid download")
 
 
+RECEIPT_CASES = (("receipt.png", 10), ("1000-receipt.jpg", 56.50))
+
+
 def list_receipt_images(folder=None):
     root = Path(folder) if folder is not None else RECEIPTS_DIR
     if not root.is_dir():
         return []
-    return sorted(p for p in root.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_MIMES)
+    reserved = {name for name, _ in RECEIPT_CASES}
+    return sorted(p for p in root.iterdir() if p.is_file() and p.name not in reserved
+                  and p.suffix.lower() in IMAGE_MIMES)
 
 
 def percentile(values, q):
@@ -769,7 +774,7 @@ def ocr_latency_batch(c, cold_elapsed):
         return
     require(1 <= OCR_WARM_MIN <= OCR_WARM_MAX, "invalid ocr batch bounds")
     count = random.randint(OCR_WARM_MIN, OCR_WARM_MAX)
-    chosen = random.sample(images, count) if len(images) >= count else random.choices(images, k=count)
+    chosen = random.sample(images, min(len(images), count))
     timings = []
     deadline = time.monotonic() + 60
     for path in chosen:
@@ -794,13 +799,16 @@ def ocr_latency_batch(c, cold_elapsed):
           f"warm_count={len(timings)} warm_requested={count}{stats}")
 
 
-def image_ocr(c, job=None):
-    fixture = ("receipt.png", "image/png", Path(__file__).with_name("receipt.png").read_bytes())
+def image_ocr(c, job=None, journey=1):
+    # Cache keys use file contents. Each journey needs a distinct receipt.
+    name, expected = RECEIPT_CASES[journey - 1]
+    path = Path(__file__).with_name(name)
+    fixture = (name, IMAGE_MIMES[path.suffix], path.read_bytes())
     elapsed, details = submit_and_wait(
         c, "process", fixture, polls=(0.5, 1, 2, 4, 6, 8, 8), max_seconds=30,
     )
     print(f"processing_seconds={elapsed:.2f}")
-    require(float(details["amount"]) == 10, "parsed amount mismatch")
+    require(float(details["amount"]) == expected, "parsed amount mismatch")
     if job is not None:
         job.benchmark_once(c, elapsed)
 
@@ -839,6 +847,7 @@ AUTH_ROUTES = RECOVERY_POST_PROBES | {"GET /api/auth/recovery/status", "POST /ap
 
 class JobChecks:
     def __init__(self):
+        self.journey = 1
         self.auth_checked = False
         self.auth_coverage = set()
         self.auth_failures = []
@@ -922,7 +931,7 @@ def main(benchmark, job):
                 peer.close()
         check("password-cycle", password_cycle, c)
         check("files", files, c)
-        check("image-ocr", image_ocr, c, job if benchmark else None)
+        check("image-ocr", image_ocr, c, job if benchmark else None, job.journey)
         check("batch-media-check", batch_media_check, c)
         check("inbox", inbox, c)
     finally:
@@ -935,6 +944,7 @@ def run_journeys(full=False):
     job = JobChecks()
     include_benchmark = full or benchmark_slot(NOW)
     for journey in (1, 2):
+        job.journey = journey
         failure_start = len(FAILURES)
         for attempt in range(1, JOURNEY_ATTEMPTS + 1):
             RUN = uuid.uuid4().hex[:10]

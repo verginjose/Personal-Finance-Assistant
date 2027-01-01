@@ -37,10 +37,22 @@ class ClusterTestTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(cm["binaryData"]["receipt.png"]),
                          SOURCE.with_name("receipt.png").read_bytes())
 
-    def test_image_slots_allow_delayed_starts(self):
+    def test_regular_ocr_uses_image_and_batch_does_not_enqueue(self):
+        from unittest.mock import Mock
+        client = Mock(uid="u1")
+        with patch.object(probe, "submit_and_wait", return_value=(1, {"amount": 10})) as submit:
+            probe.image_ocr(client)
+            probe.batch_media_check(client)
+        submit.assert_called_once()
+        self.assertEqual(submit.call_args.args[2][:2], ("receipt.png", "image/png"))
+        client.call.assert_called_once_with("/api/bill/batch-process/u1",
+                                            upload=("probe.svg", "image/svg+xml", b"<svg/>"),
+                                            expected=(415,))
+
+    def test_benchmark_slots_allow_delayed_starts(self):
         for delay in range(12):
             slots = [(h, m) for h in range(24) for m in (0, 30)
-                     if probe.image_slot(probe.NOW.replace(hour=h, minute=m) + probe.dt.timedelta(minutes=delay))]
+                     if probe.benchmark_slot(probe.NOW.replace(hour=h, minute=m) + probe.dt.timedelta(minutes=delay))]
             self.assertEqual(slots, [(hour, 0) for hour in range(24)])
 
     def test_only_failed_journey_retries_with_fresh_fixture_and_coverage(self):
@@ -143,16 +155,16 @@ class ClusterTestTests(unittest.TestCase):
                  (1, {"amount": 10}), probe.CheckError("statement processing failed"),
                  (1, {"amount": 10}), (1, {"amount": 99}),
              ]) as submit:
-            probe.statement(client, False, True, job)
+            probe.image_ocr(client, job)
             self.assertIn("WARN ocr sample", output.getvalue())
             self.assertIn("warm_count=0", output.getvalue())
             self.assertFalse(client.benchmark)
             probe.record("/api/command/notifications", "GET", 200, 999, benchmark=True)
             self.assertEqual(probe.COVERED, set())
             self.assertEqual(probe.FAILURES, [])
-            probe.statement(client, False, True, job)
+            probe.image_ocr(client, job)
             with self.assertRaisesRegex(probe.CheckError, "parsed amount mismatch"):
-                probe.statement(client, False, True, job)
+                probe.image_ocr(client, job)
             self.assertEqual(submit.call_count, 4)
 
     def test_large_log_bodies_are_summarized_and_auth_tokens_hidden(self):
@@ -226,7 +238,7 @@ class ClusterTestTests(unittest.TestCase):
                  patch.object(probe.time, "sleep"), \
                  patch.object(probe, "FAILURES", []), \
                  redirect_stdout(io.StringIO()) as output:
-                probe.statement(client, False, image=True, job=probe.JobChecks())
+                probe.image_ocr(client, job=probe.JobChecks())
                 self.assertEqual(probe.FAILURES, [])
         self.assertEqual(client.uploads[0], "receipt.png")
         self.assertGreaterEqual(len(client.uploads), 11)
@@ -261,7 +273,7 @@ class ClusterTestTests(unittest.TestCase):
              patch.object(probe.time, "sleep"), \
              patch.object(probe, "FAILURES", []), \
              redirect_stdout(io.StringIO()) as output:
-            probe.statement(client, False, image=True, job=probe.JobChecks())
+            probe.image_ocr(client, job=probe.JobChecks())
             self.assertEqual(probe.FAILURES, [])
         self.assertEqual(client.uploads, ["receipt.png"])
         self.assertIn("WARN", output.getvalue())

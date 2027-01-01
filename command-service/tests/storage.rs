@@ -1,6 +1,10 @@
-use axum::{Router, http::StatusCode, routing::post};
+use axum::{
+    Router,
+    http::{HeaderMap, HeaderValue, StatusCode},
+    routing::post,
+};
 use pfa_command::storage::{
-    backpressure::{reject_busy_upload, upload_busy_response},
+    backpressure::{bypass_upload_limit, reject_busy_upload, upload_busy_response},
     broker::confirmed_publish,
     validation::{content_type, safe_filename, valid_magic},
 };
@@ -117,6 +121,24 @@ async fn busy_upload_drains_body_before_closing_connection() {
     let response = String::from_utf8(response).unwrap();
     assert!(response.starts_with("HTTP/1.1 429"));
     assert!(response.contains("Too many uploads in progress"));
+}
+
+#[test]
+fn only_trusted_test_markers_bypass_upload_limit() {
+    let mut headers = HeaderMap::new();
+    assert!(!bypass_upload_limit(&headers));
+    for header in ["x-pfa-cluster-test", "x-pfa-local-test"] {
+        for value in ["true", "0", "1, 1"] {
+            headers.insert(header, HeaderValue::from_str(value).unwrap());
+            assert!(!bypass_upload_limit(&headers));
+        }
+        headers.clear();
+    }
+    headers.insert("x-pfa-cluster-test", HeaderValue::from_static("1"));
+    assert!(bypass_upload_limit(&headers));
+    headers.clear();
+    headers.insert("x-pfa-local-test", HeaderValue::from_static("1"));
+    assert!(bypass_upload_limit(&headers));
 }
 
 #[test]

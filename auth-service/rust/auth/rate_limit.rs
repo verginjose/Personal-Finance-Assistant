@@ -41,6 +41,14 @@ pub fn is_local_test(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value == "1")
 }
 
+/// Traefik strips this header on every public request and sets it only on
+/// the NetworkPolicy-isolated cluster-test listener (:8086).
+pub fn is_cluster_test(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-pfa-cluster-test")
+        .is_some_and(|value| value == "1")
+}
+
 pub(crate) async fn rate(
     app: &App,
     key: &str,

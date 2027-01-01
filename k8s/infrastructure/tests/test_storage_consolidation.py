@@ -40,11 +40,16 @@ class StorageConsolidationTests(unittest.TestCase):
     def test_local_rate_exemption_is_loopback_only_and_cannot_be_claimed_publicly(self):
         static = load('edge-router/traefik.yaml')
         self.assertEqual(static['entryPoints']['local-test']['address'], '127.0.0.1:8085')
+        self.assertEqual(static['entryPoints']['cluster-test']['address'], ':8086')
         config = load('edge-router/routes.yaml')['http']
         self.assertEqual(config['middlewares']['sanitize']['headers']
                          ['customRequestHeaders']['X-PFA-Local-Test'], '')
+        self.assertEqual(config['middlewares']['sanitize']['headers']
+                         ['customRequestHeaders']['X-PFA-Cluster-Test'], '')
         marker = config['middlewares']['local-test-marker']['headers']['customRequestHeaders']
         self.assertEqual(marker, {'X-PFA-Local-Test': '1'})
+        cluster_marker = config['middlewares']['cluster-test-marker']['headers']['customRequestHeaders']
+        self.assertEqual(cluster_marker, {'X-PFA-Cluster-Test': '1'})
         for name, router in config['routers'].items():
             if name.endswith('-local-test'):
                 public = config['routers'][name.removesuffix('-local-test')]
@@ -53,12 +58,34 @@ class StorageConsolidationTests(unittest.TestCase):
                                  ['sanitize', 'local-test-marker', 'authenticate'])
                 self.assertEqual(router['rule'], public['rule'])
                 self.assertEqual(router['service'], public['service'])
+            elif name.endswith('-cluster-test'):
+                public = config['routers'][name.removesuffix('-cluster-test')]
+                self.assertEqual(router['entryPoints'], ['cluster-test'])
+                self.assertEqual(router['middlewares'][:3],
+                                 ['sanitize', 'cluster-test-marker', 'authenticate'])
+                self.assertEqual(router['rule'], public['rule'])
+                self.assertEqual(router['service'], public['service'])
             else:
                 self.assertEqual(router['entryPoints'], ['web'])
                 self.assertNotIn('local-test-marker', router['middlewares'])
+                self.assertNotIn('cluster-test-marker', router['middlewares'])
         service = next(doc for doc in documents('k8s/apps/edge-router.yaml')
                        if doc['kind'] == 'Service')
         self.assertNotIn(8085, [port['port'] for port in service['spec']['ports']])
+        self.assertIn(8086, [port['port'] for port in service['spec']['ports']])
+
+    def test_cluster_test_rate_exemption_is_isolated_by_network_policy(self):
+        policies = {doc['metadata']['name']: doc['spec']
+                    for doc in documents('k8s/apps/network-policies.yaml')}
+        port_8086_rules = [
+            rule for rule in policies['edge-router-ingress']['ingress']
+            if any(p['port'] == 8086 for p in rule.get('ports', []))
+        ]
+        self.assertEqual(len(port_8086_rules), 1)
+        self.assertEqual(
+            port_8086_rules[0]['from'],
+            [{'podSelector': {'matchLabels': {'app': 'cluster-test'}}}],
+        )
 
     def test_storage_credentials_are_selective_and_auth_stays_separate(self):
         container = app_container('command-service')

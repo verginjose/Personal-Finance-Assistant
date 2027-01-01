@@ -24,6 +24,9 @@ spec:
   - name: http
     port: 8080
     targetPort: 8080
+  - name: cluster-test
+    port: 8086
+    targetPort: 8086
   - name: management
     appProtocol: http
     port: 9090
@@ -85,6 +88,8 @@ spec:
         ports:
         - name: http
           containerPort: 8080
+        - name: cluster-test
+          containerPort: 8086
         - name: management
           containerPort: 9090
         resources:

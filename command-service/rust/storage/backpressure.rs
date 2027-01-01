@@ -3,10 +3,21 @@
 use crate::Error;
 use axum::{
     extract::Multipart,
-    http::{HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
 use std::time::Duration;
+
+/// Traefik strips these headers on every public request and sets them only on
+/// the NetworkPolicy-isolated cluster-test listener (:8086) or loopback local-test (:8085).
+pub fn bypass_upload_limit(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-pfa-cluster-test")
+        .is_some_and(|value| value == "1")
+        || headers
+            .get("x-pfa-local-test")
+            .is_some_and(|value| value == "1")
+}
 
 pub fn upload_busy_response() -> Response {
     let mut response = Error(

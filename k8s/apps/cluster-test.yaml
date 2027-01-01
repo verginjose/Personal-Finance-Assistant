@@ -20,6 +20,7 @@ spec:
             matchLabels: {app: edge-router}
       ports:
         - {protocol: TCP, port: 8080}
+        - {protocol: TCP, port: 8086}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
@@ -86,6 +87,8 @@ spec:
               imagePullPolicy: IfNotPresent
               command: ["python3", "-I", "-B", "-u", "/checks/check.py"]
               env:
+                - name: TARGET_URL
+                  value: http://edge-router.pfa.svc.cluster.local.:8086
                 - name: SEED
                   valueFrom:
                     secretKeyRef: {name: synthetic-credentials, key: seed}

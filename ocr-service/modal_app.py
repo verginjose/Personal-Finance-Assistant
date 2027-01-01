@@ -123,12 +123,18 @@ class VaravuOCR:
             limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
             timeout=30.0,
         )
-        await self._main._refresh_rates()
+        self._broker = None
+        # Both operations use independent clients. Finish both before parsing.
+        await asyncio.gather(
+            self._main._refresh_rates(),
+            self._open_broker(f"worker_id={self._worker_id} phase=init"),
+        )
         self._log.info("Varavu Modal GPU OCR worker ready worker_id=%s init_ms=%.1f",
                        self._worker_id, elapsed_ms(started))
 
     @modal.exit()
     async def shutdown(self) -> None:
+        await self._close_broker()
         main = getattr(self, "_main", None)
         if main is None:
             return
@@ -139,16 +145,19 @@ class VaravuOCR:
             await asyncio.to_thread(main.ocr_engine.close)
             main.ocr_engine = None
 
-    @modal.method()
-    async def drain_queue(self) -> dict:
+    async def _close_broker(self) -> None:
+        broker = getattr(self, "_broker", None)
+        self._broker = None
+        if broker is not None:
+            await broker[0].close()
+
+    async def _open_broker(self, context: str) -> None:
         import aio_pika
 
         rabbitmq_url = os.environ.get("RABBITMQ_URL", "").strip()
         if not rabbitmq_url:
             raise RuntimeError("RABBITMQ_URL is not configured in varavu-ocr-secret")
 
-        context = f"worker_id={self._worker_id} invocation_id={modal.current_function_call_id()}"
-        processed = 0
         started = time.monotonic()
         connection = await aio_pika.connect_robust(rabbitmq_url)
         try:
@@ -179,10 +188,44 @@ class VaravuOCR:
                 "OCR broker %s connect_ms=%.1f channel_ms=%.1f queues_ms=%.1f",
                 context, connect_ms, channel_ms, elapsed_ms(started),
             )
+            self._broker = connection, channel, jobs_queue, events_exchange, dlx_exchange
+        except BaseException:
+            await connection.close()
+            raise
+
+    @modal.method()
+    async def drain_queue(self) -> dict:
+        import aio_pika
+
+        context = f"worker_id={self._worker_id} invocation_id={modal.current_function_call_id()}"
+        processed = 0
+        # Modal runs one input at a time per container. Never share a delivery
+        # across invocations or retry an in-flight publish on a new channel.
+        if self._broker is not None:
+            connection, channel, *_ = self._broker
+            if connection.is_closed or not connection.connected.is_set() or channel.is_closed:
+                await self._close_broker()
+        if self._broker is None:
+            await self._open_broker(context)
+        _, _, jobs_queue, events_exchange, dlx_exchange = self._broker
+        try:
             idle_polls = 0
+            retried_get = False
             while idle_polls < 2:
                 started = time.monotonic()
-                message = await jobs_queue.get(fail=False, timeout=5.0)
+                try:
+                    message = await jobs_queue.get(fail=False, timeout=5.0)
+                except (aio_pika.exceptions.AMQPError, OSError, asyncio.TimeoutError):
+                    if retried_get:
+                        raise
+                    # A half-open socket may pass the initial health check.
+                    # Closing requeues any unacknowledged delivery.
+                    retried_get = True
+                    self._log.warning("OCR get reconnect %s", context)
+                    await self._close_broker()
+                    await self._open_broker(context)
+                    _, _, jobs_queue, events_exchange, dlx_exchange = self._broker
+                    continue
                 get_ms = elapsed_ms(started)
                 if message is None:
                     self._log.info("OCR empty poll %s get_ms=%.1f", context, get_ms)
@@ -285,8 +328,9 @@ class VaravuOCR:
                             ),
                             routing_key="ocr.job.dead",
                         )
-        finally:
-            await connection.close()
+        except BaseException:
+            await self._close_broker()
+            raise
 
         return {"processed": processed}
 

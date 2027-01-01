@@ -84,6 +84,7 @@ def elapsed_ms(start: float) -> float:
 
 @app.cls(
     gpu="T4",
+    region="ap-south",
     image=gpu_image,
     secrets=[modal.Secret.from_name("varavu-ocr-secret")],
     volumes={"/root/.paddleocr": model_volume},
@@ -166,7 +167,7 @@ class VaravuOCR:
             channel = await connection.channel(
                 publisher_confirms=True, on_return_raises=True,
             )
-            await channel.set_qos(prefetch_count=1)
+            await channel.set_qos(prefetch_count=4)
 
             channel_ms = elapsed_ms(started)
             started = time.monotonic()
@@ -241,9 +242,10 @@ class VaravuOCR:
                 _, _, jobs_queue, events_exchange, dlx_exchange = self._broker
                 receiving = True
                 started = time.monotonic()
+                pending: set[asyncio.Task] = set()
                 try:
-                    # One outstanding delivery, cancelled on idle or failure.
-                    # A later wake can subscribe again on this warm channel.
+                    # Prefetch up to 4 deliveries and overlap result publish/ACK
+                    # with the next GPU inference while preserving confirms and DLX.
                     async with jobs_queue.iterator(timeout=2.0) as consumer:
                         self._log.info("OCR subscribed %s subscribe_ms=%.1f", context, elapsed_ms(started))
                         while True:
@@ -251,90 +253,140 @@ class VaravuOCR:
                             try:
                                 message = await anext(consumer)
                             except (asyncio.TimeoutError, StopAsyncIteration):
-                                return
+                                break
                             receiving = False
-                            if await self._process_message(
-                                message, events_exchange, dlx_exchange, context, elapsed_ms(started),
-                            ):
-                                counts["processed"] += 1
+                            if pending:
+                                done = {t for t in pending if t.done()}
+                                pending.difference_update(done)
+                                for task in done:
+                                    if task.result():
+                                        counts["processed"] += 1
+                            outcome = await self._parse_delivery(
+                                message, context, elapsed_ms(started),
+                            )
+                            task = asyncio.create_task(
+                                self._publish_and_ack(
+                                    message, events_exchange, dlx_exchange, context, outcome,
+                                )
+                            )
+                            pending.add(task)
+                            # Let the publish task flush its AMQP frame before starting the next GPU job.
+                            await asyncio.sleep(0)
+                            done = {t for t in pending if t.done()}
+                            pending.difference_update(done)
+                            for finished in done:
+                                if finished.result():
+                                    counts["processed"] += 1
+                            if len(pending) >= 4:
+                                oldest = next(iter(pending))
+                                pending.remove(oldest)
+                                if await oldest:
+                                    counts["processed"] += 1
                             receiving = True
+                        if pending:
+                            receiving = False
+                            results = await asyncio.gather(*pending)
+                            pending.clear()
+                            counts["processed"] += sum(1 for ok in results if ok)
+                        return
                 except (aio_pika.exceptions.ChannelNotFoundEntity, aio_pika.exceptions.PublishError):
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
+                        pending.clear()
                     raise
                 except (aio_pika.exceptions.AMQPError, OSError, asyncio.TimeoutError):
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
+                        pending.clear()
                     if attempt or not receiving:
                         raise
                     self._log.warning("OCR subscription reconnect %s", context)
                     await self._close_broker()
                     await self._open_broker(context)
+                except BaseException:
+                    for task in pending:
+                        task.cancel()
+                    if pending:
+                        await asyncio.gather(*pending, return_exceptions=True)
+                        pending.clear()
+                    raise
         except BaseException:
             await self._close_broker()
             raise
 
-    async def _process_message(self, message, events_exchange, dlx_exchange, context, wait_ms):
+    async def _parse_delivery(self, message, context, wait_ms):
+        received_at_ms = time.time_ns() // 1_000_000
+        try:
+            body = json.loads(message.body.decode("utf-8"))
+            user_id = body.get("userId")
+            receipt_id = body.get("receiptId")
+            published_at_ms = (message.headers or {}).get("x-published-at-ms")
+            # Includes worker startup and queue wait. Clock skew can make this negative.
+            delivery_ms = None
+            if type(published_at_ms) is int:
+                delivery_ms = received_at_ms - published_at_ms
+            self._log.info(
+                "Received OCR job receipt_id=%s received_at_ms=%d "
+                "publish_to_receive_ms=%s redelivered=%s %s consumer_wait_ms=%.1f",
+                receipt_id, received_at_ms, delivery_ms, message.redelivered,
+                context, wait_ms,
+            )
+            object_name = body.get("objectName", "receipt.png")
+            is_batch = str(body.get("isBatch", "false")).lower() == "true"
+            target_currency = body.get("targetCurrency") or "INR"
+            file_b64 = body.get("fileBase64")
+            if not file_b64:
+                raise ValueError("Missing fileBase64 in ocr-jobs message")
+            data = base64.b64decode(file_b64)
+
+            content_type = body.get("contentType") or (
+                "application/pdf"
+                if object_name.lower().endswith(".pdf")
+                else "text/csv"
+                if object_name.lower().endswith(".csv")
+                else "image/jpeg"
+            )
+
+            started = time.monotonic()
+            try:
+                result = await self._main._parse_bill(
+                    user_id,
+                    data,
+                    object_name,
+                    content_type,
+                    is_batch,
+                    target_currency,
+                )
+                payload = {
+                    "userId": user_id,
+                    "receiptId": receipt_id,
+                    "isBatch": is_batch,
+                    "status": "SUCCESS",
+                    "data": result,
+                    "message": "Bill parsed successfully",
+                }
+            except Exception as parse_err:
+                self._log.error("Bill parsing failed for %s: %s", receipt_id, type(parse_err).__name__)
+                payload = {
+                    "userId": user_id,
+                    "receiptId": receipt_id,
+                    "isBatch": is_batch,
+                    "status": "ERROR",
+                    "message": f"Failed to parse bill: {parse_err}",
+                }
+
+            return ("result", receipt_id, payload, elapsed_ms(started))
+        except Exception as err:
+            return ("park", err)
+
+    async def _publish_and_ack(self, message, events_exchange, dlx_exchange, context, outcome):
         import aio_pika
 
-        received_at_ms = time.time_ns() // 1_000_000
         async with message.process(requeue=True):
             try:
-                body = json.loads(message.body.decode("utf-8"))
-                user_id = body.get("userId")
-                receipt_id = body.get("receiptId")
-                published_at_ms = (message.headers or {}).get("x-published-at-ms")
-                # Includes worker startup and queue wait. Clock skew can make this negative.
-                delivery_ms = None
-                if type(published_at_ms) is int:
-                    delivery_ms = received_at_ms - published_at_ms
-                self._log.info(
-                    "Received OCR job receipt_id=%s received_at_ms=%d "
-                    "publish_to_receive_ms=%s redelivered=%s %s consumer_wait_ms=%.1f",
-                    receipt_id, received_at_ms, delivery_ms, message.redelivered,
-                    context, wait_ms,
-                )
-                object_name = body.get("objectName", "receipt.png")
-                is_batch = str(body.get("isBatch", "false")).lower() == "true"
-                target_currency = body.get("targetCurrency") or "INR"
-                file_b64 = body.get("fileBase64")
-                if not file_b64:
-                    raise ValueError("Missing fileBase64 in ocr-jobs message")
-                data = base64.b64decode(file_b64)
-
-                content_type = body.get("contentType") or (
-                    "application/pdf"
-                    if object_name.lower().endswith(".pdf")
-                    else "text/csv"
-                    if object_name.lower().endswith(".csv")
-                    else "image/jpeg"
-                )
-
-                started = time.monotonic()
-                try:
-                    result = await self._main._parse_bill(
-                        user_id,
-                        data,
-                        object_name,
-                        content_type,
-                        is_batch,
-                        target_currency,
-                    )
-                    payload = {
-                        "userId": user_id,
-                        "receiptId": receipt_id,
-                        "isBatch": is_batch,
-                        "status": "SUCCESS",
-                        "data": result,
-                        "message": "Bill parsed successfully",
-                    }
-                except Exception as parse_err:
-                    self._log.error("Bill parsing failed for %s: %s", receipt_id, type(parse_err).__name__)
-                    payload = {
-                        "userId": user_id,
-                        "receiptId": receipt_id,
-                        "isBatch": is_batch,
-                        "status": "ERROR",
-                        "message": f"Failed to parse bill: {parse_err}",
-                    }
-
-                parse_ms = elapsed_ms(started)
+                if outcome[0] == "park":
+                    raise outcome[1]
+                _, receipt_id, payload, parse_ms = outcome
                 started = time.monotonic()
                 await events_exchange.publish(
                     aio_pika.Message(
@@ -378,6 +430,7 @@ with wake_image.imports():
 
 @app.function(
     image=wake_image,
+    region="ap-south",
     secrets=[modal.Secret.from_name("varavu-ocr-secret")],
 )
 @modal.fastapi_endpoint(method="POST", label="varavu-ocr-wake")

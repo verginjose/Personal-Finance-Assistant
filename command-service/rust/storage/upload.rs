@@ -138,7 +138,7 @@ pub(super) async fn upload(
         let name = format!("{prefix}{}-{filename}", Uuid::new_v4());
         let bucket = if profile { &s.profiles } else { &s.receipts };
         let inline_ocr = bill && s.ocr_modal_wake_url.is_some();
-        let (name, hash, upload_body, size, inline_payload, _permit) = if image {
+        let (name, hash, upload_body, bg_bytes, size, inline_payload, _permit) = if image {
             let input = file.reopen().map_err(Error::internal)?;
             let (result, permit) = tokio::task::spawn_blocking(move || {
                 let normalized = if profile {
@@ -160,6 +160,7 @@ pub(super) async fn upload(
             }
             let size = bytes.len() as u64;
             let name = format!("{prefix}{}.{}", Uuid::new_v4(), extension);
+            let hash = digest(&bytes);
             let inline = if inline_ocr {
                 let ct = if extension == "png" {
                     "image/png"
@@ -170,23 +171,27 @@ pub(super) async fn upload(
             } else {
                 None
             };
+            let (upload_body, bg_bytes) = if inline_ocr {
+                (None, Some(bytes))
+            } else {
+                (Some(reqwest::Body::from(bytes)), None)
+            };
+            (name, hash, upload_body, bg_bytes, size, inline, permit)
+        } else if inline_ocr {
+            let raw = tokio::fs::read(file.path())
+                .await
+                .map_err(Error::internal)?;
+            let inline = Some((base64_encode(&raw), kind));
             (
                 name,
-                digest(&bytes),
-                reqwest::Body::from(bytes),
+                hex::encode(hasher.finalize()),
+                None,
+                Some(raw),
                 size,
                 inline,
                 permit,
             )
         } else {
-            let inline = if inline_ocr {
-                let raw = tokio::fs::read(file.path())
-                    .await
-                    .map_err(Error::internal)?;
-                Some((base64_encode(&raw), kind))
-            } else {
-                None
-            };
             let stream = tokio_util::io::ReaderStream::new(
                 tokio::fs::File::open(file.path())
                     .await
@@ -195,12 +200,69 @@ pub(super) async fn upload(
             (
                 name,
                 hex::encode(hasher.finalize()),
-                reqwest::Body::wrap_stream(stream),
+                Some(reqwest::Body::wrap_stream(stream)),
+                None,
                 size,
-                inline,
+                None,
                 permit,
             )
         };
+        let url = format!("/api/storage/{bucket}/{name}");
+        if bill && inline_ocr {
+            let receipt_id = Uuid::new_v4().to_string();
+            let mut event = json!({"userId":user_id,"receiptId":receipt_id,"objectName":name,"bucket":bucket,"isBatch":if batch {"true"} else {"false"}});
+            if let Some(c) = target_currency {
+                event["targetCurrency"] = json!(c);
+            }
+            if let Some((b64, ct)) = inline_payload {
+                event["fileBase64"] = json!(b64);
+                event["contentType"] = json!(ct);
+            }
+            if let Err(error) = s.publish(event).await {
+                if error.0 == StatusCode::TOO_MANY_REQUESTS {
+                    drop(field);
+                    let mut response =
+                        drain_rejected_upload(multipart, error.into_response()).await;
+                    response
+                        .headers_mut()
+                        .insert("retry-after", HeaderValue::from_static("15"));
+                    return Ok(response);
+                }
+                return Err(error);
+            }
+            s.wake_modal();
+            if let Some(bytes) = bg_bytes {
+                let app_bg = app.clone();
+                let bucket_bg = bucket.to_string();
+                let name_bg = name.clone();
+                let hash_bg = hash.clone();
+                tokio::spawn(async move {
+                    let s_bg = storage(&app_bg);
+                    match s_bg
+                        .request(
+                            reqwest::Method::PUT,
+                            &bucket_bg,
+                            &name_bg,
+                            false,
+                            &hash_bg,
+                            Some((reqwest::Body::from(bytes), size)),
+                        )
+                        .await
+                    {
+                        Ok(resp) if resp.status().is_success() => {}
+                        Ok(resp) => tracing::warn!(
+                            status = %resp.status(),
+                            "background receipt archive upload failed"
+                        ),
+                        Err(err) => tracing::warn!(
+                            status = %err.0,
+                            "background receipt archive upload errored"
+                        ),
+                    }
+                });
+            }
+            return Ok((StatusCode::ACCEPTED,Json(json!({"message":if batch {"Batch statement accepted for processing"} else {"Receipt accepted for OCR processing"},"receiptId":receipt_id,"url":url}))).into_response());
+        }
         let response = s
             .request(
                 reqwest::Method::PUT,
@@ -208,7 +270,10 @@ pub(super) async fn upload(
                 &name,
                 false,
                 &hash,
-                Some((upload_body, size)),
+                Some((
+                    upload_body.ok_or_else(|| Error::internal("missing upload body"))?,
+                    size,
+                )),
             )
             .await?;
         if !response.status().is_success() {
@@ -217,7 +282,6 @@ pub(super) async fn upload(
                 response.status()
             )));
         }
-        let url = format!("/api/storage/{bucket}/{name}");
         if bill {
             let receipt_id = Uuid::new_v4().to_string();
             let mut event = json!({"userId":user_id,"receiptId":receipt_id,"objectName":name,"bucket":bucket,"isBatch":if batch {"true"} else {"false"}});

@@ -166,6 +166,7 @@ class VaravuOCR:
                     if idle_polls < 2:
                         await asyncio.sleep(2.0)
                     continue
+                received_at_ms = time.time_ns() // 1_000_000
                 idle_polls = 0
 
                 async with message.process(requeue=True):
@@ -173,6 +174,16 @@ class VaravuOCR:
                         body = json.loads(message.body.decode("utf-8"))
                         user_id = body.get("userId")
                         receipt_id = body.get("receiptId")
+                        published_at_ms = (message.headers or {}).get("x-published-at-ms")
+                        # Includes worker startup and queue wait. Clock skew can make this negative.
+                        delivery_ms = None
+                        if type(published_at_ms) is int:
+                            delivery_ms = received_at_ms - published_at_ms
+                        self._log.info(
+                            "Received OCR job receipt_id=%s received_at_ms=%d "
+                            "publish_to_receive_ms=%s redelivered=%s",
+                            receipt_id, received_at_ms, delivery_ms, message.redelivered,
+                        )
                         object_name = body.get("objectName", "receipt.png")
                         is_batch = str(body.get("isBatch", "false")).lower() == "true"
                         target_currency = body.get("targetCurrency") or "INR"

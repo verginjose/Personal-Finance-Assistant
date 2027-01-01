@@ -36,8 +36,11 @@ checks duplicate rejection afterwards. No new accounts are needed per run.
 | Groups | Invite, reject, accept, change roles, race expenses, import Splitwise, settle, archive, remove member, verify denied reads, delete |
 | Storage and processing | Upload and download profile and receipt images, verify the receipt amount and check batch upload validation |
 
-Every journey submits the bundled
-`receipt.png` and requires a successful result with amount 10 within 30 seconds.
+Journey one submits `receipt.png` (10.00) and journey two submits
+`1000-receipt.jpg` (56.50). Each must return the expected amount within 30 seconds.
+The images have different content to avoid reusing the first OCR result.
+Retries reuse their journey fixture and can hit the cache. The random benchmark
+excludes both fixture names and samples without replacement.
 The batch endpoint must reject SVG with HTTP 415 before enqueueing. This tests upload validation only. Successful CSV batch processing is outside this check.
 At the top of each hour, after the image check passes, the Job benchmarks 10–20 random warm images from
 `/receipts` on the read-only `synthetic-receipts` PVC. It starts new samples

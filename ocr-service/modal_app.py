@@ -84,7 +84,7 @@ def elapsed_ms(start: float) -> float:
 
 @app.cls(
     gpu="T4",
-    region="ap-south",
+    # Allow T4 scheduling across regions when the nearest pool is full.
     image=gpu_image,
     secrets=[modal.Secret.from_name("varavu-ocr-secret")],
     volumes={"/root/.paddleocr": model_volume},
